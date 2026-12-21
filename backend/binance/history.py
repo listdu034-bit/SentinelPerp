@@ -57,6 +57,10 @@ COLLECTOR_STATUS_KEY = "collector:binance:status"
 COLLECTOR_STATUS_TTL_SECONDS = 60.0
 MAX_COLLECTOR_STATUS_AGE_SECONDS = 60.0
 ARCHIVE_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '30s'"
+CHUNK_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '300s'"
+RUNNER_COMMAND_TIMEOUT_SECONDS = 360.0
+RESUME_COMPRESSION_ATTEMPTS = 3
+RESUME_COMPRESSION_RETRY_DELAY_SECONDS = 1.0
 _MONTHLY_CUTOFF = date(2026, 12, 1)
 _KLINE_DS = ("klines", "markPriceKlines", "indexPriceKlines", "premiumIndexKlines")
 
@@ -79,11 +83,7 @@ _ARCHIVE_COPY_UPSERT_SQL = (
     "AND bn.market_features_1m.data_source = 'archive' "
     f"AND ({_DIST_SQL}) RETURNING 1) SELECT count(*)::integer FROM written"
 )
-_COMP_JOB_SQL = (
-    "SELECT job_id, scheduled FROM timescaledb_information.jobs "
-    "WHERE hypertable_schema = 'bn' AND hypertable_name = 'market_features_1m' "
-    "AND proc_name = 'policy_compression' LIMIT 1"
-)
+_COMP_JOB_SQL = pub._COMP_JOB_SQL
 _CHUNK_SQL = (
     "SELECT public.{fn}(c, {flag} => true) "
     "FROM public.show_chunks('bn.market_features_1m', "
@@ -189,17 +189,49 @@ async def _set_compression_job(conn: Any, *, scheduled: bool) -> int | None:
 
 
 async def ensure_compression_enabled(conn: Any) -> int | None:
-    return await _set_compression_job(conn, scheduled=True)
+    return await pub.ensure_compression_enabled(conn)
 
 
 async def pause_compression_job(conn: Any) -> int | None:
     return await _set_compression_job(conn, scheduled=False)
 
 
-async def resume_compression_job(conn: Any, job_id: int | None) -> None:
-    if job_id is not None:
-        async with _conn_ctx(conn) as db:
-            await db.execute("SELECT public.alter_job($1, scheduled => true)", job_id)
+async def resume_compression_job(
+    conn: Any,
+    job_id: int | None,
+    *,
+    attempts: int = RESUME_COMPRESSION_ATTEMPTS,
+    retry_delay: float = RESUME_COMPRESSION_RETRY_DELAY_SECONDS,
+) -> bool:
+    if job_id is None:
+        return True
+    last_exc: Exception | None = None
+    max_attempts = max(1, attempts)
+    for attempt in range(1, max_attempts + 1):
+        try:
+            async with _conn_ctx(conn) as db:
+                await db.execute(
+                    "SELECT public.alter_job($1, scheduled => true)", job_id
+                )
+            return True
+        except Exception as exc:
+            last_exc = exc
+            log.warning(
+                "bn_history_resume_compression_retry",
+                job_id=job_id,
+                attempt=attempt,
+                max_attempts=max_attempts,
+                error=str(exc),
+            )
+            if attempt < max_attempts and retry_delay > 0:
+                await asyncio.sleep(retry_delay)
+    log.error(
+        "bn_history_resume_compression_failed",
+        job_id=job_id,
+        attempts=max_attempts,
+        error=str(last_exc),
+    )
+    return False
 
 
 async def _day_chunks(conn: Any, day: date, fn: str, flag: str) -> int:
@@ -207,6 +239,7 @@ async def _day_chunks(conn: Any, day: date, fn: str, flag: str) -> int:
     sql = _CHUNK_SQL.format(fn=fn, flag=flag)
     async with _session(conn) as db:
         await db.execute(LOCK_TIMEOUT_SQL)
+        await db.execute(CHUNK_STATEMENT_TIMEOUT_SQL)
         rows = await db.fetch(
             sql,
             start + timedelta(days=1, microseconds=1),
@@ -646,7 +679,8 @@ async def run_history(
                 break
             pending, day_errors = pending_by_day[day], 0
             if pending:
-                await decompress_day_chunks(pool, day)
+                if day < LIVE_MINUTE_START.date():
+                    await decompress_day_chunks(pool, day)
                 end_excl = min(_day_utc(day) + timedelta(days=1), LIVE_MINUTE_START)
                 res = await asyncio.gather(
                     *(
@@ -786,10 +820,11 @@ async def _run_cli(args: argparse.Namespace) -> int:
         else LIVE_MINUTE_START.date() - timedelta(days=1)
     )
     async with AsyncExitStack() as stack:
-        cmd_timeout = (
-            max(settings.db_command_timeout, pub.PUBLISH_COMMAND_TIMEOUT_SECONDS)
+        cmd_timeout = max(
+            settings.db_command_timeout,
+            pub.PUBLISH_COMMAND_TIMEOUT_SECONDS
             if args.phase == "publish"
-            else None
+            else RUNNER_COMMAND_TIMEOUT_SECONDS,
         )
         pool = await _make_pool(settings, command_timeout=cmd_timeout)
         stack.push_async_callback(pool.close)

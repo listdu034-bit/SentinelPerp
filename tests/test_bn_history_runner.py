@@ -531,13 +531,18 @@ async def test_compression_helpers_and_no_compress_on_live_day(monkeypatch, tmp_
     assert res["phase"] == "minutes"
     assert res["hours_written"] == 0
     assert res["days_processed"] == ["2026-12-21", "2026-12-20"]
-    # Minutes phase NEVER writes feature_hourly!
+    # Minutes phase NEVER writes feature_hourly and NEVER touches live 12-21 chunk!
     assert not any("INSERT INTO feature_hourly" in s for s, _ in conn2.executed)
     decompress_calls = [a for s, a in conn2.executed if "public.decompress_chunk(" in s]
     compress_calls = [a for s, a in conn2.executed if "public.compress_chunk(" in s]
-    assert len(decompress_calls) == 2
+    assert len(decompress_calls) == 1
+    assert decompress_calls[0][0].date() == date(2026, 12, 21)  # end of 2026-12-20
     assert len(compress_calls) == 1
     assert compress_calls[0][0].date() == date(2026, 12, 21)  # end of 2026-12-20
+    # Chunk decompress/compress set lock_timeout + 300s statement_timeout.
+    sqls2 = [s for s, _ in conn2.executed]
+    assert sqls2.count(hist.CHUNK_STATEMENT_TIMEOUT_SQL) == 2
+    assert sqls2.count(hist.LOCK_TIMEOUT_SQL) >= 2
 
 
 async def test_run_history_stops_on_two_slow_ticks_and_resumes_compression(
@@ -889,3 +894,66 @@ assert "backend.binance.refill" not in sys.modules
         check=False,
     )
     assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
+
+
+async def test_resume_compression_job_retries_three_times_and_logs_error(monkeypatch):
+    # 1) Fails twice then succeeds on 3rd attempt.
+    class _FlakyConn:
+        def __init__(self, fail_times: int) -> None:
+            self.fail_times = fail_times
+            self.calls = 0
+
+        async def execute(self, sql: str, *args: Any) -> str:
+            self.calls += 1
+            if self.calls <= self.fail_times:
+                raise RuntimeError(f"db blip {self.calls}")
+            return "OK"
+
+    conn_ok = _FlakyConn(fail_times=2)
+    assert await resume_compression_job(conn_ok, 77, retry_delay=0.0) is True
+    assert conn_ok.calls == 3
+
+    # 2) Fails all 3 attempts -> returns False and logs an error with job_id.
+    logged_errors: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        hist.log,
+        "error",
+        lambda event, **kw: logged_errors.append((event, kw)),
+    )
+    conn_bad = _FlakyConn(fail_times=5)
+    assert await resume_compression_job(conn_bad, 88, retry_delay=0.0) is False
+    assert conn_bad.calls == 3
+    assert len(logged_errors) == 1
+    assert logged_errors[0][0] == "bn_history_resume_compression_failed"
+    assert logged_errors[0][1]["job_id"] == 88
+    assert logged_errors[0][1]["attempts"] == 3
+
+
+async def test_run_cli_uses_360s_command_timeout_for_minutes_phase(
+    monkeypatch, tmp_path
+):
+    seen_timeouts: list[float | None] = []
+
+    class _DummyPool:
+        async def close(self) -> None:
+            return None
+
+    async def _fake_make_pool(settings: Any, *, command_timeout: float | None = None):
+        seen_timeouts.append(command_timeout)
+        return _DummyPool()
+
+    async def _fake_run_history(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"phase": kwargs["phase"], "errors": 0, "ready": True}
+
+    monkeypatch.setattr(hist, "_make_pool", _fake_make_pool)
+    monkeypatch.setattr(hist, "run_history", _fake_run_history)
+    monkeypatch.setattr(hist, "configure_logging", lambda *_: None)
+
+    args = hist.build_parser().parse_args(
+        ["--phase", "minutes", "--dry-run", "--work-dir", str(tmp_path)]
+    )
+    rc = await hist._run_cli(args)
+    assert rc == 0
+    assert seen_timeouts == [360.0]
+    assert hist.ARCHIVE_STATEMENT_TIMEOUT_SQL == "SET LOCAL statement_timeout = '30s'"
+    assert hist.CHUNK_STATEMENT_TIMEOUT_SQL == "SET LOCAL statement_timeout = '300s'"

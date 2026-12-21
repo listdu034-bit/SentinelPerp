@@ -48,6 +48,11 @@ _PUBLISH_CAGG_REFRESH_SQL = (
     "CALL public.refresh_continuous_aggregate("
     "'bn.market_features_status_1h', $1::timestamptz, $2::timestamptz)"
 )
+_COMP_JOB_SQL = (
+    "SELECT job_id, scheduled FROM timescaledb_information.jobs "
+    "WHERE hypertable_schema = 'bn' AND hypertable_name = 'market_features_1m' "
+    "AND proc_name = 'policy_compression' LIMIT 1"
+)
 
 
 def _build_archive_hourly_upsert_sql() -> str:
@@ -138,6 +143,19 @@ async def _conn_ctx(db: Any):
             yield conn
     else:
         yield db
+
+
+async def ensure_compression_enabled(conn: Any) -> int | None:
+    """Re-enable bn.market_features_1m policy_compression if left paused."""
+    async with _conn_ctx(conn) as db:
+        row = await db.fetchrow(_COMP_JOB_SQL)
+        if row is None:
+            return None
+        job_id = int(row["job_id"])
+        if not bool(row["scheduled"]):
+            log.warning("bn_history_compression_job_was_paused", job_id=job_id)
+            await db.execute("SELECT public.alter_job($1, scheduled => true)", job_id)
+        return job_id
 
 
 async def _load_active_symbols(
@@ -269,6 +287,7 @@ async def publish_history(
     )
     if dry_run:
         return {"phase": "publish", "dry_run": True, **readiness}
+    await ensure_compression_enabled(pool)
     if not readiness["ready"]:
         sample = ", ".join(
             f"{u['symbol']}@{u['day']}({u['state']})" for u in readiness["unready"][:10]
@@ -365,6 +384,7 @@ __all__ = [
     "PUBLISH_LOCK_TIMEOUT_SQL",
     "PUBLISH_STATEMENT_TIMEOUT_SQL",
     "_ARCHIVE_HOURLY_UPSERT_SQL",
+    "ensure_compression_enabled",
     "publish_history",
     "verify_publish_readiness",
 ]

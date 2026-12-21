@@ -44,12 +44,14 @@ class _PublishFakeConn:
         lock_ok: bool = True,
         hourly_counts: tuple[int, int] = (570_000, 570_000),
         in_txn: bool = False,
+        comp_job: dict[str, Any] | None = None,
     ) -> None:
         self.active_symbols = active_symbols
         self.progress_rows = progress_rows
         self.lock_ok = lock_ok
         self.hourly_counts = hourly_counts
         self._in_txn = in_txn
+        self.comp_job = dict(comp_job) if comp_job is not None else None
         self.txn_count = 0
         self.calls: list[tuple[str, tuple[Any, ...], bool]] = []
 
@@ -67,6 +69,12 @@ class _PublishFakeConn:
 
     async def execute(self, sql: str, *args: Any) -> str:
         self.calls.append((sql, args, self._in_txn))
+        if (
+            "public.alter_job(" in sql
+            and "scheduled => true" in sql
+            and self.comp_job is not None
+        ):
+            self.comp_job["scheduled"] = True
         return "OK"
 
     async def fetchval(self, sql: str, *args: Any) -> Any:
@@ -79,6 +87,8 @@ class _PublishFakeConn:
 
     async def fetchrow(self, sql: str, *args: Any) -> dict[str, Any] | None:
         self.calls.append((sql, args, self._in_txn))
+        if "timescaledb_information.jobs" in sql:
+            return dict(self.comp_job) if self.comp_job is not None else None
         if "INSERT INTO feature_hourly" in sql:
             return {"rows": self.hourly_counts[0], "written": self.hourly_counts[1]}
         return None
@@ -521,3 +531,52 @@ async def test_verify_publish_readiness_ignores_december_rest_funding_none():
             "file": "ETHUSDT-fundingRate-2026-12.zip",
         }
     ]
+
+
+async def test_publish_history_enables_paused_compression_job_first():
+    symbols = [
+        {
+            "symbol": "BTC-USDT-SWAP",
+            "binance_symbol": "BTCUSDT",
+            "onboard_at": datetime(2025, 1, 1, tzinfo=timezone.utc),
+        }
+    ]
+    progress = [
+        {
+            "symbol": "BTC-USDT-SWAP",
+            "day": date(2026, 12, 20),
+            "state": "done",
+            "source_files": {"klines": "k.zip"},
+            "error": None,
+        }
+    ]
+    conn = _PublishFakeConn(
+        active_symbols=symbols,
+        progress_rows=progress,
+        hourly_counts=(24, 24),
+        comp_job={"job_id": 91, "scheduled": False},
+    )
+    pool = _PublishFakePool(conn)
+
+    # dry_run does NOT modify policy_compression
+    dry = await publish_history(
+        pool, since=date(2026, 12, 20), until=date(2026, 12, 20), dry_run=True
+    )
+    assert dry["ready"] is True
+    assert conn.comp_job["scheduled"] is False
+
+    # Real publish calls ensure_compression_enabled FIRST, before Step A upsert
+    conn.calls.clear()
+    res = await publish_history(
+        pool, since=date(2026, 12, 20), until=date(2026, 12, 20), dry_run=False
+    )
+    assert res["errors"] == 0
+    assert conn.comp_job["scheduled"] is True
+    alter_idx = next(
+        i for i, (s, a, _) in enumerate(conn.calls) if "public.alter_job(" in s
+    )
+    lock_idx = next(
+        i for i, (s, _, _) in enumerate(conn.calls) if "pg_try_advisory_xact_lock" in s
+    )
+    assert alter_idx < lock_idx
+    assert conn.calls[alter_idx][1] == (91,)
