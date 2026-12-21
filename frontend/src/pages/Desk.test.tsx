@@ -1820,7 +1820,7 @@ it('shows observation queue count and names in desk header and opens/closes dial
   expect(within(dialog).getByText('BTC-USDT-SWAP')).toBeTruthy();
   expect(
     within(dialog).getByText(
-      '观察队列里的币只保留 1 分钟 K 线，其他数据暂停采集；停采期间的数据补不回来。对 OKX 和币安同时生效。',
+      '“仅 K 线”的币只保留 1 分钟 K 线，其他数据暂停采集，停采期间的数据补不回来；“参考模式”只停 OKX 逐笔成交。对 OKX 和币安同时生效。',
     ),
   ).toBeTruthy();
 
@@ -1864,7 +1864,7 @@ it('supports nested confirm dialog (Escape closes top only) and sends PUT from d
   fireEvent.click(btn);
   const outer = await screen.findByRole('dialog', { name: '观察队列' });
 
-  const input = within(outer).getByRole('textbox', { name: '新增参考币' });
+  const input = await within(outer).findByRole('textbox', { name: '加入观察队列' });
   fireEvent.change(input, { target: { value: 'sol' } });
   fireEvent.submit(input.closest('form')!);
 

@@ -1292,8 +1292,17 @@ try {
           const obsDialog = page.locator('[data-desk-obs="dialog"]');
           await obsDialog.waitFor();
           await obsDialog.getByRole('heading', { name: '观察队列', exact: true }).waitFor();
-          await obsDialog.getByText('BTC-USDT-SWAP', { exact: true }).waitFor();
-          await obsDialog.getByText(/观察队列里的币只保留 1 分钟 K 线/).waitFor();
+          const obsBtc = obsDialog.getByRole('listitem').filter({
+            has: page.locator('.cm-symbol').filter({ hasText: 'BTC-USDT-SWAP' }),
+          });
+          await obsBtc.getByText('仅 K 线', { exact: true }).waitFor();
+          await obsBtc.getByRole('button', { name: '恢复全部采集 BTC-USDT-SWAP', exact: true }).waitFor();
+          const obsEth = obsDialog.getByRole('listitem').filter({
+            has: page.locator('.cm-symbol').filter({ hasText: 'ETH-USDT-SWAP' }),
+          });
+          await obsEth.getByText('参考模式', { exact: true }).waitFor();
+          await obsEth.getByRole('button', { name: '恢复采集成交 ETH-USDT-SWAP', exact: true }).waitFor();
+          await obsDialog.getByText(/“仅 K 线”的币只保留 1 分钟 K 线/).waitFor();
           await paint(page);
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
             throw new Error(`Desk observation dialog caused horizontal overflow at ${width}px`);
@@ -1674,8 +1683,13 @@ try {
         const btcMode = collectionPanel.getByRole('listitem').filter({
           has: page.locator('.cm-symbol').filter({ hasText: 'BTC-USDT-SWAP' }),
         });
-        await btcMode.getByText('参考模式', { exact: true }).waitFor();
-        await btcMode.getByRole('button', { name: '恢复采集成交 BTC-USDT-SWAP', exact: true }).waitFor();
+        await btcMode.getByText('仅 K 线', { exact: true }).waitFor();
+        await btcMode.getByRole('button', { name: '恢复全部采集 BTC-USDT-SWAP', exact: true }).waitFor();
+        const ethMode = collectionPanel.getByRole('listitem').filter({
+          has: page.locator('.cm-symbol').filter({ hasText: 'ETH-USDT-SWAP' }),
+        });
+        await ethMode.getByText('参考模式', { exact: true }).waitFor();
+        await ethMode.getByRole('button', { name: '恢复采集成交 ETH-USDT-SWAP', exact: true }).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Exchange settings horizontal overflow');
         const settingsShot = `${screenshotDir}/settings-exchanges-${width}.png`;
@@ -1706,7 +1720,10 @@ try {
       await json(`${screenshotDir}/manifest.json`, { manifest, failures, unexpected });
     }
   }
-  if (failures.length) throw new Error(`${failures.length} screenshot width(s) failed; inspect failure-*.png/html/json`);
+  if (failures.length) {
+    const details = failures.map(f => `[width=${f.width} stage=${f.stage}] ${f.error}`).join('\n');
+    throw new Error(`${failures.length} screenshot width(s) failed; inspect failure-*.png/html/json\n${details}`);
+  }
 } catch (error) {
   startupError = error.stack || String(error);
   throw error;

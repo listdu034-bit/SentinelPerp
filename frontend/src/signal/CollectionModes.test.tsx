@@ -27,7 +27,7 @@ it('lists reference modes and requires confirmation before resuming trades',asyn
 });
 it('normalizes an added market and explains irreversible trade omission',async()=>{
   const {mock}=show();await screen.findByRole('button',{name:'恢复采集成交 BTC-USDT-SWAP'});
-  fireEvent.change(screen.getByRole('textbox',{name:'新增参考币'}),{target:{value:'sol'}});
+  fireEvent.change(screen.getByRole('textbox',{name:'加入观察队列'}),{target:{value:'sol'}});
   fireEvent.click(screen.getByRole('button',{name:'设为参考币'}));
   expect(screen.getByRole('dialog').textContent).toContain('SOL-USDT-SWAP');
   expect(screen.getByRole('dialog').textContent).toContain('期间的成交之后无法补回');
@@ -66,7 +66,13 @@ it('labels candles-only symbols and does not claim the other sources stay on',as
   mock.onPut('/collection/modes/ETH-USDT-SWAP').reply(200,{effective_minute:'2026-11-22T09:03:00Z'});
   expect(await screen.findByText('仅 K 线')).toBeTruthy();
   expect(screen.getByRole('button',{name:'改为参考模式 BTC-USDT-SWAP'})).toBeTruthy();
-  fireEvent.change(screen.getByRole('textbox',{name:'新增参考币'}),{target:{value:'eth'}});
+  fireEvent.click(screen.getByRole('button',{name:'恢复全部采集 BTC-USDT-SWAP'}));
+  const leaveDialog=screen.getByRole('dialog');
+  expect(leaveDialog.textContent).toContain('恢复 BTC-USDT-SWAP 的全部数据采集');
+  expect(leaveDialog.textContent).toContain('停采期间的数据仍为空');
+  expect(leaveDialog.textContent).not.toContain('其他数据源保持采集');
+  fireEvent.click(screen.getByRole('button',{name:'取消'}));
+  fireEvent.change(screen.getByRole('textbox',{name:'加入观察队列'}),{target:{value:'eth'}});
   fireEvent.click(screen.getByRole('button',{name:'设为仅 K 线'}));
   const dialog=screen.getByRole('dialog');
   expect(dialog.textContent).toContain('ETH-USDT-SWAP');
@@ -91,10 +97,11 @@ it('defaults form submission to candles_only and shows OKX + Binance observation
   mock.onPut('/collection/modes/HYPE-USDT-SWAP').reply(200, { effective_minute: '2026-11-22T09:03:00Z' });
   expect(
     await screen.findByText(
-      '观察队列里的币只保留 1 分钟 K 线，其他数据暂停采集；停采期间的数据补不回来。对 OKX 和币安同时生效。',
+      '“仅 K 线”的币只保留 1 分钟 K 线，其他数据暂停采集，停采期间的数据补不回来；“参考模式”只停 OKX 逐笔成交。对 OKX 和币安同时生效。',
     ),
   ).toBeTruthy();
-  const input = screen.getByRole('textbox', { name: '新增参考币' });
+  const input = await screen.findByRole('textbox', { name: '加入观察队列' });
+  expect(input.getAttribute('placeholder')).toBe('输入币名，如 HYPE');
   fireEvent.change(input, { target: { value: 'hype' } });
   fireEvent.submit(input.closest('form')!);
   const dialog = screen.getByRole('dialog');

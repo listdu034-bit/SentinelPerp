@@ -341,17 +341,24 @@
   border-color: var(--dn-line);
   border-radius: 4px;
 }
+.dn-obs-dialog .cm-panel button,
 .dn-obs-dialog .sg-button {
+  appearance: none;
   background: var(--dn-inner);
   color: var(--dn-text);
-  border-color: var(--dn-line);
+  border: 1px solid var(--dn-line);
   border-radius: 4px;
+  padding: 6px 10px;
+  font: 600 12px/1.2 var(--dn-sans);
   cursor: pointer;
 }
+.dn-obs-dialog .cm-panel button:hover,
 .dn-obs-dialog .sg-button:hover {
+  background: var(--dn-inner);
   border-color: var(--dn-muted);
   color: var(--dn-strong);
 }
+.dn-obs-dialog .cm-panel button.cm-primary,
 .dn-obs-dialog .sg-button.cm-primary {
   border-color: var(--dn-cyan);
   color: var(--dn-cyan);

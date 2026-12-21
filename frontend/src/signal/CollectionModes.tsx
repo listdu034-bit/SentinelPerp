@@ -56,19 +56,23 @@ const pendingPhrase = (row: ModeInterval) =>
 export function CollectionModes({ embedded = false }: { embedded?: boolean }) {
   const query = useCollectionModes();
   const [symbol, setSymbol] = useState('');
-  const [pending, setPending] = useState<{ symbol: string; mode: 'full' | CollectionMode }>();
+  const [pending, setPending] = useState<{
+    symbol: string;
+    mode: 'full' | CollectionMode;
+    from?: CollectionMode;
+  }>();
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
-  const choose = (value: string, mode: 'full' | CollectionMode) => {
+  const choose = (value: string, mode: 'full' | CollectionMode, from?: CollectionMode) => {
     const resolved = resolveMarket(value);
     if (!resolved) {
       setError('请输入有效的 USDT 永续合约');
       return;
     }
     setError('');
-    setPending({ symbol: resolved, mode });
+    setPending({ symbol: resolved, mode, from });
   };
 
   const effective = new Date(Math.floor(Date.now() / 60000) * 60000 + 180000).toISOString();
@@ -103,11 +107,15 @@ export function CollectionModes({ embedded = false }: { embedded?: boolean }) {
       ? `将只保留 ${pending.symbol} 的 1 分钟 K 线，预计自 ${utc(effective)} UTC 起持仓、资金费率、清算、基差、多空比和盘口为“未采集”。`
       : pending?.mode === 'reference'
         ? `将停止采集 ${pending.symbol} 的逐笔成交，预计自 ${utc(effective)} UTC 起成交相关特征为“未采集”，期间的成交之后无法补回`
-        : `将恢复采集 ${pending?.symbol} 的逐笔成交，预计自 ${utc(effective)} UTC 起生效，首个分钟可能需要修复；当天 CVD 仍为空。`;
+        : pending?.from === 'candles_only'
+          ? `将恢复 ${pending.symbol} 的全部数据采集，预计自 ${utc(effective)} UTC 起生效，停采期间的数据仍为空。`
+          : `将恢复采集 ${pending?.symbol} 的逐笔成交，预计自 ${utc(effective)} UTC 起生效，首个分钟可能需要修复；当天 CVD 仍为空。`;
   const footnote =
     pending?.mode === 'candles_only'
       ? '准确生效分钟以提交后的服务端回执为准。未采集的来源不计为缺失。'
-      : '准确生效分钟以提交后的服务端回执为准。其他数据源保持采集。';
+      : pending?.mode === 'full' && pending.from === 'candles_only'
+        ? '准确生效分钟以提交后的服务端回执为准。'
+        : '准确生效分钟以提交后的服务端回执为准。其他数据源保持采集。';
 
   return (
     <section
@@ -116,7 +124,7 @@ export function CollectionModes({ embedded = false }: { embedded?: boolean }) {
     >
       {!embedded && <h2>采集范围</h2>}
       <p className="sg-muted">
-        观察队列里的币只保留 1 分钟 K 线，其他数据暂停采集；停采期间的数据补不回来。对 OKX 和币安同时生效。
+        “仅 K 线”的币只保留 1 分钟 K 线，其他数据暂停采集，停采期间的数据补不回来；“参考模式”只停 OKX 逐笔成交。对 OKX 和币安同时生效。
       </p>
       {query.isPending ? (
         <p role="status">加载采集范围…</p>
@@ -172,10 +180,10 @@ export function CollectionModes({ embedded = false }: { embedded?: boolean }) {
                       <button
                         className="sg-button"
                         type="button"
-                        aria-label={'恢复采集成交 ' + name}
-                        onClick={() => choose(name, 'full')}
+                        aria-label={(candles ? '恢复全部采集 ' : '恢复采集成交 ') + name}
+                        onClick={() => choose(name, 'full', candles ? 'candles_only' : 'reference')}
                       >
-                        恢复采集成交
+                        {candles ? '恢复全部采集' : '恢复采集成交'}
                       </button>
                     </div>
                   </li>
@@ -196,10 +204,10 @@ export function CollectionModes({ embedded = false }: { embedded?: boolean }) {
             }}
           >
             <label>
-              新增参考币
+              加入观察队列
               <input
-                aria-label="新增参考币"
-                placeholder="BTC 或 BTC-USDT-SWAP"
+                aria-label="加入观察队列"
+                placeholder="输入币名，如 HYPE"
                 value={symbol}
                 onChange={event => setSymbol(event.target.value)}
               />
