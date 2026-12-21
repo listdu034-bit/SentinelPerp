@@ -20,6 +20,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Any
 
+import asyncpg
 import structlog
 
 from backend.binance import history_proof as proof
@@ -65,6 +66,12 @@ CHUNK_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '300s'"
 RUNNER_COMMAND_TIMEOUT_SECONDS = 360.0
 RESUME_COMPRESSION_ATTEMPTS = 3
 RESUME_COMPRESSION_RETRY_DELAY_SECONDS = 1.0
+CHUNK_LOCK_RETRY_DELAYS_SECONDS: tuple[float, ...] = (5.0, 10.0, 20.0, 30.0)
+_CHUNK_LOCK_ERRORS = (
+    asyncpg.exceptions.LockNotAvailableError,
+    asyncpg.exceptions.QueryCanceledError,
+    asyncpg.exceptions.DeadlockDetectedError,
+)
 FUNDING_REST_FILENAME = "funding-rest.json"
 FUNDING_REST_PACE_SECONDS = src.FUNDING_REST_PACE_SECONDS
 FUNDING_REST_CHECKPOINT_PAGES = 20
@@ -123,6 +130,16 @@ _CHUNK_SQL = (
     "SELECT public.{fn}(c, {flag} => true) "
     "FROM public.show_chunks('bn.market_features_1m', "
     "older_than => $1::timestamptz, newer_than => $2::timestamptz) AS c"
+)
+_UNCOMPRESSED_CHUNKS_SQL = (
+    "SELECT DISTINCT (range_start AT TIME ZONE 'UTC')::date AS day "
+    "FROM timescaledb_information.chunks "
+    "WHERE hypertable_schema = 'bn' "
+    "AND hypertable_name = 'market_features_1m' "
+    "AND is_compressed IS NOT TRUE "
+    "AND range_start >= $1::timestamptz "
+    "AND range_end <= $2::timestamptz "
+    "ORDER BY day DESC"
 )
 
 
@@ -269,26 +286,124 @@ async def resume_compression_job(
     return False
 
 
-async def _day_chunks(conn: Any, day: date, fn: str, flag: str) -> int:
+async def _day_chunks(
+    conn: Any,
+    day: date,
+    fn: str,
+    flag: str,
+    *,
+    retry_delays: Sequence[float] | None = None,
+) -> int:
     start = _day_utc(day)
     sql = _CHUNK_SQL.format(fn=fn, flag=flag)
-    async with _session(conn) as db:
-        await db.execute(LOCK_TIMEOUT_SQL)
-        await db.execute(CHUNK_STATEMENT_TIMEOUT_SQL)
-        rows = await db.fetch(
-            sql,
-            start + timedelta(days=1, microseconds=1),
-            start - timedelta(microseconds=1),
-        )
-    return len(rows)
+    delays = (
+        CHUNK_LOCK_RETRY_DELAYS_SECONDS if retry_delays is None else tuple(retry_delays)
+    )
+    max_attempts = len(delays) + 1
+    for attempt in range(1, max_attempts + 1):
+        try:
+            async with _session(conn) as db:
+                await db.execute(LOCK_TIMEOUT_SQL)
+                await db.execute(CHUNK_STATEMENT_TIMEOUT_SQL)
+                rows = await db.fetch(
+                    sql,
+                    start + timedelta(days=1, microseconds=1),
+                    start - timedelta(microseconds=1),
+                )
+            return len(rows)
+        except _CHUNK_LOCK_ERRORS as exc:
+            if attempt >= max_attempts:
+                raise
+            delay = delays[attempt - 1]
+            log.warning(
+                "bn_history_chunk_lock_retry",
+                op=fn,
+                day=day.isoformat(),
+                attempt=attempt,
+                max_attempts=max_attempts,
+                delay_seconds=delay,
+                error=type(exc).__name__,
+            )
+            await asyncio.sleep(delay)
+    raise AssertionError("unreachable")
 
 
-async def decompress_day_chunks(conn: Any, day: date) -> int:
-    return await _day_chunks(conn, day, "decompress_chunk", "if_compressed")
+async def decompress_day_chunks(
+    conn: Any,
+    day: date,
+    *,
+    retry_delays: Sequence[float] | None = None,
+) -> int:
+    return await _day_chunks(
+        conn, day, "decompress_chunk", "if_compressed", retry_delays=retry_delays
+    )
 
 
-async def compress_day_chunks(conn: Any, day: date) -> int:
-    return await _day_chunks(conn, day, "compress_chunk", "if_not_compressed")
+async def compress_day_chunks(
+    conn: Any,
+    day: date,
+    *,
+    retry_delays: Sequence[float] | None = None,
+) -> int:
+    return await _day_chunks(
+        conn, day, "compress_chunk", "if_not_compressed", retry_delays=retry_delays
+    )
+
+
+async def find_uncompressed_days(conn: Any, since: date, until: date) -> list[date]:
+    """Return archive days (< live day) in [since, until] with uncompressed chunks."""
+    max_day = min(until, LIVE_MINUTE_START.date() - timedelta(days=1))
+    if since > max_day:
+        return []
+    start = _day_utc(since)
+    end_excl = _day_utc(max_day + timedelta(days=1))
+    async with _conn_ctx(conn) as db:
+        rows = await db.fetch(_UNCOMPRESSED_CHUNKS_SQL, start, end_excl)
+    days: list[date] = []
+    for row in rows:
+        raw_day = row["day"]
+        if isinstance(raw_day, datetime):
+            parsed = raw_day.date()
+        elif isinstance(raw_day, str):
+            parsed = date.fromisoformat(raw_day)
+        else:
+            parsed = raw_day
+        if since <= parsed <= max_day:
+            days.append(parsed)
+    return sorted(set(days), reverse=True)
+
+
+async def _compress_leftover_finished_days(
+    pool: Any,
+    *,
+    since: date,
+    until_day: date,
+    finished_days: set[date],
+    uncompressed_days: set[str],
+    skip_days: set[date] | None = None,
+) -> list[str]:
+    if not finished_days:
+        return []
+    skip = skip_days or set()
+    candidates = await find_uncompressed_days(pool, since, until_day)
+    compressed: list[str] = []
+    for day in candidates:
+        if day >= LIVE_MINUTE_START.date() or day not in finished_days or day in skip:
+            continue
+        try:
+            await compress_day_chunks(pool, day)
+        except _CHUNK_LOCK_ERRORS as exc:
+            log.warning(
+                "bn_history_chunk_compress_skipped",
+                day=day.isoformat(),
+                error=type(exc).__name__,
+                detail=str(exc),
+            )
+            uncompressed_days.add(day.isoformat())
+        else:
+            uncompressed_days.discard(day.isoformat())
+            compressed.append(day.isoformat())
+    return compressed
 
 
 async def upsert_archive_day_hours(pool: Any, day: date) -> dict[str, int]:
@@ -1075,6 +1190,12 @@ async def run_history(
     await ensure_compression_enabled(pool)
     slow_streak, stopped_reason = 0, None
     days_done: list[str] = []
+    uncompressed_days: set[str] = set()
+    skipped_days: list[str] = []
+    finished_days: set[date] = {
+        d for d in days if d < LIVE_MINUTE_START.date() and not pending_by_day[d]
+    }
+    last_loop_compress_failed_day: date | None = None
     rows_written, errors = 0, 0
     file_cache: dict[str, Path | None] = {}
     own_dl, dl = downloader is None, downloader or src.ArchiveDownloader(work_dir)
@@ -1082,6 +1203,13 @@ async def run_history(
     pool_exec: ProcessPoolExecutor | None = None
     try:
         job_id = await pause_compression_job(pool)
+        await _compress_leftover_finished_days(
+            pool,
+            since=since,
+            until_day=until_day,
+            finished_days=finished_days,
+            uncompressed_days=uncompressed_days,
+        )
         if workers > 1 and process_coin_day is None:
             _set_worker_blas_env()
             pool_exec = ProcessPoolExecutor(
@@ -1106,7 +1234,17 @@ async def run_history(
             pending, day_errors = pending_by_day[day], 0
             if pending:
                 if day < LIVE_MINUTE_START.date():
-                    await decompress_day_chunks(pool, day)
+                    try:
+                        await decompress_day_chunks(pool, day)
+                    except _CHUNK_LOCK_ERRORS as exc:
+                        log.warning(
+                            "bn_history_chunk_decompress_skipped",
+                            day=day.isoformat(),
+                            error=type(exc).__name__,
+                            detail=str(exc),
+                        )
+                        skipped_days.append(day.isoformat())
+                        continue
                 end_excl = min(_day_utc(day) + timedelta(days=1), LIVE_MINUTE_START)
                 pending_iter = iter(pending)
                 stop_day = False
@@ -1159,9 +1297,35 @@ async def run_history(
                 errors += day_errors
                 for u in [k for k in file_cache if f"{day:%Y-%m-%d}" in k]:
                     dl.cleanup(file_cache.pop(u))
+            last_loop_compress_failed_day = None
             if pending and day < LIVE_MINUTE_START.date() and day_errors == 0:
-                await compress_day_chunks(pool, day)
+                finished_days.add(day)
+                try:
+                    await compress_day_chunks(pool, day)
+                except _CHUNK_LOCK_ERRORS as exc:
+                    log.warning(
+                        "bn_history_chunk_compress_skipped",
+                        day=day.isoformat(),
+                        error=type(exc).__name__,
+                        detail=str(exc),
+                    )
+                    uncompressed_days.add(day.isoformat())
+                    last_loop_compress_failed_day = day
+                else:
+                    uncompressed_days.discard(day.isoformat())
             days_done.append(day.isoformat())
+        await _compress_leftover_finished_days(
+            pool,
+            since=since,
+            until_day=until_day,
+            finished_days=finished_days,
+            uncompressed_days=uncompressed_days,
+            skip_days=(
+                {last_loop_compress_failed_day}
+                if last_loop_compress_failed_day is not None
+                else None
+            ),
+        )
     finally:
         if pool_exec is not None:
             try:
@@ -1211,6 +1375,8 @@ async def run_history(
         "hours_written": 0,
         "errors": errors,
         "stopped_reason": stopped_reason,
+        "uncompressed_days": sorted(uncompressed_days, reverse=True),
+        "skipped_days": skipped_days,
     }
 
 
@@ -1443,6 +1609,7 @@ publish_history = pub.publish_history
 verify_publish_readiness = pub.verify_publish_readiness
 
 __all__ = [
+    "CHUNK_LOCK_RETRY_DELAYS_SECONDS",
     "FundingPhaseStopped",
     "build_parser",
     "check_operational_guards",
@@ -1450,6 +1617,7 @@ __all__ = [
     "copy_archive_rows",
     "decompress_day_chunks",
     "ensure_compression_enabled",
+    "find_uncompressed_days",
     "iter_days_newest_first",
     "load_active_symbols",
     "load_done_pairs",
