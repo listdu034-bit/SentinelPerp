@@ -34,10 +34,12 @@ def _sym(tag: str) -> str:
 async def test_loader_all_sources_edges_and_upsert_revision_idempotence():
     dsn = os.environ["TEST_DATABASE_URL"]
     pool = await asyncpg.create_pool(dsn, min_size=1, max_size=3)
-    # Fixed recent UTC day at 00:05 so full UTC day is only 6 minutes (fast & exact)
-    today = datetime.now(timezone.utc).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    ) - timedelta(days=1)
+    # Use a UTC midnight >= 2026-12-22 so minute (00:05) and hourly (>=00:00)
+    # are always after LIVE_MINUTE_START / LIVE_HOURLY_START.
+    today = max(
+        datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0),
+        datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc),
+    )
     minute = today + timedelta(minutes=5)
     end = minute + timedelta(minutes=1)
 

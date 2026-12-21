@@ -12,13 +12,19 @@ from typing import Any
 import pytest
 
 from backend.binance import features_main as main_mod
-from backend.binance.features import BN_FEATURES_LOCK, BN_HOURLY_LOCK
+from backend.binance.features import (
+    BN_FEATURES_LOCK,
+    BN_HOURLY_LOCK,
+    LIVE_HOURLY_START,
+    LIVE_MINUTE_START,
+)
 from backend.binance.features_main import (
     CATCHUP_PER_TICK,
     LATE_MINUTES_PER_TICK,
     LATE_SCAN_LOOKBACK,
     STATUS_KEY,
     STATUS_TTL,
+    TICK_BUDGET_SECONDS,
     WATERMARK_KEY,
     WATERMARK_OVERLAP,
     BinanceFeaturesRunner,
@@ -106,12 +112,12 @@ def test_late_kline_recompute_plan_affected_symbols_midday_and_midnight_crossing
     ]
 
     # 2) Midday late kline with cap next day stops at 23:59 UTC of that day
-    t_afternoon = datetime(2026, 12, 20, 22, 0, tzinfo=timezone.utc)
+    t_afternoon = datetime(2026, 12, 22, 22, 0, tzinfo=timezone.utc)
     # 3) Near-midnight late kline (23:30) crosses into next day up to 00:29 (+59m vol)
-    t_night = datetime(2026, 12, 20, 23, 30, tzinfo=timezone.utc)
+    t_night = datetime(2026, 12, 22, 23, 30, tzinfo=timezone.utc)
     # 4) Kline after cap is ignored
-    t_future = datetime(2026, 12, 21, 1, 5, tzinfo=timezone.utc)
-    cap_next = datetime(2026, 12, 21, 1, 0, tzinfo=timezone.utc)
+    t_future = datetime(2026, 12, 23, 1, 5, tzinfo=timezone.utc)
+    cap_next = datetime(2026, 12, 23, 1, 0, tzinfo=timezone.utc)
     plan = late_kline_recompute_plan(
         [
             ("BTC-USDT-SWAP", t_night),
@@ -121,28 +127,45 @@ def test_late_kline_recompute_plan_affected_symbols_midday_and_midnight_crossing
         max_minute=cap_next,
     )
     by_min = dict(plan)
-    assert by_min[datetime(2026, 12, 20, 22, 0, tzinfo=timezone.utc)] == (
+    assert by_min[datetime(2026, 12, 22, 22, 0, tzinfo=timezone.utc)] == (
         "ETH-USDT-SWAP",
     )
-    assert by_min[datetime(2026, 12, 20, 23, 29, tzinfo=timezone.utc)] == (
+    assert by_min[datetime(2026, 12, 22, 23, 29, tzinfo=timezone.utc)] == (
         "ETH-USDT-SWAP",
     )
-    assert by_min[datetime(2026, 12, 20, 23, 30, tzinfo=timezone.utc)] == (
+    assert by_min[datetime(2026, 12, 22, 23, 30, tzinfo=timezone.utc)] == (
         "BTC-USDT-SWAP",
         "ETH-USDT-SWAP",
     )
-    assert by_min[datetime(2026, 12, 20, 23, 59, tzinfo=timezone.utc)] == (
+    assert by_min[datetime(2026, 12, 22, 23, 59, tzinfo=timezone.utc)] == (
         "BTC-USDT-SWAP",
         "ETH-USDT-SWAP",
     )
-    assert by_min[datetime(2026, 12, 21, 0, 0, tzinfo=timezone.utc)] == (
+    assert by_min[datetime(2026, 12, 23, 0, 0, tzinfo=timezone.utc)] == (
         "BTC-USDT-SWAP",
     )
-    assert by_min[datetime(2026, 12, 21, 0, 29, tzinfo=timezone.utc)] == (
+    assert by_min[datetime(2026, 12, 23, 0, 29, tzinfo=timezone.utc)] == (
         "BTC-USDT-SWAP",
     )
-    assert datetime(2026, 12, 21, 0, 30, tzinfo=timezone.utc) not in by_min
+    assert datetime(2026, 12, 23, 0, 30, tzinfo=timezone.utc) not in by_min
     assert all("SOL-USDT-SWAP" not in syms for _, syms in plan)
+
+    # 5) Ownership guard: never touches minutes before LIVE_MINUTE_START (08:42 UTC)
+    pre_live = datetime(2026, 12, 21, 8, 30, tzinfo=timezone.utc)
+    plan_guard = late_kline_recompute_plan(
+        [("BTC-USDT-SWAP", pre_live)],
+        max_minute=datetime(2026, 12, 21, 8, 45, tzinfo=timezone.utc),
+    )
+    assert [m for m, _ in plan_guard] == [
+        LIVE_MINUTE_START + timedelta(minutes=i) for i in range(4)
+    ]
+    assert (
+        late_kline_recompute_plan(
+            [("BTC-USDT-SWAP", datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc))],
+            max_minute=datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc),
+        )
+        == []
+    )
 
 
 def test_status_summary_counts_and_oi_stale_event_threshold():
@@ -163,8 +186,8 @@ def test_status_summary_counts_and_oi_stale_event_threshold():
 
 async def test_find_catchup_minutes_queries_24h_oldest_first():
     captured: list[tuple[str, tuple[Any, ...]]] = []
-    m1 = datetime(2026, 12, 21, 4, 0, tzinfo=timezone.utc)
-    m2 = datetime(2026, 12, 21, 4, 1, tzinfo=timezone.utc)
+    m1 = datetime(2026, 12, 22, 10, 0, tzinfo=timezone.utc)
+    m2 = datetime(2026, 12, 22, 10, 1, tzinfo=timezone.utc)
 
     class _Conn:
         async def fetch(self, sql: str, *args: Any):
@@ -176,7 +199,8 @@ async def test_find_catchup_minutes_queries_24h_oldest_first():
         async def acquire(self):
             yield _Conn()
 
-    now = datetime(2026, 12, 21, 6, 15, 12, tzinfo=timezone.utc)
+    # After LIVE_MINUTE_START + 24h: full 24h window
+    now = datetime(2026, 12, 22, 12, 15, 12, tzinfo=timezone.utc)
     res = await find_catchup_minutes(_Pool(), now)
     assert res == [m1, m2]
     sql, args = captured[0]
@@ -184,9 +208,28 @@ async def test_find_catchup_minutes_queries_24h_oldest_first():
     assert "bn.market_features_1m" in sql
     assert "ORDER BY k.time ASC" in sql
     assert args == (
-        datetime(2026, 12, 20, 6, 15, tzinfo=timezone.utc),
-        datetime(2026, 12, 21, 6, 8, tzinfo=timezone.utc),
+        datetime(2026, 12, 21, 12, 15, tzinfo=timezone.utc),
+        datetime(2026, 12, 22, 12, 8, tzinfo=timezone.utc),
     )
+
+    # Near LIVE_MINUTE_START: start is clamped to LIVE_MINUTE_START (08:42 UTC)
+    captured.clear()
+    early_now = datetime(2026, 12, 21, 9, 15, 12, tzinfo=timezone.utc)
+    await find_catchup_minutes(_Pool(), early_now)
+    assert captured[0][1] == (
+        LIVE_MINUTE_START,
+        datetime(2026, 12, 21, 9, 8, tzinfo=timezone.utc),
+    )
+
+    # Before LIVE_MINUTE_START + 7m: returns [] without querying DB
+    captured.clear()
+    assert (
+        await find_catchup_minutes(
+            _Pool(), datetime(2026, 12, 21, 8, 45, 12, tzinfo=timezone.utc)
+        )
+        == []
+    )
+    assert captured == []
 
 
 async def test_tick_order_live_first_m7_oldest_catchup_hourly_and_redis_status(
@@ -228,10 +271,17 @@ async def test_tick_order_live_first_m7_oldest_catchup_hourly_and_redis_status(
     monkeypatch.setattr(BinanceFeaturesRunner, "_scan_late_klines", fake_scan)
     monkeypatch.setattr(main_mod, "run_hourly", fake_hourly)
 
-    ticks = iter([100.0, 102.25, 200.0, 200.5])
     redis = _FakeRedis()
+    clock_val = [100.0]
+
+    async def fake_compute_adv(pool, minute, *, now: datetime, symbols=None):
+        res = await fake_compute(pool, minute, now=now, symbols=symbols)
+        clock_val[0] = 102.25
+        return res
+
+    monkeypatch.setattr(main_mod, "compute_and_store_minute", fake_compute_adv)
     runner = BinanceFeaturesRunner(
-        None, redis, clock=lambda: next(ticks), wall_clock=lambda: now
+        None, redis, clock=lambda: clock_val[0], wall_clock=lambda: now
     )
     status = await runner.tick_once(now=now)
 
@@ -264,16 +314,18 @@ async def test_tick_order_live_first_m7_oldest_catchup_hourly_and_redis_status(
 
 async def test_late_kline_watermark_overlap_dedup_drain_and_error_recovery(monkeypatch):
     # State store simulating public.bn_collector_state + public.bn_kline_1m late rows
-    wm_init = datetime(2026, 12, 21, 6, 10, 0, tzinfo=timezone.utc)
+    wm_init = datetime(2026, 12, 21, 10, 10, 0, tzinfo=timezone.utc)
     state: dict[str, str] = {
         WATERMARK_KEY: json.dumps({"receipt_timestamp": wm_init.isoformat()})
     }
     saved_watermarks: list[datetime] = []
     scan_queries: list[tuple[str, tuple[Any, ...]]] = []
 
-    late_rt = datetime(2026, 12, 21, 6, 14, 30, tzinfo=timezone.utc)
-    # 20 minutes before live_min - 1m => 20 affected minutes => 2 ticks (15 + 5)
-    late_min = datetime(2026, 12, 21, 5, 54, 0, tzinfo=timezone.utc)
+    late_rt = datetime(2026, 12, 21, 10, 14, 30, tzinfo=timezone.utc)
+    # 20 minutes before live_min - 1m (10:13) => 09:54..10:13; mark 09:54..10:12 final
+    # and leave 10:13 non-final (point 3: non-final minutes must be skipped!)
+    late_min = datetime(2026, 12, 21, 9, 54, 0, tzinfo=timezone.utc)
+    final_minutes = {late_min + timedelta(minutes=i) for i in range(19)}
     late_table = [
         {"symbol": "BTC-USDT-SWAP", "time": late_min, "receipt_timestamp": late_rt}
     ]
@@ -292,6 +344,8 @@ async def test_late_kline_watermark_overlap_dedup_drain_and_error_recovery(monke
                 )
 
         async def fetch(self, sql: str, *args: Any):
+            if "bn.market_features_1m" in sql:
+                return [{"time": m} for m in args[0] if m in final_minutes]
             scan_queries.append((sql, args))
             scan_from, upper, min_delay, lookback = args
             return [
@@ -332,13 +386,13 @@ async def test_late_kline_watermark_overlap_dedup_drain_and_error_recovery(monke
     redis = _FakeRedis()
     runner = BinanceFeaturesRunner(_Pool(), redis)
 
-    # Tick 1 at 06:15:12 -> live_min=06:14, max_minute=06:13 -> 05:54..06:13 (20 mins)
-    t1 = datetime(2026, 12, 21, 6, 15, 12, tzinfo=timezone.utc)
+    # Tick 1 at 10:15:12 -> 19 final minutes (10:13 skipped!) -> 15 drained, 4 remain
+    t1 = datetime(2026, 12, 21, 10, 15, 12, tzinfo=timezone.utc)
     st1 = await runner.tick_once(now=t1)
     assert len(recomputed_late) == LATE_MINUTES_PER_TICK
     assert all(syms == ("BTC-USDT-SWAP",) for _, syms in recomputed_late)
-    assert st1["backlog_minutes"] == 5
-    # Watermark MUST NOT be saved while 5 late minutes remain!
+    assert st1["backlog_minutes"] == 4
+    # Watermark MUST NOT be saved while 4 late minutes remain!
     assert saved_watermarks == []
     # Verify scan query used 2m overlap, 7m delay, and 25h lookback
     _, q_args = scan_queries[0]
@@ -349,32 +403,145 @@ async def test_late_kline_watermark_overlap_dedup_drain_and_error_recovery(monke
         t1 - LATE_SCAN_LOOKBACK,
     )
 
-    # Tick 2 at 06:16:12: inject transient failure on 3rd remaining minute (index 17)
+    # Tick 2 at 10:16:12: inject transient failure on 3rd remaining minute (index 17)
     fail_on_call.append(17)
-    t2 = datetime(2026, 12, 21, 6, 16, 12, tzinfo=timezone.utc)
+    t2 = datetime(2026, 12, 21, 10, 16, 12, tzinfo=timezone.utc)
     st2 = await runner.tick_once(now=t2)
     assert "RuntimeError: transient db error" in (st2["last_error"] or "")
-    assert len(recomputed_late) == 17  # 2 succeeded, 3 remain pending
-    assert st2["backlog_minutes"] == 3
+    assert len(recomputed_late) == 17  # 2 succeeded, 2 remain pending
+    assert st2["backlog_minutes"] == 2
     assert saved_watermarks == []  # watermark still NOT saved!
 
-    # Tick 3 at 06:17:12: finishes the remaining 3 minutes and saves watermark = t1
-    t3 = datetime(2026, 12, 21, 6, 17, 12, tzinfo=timezone.utc)
+    # Tick 3 at 10:17:12: finishes the remaining 2 minutes and saves watermark = t1
+    t3 = datetime(2026, 12, 21, 10, 17, 12, tzinfo=timezone.utc)
     st3 = await runner.tick_once(now=t3)
-    assert len(recomputed_late) == 20
+    assert len(recomputed_late) == 19
     assert st3["backlog_minutes"] == 0
     assert saved_watermarks == [t1]
     assert [m for m, _ in recomputed_late] == [
-        late_min + timedelta(minutes=i) for i in range(20)
+        late_min + timedelta(minutes=i) for i in range(19)
     ]
 
-    # Tick 4 at 06:18:12: 2m overlap behind t1 (06:13:12) still sees late_rt (06:14:30),
+    # Tick 4 at 10:18:12: 2m overlap behind t1 still sees late_rt,
     # MUST deduplicate via _seen_late (no re-recompute!) and advance watermark to t4.
-    t4 = datetime(2026, 12, 21, 6, 18, 12, tzinfo=timezone.utc)
+    t4 = datetime(2026, 12, 21, 10, 18, 12, tzinfo=timezone.utc)
     st4 = await runner.tick_once(now=t4)
-    assert len(recomputed_late) == 20  # unchanged — no infinite loop!
+    assert len(recomputed_late) == 19  # unchanged — no infinite loop!
     assert st4["backlog_minutes"] == 0
     assert saved_watermarks == [t1, t4]
+
+
+async def test_first_start_without_watermark_saves_now_without_scanning_24h(
+    monkeypatch,
+):
+    saved: list[datetime] = []
+    scanned: list[str] = []
+
+    class _Conn:
+        async def fetchval(self, sql: str, *args: Any):
+            return None  # no stored watermark
+
+        async def execute(self, sql: str, *args: Any):
+            if "bn_collector_state" in sql:
+                saved.append(
+                    datetime.fromisoformat(json.loads(args[1])["receipt_timestamp"])
+                )
+
+        async def fetch(self, sql: str, *args: Any):
+            scanned.append(sql)
+            return []
+
+    class _Pool:
+        @asynccontextmanager
+        async def acquire(self):
+            yield _Conn()
+
+    async def fake_compute(pool, minute, *, now, symbols=None):
+        return [], {}
+
+    async def fake_catchup(pool, now_dt):
+        return []
+
+    async def fake_hourly(pool, now_dt):
+        return None
+
+    monkeypatch.setattr(main_mod, "compute_and_store_minute", fake_compute)
+    monkeypatch.setattr(main_mod, "find_catchup_minutes", fake_catchup)
+    monkeypatch.setattr(main_mod, "run_hourly", fake_hourly)
+
+    now = datetime(2026, 12, 21, 10, 15, 12, tzinfo=timezone.utc)
+    runner = BinanceFeaturesRunner(_Pool(), _FakeRedis())
+    st = await runner.tick_once(now=now)
+    assert saved == [now]
+    assert scanned == []  # initial 24h REST refill was NOT scanned!
+    assert st["backlog_minutes"] == 0
+
+
+async def test_tick_35s_budget_never_skips_live_or_final_and_stops_catchup_and_late(
+    monkeypatch,
+):
+    now = datetime(2026, 12, 22, 10, 15, 12, tzinfo=timezone.utc)
+    live_min = datetime(2026, 12, 22, 10, 14, 0, tzinfo=timezone.utc)
+    final_min = datetime(2026, 12, 22, 10, 8, 0, tzinfo=timezone.utc)
+    catchup_mins = [
+        datetime(2026, 12, 22, 9, 0, 0, tzinfo=timezone.utc) + timedelta(minutes=i)
+        for i in range(4)
+    ]
+    late_mins = [
+        (datetime(2026, 12, 22, 8, 0, 0, tzinfo=timezone.utc), ("BTC-USDT-SWAP",)),
+        (datetime(2026, 12, 22, 8, 1, 0, tzinfo=timezone.utc), ("BTC-USDT-SWAP",)),
+    ]
+
+    clock_now = [1000.0]
+    computed: list[tuple[datetime, tuple[str, ...] | None]] = []
+
+    async def fake_compute(pool, minute, *, now, symbols=None):
+        computed.append((minute, tuple(symbols) if symbols else None))
+        # Live=20s, final=10s (30s total -> 1 catchup fits, 2nd hits 40s >= 35s)
+        clock_now[0] += 20.0 if minute == live_min else 10.0
+        return [_fake_row("BTC-USDT-SWAP")], {"BTC-USDT-SWAP": _fake_src(minute)}
+
+    async def fake_catchup(pool, now_dt):
+        return catchup_mins
+
+    async def fake_scan(self, now_utc, max_minute):
+        return None
+
+    async def fake_hourly(pool, now_dt):
+        return None
+
+    monkeypatch.setattr(main_mod, "compute_and_store_minute", fake_compute)
+    monkeypatch.setattr(main_mod, "find_catchup_minutes", fake_catchup)
+    monkeypatch.setattr(BinanceFeaturesRunner, "_scan_late_klines", fake_scan)
+    monkeypatch.setattr(main_mod, "run_hourly", fake_hourly)
+
+    assert TICK_BUDGET_SECONDS == 35.0
+    runner = BinanceFeaturesRunner(None, _FakeRedis(), clock=lambda: clock_now[0])
+    runner._pending_late = list(late_mins)
+    st = await runner.tick_once(now=now)
+
+    # Live (20s) + Final (30s) + 1 catch-up (40s >= 35s) stops remaining work
+    assert computed == [
+        (live_min, None),
+        (final_min, None),
+        (catchup_mins[0], None),
+    ]
+    assert st["backlog_minutes"] == 3 + 2
+    assert len(runner._pending_late) == 2
+
+    # Even if live alone takes 40s (> 35s), final M-7 is STILL never skipped
+    computed.clear()
+    clock_now[0] = 2000.0
+
+    async def slow_live(pool, minute, *, now, symbols=None):
+        computed.append((minute, tuple(symbols) if symbols else None))
+        clock_now[0] += 40.0 if minute == live_min else 5.0
+        return [], {}
+
+    monkeypatch.setattr(main_mod, "compute_and_store_minute", slow_live)
+    st2 = await runner.tick_once(now=now)
+    assert computed == [(live_min, None), (final_min, None)]
+    assert st2["backlog_minutes"] == 4 + 2
 
 
 async def test_run_hourly_refuses_missing_bn_schema_lock_busy_and_chunks(monkeypatch):
@@ -418,7 +585,8 @@ async def test_run_hourly_refuses_missing_bn_schema_lock_busy_and_chunks(monkeyp
         return {"hours": 4, "rows": 10, "rows_written": 3, "rows_unchanged": 7}
 
     monkeypatch.setattr(main_mod, "upsert_hours", fake_upsert_hours)
-    now = datetime(2026, 12, 21, 12, 15, tzinfo=timezone.utc)
+    # Full 24h window after LIVE_HOURLY_START (2026-12-21 12:00..22 12:00)
+    now = datetime(2026, 12, 22, 12, 15, tzinfo=timezone.utc)
 
     # 1) Lock busy -> returns None without running upsert_hours
     assert await run_hourly(_Pool(has_bn=True, lock_ok=False), now) is None
@@ -437,14 +605,33 @@ async def test_run_hourly_refuses_missing_bn_schema_lock_busy_and_chunks(monkeyp
     assert ("SET LOCAL search_path TO bn, public", ()) in executed
     assert len(chunks) == 6
     assert chunks[0] == (
-        datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc),
-        datetime(2026, 12, 20, 16, 0, tzinfo=timezone.utc),
+        datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc),
+        datetime(2026, 12, 21, 16, 0, tzinfo=timezone.utc),
     )
     assert chunks[-1] == (
-        datetime(2026, 12, 21, 8, 0, tzinfo=timezone.utc),
-        datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc),
+        datetime(2026, 12, 22, 8, 0, tzinfo=timezone.utc),
+        datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc),
     )
     assert res == {"hours": 24, "rows": 60, "rows_written": 18, "rows_unchanged": 42}
+
+    # 4) Ownership guard: start clamped to LIVE_HOURLY_START (2026-12-21 09:00 UTC)
+    chunks.clear()
+    await run_hourly(
+        _Pool(has_bn=True), datetime(2026, 12, 21, 12, 15, tzinfo=timezone.utc)
+    )
+    assert chunks == [
+        (LIVE_HOURLY_START, datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc))
+    ]
+
+    # 5) Ownership guard: end <= LIVE_HOURLY_START -> no-op, never touches DB
+    chunks.clear()
+    executed.clear()
+    noop = await run_hourly(
+        _Pool(has_bn=True), datetime(2026, 12, 21, 9, 15, tzinfo=timezone.utc)
+    )
+    assert noop == {"hours": 0, "rows": 0, "rows_written": 0, "rows_unchanged": 0}
+    assert chunks == []
+    assert executed == []
 
 
 async def test_runner_advisory_lock_wait_acquire_tick_and_clean_stop(monkeypatch):

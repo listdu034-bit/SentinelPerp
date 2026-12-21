@@ -152,15 +152,6 @@ suite() {
       selectors+=("$item")
     done
     shopt -u nullglob
-    # Exclude bn-features tests that import pandas (via backend.features.calculator);
-    # requirements-binance.txt omits pandas and they run in the `full` backend job.
-    deselections+=(
-      "--ignore=tests/test_bn_features_schema_integration.py"
-      "--ignore=tests/test_bn_features_loader.py"
-      "--ignore=tests/test_bn_features_loader_integration.py"
-      "--ignore=tests/test_bn_features_main.py"
-      "--ignore=tests/test_bn_features_proof.py"
-    )
     if (( ${#selectors[@]} == 0 )); then
       echo 'No Binance tests found (tests/test_bn_*.py).' >&2
       return 1

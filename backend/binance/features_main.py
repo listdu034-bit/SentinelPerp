@@ -20,6 +20,8 @@ import structlog
 from backend.binance.features import (
     BN_FEATURES_LOCK,
     BN_HOURLY_LOCK,
+    LIVE_HOURLY_START,
+    LIVE_MINUTE_START,
     MINUTE,
     OI_EVENT_STALE_SECONDS,
     STATUS_COLUMNS,
@@ -43,6 +45,7 @@ WATERMARK_KEY = "features_late_kline_watermark"
 WATERMARK_OVERLAP = timedelta(minutes=2)
 LATE_SCAN_LOOKBACK = timedelta(hours=25)
 TICK_OFFSET_SECONDS = 12.0
+TICK_BUDGET_SECONDS = 35.0
 HOURLY_OFFSET_MINUTES = 12
 HOURLY_CHUNK_HOURS = 4
 CATCHUP_PER_TICK = 5
@@ -60,7 +63,7 @@ def seconds_until_minute_offset(now: datetime, offset_seconds: float) -> float:
 async def find_catchup_minutes(pool: Any, now: datetime) -> list[datetime]:
     """Oldest-first 24h minutes with bn_kline_1m rows and no final bn feature row."""
     now_utc = now.astimezone(timezone.utc)
-    start = floor_minute(now_utc) - timedelta(hours=24)
+    start = max(floor_minute(now_utc) - timedelta(hours=24), LIVE_MINUTE_START)
     cutoff = floor_minute(now_utc - FEATURE_FINAL_DELAY) - MINUTE
     if start > cutoff:
         return []
@@ -84,9 +87,10 @@ def late_kline_recompute_plan(
     late_rows: Sequence[tuple[str, datetime]],
     *,
     max_minute: datetime,
+    min_minute: datetime = LIVE_MINUTE_START,
 ) -> list[tuple[datetime, tuple[str, ...]]]:
     """Map affected minute -> sorted symbols for volatility (+59m) & UTC-day CVD."""
-    cap = floor_minute(max_minute)
+    cap, floor_min = floor_minute(max_minute), floor_minute(min_minute)
     by_minute: dict[datetime, set[str]] = defaultdict(set)
     for symbol, raw_time in late_rows:
         t = floor_minute(raw_time)
@@ -94,7 +98,7 @@ def late_kline_recompute_plan(
             continue
         day_end = t.replace(hour=23, minute=59, second=0, microsecond=0)
         end_t = min(max(t + timedelta(minutes=59), day_end), cap)
-        cur = t
+        cur = max(t, floor_min)
         while cur <= end_t:
             by_minute[cur].add(symbol)
             cur += MINUTE
@@ -131,8 +135,11 @@ async def run_hourly(
 ) -> dict[str, int] | None:
     """Aggregate bn.market_features_1m into bn.feature_hourly in bounded chunks."""
     start, end = complete_window(now, hours=hours)
-    step = timedelta(hours=max(1, chunk_hours))
+    start = max(start, LIVE_HOURLY_START)
     totals = {"hours": 0, "rows": 0, "rows_written": 0, "rows_unchanged": 0}
+    if start >= end:
+        return totals
+    step = timedelta(hours=max(1, chunk_hours))
     async with pool.acquire() as conn:
         async with conn.transaction():
             if not await conn.fetchval(
@@ -151,16 +158,16 @@ async def run_hourly(
     return totals
 
 
-async def _load_watermark(pool: Any, default: datetime) -> datetime:
+async def _load_watermark(pool: Any) -> datetime | None:
     async with pool.acquire() as conn:
         raw = await conn.fetchval(
             "SELECT value FROM public.bn_collector_state WHERE key = $1", WATERMARK_KEY
         )
     if raw is None:
-        return default
+        return None
     obj = json.loads(raw) if isinstance(raw, str) else dict(raw)
     ts = obj.get("receipt_timestamp")
-    return datetime.fromisoformat(ts).astimezone(timezone.utc) if ts else default
+    return datetime.fromisoformat(ts).astimezone(timezone.utc) if ts else None
 
 
 async def _save_watermark(pool: Any, watermark: datetime, now: datetime) -> None:
@@ -205,7 +212,10 @@ class BinanceFeaturesRunner:
     async def _scan_late_klines(self, now_utc: datetime, max_minute: datetime) -> None:
         if self._pending_late:
             return
-        watermark = await _load_watermark(self.pool, now_utc - timedelta(hours=24))
+        watermark = await _load_watermark(self.pool)
+        if watermark is None:
+            await _save_watermark(self.pool, now_utc, now_utc)
+            return
         scan_from = watermark - WATERMARK_OVERLAP
         self._seen_late = {k: ts for k, ts in self._seen_late.items() if ts > scan_from}
         async with self.pool.acquire() as conn:
@@ -220,14 +230,22 @@ class BinanceFeaturesRunner:
                 MINUTE + FEATURE_FINAL_DELAY,
                 now_utc - LATE_SCAN_LOOKBACK,
             )
-        fresh_rows = []
-        for r in rows:
-            rt = r["receipt_timestamp"].astimezone(timezone.utc)
-            key = (str(r["symbol"]), floor_minute(r["time"]), rt)
-            if key not in self._seen_late:
-                self._seen_late[key] = rt
-                fresh_rows.append((key[0], key[1]))
-        plan = late_kline_recompute_plan(fresh_rows, max_minute=max_minute)
+            fresh_rows = []
+            for r in rows:
+                rt = r["receipt_timestamp"].astimezone(timezone.utc)
+                key = (str(r["symbol"]), floor_minute(r["time"]), rt)
+                if key not in self._seen_late:
+                    self._seen_late[key] = rt
+                    fresh_rows.append((key[0], key[1]))
+            plan = late_kline_recompute_plan(fresh_rows, max_minute=max_minute)
+            if plan:
+                final_rows = await conn.fetch(
+                    "SELECT DISTINCT time FROM bn.market_features_1m "
+                    "WHERE time = ANY($1::timestamptz[]) AND is_final IS TRUE",
+                    [m for m, _ in plan],
+                )
+                final_times = {floor_minute(r["time"]) for r in final_rows}
+                plan = [(m, syms) for m, syms in plan if m in final_times]
         if plan:
             self._pending_late = plan
             self._pending_watermark = now_utc
@@ -256,19 +274,25 @@ class BinanceFeaturesRunner:
             await compute_and_store_minute(self.pool, final_min, now=now_utc)
             self.final_minute = final_min
 
-            # 3) Catch-up oldest-first (at most 5 minutes per tick).
+            # 3) Catch-up oldest-first (at most 5 minutes, within 35s tick budget).
             catchup = [
                 m
                 for m in await find_catchup_minutes(self.pool, now_utc)
                 if m != final_min
             ]
+            catchup_done = 0
             for m in catchup[:CATCHUP_PER_TICK]:
+                if self._clock() - t0 >= TICK_BUDGET_SECONDS:
+                    break
                 await compute_and_store_minute(self.pool, m, now=now_utc)
-            rem_catchup = max(0, len(catchup) - CATCHUP_PER_TICK)
+                catchup_done += 1
+            rem_catchup = len(catchup) - catchup_done
 
-            # 4) Late REST klines (affected coins only, budgeted behind live/catch-up).
+            # 4) Late REST klines (affected coins only, within 35s tick budget).
             await self._scan_late_klines(now_utc, live_min - MINUTE)
             for _ in range(min(LATE_MINUTES_PER_TICK, len(self._pending_late))):
+                if self._clock() - t0 >= TICK_BUDGET_SECONDS:
+                    break
                 m, syms = self._pending_late[0]
                 await compute_and_store_minute(self.pool, m, now=now_utc, symbols=syms)
                 self._pending_late.pop(0)
