@@ -301,7 +301,9 @@ async def test_compute_and_store_minute_explicit_final_flag(monkeypatch):
     assert rows[0]["is_final"] is True
     assert len(written) == 1 and written[0]["is_final"] is True
 
-    with pytest.raises(ValueError, match="now is required"):
+    with pytest.raises(
+        ValueError, match="compute_and_store_minute requires now or final"
+    ):
         await compute_and_store_minute(None, T0)
 
 
