@@ -220,12 +220,19 @@ def test_should_run_daily_and_schedule_helpers():
     assert seconds_until_minute_offset(
         datetime(2026, 12, 21, 5, 0, 12, tzinfo=timezone.utc), 10.0
     ) == pytest.approx(58.0)
+    # Waking < 1s early skips to the next slot so the same slot never runs twice
+    assert seconds_until_minute_offset(
+        datetime(2026, 12, 21, 5, 0, 9, 999_000, tzinfo=timezone.utc), 10.0
+    ) == pytest.approx(60.001)
     assert seconds_until_hour_offset(
         datetime(2026, 12, 21, 5, 1, 0, tzinfo=timezone.utc), 2
     ) == pytest.approx(60.0)
     assert seconds_until_hour_offset(
         datetime(2026, 12, 21, 5, 5, 0, tzinfo=timezone.utc), 2
     ) == pytest.approx(57 * 60.0)
+    assert seconds_until_hour_offset(
+        datetime(2026, 12, 21, 5, 1, 59, 999_000, tzinfo=timezone.utc), 2
+    ) == pytest.approx(3600.001)
 
 
 async def test_binance_owner_reuses_collector_lease():
@@ -260,6 +267,30 @@ async def test_binance_owner_reuses_collector_lease():
     assert lease2.owner is True
     await lease2.close()
     assert OWNER_KEY not in redis.conn.store
+
+    # Transient Redis error during acquire_or_wait is logged and retried after poll
+    flaky_calls = [0]
+    sleeps: list[float] = []
+    orig_set = redis.conn.set
+
+    async def flaky_set(*args, **kwargs):
+        flaky_calls[0] += 1
+        if flaky_calls[0] == 1:
+            raise OSError("redis transiently unreachable")
+        return await orig_set(*args, **kwargs)
+
+    redis.conn.set = flaky_set
+
+    async def record_sleep(sec):
+        sleeps.append(sec)
+        now[0] += sec
+
+    lease3 = BinanceOwner(redis, clock=lambda: now[0], sleep=record_sleep)
+    assert await lease3.acquire_or_wait(poll_seconds=5.0) is True
+    assert flaky_calls[0] == 2
+    assert sleeps == [5.0]
+    assert lease3.holds_lease() is True
+    await lease3.close()
 
 
 async def test_collector_daily_failure_status_dropped_failed_and_db_hiccup():
@@ -676,3 +707,48 @@ async def test_status_logs_short_summary_once_per_minute_while_redis_updates_eve
     tick[0] = 12
     await collector.publish_status_once()
     assert fake_log.info.call_count == 2
+
+
+async def test_feed_manager_stop_error_still_runs_finish_writers():
+    redis = _FakeRedisClient()
+    pool = _FakePool(
+        [
+            {
+                "symbol": "BTC-USDT-SWAP",
+                "binance_symbol": "BTCUSDT",
+                "onboard_at": datetime(2020, 1, 1, tzinfo=timezone.utc),
+                "first_seen_at": T0,
+            }
+        ]
+    )
+    settings = Settings(_env_file=None)
+    client = SimpleNamespace(used_weight_1m=0, latched_until=0.0)
+    writers = _fake_writers()
+    stop_event = asyncio.Event()
+
+    class _ExplodingStopFeeds(_FakeFeedManager):
+        async def start(self, symbols):
+            await super().start(symbols)
+            stop_event.set()
+
+        async def stop(self):
+            raise RuntimeError("ws close exploded")
+
+    async def ok_discovery(*args, **kwargs):
+        return SimpleNamespace(active_count=1)
+
+    collector = BinanceCollector(
+        settings,
+        pool,
+        redis,
+        client,
+        client,
+        None,
+        writers=writers,
+        feed_manager=_ExplodingStopFeeds(),
+        discovery_fn=ok_discovery,
+    )
+    with pytest.raises(RuntimeError, match="ws close exploded"):
+        await asyncio.wait_for(collector.run(stop_event), timeout=2.0)
+    # finish_writers MUST run despite feed_manager.stop() failing (no TaskGroup hang)
+    assert all(w.signalled for w in writers.values())

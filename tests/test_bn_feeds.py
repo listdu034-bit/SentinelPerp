@@ -63,7 +63,13 @@ class _FakeConnHandler:
 
 
 class _FakeFeedHandler:
-    def __init__(self, *, config: Any = None, fail_with: Exception | None = None):
+    def __init__(
+        self,
+        *,
+        config: Any = None,
+        fail_with: Exception | None = None,
+        auto_open: bool = True,
+    ):
         self.config = config
         self.feeds: list[Any] = []
         self.install_signal_handlers_calls: list[bool] = []
@@ -71,6 +77,7 @@ class _FakeFeedHandler:
         self.stopped = False
         self._stop_event = asyncio.Event()
         self._fail_with = fail_with
+        self._auto_open = auto_open
 
     def add_feed(self, feed: Any) -> None:
         self.feeds.append(feed)
@@ -79,6 +86,12 @@ class _FakeFeedHandler:
         self.install_signal_handlers_calls.append(install_signal_handlers)
         if self._fail_with is not None:
             raise self._fail_with
+        if self._auto_open:
+            for feed in self.feeds:
+                if not feed.connection_handlers:
+                    feed.connection_handlers = [
+                        _FakeConnHandler(_FakeConn(is_open=True))
+                    ]
         await self._stop_event.wait()
         self.stopped = True
 
@@ -377,14 +390,12 @@ async def test_bad_callback_payload_does_not_stop_real_market_stream(monkeypatch
         await mgr.stop()
 
 
-async def test_replace_universe_stops_restarts_and_fails_loudly(monkeypatch):
-    handlers: list[_FakeFeedHandler] = []
-    fail_next = [False]
+async def test_start_cancelled_during_yield_leaves_no_orphan(monkeypatch):
+    created: list[_FakeFeedHandler] = []
 
     def _make_handler(config: Any = None) -> _FakeFeedHandler:
-        exc = RuntimeError("cannot start feed") if fail_next[0] else None
-        h = _FakeFeedHandler(config=config, fail_with=exc)
-        handlers.append(h)
+        h = _FakeFeedHandler(config=config)
+        created.append(h)
         return h
 
     monkeypatch.setattr(feeds_mod, "FeedHandler", _make_handler)
@@ -393,6 +404,65 @@ async def test_replace_universe_stops_restarts_and_fails_loudly(monkeypatch):
         return None
 
     mgr = BinanceFeedManager(_noop, _noop, _noop)
+    start_task = asyncio.create_task(mgr.start(["BTCUSDT"]))
+    # Cancel right as start() hits await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    if not start_task.done():
+        start_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await start_task
+    assert len(created) == 1
+    assert mgr.handler is created[0]
+    assert mgr.task is not None
+    await mgr.stop()
+    assert created[0].stopped is True
+    assert mgr.task is None
+
+
+async def test_replace_universe_overlap_open_wait_failure_and_concurrent_stop(
+    monkeypatch,
+):
+    handlers: list[_FakeFeedHandler] = []
+    mode = ["open_late"]
+    clock = [100.0]
+
+    def _make_handler(config: Any = None) -> _FakeFeedHandler:
+        m = mode[0]
+        if m == "fail":
+            h = _FakeFeedHandler(config=config, fail_with=RuntimeError("cannot start"))
+        elif m in ("open_late", "timeout", "concurrent_stop"):
+            h = _FakeFeedHandler(config=config, auto_open=(len(handlers) == 0))
+        else:
+            h = _FakeFeedHandler(config=config, auto_open=True)
+        handlers.append(h)
+        return h
+
+    monkeypatch.setattr(feeds_mod, "FeedHandler", _make_handler)
+
+    async def _noop(obj: Any, receipt: float) -> None:
+        return None
+
+    poll_ticks = [0]
+
+    async def _fake_sleep(sec: float) -> None:
+        poll_ticks[0] += 1
+        clock[0] += sec
+        if mode[0] == "open_late" and poll_ticks[0] == 2:
+            # While candidate is still opening, old handler must STILL be running
+            assert handlers[0].stopped is False
+            assert handlers[0].request_stop_calls == 0
+            for feed in handlers[-1].feeds:
+                feed.connection_handlers = [_FakeConnHandler(_FakeConn(is_open=True))]
+        await asyncio.sleep(0)
+
+    mgr = BinanceFeedManager(
+        _noop,
+        _noop,
+        _noop,
+        replace_timeout_seconds=1.0,
+        clock=lambda: clock[0],
+        sleep=_fake_sleep,
+    )
     await mgr.start(["BTCUSDT"])
     try:
         # Unchanged or empty universe is a no-op
@@ -400,25 +470,59 @@ async def test_replace_universe_stops_restarts_and_fails_loudly(monkeypatch):
         assert await mgr.replace_universe([]) is False
         assert len(handlers) == 1
 
-        # Changed universe stops old handler first, then starts a new one
+        # 1) Overlap swap: starts new, waits until open, swaps, then stops old
         assert await mgr.replace_universe(["BTCUSDT", "ETHUSDT"]) is True
         assert len(handlers) == 2
         assert handlers[0].request_stop_calls == 1
         assert handlers[0].stopped is True
-        assert handlers[1].request_stop_calls == 0
         assert handlers[1].stopped is False
+        assert mgr.handler is handlers[1]
         assert sorted(mgr.feeds["klines"].subscription["kline_"]) == [
             "BTCUSDT",
             "ETHUSDT",
         ]
 
-        # Startup failure on replacement raises loudly so Docker restarts the process
-        fail_next[0] = True
-        with pytest.raises(RuntimeError, match="cannot start feed"):
-            await mgr.replace_universe(["BTCUSDT", "ETHUSDT", "SOLUSDT"])
-        assert handlers[1].stopped is True
+        # 2) Startup failure on replacement keeps old running, stops new, records error
+        mode[0] = "fail"
+        assert await mgr.replace_universe(["BTCUSDT", "ETHUSDT", "SOLUSDT"]) is False
+        assert mgr.handler is handlers[1]
+        assert handlers[1].stopped is False
+        assert "cannot start" in (mgr.last_error or "")
+        assert mgr.last_error_at is not None
 
-        # FeedHandler returning normally during start() also raises loudly
+        # 3) Timeout waiting for open keeps old running, stops candidate, records error
+        mode[0] = "timeout"
+        poll_ticks[0] = 0
+        assert await mgr.replace_universe(["BTCUSDT", "ETHUSDT", "DOGEUSDT"]) is False
+        assert mgr.handler is handlers[1]
+        assert handlers[1].stopped is False
+        assert handlers[-1].stopped is True
+        assert "timeout" in (mgr.last_error or "")
+
+        # 4) stop() during in-flight replacement stops BOTH old and candidate
+        mode[0] = "concurrent_stop"
+        stop_gate = asyncio.Event()
+
+        async def _blocking_sleep(sec: float) -> None:
+            stop_gate.set()
+            await asyncio.sleep(10)
+
+        mgr._sleep = _blocking_sleep
+        rep_task = asyncio.create_task(
+            mgr.replace_universe(["BTCUSDT", "ETHUSDT", "XRPUSDT"])
+        )
+        await stop_gate.wait()
+        cand_handler = handlers[-1]
+        assert handlers[1].stopped is False
+        assert cand_handler.stopped is False
+        await mgr.stop()
+        assert handlers[1].stopped is True
+        assert cand_handler.stopped is True
+        rep_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await rep_task
+
+        # 5) FeedHandler returning normally during start() raises loudly
         class _EarlyExitHandler(_FakeFeedHandler):
             async def run_async(self, install_signal_handlers: bool = True) -> None:
                 return None

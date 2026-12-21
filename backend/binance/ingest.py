@@ -571,6 +571,7 @@ class MarkMinuteAggregator:
     def __init__(self, *, flush_delay_seconds: float = 3.0):
         self.flush_delay_seconds = float(flush_delay_seconds)
         self._buckets: dict[datetime, dict[str, Mark1mRow]] = {}
+        self._started_minute: datetime | None = None
         self._closed_through: datetime | None = None
         self.late_dropped: int = 0
         self.last_flushed_minute: datetime | None = None
@@ -579,6 +580,8 @@ class MarkMinuteAggregator:
     def observe(self, sample: Mark1mRow) -> bool:
         """Keep the latest event_time inside sample.time's minute; count late drops."""
         minute = sample.time
+        if self._started_minute is None or minute < self._started_minute:
+            self._started_minute = minute
         if self._closed_through is not None and minute <= self._closed_through:
             self.late_dropped += 1
             return False
@@ -593,6 +596,9 @@ class MarkMinuteAggregator:
         if now.tzinfo is None:
             raise ValueError("now must be timezone-aware")
         now_utc = now.astimezone(timezone.utc)
+        now_minute = now_utc.replace(second=0, microsecond=0)
+        if self._started_minute is None:
+            self._started_minute = now_minute
         delay = timedelta(seconds=self.flush_delay_seconds)
         cutoff = (now_utc - MINUTE - delay).replace(second=0, microsecond=0)
         if self._closed_through is None or cutoff > self._closed_through:
@@ -606,6 +612,11 @@ class MarkMinuteAggregator:
             out.extend(rows)
             self.last_flushed_minute = minute
             self.last_flushed_count = len(rows)
+        if cutoff >= self._started_minute and (
+            self.last_flushed_minute is None or cutoff > self.last_flushed_minute
+        ):
+            self.last_flushed_minute = cutoff
+            self.last_flushed_count = 0
         return out
 
 

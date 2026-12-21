@@ -67,9 +67,9 @@ def should_run_daily(now: datetime, last_daily_date: str | None) -> bool:
 def seconds_until_minute_offset(now: datetime, offset_seconds: float) -> float:
     utc = now.astimezone(timezone.utc)
     target = utc.replace(second=0, microsecond=0) + timedelta(seconds=offset_seconds)
-    return max(
-        0.0, ((target + MINUTE if target <= utc else target) - utc).total_seconds()
-    )
+    if (target - utc).total_seconds() < 1.0:
+        target += MINUTE
+    return (target - utc).total_seconds()
 
 
 def seconds_until_hour_offset(now: datetime, offset_minutes: int) -> float:
@@ -77,9 +77,9 @@ def seconds_until_hour_offset(now: datetime, offset_minutes: int) -> float:
     target = utc.replace(minute=0, second=0, microsecond=0) + timedelta(
         minutes=offset_minutes
     )
-    return max(
-        0.0, ((target + HOUR if target <= utc else target) - utc).total_seconds()
-    )
+    if (target - utc).total_seconds() < 1.0:
+        target += HOUR
+    return (target - utc).total_seconds()
 
 
 def _as_datetime(val: Any) -> datetime | None:
@@ -112,11 +112,17 @@ class BinanceOwner(CollectorLease):
     ) -> bool:
         while not (stop_event and stop_event.is_set()):
             started = self._clock()
-            await self.refresh(reacquire=True)
-            if self.owner:
-                self.valid_until = started + OWNER_TTL
-                return True
-            log.info("binance_lease_waiting", key=self.key, holder=self.holder)
+            try:
+                await self.refresh(reacquire=True)
+            except Exception as exc:
+                log.warning(
+                    "binance_lease_acquire_failed", error_type=type(exc).__name__
+                )
+            else:
+                if self.owner:
+                    self.valid_until = started + OWNER_TTL
+                    return True
+                log.info("binance_lease_waiting", key=self.key, holder=self.holder)
             if stop_event is not None and self._sleep is asyncio.sleep:
                 with suppress(TimeoutError):
                     await asyncio.wait_for(stop_event.wait(), poll_seconds)
@@ -588,10 +594,12 @@ class BinanceCollector:
                         if not task.done():
                             task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
-                    await self.feed_manager.stop()
-                    await finish_writers(
-                        [w for w in writer_list if w.release_owner()], deadline=10.0
-                    )
+                    try:
+                        await self.feed_manager.stop()
+                    finally:
+                        await finish_writers(
+                            [w for w in writer_list if w.release_owner()], deadline=10.0
+                        )
                     log.info("binance_collector_stopped")
         except ExceptionGroup as eg:
             if len(eg.exceptions) == 1:

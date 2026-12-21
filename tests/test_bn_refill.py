@@ -1183,3 +1183,46 @@ async def test_scan_and_refill_24h_waits_when_kline_queue_above_half_max_depth()
     finally:
         await live.close()
         await backfill.close()
+
+
+async def test_refill_minute_missing_count_preserved_on_total_outage_and_rest_failure():
+    pool = _FakePool()
+    writer = _FakeWriter(pool, "kline_1m")
+    windows = [
+        SymbolWindow(
+            symbol=f"SYM{i:02d}-USDT-SWAP",
+            binance_symbol=f"SYM{i:02d}USDT",
+            onboard_at=END_MIN - timedelta(days=2),
+            first_seen_at=END_MIN - timedelta(days=2),
+        )
+        for i in range(4)
+    ]
+
+    async def fail_handler(method: str, url: str, kwargs: dict[str, Any]):
+        return _json_resp(500, {"code": -1000}, reason="Internal Server Error")
+
+    clock = [100.0]
+    sleeps: list[float] = []
+    live, backfill = _make_test_clients(
+        fail_handler, fail_handler, clock=clock, wall=T0
+    )
+    refiller = KlineRefiller(
+        pool,
+        live,
+        backfill,
+        writer,
+        lambda: windows,
+        clock=lambda: clock[0],
+        wall_clock=lambda: T0,
+        sleep=_make_fake_sleep(clock, sleeps),
+    )
+    try:
+        target = END_MIN - MINUTE
+        filled = await refiller.refill_minute(target, now=T0)
+        assert filled == 0
+        assert refiller.last_minute_checked == target
+        assert refiller.last_minute_missing == 4
+        assert refiller.stats["failures"] == 4
+    finally:
+        await live.close()
+        await backfill.close()

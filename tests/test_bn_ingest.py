@@ -670,6 +670,22 @@ def test_mark_minute_aggregator_boundary_merge_flush_late_and_silent_coin():
     assert agg.last_flushed_minute == m1
     assert agg.last_flushed_count == 1
 
+    # Total mark outage in m2 (zero events): flush_due advances to m2 with count 0
+    m2 = m1 + timedelta(minutes=1)
+    assert agg.flush_due(m2 + timedelta(minutes=1, seconds=3)) == []
+    assert agg.last_flushed_minute == m2
+    assert agg.last_flushed_count == 0
+
+    # Fresh aggregator started at 05:00:05 must NOT mark 04:59 (before start) missing
+    fresh = MarkMinuteAggregator(flush_delay_seconds=3.0)
+    assert fresh.flush_due(T0 + timedelta(seconds=5)) == []
+    assert fresh.last_flushed_minute is None
+    assert fresh.last_flushed_count == 0
+    # Once T0 (the start minute) closes + 3s with zero events, it reports count 0
+    assert fresh.flush_due(T0 + timedelta(minutes=1, seconds=3)) == []
+    assert fresh.last_flushed_minute == T0
+    assert fresh.last_flushed_count == 0
+
     with pytest.raises(ValueError, match="timezone-aware"):
         agg.flush_due(datetime(2026, 12, 21, 5, 3))
 
