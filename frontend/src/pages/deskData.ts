@@ -1,5 +1,6 @@
 import type { LivePhaseKey } from '../signal/phase';
 import type { PipelineStatus } from '../signal/pipeline';
+import type { LiveAutoPosition, LiveAutoStatusResponse } from '../types';
 
 export type SqueezeKind = 'pump' | 'fall';
 export type SqueezeType = 's1_slow' | 's2_rocket' | 's3_retail_long';
@@ -881,6 +882,30 @@ export function isFreshStartAccumulating(
     && Number.isFinite(header.history_hours)
     && header.history_hours < thresholdHours
   );
+}
+
+export function isDeskTradingDisabled(live?: LiveAutoStatusResponse): boolean {
+  return Boolean(live?.trading_disabled || live?.venue === 'binance');
+}
+
+export function deskLivePositions(live?: LiveAutoStatusResponse): LiveAutoPosition[] {
+  if (!live || isDeskTradingDisabled(live)) return [];
+  return live.positions ?? [];
+}
+
+export function deskLiveState(
+  live: LiveAutoStatusResponse | undefined,
+): LiveAutoStatusResponse | undefined {
+  if (!live || !isDeskTradingDisabled(live)) return live;
+  return {
+    ...live,
+    open_count: 0,
+    today_realized: 0,
+    unrealized_pnl: null,
+    performance: undefined,
+    positions: [],
+    closed_trades: [],
+  };
 }
 
 export function botChipState(header: DeskHeaderData | undefined): BotChipDisplay {
