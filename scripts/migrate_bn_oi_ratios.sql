@@ -60,8 +60,8 @@ SELECT public.create_hypertable(
     chunk_time_interval => INTERVAL '1 day',
     if_not_exists => TRUE
 );
-CREATE INDEX IF NOT EXISTS idx_bn_ratios_5m_symbol_time
-    ON bn_ratios_5m (symbol, time DESC);
+CREATE INDEX IF NOT EXISTS idx_bn_ratios_5m_symbol_metric_time
+    ON bn_ratios_5m (symbol, metric, time DESC);
 SELECT public.add_retention_policy(
     'bn_ratios_5m',
     INTERVAL '7 days',

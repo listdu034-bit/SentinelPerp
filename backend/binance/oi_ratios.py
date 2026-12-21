@@ -34,7 +34,7 @@ OI_HARD_STOP_SECONDS = 55.0
 OI_CONCURRENCY = 16
 
 RATIO_OFFSET_SECONDS = 185.0
-RATIO_HARD_STOP_SECONDS = 290.0
+RATIO_HARD_STOP_SECONDS = 280.0
 RATIO_LATE_SKIP_SECONDS = 10.0
 RATIO_MAX_REQUESTS = 950
 RATIO_STEADY_LIMIT = 12
@@ -108,26 +108,32 @@ class OpenInterestCollector:
         self.last_error = f"open_interest: {type(exc).__name__}: {str(exc)[:120]}"
         self.last_error_at = when
 
+    def _set_round_result(self, *, missing: int, ages: list[float]) -> None:
+        self.missing_last_round = missing
+        self.value_age_seconds = _age_quantiles(ages)
+
     async def poll_round(self, *, now: datetime | None = None) -> int:
+        t0 = self._clock()
         now_utc = (now or self._wall_clock()).astimezone(timezone.utc)
         row_time = floor_minute(now_utc)
-        if self._clock() < self.live_client.latched_until:
-            self.stats["skipped_rounds"] += 1
-            return 0
         windows = list(self.symbols_provider())
+        if t0 < self.live_client.latched_until:
+            self.stats["skipped_rounds"] += 1
+            self._set_round_result(missing=len(windows), ages=[])
+            return 0
         if not windows:
-            self.missing_last_round = 0
-            self.value_age_seconds = _age_quantiles([])
+            self._set_round_result(missing=0, ages=[])
             return 0
 
         hard_stop = row_time + timedelta(seconds=OI_HARD_STOP_SECONDS)
-        deadline = self._clock() + max(0.0, (hard_stop - now_utc).total_seconds())
+        deadline = t0 + max(0.0, (hard_stop - now_utc).total_seconds())
         sem = asyncio.Semaphore(self.concurrency)
         ages: list[float] = []
         written = 0
+        unexpected_logged = False
 
         async def _one(w: SymbolWindow) -> None:
-            nonlocal written
+            nonlocal written, unexpected_logged
             async with sem:
                 if (
                     self._clock() >= deadline
@@ -136,29 +142,41 @@ class OpenInterestCollector:
                     return
                 try:
                     raw = await self.live_client.open_interest(w.binance_symbol)
+                    receipt = (
+                        now_utc
+                        if now is not None
+                        else self._wall_clock().astimezone(timezone.utc)
+                    )
+                    row = parse_open_interest(
+                        raw, w.symbol, row_time, receipt, stats=self.stats
+                    )
+                    if row is not None:
+                        await self.oi_writer.write(row)
+                        written += 1
+                        ages.append(
+                            max(0.0, (receipt - row.event_time).total_seconds())
+                        )
+                except asyncio.CancelledError:
+                    raise
                 except RateLimited as exc:
                     self._record_error(exc, self._wall_clock().astimezone(timezone.utc))
-                    return
                 except ccxt.BaseError as exc:
                     self.stats["failures"] += 1
                     self._record_error(exc, self._wall_clock().astimezone(timezone.utc))
-                    return
-                receipt = (
-                    now_utc
-                    if now is not None
-                    else self._wall_clock().astimezone(timezone.utc)
-                )
-                row = parse_open_interest(
-                    raw, w.symbol, row_time, receipt, stats=self.stats
-                )
-                if row is not None:
-                    await self.oi_writer.write(row)
-                    written += 1
-                    ages.append(max(0.0, (receipt - row.event_time).total_seconds()))
+                except Exception as exc:
+                    self.stats["failures"] += 1
+                    self._record_error(exc, self._wall_clock().astimezone(timezone.utc))
+                    if not unexpected_logged:
+                        unexpected_logged = True
+                        log.warning(
+                            "binance_oi_unexpected_error",
+                            symbol=w.symbol,
+                            error_type=type(exc).__name__,
+                            error=str(exc)[:200],
+                        )
 
         await asyncio.gather(*(_one(w) for w in windows))
-        self.missing_last_round = len(windows) - written
-        self.value_age_seconds = _age_quantiles(ages)
+        self._set_round_result(missing=len(windows) - written, ages=ages)
         return written
 
 
@@ -200,6 +218,19 @@ class Ratio5mCollector:
         self.last_error = f"ratios: {type(exc).__name__}: {str(exc)[:120]}"
         self.last_error_at = when
 
+    def _set_round_result(
+        self,
+        *,
+        requests: int,
+        failed: int,
+        left_out: int,
+        missing_mark: int,
+    ) -> None:
+        self.requests_last_round = requests
+        self.failed_last_round = failed
+        self.left_out_last_round = left_out
+        self.missing_current_mark_last_round = missing_mark
+
     async def _load_latest(self, symbols: Sequence[str]) -> None:
         new = sorted(set(symbols) - self._latest_loaded)
         if not new:
@@ -226,25 +257,15 @@ class Ratio5mCollector:
         return min(RATIO_MAX_LIMIT, max(2, points + 2))
 
     async def poll_round(self, *, now: datetime | None = None) -> int:
+        t0 = self._clock()
         now_utc = (now or self._wall_clock()).astimezone(timezone.utc)
         mark = floor_5m(now_utc)
         scheduled = mark + timedelta(seconds=RATIO_OFFSET_SECONDS)
-        lateness = (now_utc - scheduled).total_seconds()
-        if lateness > RATIO_LATE_SKIP_SECONDS or (
-            self._clock() < self.data_client.latched_until
-        ):
-            self.stats["skipped_rounds"] += 1
-            if lateness > RATIO_LATE_SKIP_SECONDS:
-                log.warning(
-                    "binance_ratio_round_skipped_late",
-                    mark=mark.isoformat(),
-                    lateness_seconds=round(lateness, 2),
-                )
-            return 0
+        hard_stop = mark + timedelta(seconds=RATIO_HARD_STOP_SECONDS)
+        deadline = t0 + max(0.0, (hard_stop - now_utc).total_seconds())
+        lateness0 = (now_utc - scheduled).total_seconds()
 
         windows = sorted(self.symbols_provider(), key=lambda w: w.symbol)
-        if not windows:
-            return 0
         parity = (int(mark.timestamp()) // 300) % 2
         fast_all = [w for w in windows if w.ratio_tier == "fast"]
         slow_all = [
@@ -256,30 +277,63 @@ class Ratio5mCollector:
         fast = fast_all[:max_coins]
         slow = slow_all[: max(0, max_coins - len(fast))]
         selected = [*fast, *slow]
-        left_out = (len(fast_all) + len(slow_all)) - len(selected)
-        self.left_out_last_round = left_out
-        if left_out > 0:
+        eligible_count = len(fast_all) + len(slow_all)
+        cap_left_out = eligible_count - len(selected)
+
+        def _skip(lateness: float) -> int:
+            self.stats["skipped_rounds"] += 1
+            self._set_round_result(
+                requests=0, failed=0, left_out=eligible_count, missing_mark=0
+            )
+            if lateness > RATIO_LATE_SKIP_SECONDS:
+                log.warning(
+                    "binance_ratio_round_skipped_late",
+                    mark=mark.isoformat(),
+                    lateness_seconds=round(lateness, 2),
+                )
+            return 0
+
+        if lateness0 > RATIO_LATE_SKIP_SECONDS or t0 < self.data_client.latched_until:
+            return _skip(lateness0)
+        if not windows:
+            self._set_round_result(requests=0, failed=0, left_out=0, missing_mark=0)
+            return 0
+
+        try:
+            await self._load_latest([w.symbol for w in selected])
+        except Exception:
+            self._set_round_result(
+                requests=0, failed=0, left_out=eligible_count, missing_mark=0
+            )
+            raise
+
+        # Re-check lateness and latch after _load_latest (anchored to t0).
+        t_after = self._clock()
+        lateness_after = lateness0 + max(0.0, t_after - t0)
+        if (
+            lateness_after > RATIO_LATE_SKIP_SECONDS
+            or t_after < self.data_client.latched_until
+        ):
+            return _skip(lateness_after)
+
+        if cap_left_out > 0:
             log.warning(
                 "binance_ratio_round_capped",
                 mark=mark.isoformat(),
                 cap=RATIO_MAX_REQUESTS,
-                left_out=left_out,
+                left_out=cap_left_out,
             )
 
-        selected = [*fast, *slow]
-        await self._load_latest([w.symbol for w in selected])
-
-        hard_stop = mark + timedelta(seconds=RATIO_HARD_STOP_SECONDS)
-        deadline = self._clock() + max(0.0, (hard_stop - now_utc).total_seconds())
         sem = asyncio.Semaphore(self.concurrency)
         requests_made = 0
         failed = 0
         written = 0
         polled_coins: set[str] = set()
         marks_seen: dict[str, set[str]] = {}
+        unexpected_logged = False
 
         async def _fetch_pair(w: SymbolWindow, metric: str) -> None:
-            nonlocal requests_made, failed, written
+            nonlocal requests_made, failed, written, unexpected_logged
             async with sem:
                 if (
                     self._clock() >= deadline
@@ -307,32 +361,44 @@ class Ratio5mCollector:
                         raw = await self.data_client.top_long_short_position_ratio(
                             w.binance_symbol, period="5m", limit=limit
                         )
+                    if not isinstance(raw, list):
+                        failed += 1
+                        return
+                    receipt = (
+                        now_utc
+                        if now is not None
+                        else self._wall_clock().astimezone(timezone.utc)
+                    )
+                    for item in raw:
+                        row = parse_ratio_5m(
+                            item, w.symbol, metric, receipt, stats=self.stats
+                        )
+                        if row is not None:
+                            await self.ratio_writer.write(row)
+                            written += 1
+                            if row.time == mark:
+                                marks_seen.setdefault(w.symbol, set()).add(metric)
+                    self._initialized.add((w.symbol, metric))
+                except asyncio.CancelledError:
+                    raise
                 except RateLimited as exc:
                     failed += 1
                     self._record_error(exc, self._wall_clock().astimezone(timezone.utc))
-                    return
                 except ccxt.BaseError as exc:
                     failed += 1
                     self._record_error(exc, self._wall_clock().astimezone(timezone.utc))
-                    return
-                if not isinstance(raw, list):
+                except Exception as exc:
                     failed += 1
-                    return
-                receipt = (
-                    now_utc
-                    if now is not None
-                    else self._wall_clock().astimezone(timezone.utc)
-                )
-                for item in raw:
-                    row = parse_ratio_5m(
-                        item, w.symbol, metric, receipt, stats=self.stats
-                    )
-                    if row is not None:
-                        await self.ratio_writer.write(row)
-                        written += 1
-                        if row.time == mark:
-                            marks_seen.setdefault(w.symbol, set()).add(metric)
-                self._initialized.add((w.symbol, metric))
+                    self._record_error(exc, self._wall_clock().astimezone(timezone.utc))
+                    if not unexpected_logged:
+                        unexpected_logged = True
+                        log.warning(
+                            "binance_ratio_unexpected_error",
+                            symbol=w.symbol,
+                            metric=metric,
+                            error_type=type(exc).__name__,
+                            error=str(exc)[:200],
+                        )
 
         # All fast coins first (both metrics), then selected slow coins.
         for tier_group in (fast, slow):
@@ -342,11 +408,16 @@ class Ratio5mCollector:
                 *(_fetch_pair(w, m) for w in tier_group for m in RATIO_METRICS)
             )
 
-        self.requests_last_round = requests_made
-        self.failed_last_round = failed
-        self.missing_current_mark_last_round = sum(
+        unpolled = sum(1 for w in selected if w.symbol not in polled_coins)
+        missing_mark = sum(
             1
             for sym in polled_coins
             if len(marks_seen.get(sym, ())) < len(RATIO_METRICS)
+        )
+        self._set_round_result(
+            requests=requests_made,
+            failed=failed,
+            left_out=cap_left_out + unpolled,
+            missing_mark=missing_mark,
         )
         return written

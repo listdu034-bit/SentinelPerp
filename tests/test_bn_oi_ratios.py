@@ -25,6 +25,7 @@ from backend.binance.ingest import (
 )
 from backend.binance.main import BinanceCollector
 from backend.binance.oi_ratios import (
+    RATIO_HARD_STOP_SECONDS,
     RATIO_MAX_LIMIT,
     RATIO_MAX_REQUESTS,
     RATIO_STEADY_LIMIT,
@@ -649,9 +650,12 @@ async def test_oi_and_ratio_loops_cancelled_cleanly_by_stop():
     ratio_entered = asyncio.Event()
 
     async def fake_sleep(sec: float) -> None:
-        if 15.0 <= sec <= 65.0:
+        task_name = asyncio.current_task().get_name()
+        if task_name == "binance-oi":
+            assert sec == pytest.approx(20.0)
             oi_entered.set()
-        elif sec > 65.0:
+        elif task_name == "binance-ratios":
+            assert sec == pytest.approx(185.0)
             ratio_entered.set()
         if oi_entered.is_set() and ratio_entered.is_set():
             stop_event.set()
@@ -672,9 +676,285 @@ async def test_oi_and_ratio_loops_cancelled_cleanly_by_stop():
         writers=writers,
         feed_manager=_FakeFeedManager(),
         discovery_fn=ok_discovery,
+        wall_clock=lambda: T0,
         sleep=fake_sleep,
     )
     await asyncio.wait_for(collector.run(stop_event), timeout=2.0)
     assert oi_entered.is_set()
     assert ratio_entered.is_set()
     assert all(w.signalled for w in writers.values())
+
+
+async def test_ratio_deadline_anchored_before_load_latest_and_rechecks():
+    assert RATIO_HARD_STOP_SECONDS == 280.0
+    wins = [_win("AAA-USDT-SWAP", tier="fast"), _win("BBB-USDT-SWAP", tier="fast")]
+    clock = [1000.0]
+    load_delay = [15.0]
+    trip_latch_in_load = [False]
+    reqs: list[str] = []
+
+    class _SlowLatestPool:
+        @asynccontextmanager
+        async def acquire(self):
+            class _Conn:
+                async def fetch(self, sql: str, *args: Any):
+                    clock[0] += load_delay[0]
+                    if trip_latch_in_load[0]:
+                        data.latch.latched_until = clock[0] + 60.0
+                    return []
+
+            yield _Conn()
+
+    async def handler(method: str, url: str, kwargs: dict[str, Any]):
+        sym = parse_qs(urlparse(url).query)["symbol"][0]
+        reqs.append(sym)
+        # Advance clock by 91s on first request: with 5s _load_latest and 280s stop
+        # anchored at t0 (95s total), t0 + 96s >= deadline so remaining calls stop!
+        clock[0] += 91.0
+        return json_response(200, [])
+
+    data = BinanceRestClient(
+        "https://fapi.binance.com",
+        rate_limit_ms=100,
+        max_retries_on_failure=0,
+        session=FakeHttpSession(handler),
+        clock=lambda: clock[0],
+    )
+    data.exchange.enableRateLimit = False
+    writer = _MemWriter()
+    mark0 = T0
+    try:
+        # 1) 15s _load_latest makes post-query lateness 15s > 10s -> skipped
+        c1 = Ratio5mCollector(
+            _SlowLatestPool(),
+            data,
+            writer,
+            lambda: wins,
+            clock=lambda: clock[0],
+            wall_clock=lambda: mark0 + timedelta(seconds=185),
+            concurrency=1,
+        )
+        assert await c1.poll_round(now=mark0 + timedelta(seconds=185)) == 0
+        assert c1.stats["skipped_rounds"] == 1
+        assert c1.left_out_last_round == 2
+        assert reqs == []
+
+        # 2) Latch tripped during _load_latest -> skipped after _load_latest
+        load_delay[0] = 2.0
+        trip_latch_in_load[0] = True
+        c2 = Ratio5mCollector(
+            _SlowLatestPool(),
+            data,
+            writer,
+            lambda: wins,
+            clock=lambda: clock[0],
+            wall_clock=lambda: mark0 + timedelta(seconds=185),
+            concurrency=1,
+        )
+        assert await c2.poll_round(now=mark0 + timedelta(seconds=185)) == 0
+        assert c2.stats["skipped_rounds"] == 1
+        assert reqs == []
+
+        # 3) 5s _load_latest runs, but deadline stays anchored to t0 (95s, not 100s)
+        data.latch.latched_until = 0.0
+        trip_latch_in_load[0] = False
+        load_delay[0] = 5.0
+        c3 = Ratio5mCollector(
+            _SlowLatestPool(),
+            data,
+            writer,
+            lambda: wins,
+            clock=lambda: clock[0],
+            wall_clock=lambda: mark0 + timedelta(seconds=185),
+            concurrency=1,
+        )
+        await c3.poll_round(now=mark0 + timedelta(seconds=185))
+        # First req ran at t0+5s and pushed clock to t0+96s >= deadline (t0+95s)
+        assert len(reqs) == 1
+        assert c3.left_out_last_round == 1  # BBB never polled
+    finally:
+        await data.close()
+
+
+async def test_skipped_and_aborted_rounds_reset_counters_and_count_unpolled():
+    wins = [_win("AAA-USDT-SWAP", tier="fast"), _win("BBB-USDT-SWAP", tier="fast")]
+    clock = [1000.0]
+    oi_now = T0 + timedelta(seconds=20)
+    ratio_now = T0 + timedelta(seconds=185)
+    abort_after_first = [False]
+
+    async def handler(method: str, url: str, kwargs: dict[str, Any]):
+        sym = parse_qs(urlparse(url).query)["symbol"][0]
+        if "openInterest" in url:
+            return json_response(
+                200,
+                {
+                    "symbol": sym,
+                    "openInterest": "50",
+                    "time": int(oi_now.timestamp() * 1000) - 5_000,
+                },
+            )
+        if abort_after_first[0]:
+            clock[0] += 100.0
+        return json_response(
+            200,
+            [
+                {
+                    "symbol": sym,
+                    "longShortRatio": "1.1",
+                    "longAccount": "0.52",
+                    "shortAccount": "0.48",
+                    "timestamp": T0_MS,
+                }
+            ],
+        )
+
+    live, backfill, data = make_rest_clients(
+        "https://fapi.binance.com",
+        session=FakeHttpSession(handler),
+        clock=lambda: clock[0],
+    )
+    live.exchange.enableRateLimit = False
+    data.exchange.enableRateLimit = False
+    oi_writer, r_writer = _MemWriter(), _MemWriter()
+    oi = OpenInterestCollector(
+        live,
+        oi_writer,
+        lambda: wins,
+        clock=lambda: clock[0],
+        wall_clock=lambda: oi_now,
+        concurrency=1,
+    )
+    rc = Ratio5mCollector(
+        _RatioPool(),
+        data,
+        r_writer,
+        lambda: wins,
+        clock=lambda: clock[0],
+        wall_clock=lambda: ratio_now,
+        concurrency=1,
+    )
+    try:
+        # Healthy OI round followed by latch-skipped OI round resets counters
+        assert await oi.poll_round(now=oi_now) == 2
+        assert oi.missing_last_round == 0
+        assert oi.value_age_seconds["max"] == 5.0
+        live.latch.latched_until = clock[0] + 60.0
+        assert await oi.poll_round(now=oi_now) == 0
+        assert oi.missing_last_round == 2
+        assert oi.value_age_seconds == {"p50": None, "p95": None, "max": None}
+
+        # Healthy ratio round -> aborted round counts unpolled -> skipped resets all
+        live.latch.latched_until = 0.0
+        await rc.poll_round(now=ratio_now)
+        assert rc.requests_last_round == 4
+        assert rc.left_out_last_round == 0
+        assert rc.missing_current_mark_last_round == 0
+
+        abort_after_first[0] = True
+        await rc.poll_round(now=ratio_now)
+        assert rc.requests_last_round == 1
+        assert rc.left_out_last_round == 1  # BBB unpolled
+        assert rc.missing_current_mark_last_round == 1  # AAA missing top_position
+
+        # Skipped ratio round resets requests/failed/missing_mark and sets left_out
+        assert await rc.poll_round(now=T0 + timedelta(seconds=200)) == 0
+        assert rc.requests_last_round == 0
+        assert rc.failed_last_round == 0
+        assert rc.left_out_last_round == 2
+        assert rc.missing_current_mark_last_round == 0
+    finally:
+        await live.close()
+        await backfill.close()
+        await data.close()
+
+
+async def test_unexpected_exception_counts_failure_logs_once_and_finishes_siblings(
+    monkeypatch,
+):
+    wins = [
+        _win("BAD1-USDT-SWAP", tier="fast"),
+        _win("BAD2-USDT-SWAP", tier="fast"),
+        _win("GOOD-USDT-SWAP", tier="fast"),
+    ]
+    oi_now = T0 + timedelta(seconds=20)
+    ratio_now = T0 + timedelta(seconds=185)
+
+    class _ExplodingWriter(_MemWriter):
+        async def write(self, row: Any) -> None:
+            if row.symbol.startswith("BAD"):
+                raise RuntimeError(f"unexpected bug on {row.symbol}")
+            await super().write(row)
+
+    async def handler(method: str, url: str, kwargs: dict[str, Any]):
+        sym = parse_qs(urlparse(url).query)["symbol"][0]
+        if "openInterest" in url:
+            return json_response(
+                200,
+                {
+                    "symbol": sym,
+                    "openInterest": "10",
+                    "time": int(oi_now.timestamp() * 1000) - 1000,
+                },
+            )
+        return json_response(
+            200,
+            [
+                {
+                    "symbol": sym,
+                    "longShortRatio": "1.1",
+                    "longAccount": "0.52",
+                    "shortAccount": "0.48",
+                    "timestamp": T0_MS,
+                }
+            ],
+        )
+
+    fake_log = MagicMock()
+    monkeypatch.setattr(oi_mod, "log", fake_log)
+    live, backfill, data = make_rest_clients(
+        "https://fapi.binance.com", session=FakeHttpSession(handler)
+    )
+    live.exchange.enableRateLimit = False
+    data.exchange.enableRateLimit = False
+    oi_w, r_w = _ExplodingWriter(), _ExplodingWriter()
+    oi = OpenInterestCollector(
+        live, oi_w, lambda: wins, wall_clock=lambda: oi_now, concurrency=3
+    )
+    rc = Ratio5mCollector(
+        _RatioPool(),
+        data,
+        r_w,
+        lambda: wins,
+        wall_clock=lambda: ratio_now,
+        concurrency=3,
+    )
+    try:
+        # OI: 2 unexpected errors logged ONCE; GOOD sibling still completes
+        assert await oi.poll_round(now=oi_now) == 1
+        assert oi.stats["failures"] == 2
+        assert oi.missing_last_round == 2
+        assert [r.symbol for r in oi_w.rows] == ["GOOD-USDT-SWAP"]
+        oi_warns = [
+            c
+            for c in fake_log.warning.call_args_list
+            if c.args == ("binance_oi_unexpected_error",)
+        ]
+        assert len(oi_warns) == 1
+
+        # Ratios: 4 unexpected errors (2 coins x 2 metrics) logged ONCE; GOOD completes
+        assert await rc.poll_round(now=ratio_now) == 2
+        assert rc.failed_last_round == 4
+        assert {r.symbol for r in r_w.rows} == {"GOOD-USDT-SWAP"}
+        assert ("BAD1-USDT-SWAP", "global_account") not in rc._initialized
+        assert ("GOOD-USDT-SWAP", "global_account") in rc._initialized
+        ratio_warns = [
+            c
+            for c in fake_log.warning.call_args_list
+            if c.args == ("binance_ratio_unexpected_error",)
+        ]
+        assert len(ratio_warns) == 1
+    finally:
+        await live.close()
+        await backfill.close()
+        await data.close()
