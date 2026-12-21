@@ -11,7 +11,7 @@ from typing import Any
 import ccxt.async_support as ccxt
 import structlog
 
-from backend.binance.rest import BinanceRestClient, BinanceRestError, RateLimited
+from backend.binance.rest import BinanceRestClient, RateLimited
 from backend.binance.symbols import (
     OkxMatch,
     OkxPriceFailure,
@@ -367,7 +367,7 @@ async def refresh(
         premium_index_raw = await client.premium_index()
     except RateLimited:
         raise
-    except (BinanceRestError, TimeoutError, OSError, ccxt.BaseError) as exc:
+    except (ccxt.BaseError, TimeoutError, OSError) as exc:
         log.warning(
             "binance_discovery_premium_index_failed",
             error_type=type(exc).__name__,

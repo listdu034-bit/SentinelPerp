@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import asyncpg
+import ccxt.async_support as ccxt
 import pytest
 from pydantic import ValidationError
 
@@ -17,11 +18,8 @@ from backend.binance import symbols_cli
 from backend.binance.discovery import BN_SYMBOLS_LOCK, PartialCatalogError, refresh
 from backend.binance.rest import (
     BinanceRestClient,
-    BinanceRestError,
-    BudgetExceeded,
     RateLimited,
-    WeightBudget,
-    kline_request_weight,
+    make_rest_clients,
 )
 from backend.binance.symbols import (
     REVIEWED_NON_ASCII_BASES,
@@ -526,11 +524,10 @@ class _FakeRequestCM:
         return None
 
 
-async def test_rest_client_ccxt_hook_latch_budget_retry_html_and_chinese():
+async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
     now = [1000.0]
     calls: list[str] = []
     outcomes: list[object] = []
-    sleeps: list[float] = []
 
     async def handler(method, url, kwargs):
         calls.append(url)
@@ -539,26 +536,22 @@ async def test_rest_client_ccxt_hook_latch_budget_retry_html_and_chinese():
             raise nxt
         return nxt
 
-    async def fake_sleep(seconds: float) -> None:
-        sleeps.append(seconds)
-
     def _json_resp(status: int, payload, headers=None, reason="OK"):
         return _FakeAiohttpResponse(
             status, json.dumps(payload), headers=headers, reason=reason
         )
 
-    budget = WeightBudget(
-        max_weight_per_minute=10, pause_used_weight=1800, clock=lambda: now[0]
-    )
     client = BinanceRestClient(
         "https://fapi.binance.com",
         session=_FakeAiohttpSession(handler),
-        budget=budget,
-        network_retries=2,
-        retry_backoff_seconds=0.5,
+        rate_limit_ms=1,
+        max_retries_on_failure=2,
+        retry_delay_ms=1,
         clock=lambda: now[0],
-        sleep=fake_sleep,
     )
+    assert client.exchange.enableRateLimit is True
+    assert client.exchange.options["maxRetriesOnFailure"] == 2
+    assert not issubclass(RateLimited, ccxt.BaseError)
 
     try:
         # 1) Normal 200 reads X-MBX-USED-WEIGHT-1M & encodes Chinese param via ccxt
@@ -574,14 +567,13 @@ async def test_rest_client_ccxt_hook_latch_budget_retry_html_and_chinese():
         assert client.used_weight_1m == 42
         assert "%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT" in calls[-1]
 
-        # 2) Timeout with limit=418 and limit=403 in URL => retried, NO latch!
+        # 2) Timeout with limit=418 and limit=403 in URL => ccxt retries, NO latch!
         outcomes.append(asyncio.TimeoutError())
         outcomes.append(_json_resp(200, [], headers={"X-MBX-USED-WEIGHT-1M": "45"}))
         res_418 = await client.klines("BTCUSDT", limit=418)
         assert res_418 == []
         assert "limit=418" in calls[-1]
         assert client.latched_until == 0.0
-        assert sleeps == [0.5]
 
         outcomes.append(asyncio.TimeoutError())
         outcomes.append(_json_resp(200, [], headers={"X-MBX-USED-WEIGHT-1M": "47"}))
@@ -589,9 +581,9 @@ async def test_rest_client_ccxt_hook_latch_budget_retry_html_and_chinese():
         assert res_403 == []
         assert "limit=403" in calls[-1]
         assert client.latched_until == 0.0
-        assert sleeps == [0.5, 0.5]
 
-        # 3) 429 with and without Retry-After
+        # 3) 429 with and without Retry-After (ccxt must NOT retry RateLimited)
+        before_429 = len(calls)
         outcomes.append(
             _json_resp(
                 429,
@@ -602,6 +594,7 @@ async def test_rest_client_ccxt_hook_latch_budget_retry_html_and_chinese():
         )
         with pytest.raises(RateLimited) as exc429:
             await client.exchange_info()
+        assert len(calls) == before_429 + 1
         assert exc429.value.status == 429
         assert exc429.value.retry_after == 30.0
         assert exc429.value.latched is False
@@ -686,19 +679,15 @@ async def test_rest_client_ccxt_hook_latch_budget_retry_html_and_chinese():
                 await client.exchange_info()
             assert exc_bad_ra.value.retry_after == 60.0
 
-        # 7) HTTP 200 with HTML body becomes BinanceRestError (invalid JSON), no retry
+        # 7) HTTP 200 with HTML body becomes ccxt.BadResponse (invalid JSON)
         now[0] += 65.0
-        before_html = len(calls)
         outcomes.append(
             _FakeAiohttpResponse(200, "<html><body>WAF</body></html>", reason="OK")
         )
-        with pytest.raises(BinanceRestError, match="invalid JSON") as exc_html:
+        with pytest.raises(ccxt.BadResponse, match="invalid JSON"):
             await client.exchange_info()
-        assert exc_html.value.status == 200
-        assert len(calls) == before_html + 1
 
-        # 8) HTTP 451 raises BinanceRestError immediately with zero retries
-        before_451 = len(calls)
+        # 8) HTTP 451 raises ccxt.BaseError directly
         outcomes.append(
             _json_resp(
                 451,
@@ -706,31 +695,42 @@ async def test_rest_client_ccxt_hook_latch_budget_retry_html_and_chinese():
                 reason="Unavailable For Legal Reasons",
             )
         )
-        with pytest.raises(BinanceRestError) as exc451:
+        with pytest.raises(ccxt.BaseError):
             await client.exchange_info()
-        assert exc451.value.status == 451
-        assert len(calls) == before_451 + 1
 
-        # 9) Tiered kline weights and WeightBudget enforcement
-        assert kline_request_weight(1) == 1
-        assert kline_request_weight(99) == 1
-        assert kline_request_weight(100) == 2
-        assert kline_request_weight(499) == 2
-        assert kline_request_weight(500) == 5
-        assert kline_request_weight(1000) == 5
-        assert kline_request_weight(1500) == 10
+        # 9) Shared latch across live + backfill clients (backfill rateLimit=250ms)
+        shared_outcomes = [
+            _json_resp(
+                429,
+                {"code": -1003},
+                headers={"Retry-After": "40", "X-MBX-USED-WEIGHT-1M": "2402"},
+                reason="Too Many Requests",
+            )
+        ]
 
-        outcomes.append(_json_resp(200, [], headers={"X-MBX-USED-WEIGHT-1M": "65"}))
-        outcomes.append(_json_resp(200, [], headers={"X-MBX-USED-WEIGHT-1M": "70"}))
-        await client.klines("BTCUSDT", limit=500, enforce_budget=True)  # weight 5
-        await client.klines("ETHUSDT", limit=500, enforce_budget=True)  # weight 5
-        with pytest.raises(BudgetExceeded):
-            await client.klines("SOLUSDT", limit=1, enforce_budget=True)
+        async def shared_handler(method, url, kwargs):
+            return shared_outcomes.pop(0)
 
-        now[0] += 61.0
-        client.used_weight_1m = 1801
-        with pytest.raises(BudgetExceeded):
-            await client.klines("SOLUSDT", limit=1, enforce_budget=True)
+        live, backfill = make_rest_clients(
+            "https://fapi.binance.com",
+            backfill_rate_limit_ms=250,
+            session=_FakeAiohttpSession(shared_handler),
+            clock=lambda: now[0],
+        )
+        try:
+            assert backfill.exchange.rateLimit == 250
+            assert backfill.exchange.enableRateLimit is True
+            assert live.latch is backfill.latch
+            with pytest.raises(RateLimited) as live_429:
+                await live.exchange_info()
+            assert live_429.value.latched is False
+            with pytest.raises(RateLimited) as bf_latched:
+                await backfill.klines("BTCUSDT", limit=10)
+            assert bf_latched.value.latched is True
+            assert backfill.used_weight_1m == 2402
+        finally:
+            await live.close()
+            await backfill.close()
 
         # 10) Two concurrent calls: one 429 and one 200 => correct latch and weight
         gate = asyncio.Event()
@@ -751,6 +751,7 @@ async def test_rest_client_ccxt_hook_latch_budget_retry_html_and_chinese():
 
         c_client = BinanceRestClient(
             session=_FakeAiohttpSession(concurrent_handler),
+            rate_limit_ms=1,
             clock=lambda: now[0],
         )
         try:
