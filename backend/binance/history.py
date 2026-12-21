@@ -51,6 +51,10 @@ DEFAULT_WORKERS = 3
 MIN_FREE_DISK_BYTES = 60 * 1024**3
 MAX_FEATURE_TICK_SECONDS = 30.0
 MAX_SLOW_STREAK = 2
+COLLECTOR_STATUS_KEY = "collector:binance:status"
+COLLECTOR_STATUS_TTL_SECONDS = 60.0
+MAX_COLLECTOR_STATUS_AGE_SECONDS = 60.0
+ARCHIVE_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '30s'"
 _MONTHLY_CUTOFF = date(2026, 12, 1)
 _KLINE_DS = ("klines", "markPriceKlines", "indexPriceKlines", "premiumIndexKlines")
 
@@ -149,6 +153,8 @@ async def copy_archive_rows(conn: Any, rows: Sequence[Mapping[str, Any]]) -> int
         return 0
     tuples = [tuple(row[c] for c in ALL_COLUMNS) for row in rows]
     async with _session(conn) as db:
+        await db.execute(LOCK_TIMEOUT_SQL)
+        await db.execute(ARCHIVE_STATEMENT_TIMEOUT_SQL)
         await db.execute(_CREATE_STAGE_SQL)
         await db.execute("TRUNCATE _bn_hist_stage")
         await db.copy_records_to_table(
@@ -190,7 +196,8 @@ async def resume_compression_job(conn: Any, job_id: int | None) -> None:
 async def _day_chunks(conn: Any, day: date, fn: str, flag: str) -> int:
     start = _day_utc(day)
     sql = _CHUNK_SQL.format(fn=fn, flag=flag)
-    async with _conn_ctx(conn) as db:
+    async with _session(conn) as db:
+        await db.execute(LOCK_TIMEOUT_SQL)
         rows = await db.fetch(
             sql,
             start + timedelta(days=1, microseconds=1),
@@ -289,12 +296,26 @@ async def record_progress(
 
 
 def check_operational_guards(
-    work_dir: Path, redis_status: Mapping[str, Any] | None, slow_streak: int
+    work_dir: Path,
+    redis_status: Mapping[str, Any] | None,
+    slow_streak: int,
+    *,
+    collector_age_seconds: float | None = 0.0,
 ) -> tuple[bool, int, str | None]:
-    """Stop if free disk < 60 GB or bn-features tick > 30s twice in a row."""
+    """Stop if free disk < 60 GB, collector status > 60s old, or tick > 30s x2."""
     free_bytes = shutil.disk_usage(work_dir).free
     if free_bytes < MIN_FREE_DISK_BYTES:
         return False, slow_streak, f"low_disk:{free_bytes // (1024**3)}GB<60GB"
+    if (
+        collector_age_seconds is None
+        or collector_age_seconds > MAX_COLLECTOR_STATUS_AGE_SECONDS
+    ):
+        age_str = (
+            "missing"
+            if collector_age_seconds is None
+            else f"{collector_age_seconds:.1f}s>{MAX_COLLECTOR_STATUS_AGE_SECONDS:.0f}s"
+        )
+        return False, slow_streak, f"collector_status_stale:{age_str}"
     tick_s = float(redis_status.get("seconds_per_tick") or 0.0) if redis_status else 0.0
     if tick_s > MAX_FEATURE_TICK_SECONDS:
         streak = slow_streak + 1
@@ -389,6 +410,40 @@ async def _read_features_status(redis: Any) -> dict[str, Any] | None:
         return None
 
 
+async def _read_collector_status_age(redis: Any) -> float | None:
+    """Return age in seconds of collector:binance:status, or None if stale/missing."""
+    if redis is None:
+        return 0.0
+    try:
+        conn = redis.connection()
+        async with asyncio.timeout(2):
+            raw = await conn.get(COLLECTOR_STATUS_KEY)
+            if not raw:
+                return None
+            pttl_fn = getattr(conn, "pttl", None)
+            if pttl_fn is not None:
+                ttl_ms = await pttl_fn(COLLECTOR_STATUS_KEY)
+                if ttl_ms == -2 or ttl_ms == 0:
+                    return None
+                if ttl_ms > 0:
+                    return max(0.0, COLLECTOR_STATUS_TTL_SECONDS - ttl_ms / 1000.0)
+        payload = json.loads(raw)
+        if isinstance(payload, Mapping):
+            raw_age = payload.get("age_seconds")
+            if raw_age is not None:
+                return float(raw_age)
+            raw_ts = payload.get("updated_at")
+            if isinstance(raw_ts, str):
+                ts = datetime.fromisoformat(raw_ts)
+                if ts.tzinfo is None:
+                    ts = ts.replace(tzinfo=timezone.utc)
+                return max(0.0, (datetime.now(timezone.utc) - ts).total_seconds())
+        return 0.0
+    except Exception:
+        log.warning("bn_history_collector_status_read_failed", exc_info=True)
+        return None
+
+
 async def _run_coin_day(
     pool: Any,
     sem: asyncio.Semaphore,
@@ -412,7 +467,7 @@ async def _run_coin_day(
             if process_coin_day is not None:
                 written, sf = await process_coin_day(meta, day)
             elif onboard is not None and end_excl <= onboard.astimezone(timezone.utc):
-                written, sf = 0, {}
+                written, sf = 0, {"not_listed_yet": True}
             else:
                 paths, sf = await _download_coin_day(
                     dl, str(meta["binance_symbol"]), day, file_cache
@@ -443,6 +498,7 @@ async def _run_coin_day(
 async def run_history(
     pool: Any,
     *,
+    phase: str = "minutes",
     since: date = src.ARCHIVE_START,
     until: date | None = None,
     work_dir: Path = DEFAULT_WORK_DIR,
@@ -456,7 +512,9 @@ async def run_history(
     ]
     | None = None,
 ) -> dict[str, Any]:
-    """Run resumable newest-day-first backfill with compression & guard safety."""
+    """Run resumable newest-day-first minutes backfill (no hours in minutes phase)."""
+    if phase != "minutes":
+        raise ValueError(f"Unsupported phase for run_history: {phase!r}")
     until_day = until or (LIVE_MINUTE_START.date() - timedelta(days=1))
     days = iter_days_newest_first(since, until_day)
     await verify_bn_schema(pool)
@@ -469,6 +527,7 @@ async def run_history(
     }
     if dry_run:
         return {
+            "phase": "minutes",
             "dry_run": True,
             "days": [d.isoformat() for d in days],
             "total_symbols": len(active),
@@ -483,7 +542,7 @@ async def run_history(
     job_id = await pause_compression_job(pool)
     slow_streak, stopped_reason = 0, None
     days_done: list[str] = []
-    rows_written, hours_written, errors = 0, 0, 0
+    rows_written, errors = 0, 0
     file_cache: dict[str, Path | None] = {}
     own_dl, dl = downloader is None, downloader or src.ArchiveDownloader(work_dir)
     pool_exec = (
@@ -495,7 +554,10 @@ async def run_history(
         sem = asyncio.Semaphore(max(1, workers))
         for day in days:
             ok, slow_streak, reason = check_operational_guards(
-                work_dir, await _read_features_status(redis), slow_streak
+                work_dir,
+                await _read_features_status(redis),
+                slow_streak,
+                collector_age_seconds=await _read_collector_status_age(redis),
             )
             if not ok:
                 stopped_reason = reason
@@ -529,7 +591,6 @@ async def run_history(
                 errors += day_errors
                 for u in [k for k in file_cache if f"{day:%Y-%m-%d}" in k]:
                     dl.cleanup(file_cache.pop(u))
-            hours_written += (await upsert_archive_day_hours(pool, day))["rows_written"]
             if pending and day < LIVE_MINUTE_START.date() and day_errors == 0:
                 await compress_day_chunks(pool, day)
             days_done.append(day.isoformat())
@@ -542,10 +603,11 @@ async def run_history(
             await dl.aclose()
         await resume_compression_job(pool, job_id)
     return {
+        "phase": "minutes",
         "dry_run": False,
         "days_processed": days_done,
         "rows_written": rows_written,
-        "hours_written": hours_written,
+        "hours_written": 0,
         "errors": errors,
         "stopped_reason": stopped_reason,
     }
@@ -588,6 +650,12 @@ async def _recompute_for_proof(
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Binance archive history backfill (S6)")
+    p.add_argument(
+        "--phase",
+        choices=("minutes", "publish"),
+        default="minutes",
+        help="minutes: bn.market_features_1m only; publish: hours + cagg + ANALYZE",
+    )
     p.add_argument("--since", type=date.fromisoformat, default=src.ARCHIVE_START)
     p.add_argument(
         "--until",
@@ -659,6 +727,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
             await redis.connect()
         summary = await run_history(
             pool,
+            phase=args.phase,
             since=args.since,
             until=args.until,
             work_dir=args.work_dir,

@@ -751,7 +751,7 @@ def test_build_archive_day_rows_collection_modes_candles_only_and_incomplete_day
 
     # 05:53 is in candles_only -> all non-kline statuses NOT_COLLECTED & values None
     ra = by_min[t_at]
-    assert ra["price_close"] == 100.5
+    assert ra["price_close"] == 100.0
     for st in (
         "trade_status",
         "cvd_status",

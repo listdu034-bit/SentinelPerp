@@ -303,6 +303,7 @@ async def test_copy_archive_rows_guards_live_and_split_hour_and_compression_and_
 
         run1 = await run_history(
             pool,
+            phase="minutes",
             since=old_day,
             until=next_old_day,
             work_dir=tmp_path,
@@ -311,13 +312,27 @@ async def test_copy_archive_rows_guards_live_and_split_hour_and_compression_and_
             process_coin_day=_fake_coin_day,
         )
         assert called == [(sym, next_old_day)]
+        assert run1["phase"] == "minutes"
         assert run1["errors"] == 0
         assert run1["rows_written"] == 1
+        assert run1["hours_written"] == 0
+        # Minutes phase must NOT write bn.feature_hourly for next_old_day!
+        assert (
+            await pool.fetchval(
+                "SELECT count(*) FROM bn.feature_hourly "
+                "WHERE symbol = $1 AND hour >= $2 AND hour < $3",
+                sym,
+                datetime(2026, 11, 16, 0, 0, tzinfo=timezone.utc),
+                datetime(2026, 11, 17, 0, 0, tzinfo=timezone.utc),
+            )
+            == 0
+        )
 
         # Second run skips both completed days and never doubles!
         called.clear()
         run2 = await run_history(
             pool,
+            phase="minutes",
             since=old_day,
             until=next_old_day,
             work_dir=tmp_path,

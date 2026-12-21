@@ -155,15 +155,25 @@ class _FakePool:
 
 
 class _FakeRedis:
-    def __init__(self, statuses: list[dict[str, Any] | None]) -> None:
+    def __init__(
+        self,
+        statuses: list[dict[str, Any] | None],
+        *,
+        collector_pttl: int | None = 55_000,
+        collector_raw: str | None = '{"owner": true}',
+    ) -> None:
         self._statuses = list(statuses)
         self._idx = 0
+        self._collector_pttl = collector_pttl
+        self._collector_raw = collector_raw
 
     def connection(self):
         parent = self
 
         class _C:
             async def get(self, key: str) -> str | None:
+                if key == hist.COLLECTOR_STATUS_KEY:
+                    return parent._collector_raw
                 val = (
                     parent._statuses[parent._idx]
                     if parent._idx < len(parent._statuses)
@@ -171,6 +181,13 @@ class _FakeRedis:
                 )
                 parent._idx += 1
                 return json.dumps(val) if val is not None else None
+
+            async def pttl(self, key: str) -> int:
+                if key == hist.COLLECTOR_STATUS_KEY:
+                    return (
+                        -2 if parent._collector_pttl is None else parent._collector_pttl
+                    )
+                return -2
 
         return _C()
 
@@ -208,8 +225,12 @@ def test_iter_days_newest_first_ordering():
 
 
 def test_cli_parser_flags():
+    default_args = build_parser().parse_args([])
+    assert default_args.phase == "minutes"
     args = build_parser().parse_args(
         [
+            "--phase",
+            "minutes",
             "--since",
             "2026-11-05",
             "--until",
@@ -272,6 +293,19 @@ def test_check_operational_guards_disk_and_slow_streak(monkeypatch, tmp_path):
 
     ok4, s4, r4 = check_operational_guards(tmp_path, None, 1)
     assert (ok4, s4, r4) == (True, 0, None)
+
+    # 4) Stale or missing collector status (> 60s) stops immediately
+    ok5, s5, r5 = check_operational_guards(
+        tmp_path, {"seconds_per_tick": 5.0}, 0, collector_age_seconds=61.0
+    )
+    assert ok5 is False and s5 == 0 and r5 is not None
+    assert "collector_status_stale" in r5
+
+    ok6, s6, r6 = check_operational_guards(
+        tmp_path, {"seconds_per_tick": 5.0}, 0, collector_age_seconds=None
+    )
+    assert ok6 is False and s6 == 0 and r6 is not None
+    assert "collector_status_stale:missing" in r6
 
 
 def test_archive_hourly_upsert_sql_derived_single_pass_null_liq_no_okx():
@@ -367,6 +401,9 @@ async def test_copy_archive_rows_uses_temp_table_and_live_minute_start():
     assert tbl == "_bn_hist_stage"
     assert cols == ALL_COLUMNS
     assert len(recs) == 1
+    sqls = [s for s, _ in conn.executed]
+    assert LOCK_TIMEOUT_SQL in sqls
+    assert hist.ARCHIVE_STATEMENT_TIMEOUT_SQL in sqls
     assert any(
         "CREATE TEMP TABLE" in s and "ON COMMIT DROP" in s for s, _ in conn.executed
     )
@@ -400,6 +437,7 @@ async def test_dry_run_plans_newest_first_without_writing(tmp_path):
         dry_run=True,
     )
     assert res == {
+        "phase": "minutes",
         "dry_run": True,
         "days": ["2026-12-20", "2026-12-19"],
         "total_symbols": 2,
@@ -425,7 +463,7 @@ async def test_compression_pause_resume_guaranteed_on_exception(monkeypatch, tmp
     # and STILL resumes scheduled => true in finally!
     conn = _FakeConn(
         comp_job={"job_id": 99, "scheduled": False},
-        fail_on_substr="INSERT INTO feature_hourly",
+        fail_on_substr="public.compress_chunk(",
     )
 
     async def _noop_coin(meta, day):
@@ -482,7 +520,11 @@ async def test_compression_helpers_and_no_compress_on_live_day(monkeypatch, tmp_
         process_coin_day=_coin,
     )
     assert seen_days == [date(2026, 12, 21), date(2026, 12, 20)]
+    assert res["phase"] == "minutes"
+    assert res["hours_written"] == 0
     assert res["days_processed"] == ["2026-12-21", "2026-12-20"]
+    # Minutes phase NEVER writes feature_hourly!
+    assert not any("INSERT INTO feature_hourly" in s for s, _ in conn2.executed)
     decompress_calls = [a for s, a in conn2.executed if "public.decompress_chunk(" in s]
     compress_calls = [a for s, a in conn2.executed if "public.compress_chunk(" in s]
     assert len(decompress_calls) == 2
@@ -520,6 +562,30 @@ async def test_run_history_stops_on_two_slow_ticks_and_resumes_compression(
     assert res["stopped_reason"] is not None
     assert "slow_bn_features_tick" in res["stopped_reason"]
     assert conn.comp_job["scheduled"] is True
+
+    # Stale/expired collector:binance:status (> 60s) stops before any day runs
+    conn_stale = _FakeConn(comp_job={"job_id": 43, "scheduled": True})
+    redis_stale = _FakeRedis(
+        [{"seconds_per_tick": 5.0}], collector_pttl=-2, collector_raw=None
+    )
+    processed_stale: list[date] = []
+
+    async def _coin_stale(meta, day):
+        processed_stale.append(day)
+        return 1, {"klines": "k.zip"}
+
+    res_stale = await run_history(
+        _FakePool(conn_stale),
+        since=date(2026, 12, 20),
+        until=date(2026, 12, 20),
+        work_dir=tmp_path,
+        workers=1,
+        redis=redis_stale,
+        process_coin_day=_coin_stale,
+    )
+    assert processed_stale == []
+    assert res_stale["stopped_reason"] == "collector_status_stale:missing"
+    assert conn_stale.comp_job["scheduled"] is True
 
 
 async def test_run_history_synthetic_zips_no_network_and_cleanup(monkeypatch, tmp_path):
@@ -612,7 +678,7 @@ async def test_run_history_skips_pre_onboard_and_handles_coin_error(
     assert res["errors"] == 0
     assert res["rows_written"] == 0
     assert conn.progress[-1][2] == "done"
-    assert json.loads(conn.progress[-1][4]) == {}
+    assert json.loads(conn.progress[-1][4]) == {"not_listed_yet": True}
 
     # 2) Coin error records state='error', skips compress_chunk, resumes compression job
     conn_err = _FakeConn(comp_job={"job_id": 88, "scheduled": True})
