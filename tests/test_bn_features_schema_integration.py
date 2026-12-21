@@ -102,12 +102,13 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
         assert "receipt_timestamp" in idx_def
         assert "source = 'rest'" in idx_def
 
-        # No user triggers or continuous aggregates copied into bn
+        # No user triggers (other than TimescaleDB's ts_insert_blocker) or caggs in bn
         user_triggers = await conn.fetchval(
             "SELECT count(*) FROM pg_trigger t "
             "JOIN pg_class c ON c.oid = t.tgrelid "
             "JOIN pg_namespace n ON n.oid = c.relnamespace "
-            "WHERE n.nspname = 'bn' AND NOT t.tgisinternal"
+            "WHERE n.nspname = 'bn' AND NOT t.tgisinternal "
+            "AND t.tgname <> 'ts_insert_blocker'"
         )
         assert user_triggers == 0
         bn_caggs = await conn.fetchval(
