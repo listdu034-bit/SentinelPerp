@@ -67,9 +67,16 @@ class _FakeRedisClient:
 
 
 class _FakePool:
-    def __init__(self, active_rows: list[dict], state: dict[str, dict] | None = None):
+    def __init__(
+        self,
+        active_rows: list[dict],
+        state: dict[str, dict] | None = None,
+        modes: list[dict] | None = None,
+    ):
         self.active_rows = active_rows
         self.state: dict[str, dict] = dict(state or {})
+        self.modes: list[dict] = list(modes or [])
+        self.fail_modes = False
 
     @asynccontextmanager
     async def acquire(self):
@@ -79,6 +86,10 @@ class _FakePool:
             async def fetch(self, sql, *args):
                 if "FROM bn_symbols" in sql:
                     return list(pool.active_rows)
+                if "FROM collection_modes" in sql:
+                    if pool.fail_modes:
+                        raise OSError("modes db unreachable")
+                    return list(pool.modes)
                 return []
 
             async def fetchval(self, sql, *args):
@@ -766,3 +777,335 @@ async def test_feed_manager_stop_error_still_runs_finish_writers():
         await asyncio.wait_for(collector.run(stop_event), timeout=2.0)
     # finish_writers MUST run despite feed_manager.stop() failing (no TaskGroup hang)
     assert all(w.signalled for w in writers.values())
+
+
+async def test_collection_modes_candles_only_switch_resume_klines_and_query_failure():
+    from datetime import timedelta
+    from urllib.parse import parse_qs, urlparse
+
+    from backend.binance.rest import make_rest_clients
+    from tests.bn_http_fake import FakeHttpSession, json_response
+
+    m_prev = datetime(2026, 12, 21, 5, 4, 0, tzinfo=timezone.utc)
+    m_start = datetime(2026, 12, 21, 5, 5, 0, tzinfo=timezone.utc)
+    m_resume = datetime(2026, 12, 21, 5, 10, 0, tzinfo=timezone.utc)
+    now_wall = [m_prev + timedelta(seconds=30)]
+
+    modes_rows = [
+        {
+            "symbol": "BTC-USDT-SWAP",
+            "mode": "candles_only",
+            "valid_from": m_start,
+            "valid_to": m_resume,
+            "created_at": T0,
+            "note": "obs",
+        },
+        {
+            "symbol": "ETH-USDT-SWAP",
+            "mode": "reference",
+            "valid_from": m_start,
+            "valid_to": None,
+            "created_at": T0,
+            "note": "ref",
+        },
+    ]
+    active_rows = [
+        {
+            "symbol": "BTC-USDT-SWAP",
+            "binance_symbol": "BTCUSDT",
+            "onboard_at": T0 - timedelta(days=30),
+            "first_seen_at": T0 - timedelta(days=30),
+            "ratio_tier": "fast",
+        },
+        {
+            "symbol": "ETH-USDT-SWAP",
+            "binance_symbol": "ETHUSDT",
+            "onboard_at": T0 - timedelta(days=30),
+            "first_seen_at": T0 - timedelta(days=30),
+            "ratio_tier": "fast",
+        },
+    ]
+    pool = _FakePool(active_rows, modes=modes_rows)
+    redis = _FakeRedisClient()
+    http_seen: list[tuple[str, str]] = []
+
+    async def handler(method, url, kwargs):
+        qs = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+        sym = qs.get("symbol", "")
+        if "openInterest" in url:
+            http_seen.append(("oi", sym))
+            return json_response(
+                200,
+                {
+                    "symbol": sym,
+                    "openInterest": "10",
+                    "time": int(now_wall[0].timestamp() * 1000) - 1000,
+                },
+            )
+        if "depth" in url:
+            http_seen.append(("book", sym))
+            return json_response(
+                200,
+                {
+                    "E": int(now_wall[0].timestamp() * 1000),
+                    "bids": [["99.95", "2"], ["99.80", "2"]],
+                    "asks": [["100.05", "2"], ["100.20", "2"]],
+                },
+            )
+        if "LongShort" in url:
+            http_seen.append(("ratio", sym))
+            return json_response(
+                200,
+                [
+                    {
+                        "symbol": sym,
+                        "longShortRatio": "1.2",
+                        "longAccount": "0.55",
+                        "shortAccount": "0.45",
+                        "timestamp": int(m_start.timestamp() * 1000),
+                    },
+                    {
+                        "symbol": sym,
+                        "longShortRatio": "1.3",
+                        "longAccount": "0.56",
+                        "shortAccount": "0.44",
+                        "timestamp": int(m_resume.timestamp() * 1000),
+                    },
+                ],
+            )
+        if "fundingRate" in url:
+            http_seen.append(("funding", sym))
+            return json_response(
+                200,
+                [
+                    {
+                        "symbol": "BTCUSDT",
+                        "fundingTime": int(m_prev.timestamp() * 1000),
+                        "fundingRate": "0.0001",
+                        "markPrice": "90000",
+                    },
+                    {
+                        "symbol": "BTCUSDT",
+                        "fundingTime": int(m_start.timestamp() * 1000),
+                        "fundingRate": "0.0002",
+                        "markPrice": "90000",
+                    },
+                    {
+                        "symbol": "BTCUSDT",
+                        "fundingTime": int(m_resume.timestamp() * 1000),
+                        "fundingRate": "0.0003",
+                        "markPrice": "90000",
+                    },
+                    {
+                        "symbol": "ETHUSDT",
+                        "fundingTime": int(m_start.timestamp() * 1000),
+                        "fundingRate": "0.0004",
+                        "markPrice": "3000",
+                    },
+                ],
+            )
+        raise AssertionError(f"Unexpected URL {url}")
+
+    live, backfill, data, book = make_rest_clients(
+        "https://fapi.binance.com",
+        session=FakeHttpSession(handler),
+        wall_clock=lambda: now_wall[0],
+    )
+    for c in (live, backfill, data, book):
+        c.exchange.enableRateLimit = False
+
+    writers = _fake_writers()
+    collector = BinanceCollector(
+        Settings(_env_file=None),
+        pool,
+        redis,
+        live,
+        backfill,
+        None,
+        data_client=data,
+        book_client=book,
+        writers=writers,
+        feed_manager=_FakeFeedManager(),
+        wall_clock=lambda: now_wall[0],
+    )
+    try:
+        assert await collector.refresh_collection_modes() is True
+        collector._symbol_windows = await collector._load_active_symbols()
+        collector._symbol_map = {
+            w.binance_symbol: w.symbol for w in collector._symbol_windows
+        }
+
+        def _kline(sym: str, minute: datetime):
+            t_ms = int(minute.timestamp() * 1000)
+            return {
+                "e": "kline",
+                "s": sym,
+                "k": {
+                    "t": t_ms,
+                    "T": t_ms + 59_999,
+                    "s": sym,
+                    "i": "1m",
+                    "o": "100",
+                    "h": "101",
+                    "l": "99",
+                    "c": "100.5",
+                    "v": "10",
+                    "q": "1005",
+                    "n": 5,
+                    "V": "5",
+                    "Q": "502",
+                    "x": True,
+                },
+            }
+
+        def _mark(sym: str, ts: datetime):
+            return {
+                "e": "markPriceUpdate",
+                "E": int(ts.timestamp() * 1000),
+                "s": sym,
+                "p": "100",
+                "i": "100",
+                "r": "0.0001",
+                "T": int((ts + timedelta(hours=3)).timestamp() * 1000),
+            }
+
+        def _liq(sym: str, ts: datetime):
+            return {
+                "e": "forceOrder",
+                "o": {
+                    "s": sym,
+                    "S": "SELL",
+                    "z": "1",
+                    "ap": "100",
+                    "T": int(ts.timestamp() * 1000),
+                },
+            }
+
+        # 1) Minute M-1 (05:04): BTC & ETH both collected across all datasets
+        now_wall[0] = m_prev + timedelta(seconds=49)
+        assert collector.build_status()["observation_symbols"] == []
+        for s in ("BTCUSDT", "ETHUSDT"):
+            await collector.on_kline(_kline(s, m_prev), now_wall[0].timestamp())
+            await collector.on_mark(
+                _mark(s, m_prev + timedelta(seconds=30)), now_wall[0].timestamp()
+            )
+            await collector.on_liquidation(
+                _liq(s, m_prev + timedelta(seconds=30)), now_wall[0].timestamp()
+            )
+        assert await collector.flush_due_marks(now=m_start + timedelta(seconds=3)) == 2
+        assert (
+            await collector.oi_collector.poll_round(now=m_prev + timedelta(seconds=20))
+            == 2
+        )
+        assert (
+            await collector.book_collector.poll_round(
+                now=m_prev + timedelta(seconds=49)
+            )
+            == 2
+        )
+        assert ("oi", "BTCUSDT") in http_seen and ("book", "BTCUSDT") in http_seen
+        assert (
+            collector.build_status()["datasets"]["mark_1m"]["missing_last_minute"] == 0
+        )
+
+        # 2) Minute M (05:05): BTC in candles_only, ETH in reference (same as full)
+        http_seen.clear()
+        for w in writers.values():
+            w.rows.clear()
+        now_wall[0] = m_start + timedelta(seconds=49)
+        assert collector.build_status()["observation_symbols"] == ["BTC-USDT-SWAP"]
+
+        # Klines NEVER stop for BTC
+        for s in ("BTCUSDT", "ETHUSDT"):
+            await collector.on_kline(_kline(s, m_start), now_wall[0].timestamp())
+            await collector.on_mark(
+                _mark(s, m_start + timedelta(seconds=30)), now_wall[0].timestamp()
+            )
+            await collector.on_liquidation(
+                _liq(s, m_start + timedelta(seconds=30)), now_wall[0].timestamp()
+            )
+        assert {r.symbol for r in writers["kline_1m"].rows} == {
+            "BTC-USDT-SWAP",
+            "ETH-USDT-SWAP",
+        }
+        assert (
+            await collector.flush_due_marks(
+                now=m_start + timedelta(minutes=1, seconds=3)
+            )
+            == 1
+        )
+        assert [r.symbol for r in writers["mark_1m"].rows] == ["ETH-USDT-SWAP"]
+        assert [r.symbol for r in writers["liquidations"].rows] == ["ETH-USDT-SWAP"]
+        assert (
+            collector.build_status()["datasets"]["mark_1m"]["missing_last_minute"] == 0
+        )
+
+        # OI, ratios, book do NOT request BTC; missing/left_out stay 0
+        assert (
+            await collector.oi_collector.poll_round(now=m_start + timedelta(seconds=20))
+            == 1
+        )
+        assert collector.oi_collector.missing_last_round == 0
+        assert (
+            await collector.book_collector.poll_round(
+                now=m_start + timedelta(seconds=49)
+            )
+            == 1
+        )
+        assert collector.book_collector.missing_last_round == 0
+        now_wall[0] = m_start + timedelta(seconds=185)
+        await collector.ratio_collector.poll_round(now=now_wall[0])
+        assert collector.ratio_collector.left_out_last_round == 0
+        assert not any(sym == "BTCUSDT" for _, sym in http_seen)
+        assert ("oi", "ETHUSDT") in http_seen
+        assert ("book", "ETHUSDT") in http_seen
+        assert ("ratio", "ETHUSDT") in http_seen
+
+        # Funding sync keeps BTC at M-1 & M_resume, drops BTC at M, keeps ETH at M
+        await collector.funding_collector.sync(now=m_resume + timedelta(minutes=2))
+        btc_funding_times = {
+            r.time for r in writers["funding"].rows if r.symbol == "BTC-USDT-SWAP"
+        }
+        assert btc_funding_times == {m_prev, m_resume}
+        assert any(
+            r.symbol == "ETH-USDT-SWAP" and r.time == m_start
+            for r in writers["funding"].rows
+        )
+
+        # 3) Switching back at 05:10 resumes BTC (and drops 05:05 ratio row)
+        http_seen.clear()
+        writers["ratios"].rows.clear()
+        now_wall[0] = m_resume + timedelta(seconds=49)
+        assert collector.build_status()["observation_symbols"] == []
+        assert (
+            await collector.oi_collector.poll_round(
+                now=m_resume + timedelta(seconds=20)
+            )
+            == 2
+        )
+        assert (
+            await collector.book_collector.poll_round(
+                now=m_resume + timedelta(seconds=49)
+            )
+            == 2
+        )
+        now_wall[0] = m_resume + timedelta(seconds=185)
+        await collector.ratio_collector.poll_round(now=now_wall[0])
+        assert ("oi", "BTCUSDT") in http_seen and ("book", "BTCUSDT") in http_seen
+        assert ("ratio", "BTCUSDT") in http_seen
+        btc_ratio_times = {
+            r.time for r in writers["ratios"].rows if r.symbol == "BTC-USDT-SWAP"
+        }
+        assert btc_ratio_times == {m_resume}
+
+        # 4) Query failure keeps old modes and records last_error
+        now_wall[0] = m_start + timedelta(seconds=10)
+        pool.fail_modes = True
+        assert await collector.refresh_collection_modes() is False
+        assert collector.build_status()["observation_symbols"] == ["BTC-USDT-SWAP"]
+        assert "collection_modes: OSError" in (collector.last_error or "")
+    finally:
+        await live.close()
+        await backfill.close()
+        await data.close()
+        await book.close()

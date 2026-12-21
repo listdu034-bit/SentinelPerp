@@ -16,6 +16,7 @@ from backend.binance.ingest import parse_book_snapshot
 from backend.binance.refill import SymbolWindow, floor_minute
 from backend.binance.rest import BinanceRestClient, RateLimited
 from backend.collector.book_depth import BandDepth
+from backend.storage.collection_modes import candles_only
 
 log = structlog.get_logger(__name__)
 
@@ -56,6 +57,7 @@ class BookCollector:
         book_writer: Any,
         symbols_provider: Callable[[], Sequence[SymbolWindow]],
         *,
+        modes_provider: Callable[[], Any] | None = None,
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], datetime] | None = None,
         concurrency: int = BOOK_CONCURRENCY,
@@ -63,6 +65,7 @@ class BookCollector:
         self.book_client = book_client
         self.book_writer = book_writer
         self.symbols_provider = symbols_provider
+        self._modes_provider = modes_provider or (lambda: {})
         self._clock = clock
         self._wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
         self.concurrency = concurrency
@@ -106,7 +109,12 @@ class BookCollector:
         t0 = self._clock()
         now_utc = (now or self._wall_clock()).astimezone(timezone.utc)
         row_time = floor_minute(now_utc)
-        windows = list(self.symbols_provider())
+        modes = self._modes_provider()
+        windows = [
+            w
+            for w in self.symbols_provider()
+            if not candles_only(modes, w.symbol, row_time)
+        ]
         deep_now = sum(1 for w in windows if self._levels.get(w.symbol, 50) > 50)
 
         if t0 < self.book_client.latched_until:

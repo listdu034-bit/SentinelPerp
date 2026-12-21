@@ -25,6 +25,7 @@ from backend.binance.refill import (
     wait_writer_headroom,
 )
 from backend.binance.rest import BinanceRestClient, RateLimited
+from backend.storage.collection_modes import candles_only
 
 log = structlog.get_logger(__name__)
 
@@ -88,6 +89,7 @@ class OpenInterestCollector:
         oi_writer: Any,
         symbols_provider: Callable[[], Sequence[SymbolWindow]],
         *,
+        modes_provider: Callable[[], Any] | None = None,
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], datetime] | None = None,
         concurrency: int = OI_CONCURRENCY,
@@ -95,6 +97,7 @@ class OpenInterestCollector:
         self.live_client = live_client
         self.oi_writer = oi_writer
         self.symbols_provider = symbols_provider
+        self._modes_provider = modes_provider or (lambda: {})
         self._clock = clock
         self._wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
         self.concurrency = concurrency
@@ -116,7 +119,12 @@ class OpenInterestCollector:
         t0 = self._clock()
         now_utc = (now or self._wall_clock()).astimezone(timezone.utc)
         row_time = floor_minute(now_utc)
-        windows = list(self.symbols_provider())
+        modes = self._modes_provider()
+        windows = [
+            w
+            for w in self.symbols_provider()
+            if not candles_only(modes, w.symbol, row_time)
+        ]
         if t0 < self.live_client.latched_until:
             self.stats["skipped_rounds"] += 1
             self._set_round_result(missing=len(windows), ages=[])
@@ -190,6 +198,7 @@ class Ratio5mCollector:
         ratio_writer: Any,
         symbols_provider: Callable[[], Sequence[SymbolWindow]],
         *,
+        modes_provider: Callable[[], Any] | None = None,
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], datetime] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -199,6 +208,7 @@ class Ratio5mCollector:
         self.data_client = data_client
         self.ratio_writer = ratio_writer
         self.symbols_provider = symbols_provider
+        self._modes_provider = modes_provider or (lambda: {})
         self._clock = clock
         self._wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
         self._sleep = sleep
@@ -265,7 +275,15 @@ class Ratio5mCollector:
         deadline = t0 + max(0.0, (hard_stop - now_utc).total_seconds())
         lateness0 = (now_utc - scheduled).total_seconds()
 
-        windows = sorted(self.symbols_provider(), key=lambda w: w.symbol)
+        modes = self._modes_provider()
+        windows = sorted(
+            (
+                w
+                for w in self.symbols_provider()
+                if not candles_only(modes, w.symbol, mark)
+            ),
+            key=lambda w: w.symbol,
+        )
         parity = (int(mark.timestamp()) // 300) % 2
         fast_all = [w for w in windows if w.ratio_tier == "fast"]
         slow_all = [
@@ -373,7 +391,9 @@ class Ratio5mCollector:
                         row = parse_ratio_5m(
                             item, w.symbol, metric, receipt, stats=self.stats
                         )
-                        if row is not None:
+                        if row is not None and not candles_only(
+                            modes, row.symbol, row.time
+                        ):
                             await self.ratio_writer.write(row)
                             written += 1
                             if row.time == mark:

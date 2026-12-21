@@ -49,6 +49,8 @@ from backend.binance.refill import (
 )
 from backend.binance.rest import BinanceRestClient, make_rest_clients
 from backend.config.settings import Settings, get_settings
+from backend.storage.collection_modes import QUERY as MODES_QUERY
+from backend.storage.collection_modes import candles_only, index_by_symbol
 from backend.storage.lease import OWNER_TTL, CollectorLease
 from backend.storage.redis_client import RedisClient
 from backend.utils.logger import configure_logging
@@ -62,6 +64,7 @@ STATUS_TTL = 60
 STATUS_LOG_INTERVAL_SECONDS = 60.0
 HEARTBEAT_SECONDS = 5.0
 MARK_FLUSH_POLL_SECONDS = 0.5
+MODES_REFRESH_SECONDS = 60.0
 GAP_SCAN_INTERVAL_SECONDS = 3600.0
 DAILY_STATE_KEY = "daily_discovery"
 MINUTE = timedelta(minutes=1)
@@ -217,6 +220,7 @@ class BinanceCollector:
         }
         self._symbol_map: dict[str, str] = {}
         self._symbol_windows: list[SymbolWindow] = []
+        self._modes: dict[str, list[dict[str, Any]]] = {}
         self.last_error: str | None = None
         self.last_error_at: datetime | None = None
         self._last_status_log: float | None = None
@@ -242,6 +246,7 @@ class BinanceCollector:
             live_client,
             self.writers["funding"],
             lambda: self._symbol_map,
+            modes_provider=lambda: self._modes,
             clock=clock,
             wall_clock=self._wall_clock,
             sleep=sleep,
@@ -250,6 +255,7 @@ class BinanceCollector:
             live_client,
             self.writers["open_interest"],
             lambda: self._symbol_windows,
+            modes_provider=lambda: self._modes,
             clock=clock,
             wall_clock=self._wall_clock,
         )
@@ -258,6 +264,7 @@ class BinanceCollector:
             self.data_client,
             self.writers["ratios"],
             lambda: self._symbol_windows,
+            modes_provider=lambda: self._modes,
             clock=clock,
             wall_clock=self._wall_clock,
             sleep=sleep,
@@ -266,6 +273,7 @@ class BinanceCollector:
             self.book_client,
             self.writers["book"],
             lambda: self._symbol_windows,
+            modes_provider=lambda: self._modes,
             clock=clock,
             wall_clock=self._wall_clock,
         )
@@ -285,15 +293,36 @@ class BinanceCollector:
         for sample in parse_mark_event(
             obj, self._symbol_map, receipt, stats=self.parse_stats
         ):
-            self.mark_agg.observe(sample)
+            if not candles_only(self._modes, sample.symbol, sample.time):
+                self.mark_agg.observe(sample)
 
     async def on_liquidation(self, obj: Any, receipt_ts: float) -> None:
         receipt = datetime.fromtimestamp(float(receipt_ts), tz=timezone.utc)
         row = parse_liquidation_event(
             obj, self._symbol_map, receipt, stats=self.parse_stats
         )
-        if row is not None:
+        if row is not None and not candles_only(
+            self._modes, row.symbol, floor_minute(row.time)
+        ):
             await self.writers["liquidations"].write(row)
+
+    async def refresh_collection_modes(self) -> bool:
+        """Load collection_modes once a minute; keep last known modes on error."""
+        try:
+            async with self.pool.acquire() as conn:
+                rows = await conn.fetch(MODES_QUERY)
+            self._modes = index_by_symbol([dict(r) for r in rows])
+            return True
+        except Exception as exc:
+            self._record_error(
+                f"collection_modes: {type(exc).__name__}: {str(exc)[:120]}"
+            )
+            log.warning(
+                "binance_collection_modes_load_failed",
+                error_type=type(exc).__name__,
+                error=str(exc)[:200],
+            )
+            return False
 
     async def _load_active_symbols(self) -> list[SymbolWindow]:
         async with self.pool.acquire() as conn:
@@ -367,9 +396,13 @@ class BinanceCollector:
             )
 
     async def flush_due_marks(self, *, now: datetime | None = None) -> int:
-        rows = self.mark_agg.flush_due(
-            (now or self._wall_clock()).astimezone(timezone.utc)
-        )
+        rows = [
+            row
+            for row in self.mark_agg.flush_due(
+                (now or self._wall_clock()).astimezone(timezone.utc)
+            )
+            if not candles_only(self._modes, row.symbol, row.time)
+        ]
         for row in rows:
             await self.writers["mark_1m"].write(row)
         return len(rows)
@@ -423,11 +456,20 @@ class BinanceCollector:
     def build_status(self) -> dict[str, Any]:
         feed_status = self.feed_manager.status()
         active_count = len(self._symbol_windows)
-        mark_missing = (
-            max(0, active_count - self.mark_agg.last_flushed_count)
-            if self.mark_agg.last_flushed_minute is not None
-            else 0
+        now_min = floor_minute(self._wall_clock())
+        obs_symbols = sorted(
+            sym for sym in self._modes if candles_only(self._modes, sym, now_min)
         )
+        flushed_min = self.mark_agg.last_flushed_minute
+        if flushed_min is not None:
+            expected_marks = sum(
+                1
+                for w in self._symbol_windows
+                if not candles_only(self._modes, w.symbol, flushed_min)
+            )
+            mark_missing = max(0, expected_marks - self.mark_agg.last_flushed_count)
+        else:
+            mark_missing = 0
 
         def _ds(name: str, **extra: Any) -> dict[str, Any]:
             w, st = self.writers[name], self.writers[name].stats
@@ -446,6 +488,7 @@ class BinanceCollector:
             "owner_holder": self.lease.holder,
             "started_at": self.lease.identity["started_at"],
             "active_symbols": active_count,
+            "observation_symbols": obs_symbols,
             "connections": feed_status.get("connections", {}),
             "liquidation_silence_warning": bool(
                 feed_status.get("liquidation_silence_warning", False)
@@ -657,7 +700,13 @@ class BinanceCollector:
             await self.publish_status_once()
             await self._sleep(HEARTBEAT_SECONDS)
 
+    async def _modes_loop(self) -> None:
+        while True:
+            await self._sleep(MODES_REFRESH_SECONDS)
+            await self.refresh_collection_modes()
+
     async def _startup_sequence(self) -> None:
+        await self.refresh_collection_modes()
         if not await self.run_discovery_once():
             windows = await self._load_active_symbols()
             if not windows:
@@ -727,6 +776,7 @@ class BinanceCollector:
                         asyncio.create_task(self._oi_loop(), name="binance-oi"),
                         asyncio.create_task(self._ratio_loop(), name="binance-ratios"),
                         asyncio.create_task(self._book_loop(), name="binance-book"),
+                        asyncio.create_task(self._modes_loop(), name="binance-modes"),
                         asyncio.create_task(
                             self._heartbeat_loop(), name="binance-heartbeat"
                         ),
