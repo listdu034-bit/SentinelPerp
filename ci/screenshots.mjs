@@ -1755,7 +1755,7 @@ try {
           throw new Error(`Fresh-start Desk LiveHeroPanel must hide OKX performance/sizing at ${width}px`);
         }
         const freshStarmap = freshDesk.getByRole('region', { name: '全市场星图', exact: true });
-        await freshStarmap.getByText('24 合约 · 候选 0 · 持仓 0', { exact: true }).waitFor();
+        await freshStarmap.getByText('512 合约 · 候选 0 · 持仓 0', { exact: true }).waitFor();
         await freshDesk.locator('[data-desk-health="chip"][data-health-level="ok"]').waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
