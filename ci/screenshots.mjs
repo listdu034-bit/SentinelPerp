@@ -1742,6 +1742,20 @@ try {
         await freshDesk.getByText('仅供观察 · 交易已停用', { exact: true }).waitFor();
         await freshDesk.getByText('数据积累中，暂无上涨周期相位数据', { exact: true }).waitFor();
         await freshDesk.getByText('交易已停用 · OKX 下单已停用', { exact: true }).waitFor();
+        const freshOrders = freshDesk.getByRole('region', { name: '下单', exact: true });
+        await freshOrders.getByText('0/5 持仓', { exact: true }).waitFor();
+        if (await freshOrders.evaluate(el => /近 5 笔平仓|SOL|WIF|SUI|DOGE|LINK/.test(el.textContent || ''))) {
+          throw new Error(`Fresh-start Desk OrdersPanel must hide OKX positions/closed trades at ${width}px`);
+        }
+        const freshHero = freshDesk.getByRole('region', { name: '实盘绩效', exact: true });
+        await freshHero.getByText('总收益', { exact: true }).waitFor();
+        await freshHero.getByText('—', { exact: true }).waitFor();
+        await freshHero.getByText(freshTradingDisabledReason, { exact: true }).waitFor();
+        if (await freshHero.evaluate(el => el.querySelector('.dn-hero-settings') !== null || /胜率|今日|浮盈|已平|每仓 =|412\.5/.test(el.textContent || ''))) {
+          throw new Error(`Fresh-start Desk LiveHeroPanel must hide OKX performance/sizing at ${width}px`);
+        }
+        const freshStarmap = freshDesk.getByRole('region', { name: '全市场星图', exact: true });
+        await freshStarmap.getByText('512 合约 · 候选 0 · 持仓 0', { exact: true }).waitFor();
         await freshDesk.locator('[data-desk-health="chip"][data-health-level="ok"]').waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {

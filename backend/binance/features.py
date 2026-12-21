@@ -33,6 +33,7 @@ BN_FEATURES_LOCK = 420301
 BN_HOURLY_LOCK = 420302
 FAST_LS_MAX_AGE = ACCOUNT_LS_MAX_AGE_SECONDS
 SLOW_LS_MAX_AGE = 1020
+FAST_TIER_GRACE = timedelta(minutes=15)
 OI_EVENT_STALE_SECONDS = 300
 
 EXTRA_COLUMNS = ("data_source", "funding_interval_hours")
@@ -67,7 +68,7 @@ _RATIO_METRIC_MAP = {"global_account": "all_accounts", "top_position": "top_posi
 _EMPTY_LIQ = {"time": None, "liq_count": 0, "long_notional": 0, "short_notional": 0}
 
 _SYMBOLS_SQL = (
-    "SELECT symbol, onboard_at, ratio_tier, funding_interval_hours "
+    "SELECT symbol, onboard_at, ratio_tier, tier_since, funding_interval_hours "
     "FROM public.bn_symbols "
     "WHERE (($1::text[] IS NULL AND status = 'active') OR symbol = ANY($1::text[])) "
     "AND (onboard_at IS NULL OR onboard_at < $2) ORDER BY symbol"
@@ -291,9 +292,28 @@ async def load_minute(
             "reference": False,
             "has_anomalies": False,
             "ratio_tier": str(m["ratio_tier"]),
+            "tier_since": m["tier_since"],
             "funding_interval_hours": m["funding_interval_hours"],
         }
     return result
+
+
+def _ls_max_age(minute: datetime, sources: Mapping[str, Any]) -> int:
+    tier_since = sources.get("tier_since")
+    if sources.get("ratio_tier") == "fast" and tier_since is not None:
+        m_utc = (
+            minute.replace(tzinfo=timezone.utc)
+            if minute.tzinfo is None
+            else minute.astimezone(timezone.utc)
+        )
+        t_utc = (
+            tier_since.replace(tzinfo=timezone.utc)
+            if tier_since.tzinfo is None
+            else tier_since.astimezone(timezone.utc)
+        )
+        if m_utc >= t_utc + FAST_TIER_GRACE:
+            return FAST_LS_MAX_AGE
+    return SLOW_LS_MAX_AGE
 
 
 def build_feature_row(
@@ -304,9 +324,7 @@ def build_feature_row(
     is_final: bool,
 ) -> dict[str, Any]:
     """Compute one bn.market_features_1m row using calculate_features unchanged."""
-    ls_max_age = (
-        FAST_LS_MAX_AGE if sources.get("ratio_tier") == "fast" else SLOW_LS_MAX_AGE
-    )
+    ls_max_age = _ls_max_age(minute, sources)
     feature = calculate_features(symbol, minute, sources, 1, ls_max_age=ls_max_age)
     feature.top_account_ls_status = "NOT_COLLECTED"
     feature.top_account_ls_ratio = None
@@ -333,11 +351,19 @@ async def compute_and_store_minute(
     pool: Any,
     minute: datetime,
     *,
-    now: datetime,
+    now: datetime | None = None,
+    final: bool | None = None,
     symbols: Sequence[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     sources_by_sym = await load_minute(pool, minute, symbols=symbols)
-    is_final = (minute + MINUTE) <= (now.astimezone(timezone.utc) - FEATURE_FINAL_DELAY)
+    if final is not None:
+        is_final = final
+    else:
+        if now is None:
+            raise ValueError("compute_and_store_minute requires now or final")
+        is_final = (minute + MINUTE) <= (
+            now.astimezone(timezone.utc) - FEATURE_FINAL_DELAY
+        )
     rows = [
         build_feature_row(sym, minute, src, is_final=is_final)
         for sym, src in sources_by_sym.items()

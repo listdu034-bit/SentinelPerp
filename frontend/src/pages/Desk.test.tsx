@@ -7,6 +7,9 @@ import MockAdapter from 'axios-mock-adapter';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type {
+  LiveAutoClosedTrade,
+  LiveAutoPerformance,
+  LiveAutoPosition,
   LiveAutoStatusResponse,
   PickSlotsResponse,
 } from '../types';
@@ -2125,6 +2128,210 @@ it('renders archive-history Binance notice without accumulating pill after publi
   expect(within(venueBar).queryByText('积累中')).toBeNull();
   expect(await screen.findByText('近 7 天暂无上涨周期相位数据')).toBeTruthy();
   expect(await screen.findByText('暂无符合规则的币')).toBeTruthy();
+});
+
+it('clears OKX positions, closed trades, star map held count, and left hero performance on Binance but keeps them on OKX', async () => {
+  const now = Date.now();
+  const okxPositions: LiveAutoPosition[] = [
+    {
+      id: 701, symbol: 'SOL-USDT-SWAP', side: 'long', status: 'open',
+      entry_time: new Date(now - 3 * 3_600_000).toISOString(),
+      entry_px: 184.2, current_px: 188.4, size: 5, sl_px: 165.8,
+      pnl_usdt: 31.2, return_pct: 0.0228, source: 'jev',
+      exit_status: 'none', exit_signal: null, exit_signal_label: null,
+    },
+    {
+      id: 702, symbol: 'WIF-USDT-SWAP', side: 'short', status: 'open',
+      entry_time: new Date(now - 2 * 3_600_000).toISOString(),
+      entry_px: 1.91, current_px: 1.842, size: 200, sl_px: 2.1,
+      pnl_usdt: 24.6, return_pct: 0.0356, source: 'jev',
+      exit_status: 'none', exit_signal: null, exit_signal_label: null,
+    },
+    {
+      id: 703, symbol: 'SUI-USDT-SWAP', side: 'long', status: 'open',
+      entry_time: new Date(now - 1 * 3_600_000).toISOString(),
+      entry_px: 4.02, current_px: 4.125, size: 100, sl_px: 3.62,
+      pnl_usdt: 17.6, return_pct: 0.0261, source: 'jev',
+      exit_status: 'none', exit_signal: null, exit_signal_label: null,
+    },
+  ];
+  const okxClosed: LiveAutoClosedTrade[] = [
+    {
+      id: 690, symbol: 'DOGE-USDT-SWAP', side: 'long',
+      entry_time: new Date(now - 18 * 3_600_000).toISOString(),
+      closed_at: new Date(now - 10 * 3_600_000).toISOString(),
+      entry_px: 0.301, exit_px: 0.3185, sl_px: 0.271,
+      exit_reason: 'signal', exit_signal: 't1_blowoff', exit_signal_label: 'T1 爆空尖顶',
+      pnl_usdt: 42.8, return_pct: 0.058, source: 'jev',
+    },
+    {
+      id: 689, symbol: 'LINK-USDT-SWAP', side: 'short',
+      entry_time: new Date(now - 26 * 3_600_000).toISOString(),
+      closed_at: new Date(now - 16 * 3_600_000).toISOString(),
+      entry_px: 23.9, exit_px: 23.18, sl_px: 26.3,
+      exit_reason: 'signal', exit_signal: 't4_long_crowd', exit_signal_label: 'T4 多头拥挤',
+      pnl_usdt: 15.4, return_pct: 0.03, source: 'jev',
+    },
+  ];
+  const okxPerf: LiveAutoPerformance = {
+    total_realized: 339.1,
+    closed_count: 8,
+    wins: 5,
+    losses: 3,
+    win_rate: 0.625,
+    unrealized: 73.4,
+    total: 412.5,
+    today_realized: 58.2,
+    fees_funding: -6.4,
+    since: '2026-12-18T00:00:00Z',
+    equity: 12345.67,
+    total_pct: 0.034,
+  };
+  const baseDesk: DeskData = {
+    generated_at: '2026-12-21T13:12:00Z',
+    market_minute_at: '2026-12-21T13:11:00Z',
+    header: {
+      venue: 'binance',
+      data_since: '2026-12-21T08:42:00Z',
+      history_hours: 4.5,
+      trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
+      contracts: 3,
+      latest_final_minute: '2026-12-21T13:05:00Z',
+      open_up_cycles: 0, squeeze_count: 0, fall_squeeze_count: 0,
+      avoid_count: 0, lit_count: 0, top_watch_24h_count: 0,
+      bot_enabled: false, bot_paused: true, bot_state: 'paused',
+      pipeline: { time: '2026-12-21T13:12:00Z', latest_final_minute: '2026-12-21T13:05:00Z' },
+    },
+    default_symbol: '1000PEPE-USDT-SWAP',
+    stars: [
+      {
+        symbol: '1000PEPE-USDT-SWAP', live_phase: 'range', color_band: 'other', vol_x: null, rank: null,
+        price: 0.00001182, change_24h: null, cycle_rise: null, oi_coins_multiple: null,
+        ls: 1.02, tp: 0.98, funding: 0.0001, oi: 2_500_000, oi_coins: 211_505_922_165,
+        squeeze_funding_bps: null, top_watch_at: null, is_lit: false, has_open_cycle: false,
+      },
+      {
+        symbol: 'SOL-USDT-SWAP', live_phase: 'range', color_band: 'other', vol_x: null, rank: null,
+        price: 188.4, change_24h: null, cycle_rise: null, oi_coins_multiple: null,
+        ls: 1.0, tp: 1.0, funding: 0.0001, oi: 5_000_000, oi_coins: 26_500,
+        squeeze_funding_bps: null, top_watch_at: null, is_lit: false, has_open_cycle: false,
+      },
+      {
+        symbol: 'WIF-USDT-SWAP', live_phase: 'range', color_band: 'other', vol_x: null, rank: null,
+        price: 1.842, change_24h: null, cycle_rise: null, oi_coins_multiple: null,
+        ls: 1.0, tp: 1.0, funding: 0.0001, oi: 1_500_000, oi_coins: 814_000,
+        squeeze_funding_bps: null, top_watch_at: null, is_lit: false, has_open_cycle: false,
+      },
+    ],
+    feed: [],
+    heat_mode: 'top_liq',
+    heat_end: '2026-12-21T13:10:00Z',
+    heat: [],
+    paper: {
+      top_watch: { window_days: 30, n: 0, settled: 0, win: 0, lose: 0, neither: 0, mean_short_return_24h: null },
+      rocket: {
+        window_days: 60, n: 0, settled: 0, blocked_n: 0,
+        mean_x1: null, mean_x2: null, mean_rand_x1: null, mean_rand_x2: null, win_share_x1: null,
+      },
+    },
+  };
+
+  // 1) venue=binance with 3 open OKX positions, 2 closed trades, and performance -> all cleared on Desk.
+  mock.resetHandlers();
+  mock.onGet('/api/desk').reply(200, baseDesk);
+  mock.onGet(/\/api\/desk\/chart\/.+/).reply(200, {
+    symbol: '1000PEPE-USDT-SWAP', bar: '1H', watch_line: null, buckets: [], phase_portrait: null,
+  });
+  mock.onGet('/api/picks/slots').reply(200, {
+    ...makeSlotsFixture(), total_candidates: 0, slots: [], venue: 'binance', trading_disabled: true,
+  });
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    venue: 'binance',
+    trading_disabled: true,
+    trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
+    armed: false,
+    max_positions: 5,
+    open_count: 3,
+    today_realized: 58.2,
+    unrealized_pnl: 73.4,
+    performance: okxPerf,
+    positions: okxPositions,
+    closed_trades: okxClosed,
+  }));
+
+  renderDesk();
+  const ordersBn = await screen.findByRole('region', { name: '下单' });
+  expect(await within(ordersBn).findByText('0/5 持仓')).toBeTruthy();
+  expect(within(ordersBn).getByText('交易已停用 · OKX 下单已停用')).toBeTruthy();
+  expect(within(ordersBn).queryByText('近 5 笔平仓')).toBeNull();
+  for (const sym of ['SOL', 'WIF', 'SUI', 'DOGE', 'LINK']) {
+    expect(within(ordersBn).queryByText(sym)).toBeNull();
+  }
+  const starMapBn = screen.getByRole('region', { name: '全市场星图' });
+  expect(within(starMapBn).getByText('3 合约 · 候选 0 · 持仓 0')).toBeTruthy();
+
+  const heroBn = screen.getByRole('region', { name: '实盘绩效' });
+  expect(within(heroBn).getByText('总收益')).toBeTruthy();
+  expect(within(heroBn).getByText('—')).toBeTruthy();
+  expect(within(heroBn).getByText('当前数据源为币安，OKX 下单已停用')).toBeTruthy();
+  expect(within(heroBn).queryByText('胜率')).toBeNull();
+  expect(within(heroBn).queryByText('今日')).toBeNull();
+  expect(within(heroBn).queryByText('浮盈')).toBeNull();
+  expect(heroBn.querySelector('.dn-hero-settings')).toBeNull();
+  expect(heroBn.textContent).not.toContain('每仓 =');
+  expect(heroBn.textContent).not.toContain('已平');
+  expect(heroBn.textContent).not.toContain('412.5');
+  expect(heroBn.textContent).not.toContain('+3.4%');
+
+  // 2) Same fixture with venue=okx (trading_disabled: false) still shows positions, closed trades, and performance.
+  cleanup();
+  mock.resetHandlers();
+  mock.onGet('/api/desk').reply(200, {
+    ...baseDesk,
+    header: { ...baseDesk.header, venue: 'okx', data_since: null, history_hours: null, trading_disabled_reason: null },
+  });
+  mock.onGet(/\/api\/desk\/chart\/.+/).reply(200, {
+    symbol: '1000PEPE-USDT-SWAP', bar: '1H', watch_line: null, buckets: [], phase_portrait: null,
+  });
+  mock.onGet('/api/picks/slots').reply(200, {
+    ...makeSlotsFixture(), total_candidates: 0, slots: [], venue: 'okx', trading_disabled: false,
+  });
+  mock.onGet('/api/library/cycles/open').reply(200, { cycles: [], total: 0 });
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    venue: 'okx',
+    trading_disabled: false,
+    trading_disabled_reason: null,
+    armed: true,
+    allow_long: true,
+    allow_short: true,
+    max_positions: 5,
+    open_count: 3,
+    today_realized: 58.2,
+    unrealized_pnl: 73.4,
+    performance: okxPerf,
+    positions: okxPositions,
+    closed_trades: okxClosed,
+  }));
+
+  renderDesk();
+  const ordersOkx = await screen.findByRole('region', { name: '下单' });
+  expect(await within(ordersOkx).findByText('3/5 持仓')).toBeTruthy();
+  expect(within(ordersOkx).getByText('SOL')).toBeTruthy();
+  expect(within(ordersOkx).getByText('WIF')).toBeTruthy();
+  expect(within(ordersOkx).getByText('SUI')).toBeTruthy();
+  expect(within(ordersOkx).getByText('近 5 笔平仓')).toBeTruthy();
+  expect(within(ordersOkx).getByText('DOGE')).toBeTruthy();
+
+  const starMapOkx = screen.getByRole('region', { name: '全市场星图' });
+  expect(within(starMapOkx).getByText('3 合约 · 候选 0 · 持仓 3')).toBeTruthy();
+
+  const heroOkx = screen.getByRole('region', { name: '实盘绩效' });
+  expect(within(heroOkx).getByText('胜率')).toBeTruthy();
+  expect(within(heroOkx).getByText('今日')).toBeTruthy();
+  expect(within(heroOkx).getByText('浮盈')).toBeTruthy();
+  expect(heroOkx.querySelector('.dn-hero-settings')).not.toBeNull();
+  expect(heroOkx.textContent).toContain('每仓 =');
+  expect(heroOkx.textContent).toContain('412.5');
 });
 
 it('shows green normal health for Binance pipeline without OKX trade_shards and with tls NOT_COLLECTED', async () => {

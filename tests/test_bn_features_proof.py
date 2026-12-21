@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from backend.binance import features_proof
-from backend.binance.features import EXTRA_COLUMNS
+from backend.binance.features import EXTRA_COLUMNS, build_feature_row
 from backend.binance.features_proof import (
     _audit_floor,
     audit_final_minutes,
@@ -20,6 +20,7 @@ from backend.binance.features_proof import (
 )
 from backend.features.audit import ABS_TOL, REL_TOL
 from backend.features.models import MarketFeature1Min
+from tests.test_bn_features_loader import _sample_sources
 
 T0 = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
 
@@ -397,3 +398,64 @@ async def test_audit_final_minutes_applies_retention_floor_when_truncated(monkey
     # Candidate query received next UTC midnight as $1 floor.
     distinct_q = [q for q in conn.queries if "DISTINCT time" in q[0]]
     assert distinct_q[0][1] == (good_min,)
+
+
+@pytest.mark.asyncio
+async def test_audit_final_minutes_tier_since_rule_zero_differences(monkeypatch):
+    promo = T0
+    m_before = promo - timedelta(minutes=5)
+    m_after_5 = promo + timedelta(minutes=5)
+    m_after_20 = promo + timedelta(minutes=20)
+
+    sources_by_minute = {
+        m_before: {
+            "XNY-USDT-SWAP": _sample_sources(
+                m_before, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+            ),
+        },
+        m_after_5: {
+            "XNY-USDT-SWAP": _sample_sources(
+                m_after_5, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+            ),
+            "NULL-USDT-SWAP": _sample_sources(
+                m_after_5, ratio_age_seconds=700, ratio_tier="fast", tier_since=None
+            ),
+        },
+        m_after_20: {
+            "XNY-USDT-SWAP": _sample_sources(
+                m_after_20, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+            ),
+            "SLOW-USDT-SWAP": _sample_sources(
+                m_after_20, ratio_age_seconds=1100, ratio_tier="slow", tier_since=promo
+            ),
+        },
+    }
+    stored_by_minute = {
+        m: [
+            build_feature_row(sym, m, src, is_final=True)
+            for sym, src in sym_map.items()
+        ]
+        for m, sym_map in sources_by_minute.items()
+    }
+    # Sanity-check stored statuses match the grace-window rule
+    assert stored_by_minute[m_before][0]["account_ls_status"] == "VALID"
+    assert stored_by_minute[m_after_5][0]["account_ls_status"] == "VALID"
+    assert stored_by_minute[m_after_5][1]["account_ls_status"] == "VALID"
+    assert stored_by_minute[m_after_20][0]["account_ls_status"] == "STALE"
+    assert stored_by_minute[m_after_20][1]["account_ls_status"] == "STALE"
+
+    conn = _FakeConn(
+        raw_min=m_before,
+        feat_min=m_before,
+        candidates=[m_before, m_after_5, m_after_20],
+        stored_by_minute=stored_by_minute,
+    )
+    pool = _FakePool(conn)
+
+    async def fake_load_minute(db: Any, minute: datetime, *, symbols: Any = None):
+        return {sym: sources_by_minute[minute][sym] for sym in symbols}
+
+    monkeypatch.setattr(features_proof, "load_minute", fake_load_minute)
+
+    report = await audit_final_minutes(pool, 10, seed=1)
+    assert report == {"minutes_checked": 3, "rows_checked": 5, "differences": {}}

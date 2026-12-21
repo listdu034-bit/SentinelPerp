@@ -29,7 +29,12 @@ from backend.binance.features import (
     floor_minute,
     verify_bn_schema,
 )
-from backend.binance.features_proof import audit_final_minutes
+from backend.binance.features_proof import (
+    audit_final_minutes,
+    compare_feature_rows,
+    list_final_minutes,
+    load_stored_final_minute,
+)
 from backend.config.settings import Settings, get_settings
 from backend.features import hourly as hourly_mod
 from backend.features.hourly import complete_window
@@ -407,6 +412,53 @@ async def _make_pool(
     raise RuntimeError("unreachable")
 
 
+async def recompute_final_minutes(
+    pool: Any, start: datetime, end: datetime
+) -> dict[str, int]:
+    """Recompute final minutes in [start, end) >= LIVE_MINUTE_START."""
+    if (
+        start.tzinfo is None
+        or start.utcoffset() is None
+        or end.tzinfo is None
+        or end.utcoffset() is None
+    ):
+        raise ValueError("start and end must be timezone aware")
+    start_utc = start.astimezone(timezone.utc)
+    end_utc = end.astimezone(timezone.utc)
+    if start_utc >= end_utc:
+        return {"minutes_recomputed": 0, "rows_checked": 0, "rows_changed": 0}
+    candidates = await list_final_minutes(pool)
+    floor = max(start_utc, LIVE_MINUTE_START)
+    targets = [m for m in candidates if floor <= m < end_utc]
+    rows_checked = 0
+    rows_changed = 0
+    for minute in targets:
+        async with pool.acquire() as conn:
+            async with conn.transaction(isolation="repeatable_read", readonly=True):
+                stored = await load_stored_final_minute(conn, minute)
+        rows, _ = await compute_and_store_minute(pool, minute, final=True)
+        rows_checked += len(rows)
+        for row in rows:
+            prev = stored.get(str(row["symbol"]))
+            if prev is None or compare_feature_rows(prev, row):
+                rows_changed += 1
+    return {
+        "minutes_recomputed": len(targets),
+        "rows_checked": rows_checked,
+        "rows_changed": rows_changed,
+    }
+
+
+def _parse_utc_timestamp(value: str) -> datetime:
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid ISO timestamp: {value}") from exc
+    if stamp.tzinfo is None or stamp.utcoffset() is None:
+        raise argparse.ArgumentTypeError("timestamp must include timezone")
+    return stamp.astimezone(timezone.utc)
+
+
 async def _run_cli(args: argparse.Namespace) -> int:
     settings = get_settings()
     configure_logging(settings.log_level)
@@ -417,6 +469,12 @@ async def _run_cli(args: argparse.Namespace) -> int:
             report = await audit_final_minutes(pool, args.audit, seed=args.seed)
             print(json.dumps(report, indent=2))
             return 0 if not report["differences"] else 1
+        if args.recompute is not None:
+            report = await recompute_final_minutes(
+                pool, args.recompute[0], args.recompute[1]
+            )
+            print(json.dumps(report, indent=2))
+            return 0
         redis = RedisClient(settings)
         stack.push_async_callback(redis.close)
         await redis.connect()
@@ -433,7 +491,16 @@ async def _run_cli(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Binance minute + hourly features")
-    parser.add_argument("--audit", type=int, default=None, help="Audit N final minutes")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--audit", type=int, default=None, help="Audit N final minutes")
+    mode.add_argument(
+        "--recompute",
+        nargs=2,
+        metavar=("START", "END"),
+        type=_parse_utc_timestamp,
+        default=None,
+        help="Recompute final minutes in [START, END) (ISO UTC timestamps)",
+    )
     parser.add_argument("--seed", type=int, default=None, help="Audit random seed")
     args = parser.parse_args(argv)
     sys.exit(asyncio.run(_run_cli(args)))
