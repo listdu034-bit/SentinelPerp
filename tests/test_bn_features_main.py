@@ -31,11 +31,15 @@ from backend.binance.features_main import (
     BinanceFeaturesRunner,
     find_catchup_minutes,
     late_kline_recompute_plan,
+    recompute_final_minutes,
     run_hourly,
     seconds_until_minute_offset,
     status_summary,
 )
 from backend.features.invalidation import FEATURE_FINAL_DELAY
+from tests.test_bn_features_proof import _FakeConn as _AuditConn
+from tests.test_bn_features_proof import _FakePool as _AuditPool
+from tests.test_bn_features_proof import _sample_row as _full_row
 
 T0 = datetime(2026, 12, 21, 5, 0, 0, tzinfo=timezone.utc)
 
@@ -863,3 +867,127 @@ def test_cli_audit_exit_codes_and_no_compare_okx(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc_removed:
         main_mod.main(["--compare-okx"])
     assert exc_removed.value.code == 2
+
+
+async def test_recompute_final_minutes_reuses_audit_skips_pre_live_counts_changed(
+    monkeypatch,
+):
+    pre_live = LIVE_MINUTE_START - timedelta(minutes=2)
+    m0 = LIVE_MINUTE_START
+    m1 = LIVE_MINUTE_START + timedelta(minutes=1)
+    m2 = LIVE_MINUTE_START + timedelta(minutes=2)  # == end, excluded
+
+    stored_by_minute = {
+        pre_live: [_full_row("BTC-USDT-SWAP", pre_live)],
+        m0: [
+            _full_row("BTC-USDT-SWAP", m0, account_ls_status="STALE"),
+            _full_row("ETH-USDT-SWAP", m0, account_ls_status="VALID"),
+        ],
+        m1: [
+            _full_row("BTC-USDT-SWAP", m1, account_ls_status="VALID"),
+        ],
+        m2: [_full_row("BTC-USDT-SWAP", m2, account_ls_status="STALE")],
+    }
+    conn = _AuditConn(
+        raw_min=pre_live,
+        feat_min=pre_live,
+        candidates=[pre_live, m0, m1, m2],
+        stored_by_minute=stored_by_minute,
+    )
+    pool = _AuditPool(conn)
+    calls: list[tuple[datetime, bool | None]] = []
+
+    async def fake_compute(pool_arg, minute, *, now=None, final=None, symbols=None):
+        assert pool_arg is pool
+        assert now is None
+        assert symbols is None
+        calls.append((minute, final))
+        if minute == m0:
+            # BTC changes (STALE -> VALID), ETH unchanged (revision_count ignored)
+            return [
+                _full_row(
+                    "BTC-USDT-SWAP",
+                    m0,
+                    account_ls_status="VALID",
+                    revision_count=1,
+                ),
+                _full_row(
+                    "ETH-USDT-SWAP",
+                    m0,
+                    account_ls_status="VALID",
+                    revision_count=9,
+                ),
+            ], {}
+        # m1: unchanged
+        return [_full_row("BTC-USDT-SWAP", m1, account_ls_status="VALID")], {}
+
+    monkeypatch.setattr(main_mod, "compute_and_store_minute", fake_compute)
+
+    report = await recompute_final_minutes(pool, pre_live - timedelta(minutes=5), m2)
+    assert calls == [(m0, True), (m1, True)]
+    assert report == {
+        "minutes_recomputed": 2,
+        "rows_checked": 3,
+        "rows_changed": 1,
+    }
+    # Reused the exact audit minute-list SQL (no new SQL statements).
+    assert any(
+        "DISTINCT time FROM bn.market_features_1m" in sql for sql, _ in conn.queries
+    )
+
+    # Empty / inverted range is a no-op.
+    calls.clear()
+    empty = await recompute_final_minutes(pool, m2, m0)
+    assert empty == {"minutes_recomputed": 0, "rows_checked": 0, "rows_changed": 0}
+    assert calls == []
+
+
+def test_cli_recompute_parses_utc_prints_summary_and_validates(monkeypatch, capsys):
+    class _FakePool:
+        async def close(self):
+            pass
+
+    async def fake_make_pool(settings):
+        return _FakePool()
+
+    monkeypatch.setattr(main_mod, "_make_pool", fake_make_pool)
+    monkeypatch.setattr(main_mod, "configure_logging", lambda level: None)
+
+    seen: list[tuple[datetime, datetime]] = []
+
+    async def fake_recompute(pool, start, end):
+        seen.append((start, end))
+        return {"minutes_recomputed": 2, "rows_checked": 10, "rows_changed": 4}
+
+    monkeypatch.setattr(main_mod, "recompute_final_minutes", fake_recompute)
+    with pytest.raises(SystemExit) as exc_ok:
+        main_mod.main(
+            ["--recompute", "2026-12-21T09:00:00Z", "2026-12-21T11:00:00+00:00"]
+        )
+    assert exc_ok.value.code == 0
+    assert seen == [
+        (
+            datetime(2026, 12, 21, 9, 0, 0, tzinfo=timezone.utc),
+            datetime(2026, 12, 21, 11, 0, 0, tzinfo=timezone.utc),
+        )
+    ]
+    out = json.loads(capsys.readouterr().out)
+    assert out == {"minutes_recomputed": 2, "rows_checked": 10, "rows_changed": 4}
+
+    # Naive timestamps rejected
+    with pytest.raises(SystemExit) as exc_naive:
+        main_mod.main(["--recompute", "2026-12-21T09:00:00", "2026-12-21T11:00:00Z"])
+    assert exc_naive.value.code == 2
+
+    # Mutually exclusive with --audit
+    with pytest.raises(SystemExit) as exc_both:
+        main_mod.main(
+            [
+                "--audit",
+                "1",
+                "--recompute",
+                "2026-12-21T09:00:00Z",
+                "2026-12-21T11:00:00Z",
+            ]
+        )
+    assert exc_both.value.code == 2
