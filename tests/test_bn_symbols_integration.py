@@ -15,7 +15,8 @@ from uuid import uuid4
 import asyncpg
 import pytest
 
-from backend.binance.discovery import refresh
+from backend.binance import discovery as bn_discovery
+from backend.binance.discovery import PartialCatalogError, refresh
 from backend.binance.http import BinanceHttpClient
 from backend.binance.symbols_cli import run_cli
 
@@ -79,13 +80,16 @@ def _fixture(count: int = 305):
         for s in symbols
         if s["status"] == "TRADING" and s["symbol"] != "XAUTUSDT"
     ]
+    # Cover >= 90% of active coins; leave 1000PEPEUSDT absent to test 8h default.
     funding = [
         {
-            "symbol": "BTCUSDT",
-            "fundingIntervalHours": 4,
+            "symbol": sym,
+            "fundingIntervalHours": 4 if sym == "BTCUSDT" else 8,
             "adjustedFundingRateCap": "0.02",
             "adjustedFundingRateFloor": "-0.02",
         }
+        for sym in active_syms
+        if sym != "1000PEPEUSDT"
     ]
     tickers = [
         {"symbol": sym, "quoteVolume": str(Decimal(1_000_000 - idx * 100))}
@@ -282,11 +286,17 @@ async def test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail():
         assert nofilt["min_notional"] is None
         assert tier_count_1 == 305
 
-        # 2) Unchanged second run: only last_seen_at / volume / updated_at move
+        # 2) Unchanged second run with moved price: reports unchanged and updates diff
         t1 = T0 + timedelta(minutes=5)
+        moved_marks = [
+            {"symbol": "BTCUSDT", "markPrice": "100150.0"}
+            if m["symbol"] == "BTCUSDT"
+            else m
+            for m in marks
+        ]
         r2 = await refresh(
             pool,
-            _mock_client(symbols, funding, tickers, marks),
+            _mock_client(symbols, funding, tickers, moved_marks),
             okx_ok,
             now=t1,
             fast_limit=10,
@@ -306,12 +316,38 @@ async def test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail():
             )
         assert btc2["first_seen_at"] == T0
         assert btc2["tier_since"] == T0
-        assert btc2["okx_checked_at"] == T0
+        assert btc2["okx_checked_at"] == t1
+        assert btc2["okx_price_diff_bps"] == pytest.approx(15.0)
         assert btc2["last_seen_at"] == t1
         assert btc2["updated_at"] == t1
         assert tier_count_2 == 305
 
-        # 3) OKX failure preserves stored okx_* fields
+        # 2b) Single coin missing from good fundingInfo & ticker/24hr keeps stored
+        t1a = T0 + timedelta(minutes=7)
+        funding_missing_btc = [f for f in funding if f["symbol"] != "BTCUSDT"]
+        tickers_missing_btc = [t for t in tickers if t["symbol"] != "BTCUSDT"]
+        r2b = await refresh(
+            pool,
+            _mock_client(
+                symbols, funding_missing_btc, tickers_missing_btc, moved_marks
+            ),
+            okx_ok,
+            now=t1a,
+            fast_limit=10,
+            hard_cap=12,
+        )
+        assert r2b.unchanged == 305
+        async with pool.acquire() as conn:
+            btc2b = await conn.fetchrow(
+                "SELECT funding_interval_hours, funding_cap, funding_floor, "
+                "quote_volume_24h FROM bn_symbols WHERE symbol='BTC-USDT-SWAP'"
+            )
+        assert btc2b["funding_interval_hours"] == 4
+        assert btc2b["funding_cap"] == Decimal("0.02")
+        assert btc2b["funding_floor"] == Decimal("-0.02")
+        assert btc2b["quote_volume_24h"] == Decimal("1000000")
+
+        # 3) OKX failure and empty premiumIndex both preserve stored okx_* fields
         t1b = T0 + timedelta(minutes=10)
 
         async def okx_broken():
@@ -319,13 +355,23 @@ async def test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail():
 
         r_okx_fail = await refresh(
             pool,
-            _mock_client(symbols, funding, tickers, marks),
+            _mock_client(symbols, funding, tickers, moved_marks),
             okx_broken,
             now=t1b,
             fast_limit=10,
             hard_cap=12,
         )
         assert r_okx_fail.okx_available is False
+
+        t1c = T0 + timedelta(minutes=12)
+        await refresh(
+            pool,
+            _mock_client(symbols, funding, tickers, []),
+            okx_ok,
+            now=t1c,
+            fast_limit=10,
+            hard_cap=12,
+        )
         async with pool.acquire() as conn:
             pepe_keep = await conn.fetchrow(
                 "SELECT okx_symbol, okx_price_mult, okx_checked_at "
@@ -333,7 +379,24 @@ async def test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail():
             )
         assert pepe_keep["okx_symbol"] == "PEPE-USDT-SWAP"
         assert pepe_keep["okx_price_mult"] == 1000
-        assert pepe_keep["okx_checked_at"] == T0
+        assert pepe_keep["okx_checked_at"] == t1a
+
+        # 3b) Short fundingInfo / ticker/24hr aborts without modifying stored rows
+        short_f = funding[:10]
+        with pytest.raises(PartialCatalogError):
+            await refresh(
+                pool,
+                _mock_client(symbols, short_f, tickers, moved_marks),
+                okx_ok,
+                now=t1c + timedelta(minutes=1),
+                fast_limit=10,
+                hard_cap=12,
+            )
+        async with pool.acquire() as conn:
+            btc_after_abort = await conn.fetchrow(
+                "SELECT last_seen_at FROM bn_symbols WHERE symbol='BTC-USDT-SWAP'"
+            )
+        assert btc_after_abort["last_seen_at"] == t1c
 
         # 4) Intraday promotion + daily demotion recorded in bn_symbol_tier_changes
         t2 = T0 + timedelta(minutes=15)
@@ -456,7 +519,7 @@ async def test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail():
         assert c50_back["inactive_at"] is None
 
 
-async def test_discovery_transaction_rollback_on_error():
+async def test_discovery_transaction_rollback_on_error(monkeypatch):
     symbols, funding, tickers, marks, okx_insts, okx_tickers = _fixture(305)
 
     async def okx_ok():
@@ -493,6 +556,33 @@ async def test_discovery_transaction_rollback_on_error():
                 now=T0,
             )
 
+        async with pool.acquire() as conn:
+            sym_cnt = await conn.fetchval("SELECT count(*) FROM bn_symbols")
+            tier_cnt = await conn.fetchval(
+                "SELECT count(*) FROM bn_symbol_tier_changes"
+            )
+            assert sym_cnt == 0
+            assert tier_cnt == 0
+
+        # Unexpected exception while parsing one coin's filters mid-loop rolls back all
+        orig_extract = bn_discovery.extract_filters
+        seen = 0
+
+        def _boom_on_100th(info):
+            nonlocal seen
+            seen += 1
+            if seen == 100:
+                raise KeyError("unexpected filter parse error")
+            return orig_extract(info)
+
+        monkeypatch.setattr(bn_discovery, "extract_filters", _boom_on_100th)
+        with pytest.raises(KeyError, match="unexpected filter parse error"):
+            await refresh(
+                pool,
+                _mock_client(symbols, funding, tickers, marks),
+                okx_ok,
+                now=T0,
+            )
         async with pool.acquire() as conn:
             sym_cnt = await conn.fetchval("SELECT count(*) FROM bn_symbols")
             tier_cnt = await conn.fetchval(

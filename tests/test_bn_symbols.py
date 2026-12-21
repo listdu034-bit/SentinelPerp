@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -18,6 +19,7 @@ from backend.binance.http import BinanceHttpClient, BinanceHttpError, RateLimite
 from backend.binance.symbols import (
     REVIEWED_NON_ASCII_BASES,
     REVIEWED_OKX_ALIASES,
+    OkxMatch,
     assign_tiers,
     canonical_id,
     eligible,
@@ -322,6 +324,89 @@ def test_okx_match_multipliers_aliases_price_gate_and_exact_priority():
     assert len(used_okx) == len(set(used_okx))
 
 
+def test_okx_match_hysteresis_stored_vs_new_missing_price_and_no_replace():
+    bn_entries = [
+        _bn_info("STORED5USDT"),  # stored, 5% diff -> kept (<=10%)
+        _bn_info("NEW5USDT"),  # new, 5% diff -> rejected (>3%)
+        _bn_info("STORED11USDT"),  # stored, 11% diff -> dropped (>10%)
+        _bn_info("STOREDDEADUSDT"),  # stored, OKX no longer live -> dropped
+        _bn_info("STOREDNOPXUSDT"),  # stored, missing Binance mark -> kept
+        _bn_info("STOREDNOOKXUSDT"),  # stored, missing OKX ticker -> kept
+        # Stored multiplier mapping vs fresh exact name claiming same OKX symbol
+        _bn_info("1000SHIBUSDT"),
+        _bn_info("SHIBUSDT"),
+    ]
+    okx_insts = [
+        _okx_inst("STORED5"),
+        _okx_inst("NEW5"),
+        _okx_inst("STORED11"),
+        _okx_inst("STOREDDEAD", state="suspend"),
+        _okx_inst("STOREDNOPX"),
+        _okx_inst("STOREDNOOKX"),
+        _okx_inst("SHIB"),
+    ]
+    okx_tickers = [
+        {"instId": "STORED5-USDT-SWAP", "last": "100.0"},
+        {"instId": "NEW5-USDT-SWAP", "last": "100.0"},
+        {"instId": "STORED11-USDT-SWAP", "last": "100.0"},
+        {"instId": "STOREDDEAD-USDT-SWAP", "last": "100.0"},
+        {"instId": "STOREDNOPX-USDT-SWAP", "last": "50.0"},
+        # STOREDNOOKX intentionally absent from tickers
+        {"instId": "SHIB-USDT-SWAP", "last": "0.00002"},
+    ]
+    bn_marks = {
+        "STORED5USDT": Decimal("105.0"),  # +5%
+        "NEW5USDT": Decimal("105.0"),  # +5%
+        "STORED11USDT": Decimal("111.0"),  # +11%
+        "STOREDDEADUSDT": Decimal("100.0"),
+        # STOREDNOPXUSDT intentionally absent from marks
+        "STOREDNOOKXUSDT": Decimal("50.0"),
+        "1000SHIBUSDT": Decimal("0.0205"),  # +2.5% (stored mult=1000)
+        "SHIBUSDT": Decimal("0.00002"),  # 0% fresh exact match
+    }
+    stored = {
+        "STORED5USDT": OkxMatch("STORED5-USDT-SWAP", 1, 10.0),
+        "STORED11USDT": OkxMatch("STORED11-USDT-SWAP", 1, 10.0),
+        "STOREDDEADUSDT": OkxMatch("STOREDDEAD-USDT-SWAP", 1, 10.0),
+        "STOREDNOPXUSDT": OkxMatch("STOREDNOPX-USDT-SWAP", 1, 12.5),
+        "STOREDNOOKXUSDT": OkxMatch("STOREDNOOKX-USDT-SWAP", 1, -7.5),
+        "1000SHIBUSDT": OkxMatch("SHIB-USDT-SWAP", 1000, 15.0),
+    }
+
+    matches, failures = okx_match(
+        bn_entries, okx_insts, okx_tickers, bn_marks, stored_mappings=stored
+    )
+
+    # 5% diff: kept for stored, rejected for new
+    assert matches["STORED5USDT"].okx_symbol == "STORED5-USDT-SWAP"
+    assert matches["STORED5USDT"].okx_price_diff_bps == pytest.approx(500.0)
+    assert matches["STORED5USDT"].checked is True
+    assert matches["NEW5USDT"].okx_symbol is None
+
+    # 11% diff on stored -> dropped
+    assert matches["STORED11USDT"].okx_symbol is None
+    assert any(
+        f.binance_symbol == "STORED11USDT" and f.reason == "stored_price_diff_gt_10pct"
+        for f in failures
+    )
+
+    # Non-live OKX contract -> dropped
+    assert matches["STOREDDEADUSDT"].okx_symbol is None
+
+    # Missing price on either side -> stored mapping preserved with checked=False
+    assert matches["STOREDNOPXUSDT"].okx_symbol == "STOREDNOPX-USDT-SWAP"
+    assert matches["STOREDNOPXUSDT"].okx_price_diff_bps == pytest.approx(12.5)
+    assert matches["STOREDNOPXUSDT"].checked is False
+    assert matches["STOREDNOOKXUSDT"].okx_symbol == "STOREDNOOKX-USDT-SWAP"
+    assert matches["STOREDNOOKXUSDT"].okx_price_diff_bps == pytest.approx(-7.5)
+    assert matches["STOREDNOOKXUSDT"].checked is False
+
+    # Fresh exact match must NEVER replace a still-valid stored mapping
+    assert matches["1000SHIBUSDT"].okx_symbol == "SHIB-USDT-SWAP"
+    assert matches["1000SHIBUSDT"].okx_price_mult == 1000
+    assert matches["SHIBUSDT"].okx_symbol is None
+
+
 def test_assign_tiers_daily_promotion_hard_cap_and_ties():
     # Ties broken by symbol ascending
     vols = {
@@ -447,8 +532,36 @@ async def test_http_client_weight_429_418_latch_no_retry_and_chinese_param():
         await client.get("/fapi/v1/exchangeInfo")
     assert still_latched.value.latched is True
 
-    # 4) HTTP 451 / 400 raises BinanceHttpError immediately with zero retries
+    # 4) HTTP 403 (firewall limit) latches like 429 with default 60s
     now[0] += 5.0
+    responses.append(_resp(403, {"code": 0, "msg": "WAF limit"}))
+    with pytest.raises(RateLimited) as exc403:
+        await client.get("/fapi/v1/exchangeInfo")
+    assert exc403.value.status == 403
+    assert exc403.value.retry_after == 60.0
+    assert exc403.value.latched is False
+
+    before_403_latched = len(calls)
+    now[0] += 20.0
+    with pytest.raises(RateLimited) as latched403:
+        await client.get("/fapi/v1/fundingInfo")
+    assert latched403.value.status == 403
+    assert latched403.value.latched is True
+    assert latched403.value.retry_after == pytest.approx(40.0)
+    assert len(calls) == before_403_latched
+
+    # 5) Invalid JSON from response.json() becomes BinanceHttpError, not raw error
+    now[0] += 45.0
+    bad_json_resp = SimpleNamespace(
+        status=200,
+        headers={},
+        json=AsyncMock(side_effect=json.JSONDecodeError("bad", "<html>", 0)),
+    )
+    responses.append(bad_json_resp)
+    with pytest.raises(BinanceHttpError, match="invalid JSON"):
+        await client.get("/fapi/v1/exchangeInfo")
+
+    # 6) HTTP 451 / 400 raises BinanceHttpError immediately with zero retries
     responses.append(_resp(451, {"code": 0, "msg": "Service unavailable from US"}))
     before_451 = len(calls)
     with pytest.raises(BinanceHttpError) as exc451:
@@ -456,7 +569,7 @@ async def test_http_client_weight_429_418_latch_no_retry_and_chinese_param():
     assert exc451.value.status == 451
     assert len(calls) == before_451 + 1
 
-    # 5) Real aiohttp.ClientSession encodes non-ASCII params into percent-encoded UTF-8
+    # 7) Real aiohttp.ClientSession encodes non-ASCII params into percent-encoded UTF-8
     captured_urls: list[str] = []
 
     class _FakeRespCM:
@@ -487,20 +600,29 @@ async def test_http_client_weight_429_418_latch_no_retry_and_chinese_param():
 def _make_mock_client(
     symbols: list[dict],
     *,
-    funding: list[dict] | None = None,
-    tickers: list[dict] | None = None,
-    marks: list[dict] | None = None,
+    funding: object = None,
+    tickers: object = None,
+    marks: object = None,
 ) -> BinanceHttpClient:
+    default_funding = [
+        {
+            "symbol": s["symbol"],
+            "fundingIntervalHours": 8,
+            "adjustedFundingRateCap": "0.02",
+            "adjustedFundingRateFloor": "-0.02",
+        }
+        for s in symbols
+    ]
+    default_tickers = [
+        {"symbol": s["symbol"], "quoteVolume": str(10000 - i)}
+        for i, s in enumerate(symbols)
+    ]
+    default_marks = [{"symbol": s["symbol"], "markPrice": "10.0"} for s in symbols]
     payloads = {
         "/fapi/v1/exchangeInfo": {"symbols": symbols},
-        "/fapi/v1/fundingInfo": funding or [],
-        "/fapi/v1/ticker/24hr": tickers
-        or [
-            {"symbol": s["symbol"], "quoteVolume": str(10000 - i)}
-            for i, s in enumerate(symbols)
-        ],
-        "/fapi/v1/premiumIndex": marks
-        or [{"symbol": s["symbol"], "markPrice": "10.0"} for s in symbols],
+        "/fapi/v1/fundingInfo": default_funding if funding is None else funding,
+        "/fapi/v1/ticker/24hr": default_tickers if tickers is None else tickers,
+        "/fapi/v1/premiumIndex": default_marks if marks is None else marks,
     }
 
     async def transport(url, params=None, timeout=15.0):
@@ -605,23 +727,93 @@ async def test_discovery_partial_response_guard_and_okx_failure():
         )
     assert conn_drop.writes == 0
 
-    # 3) OKX failure must not block Binance refresh; preserves existing okx_* values
+    # 3) Short fundingInfo (<90% covered) or non-list -> PartialCatalogError, 0 writes
+    all_400 = [_bn_info(f"C{i:03d}USDT") for i in range(400)]
+    short_funding = [
+        {"symbol": f"C{i:03d}USDT", "fundingIntervalHours": 8} for i in range(359)
+    ]
+    conn_short_f = _GuardConn(stored_400)
+    with pytest.raises(PartialCatalogError, match="fundingInfo"):
+        await refresh(
+            _GuardPool(conn_short_f),
+            _make_mock_client(all_400, funding=short_funding),
+            None,
+            now=T0,
+        )
+    assert conn_short_f.writes == 0
+
+    conn_bad_f = _GuardConn(stored_400)
+    with pytest.raises(PartialCatalogError, match="fundingInfo"):
+        await refresh(
+            _GuardPool(conn_bad_f),
+            _make_mock_client(all_400, funding={"bad": True}),
+            None,
+            now=T0,
+        )
+    assert conn_bad_f.writes == 0
+
+    # 4) Short ticker/24hr (<90% covered) or non-list -> PartialCatalogError, 0 writes
+    short_tickers = [
+        {"symbol": f"C{i:03d}USDT", "quoteVolume": "100"} for i in range(359)
+    ]
+    conn_short_t = _GuardConn(stored_400)
+    with pytest.raises(PartialCatalogError, match="ticker/24hr"):
+        await refresh(
+            _GuardPool(conn_short_t),
+            _make_mock_client(all_400, tickers=short_tickers),
+            None,
+            now=T0,
+        )
+    assert conn_short_t.writes == 0
+
+    conn_bad_t = _GuardConn(stored_400)
+    with pytest.raises(PartialCatalogError, match="ticker/24hr"):
+        await refresh(
+            _GuardPool(conn_bad_t),
+            _make_mock_client(all_400, tickers={"bad": True}),
+            None,
+            now=T0,
+        )
+    assert conn_bad_t.writes == 0
+
+    # 5) OKX failure or empty OKX list preserves existing okx_* values
     async def broken_okx():
         raise RuntimeError("OKX 503 unavailable")
 
-    conn_okx_fail = _GuardConn(stored_400)
-    all_400 = [_bn_info(f"C{i:03d}USDT") for i in range(400)]
-    report = await refresh(
-        _GuardPool(conn_okx_fail),
-        _make_mock_client(all_400),
-        broken_okx,
+    async def empty_okx_insts():
+        return [], [{"instId": "C000-USDT-SWAP", "last": "10.0"}]
+
+    async def empty_okx_tickers():
+        return [_okx_inst("C000")], []
+
+    for okx_src in (broken_okx, empty_okx_insts, empty_okx_tickers):
+        conn_okx_fail = _GuardConn(stored_400)
+        report = await refresh(
+            _GuardPool(conn_okx_fail),
+            _make_mock_client(all_400),
+            okx_src,
+            now=T0,
+            dry_run=True,
+        )
+        assert report.okx_available is False
+        assert report.active_count == 400
+        assert report.okx_matched_count == 1  # C000 kept its existing OKX match
+        assert conn_okx_fail.writes == 0
+
+    # 6) Empty premiumIndex preserves existing okx_* values
+    async def okx_ok():
+        return [_okx_inst("C000")], [{"instId": "C000-USDT-SWAP", "last": "10.0"}]
+
+    conn_empty_prem = _GuardConn(stored_400)
+    report_prem = await refresh(
+        _GuardPool(conn_empty_prem),
+        _make_mock_client(all_400, marks=[]),
+        okx_ok,
         now=T0,
         dry_run=True,
     )
-    assert report.okx_available is False
-    assert report.active_count == 400
-    assert report.okx_matched_count == 1  # C000 kept its existing OKX match
-    assert conn_okx_fail.writes == 0
+    assert report_prem.okx_matched_count == 1
+    assert conn_empty_prem.writes == 0
 
 
 def test_bn_symbols_migration_verbatim_in_init_db_and_ci():

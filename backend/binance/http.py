@@ -17,7 +17,9 @@ log = structlog.get_logger(__name__)
 
 DEFAULT_TIMEOUT_SECONDS = 15.0
 DEFAULT_429_RETRY_AFTER = 60.0
+DEFAULT_403_RETRY_AFTER = 60.0
 MIN_418_RETRY_AFTER = 120.0
+RATE_LIMIT_STATUSES = frozenset({403, 418, 429})
 WEIGHT_HEADER = "X-MBX-USED-WEIGHT-1M"
 
 
@@ -105,19 +107,22 @@ async def _read_json_body(response: Any) -> tuple[Any, bool]:
     """Decode JSON without logging full bodies; return (value, ok)."""
     if hasattr(response, "json") and callable(response.json):
         try:
-            data = response.json(content_type=None)
-        except TypeError:
-            data = response.json()
-        if isinstance(data, Awaitable):
-            data = await data
-        return data, True
+            try:
+                data = response.json(content_type=None)
+            except TypeError:
+                data = response.json()
+            if isinstance(data, Awaitable):
+                data = await data
+            return data, True
+        except (ValueError, TypeError, aiohttp.ClientError):
+            return None, False
     if hasattr(response, "text") and callable(response.text):
-        raw = response.text()
-        if isinstance(raw, Awaitable):
-            raw = await raw
         try:
+            raw = response.text()
+            if isinstance(raw, Awaitable):
+                raw = await raw
             return json.loads(raw), True
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, aiohttp.ClientError):
             return None, False
     return None, False
 
@@ -178,10 +183,13 @@ class BinanceHttpClient:
         headers = getattr(response, "headers", None)
         self._record_weight(headers)
 
-        if status in (429, 418):
-            default_wait = (
-                MIN_418_RETRY_AFTER if status == 418 else DEFAULT_429_RETRY_AFTER
-            )
+        if status in RATE_LIMIT_STATUSES:
+            if status == 418:
+                default_wait = MIN_418_RETRY_AFTER
+            elif status == 403:
+                default_wait = DEFAULT_403_RETRY_AFTER
+            else:
+                default_wait = DEFAULT_429_RETRY_AFTER
             retry_after = parse_retry_after(
                 _header(headers, "Retry-After"),
                 default=default_wait,
@@ -231,6 +239,12 @@ class BinanceHttpClient:
 
         data, ok = await _read_json_body(response)
         if not ok:
+            log.warning(
+                "binance_http_invalid_json",
+                path=path,
+                status=status,
+                used_weight_1m=self.used_weight_1m,
+            )
             raise BinanceHttpError(status, path, message="invalid JSON response")
         return data
 

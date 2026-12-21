@@ -12,7 +12,7 @@ from typing import Any
 import aiohttp
 import structlog
 
-from backend.binance.http import BinanceHttpClient
+from backend.binance.http import BinanceHttpClient, BinanceHttpError, RateLimited
 from backend.binance.symbols import (
     OkxMatch,
     OkxPriceFailure,
@@ -32,6 +32,7 @@ log = structlog.get_logger(__name__)
 
 MIN_ACTIVE_SYMBOLS = 300
 MAX_ACTIVE_DROP_RATIO = Decimal("0.20")
+MIN_SIDE_COVERAGE_RATIO = Decimal("0.90")
 DEFAULT_FUNDING_INTERVAL_HOURS = 8
 DEFAULT_OKX_TIMEOUT_SECONDS = 15.0
 
@@ -211,7 +212,6 @@ _METADATA_FIELDS = (
     "tier_since",
     "okx_symbol",
     "okx_price_mult",
-    "okx_price_diff_bps",
 )
 
 
@@ -231,7 +231,15 @@ async def _fetch_okx(
             instruments, tickers = await okx_source()
         else:
             raise TypeError("okx_source must be callable or define fetch()")
-        return True, list(instruments), list(tickers)
+        inst_list, ticker_list = list(instruments), list(tickers)
+        if not inst_list or not ticker_list:
+            log.warning(
+                "binance_discovery_okx_empty",
+                instruments=len(inst_list),
+                tickers=len(ticker_list),
+            )
+            return False, [], []
+        return True, inst_list, ticker_list
     except Exception as exc:
         log.warning(
             "binance_discovery_okx_failed",
@@ -295,7 +303,9 @@ _UPDATE_HEARTBEAT_SQL = """
 UPDATE bn_symbols SET
     last_seen_at = $2,
     quote_volume_24h = $3,
-    updated_at = $4
+    okx_checked_at = $4,
+    okx_price_diff_bps = $5,
+    updated_at = $6
 WHERE symbol = $1
 """
 
@@ -339,21 +349,37 @@ async def refresh(
         raise ValueError("now must be timezone-aware")
     now = now.astimezone(timezone.utc)
 
-    # Sequential GETs respect the client's 429/418 latch immediately.
+    # Sequential GETs respect the client's 429/418/403 latch immediately.
     exchange_info = await client.get("/fapi/v1/exchangeInfo")
     funding_info_raw = await client.get("/fapi/v1/fundingInfo")
     ticker_24h_raw = await client.get("/fapi/v1/ticker/24hr")
-    premium_index_raw = await client.get("/fapi/v1/premiumIndex")
+    try:
+        premium_index_raw = await client.get("/fapi/v1/premiumIndex")
+    except RateLimited:
+        raise
+    except (BinanceHttpError, TimeoutError, OSError, aiohttp.ClientError) as exc:
+        log.warning(
+            "binance_discovery_premium_index_failed",
+            error_type=type(exc).__name__,
+            error=str(exc)[:200],
+        )
+        premium_index_raw = []
 
     raw_symbols = (
         exchange_info.get("symbols") if isinstance(exchange_info, Mapping) else None
     )
     if not isinstance(raw_symbols, list):
         raise PartialCatalogError("exchangeInfo missing symbols list")
+    if not isinstance(funding_info_raw, list):
+        raise PartialCatalogError("fundingInfo payload is not a list")
+    if not isinstance(ticker_24h_raw, list):
+        raise PartialCatalogError("ticker/24hr payload is not a list")
 
     funding_map = _parse_funding_info(funding_info_raw)
     volume_map = _parse_volumes(ticker_24h_raw)
     mark_map = _parse_marks(premium_index_raw)
+    if not mark_map:
+        log.warning("binance_discovery_empty_premium_index")
 
     okx_available, okx_instruments, okx_tickers = await _fetch_okx(okx_source)
 
@@ -415,12 +441,55 @@ async def refresh(
                 f"{active_count} (exceeds {max_drop_ratio * 100:.0f}% limit)"
             )
 
+        funding_covered = sum(
+            1 for info in active_infos if str(info["symbol"]) in funding_map
+        )
+        if Decimal(funding_covered) < Decimal(active_count) * MIN_SIDE_COVERAGE_RATIO:
+            log.error(
+                "binance_discovery_aborted_short_funding_info",
+                covered=funding_covered,
+                active_count=active_count,
+            )
+            raise PartialCatalogError(
+                f"fundingInfo covered {funding_covered}/{active_count} active "
+                "symbols (minimum 90%)"
+            )
+
+        volume_covered = sum(
+            1 for info in active_infos if str(info["symbol"]) in volume_map
+        )
+        if Decimal(volume_covered) < Decimal(active_count) * MIN_SIDE_COVERAGE_RATIO:
+            log.error(
+                "binance_discovery_aborted_short_ticker_24h",
+                covered=volume_covered,
+                active_count=active_count,
+            )
+            raise PartialCatalogError(
+                f"ticker/24hr covered {volume_covered}/{active_count} active "
+                "symbols (minimum 90%)"
+            )
+
+        stored_okx: dict[str, OkxMatch] = {
+            bn: OkxMatch(
+                okx_symbol=r["okx_symbol"],
+                okx_price_mult=r["okx_price_mult"],
+                okx_price_diff_bps=r["okx_price_diff_bps"],
+                checked=False,
+            )
+            for bn, r in existing_by_bn.items()
+            if r["okx_symbol"] is not None
+        }
+
         okx_matches: dict[str, OkxMatch] = {}
         okx_price_failures: list[OkxPriceFailure] = []
         okx_unmatched: list[str] = []
-        if okx_available:
+        if okx_available and mark_map:
             okx_matches, okx_price_failures = okx_match(
-                active_infos, okx_instruments, okx_tickers, mark_map
+                active_infos,
+                okx_instruments,
+                okx_tickers,
+                mark_map,
+                stored_mappings=stored_okx,
             )
             eligible_okx = eligible_okx_instruments(okx_instruments)
             matched_okx_ids = {
@@ -432,8 +501,20 @@ async def refresh(
                 if str(inst["instId"]) not in matched_okx_ids
             )
 
+        effective_volumes: dict[str, Decimal | None] = {}
+        for info in active_infos:
+            bn_symbol = str(info["symbol"])
+            if bn_symbol in volume_map:
+                effective_volumes[bn_symbol] = volume_map[bn_symbol]
+            elif bn_symbol in existing_by_bn:
+                effective_volumes[bn_symbol] = existing_by_bn[bn_symbol][
+                    "quote_volume_24h"
+                ]
+            else:
+                effective_volumes[bn_symbol] = None
+
         volumes_by_id: dict[str, Decimal | None] = {
-            resolved_ids[str(info["symbol"])]: volume_map.get(str(info["symbol"]))
+            resolved_ids[str(info["symbol"])]: effective_volumes[str(info["symbol"])]
             for info in active_infos
         }
         current_tiers: dict[str, str] = {
@@ -475,19 +556,33 @@ async def refresh(
 
             prev = existing_by_bn.get(bn_symbol)
             filters = extract_filters(info)
-            f_interval, f_cap, f_floor = funding_map.get(
-                bn_symbol, (DEFAULT_FUNDING_INTERVAL_HOURS, None, None)
-            )
-            vol = volume_map.get(bn_symbol)
+            if bn_symbol in funding_map:
+                f_interval, f_cap, f_floor = funding_map[bn_symbol]
+            elif prev is not None:
+                f_interval = prev["funding_interval_hours"]
+                f_cap = prev["funding_cap"]
+                f_floor = prev["funding_floor"]
+            else:
+                f_interval, f_cap, f_floor = (
+                    DEFAULT_FUNDING_INTERVAL_HOURS,
+                    None,
+                    None,
+                )
+            vol = effective_volumes[bn_symbol]
             tier = tiers[symbol]
             rank = ranks[symbol]
 
-            if okx_available:
+            if okx_available and mark_map:
                 match = okx_matches.get(bn_symbol, OkxMatch())
                 okx_sym = match.okx_symbol
                 okx_mult = match.okx_price_mult
                 okx_bps = match.okx_price_diff_bps
-                okx_checked = now
+                if match.checked:
+                    okx_checked = now
+                elif prev is not None:
+                    okx_checked = prev["okx_checked_at"]
+                else:
+                    okx_checked = None
             elif prev is not None:
                 okx_sym = prev["okx_symbol"]
                 okx_mult = prev["okx_price_mult"]
@@ -610,6 +705,8 @@ async def refresh(
                             new_row["symbol"],
                             new_row["last_seen_at"],
                             new_row["quote_volume_24h"],
+                            new_row["okx_checked_at"],
+                            new_row["okx_price_diff_bps"],
                             new_row["updated_at"],
                         )
                     if tier_changed:
