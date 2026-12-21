@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -128,6 +129,13 @@ _ARCHIVE_HOURLY_UPSERT_SQL = _build_archive_hourly_upsert_sql()
 
 def _day_utc(day: date) -> datetime:
     return datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+
+
+def _is_not_listed_yet(onboard_at: datetime | None, day: date) -> bool:
+    if onboard_at is None:
+        return False
+    end_excl = min(_day_utc(day) + timedelta(days=1), LIVE_MINUTE_START)
+    return end_excl <= onboard_at.astimezone(timezone.utc)
 
 
 @asynccontextmanager
@@ -333,6 +341,25 @@ async def load_candles_only_modes(pool: Any) -> dict[str, list[dict[str, Any]]]:
     return index_by_symbol([dict(r) for r in rows])
 
 
+async def _load_rest_funding(
+    start: datetime,
+    *,
+    rest_client: Any = None,
+    rest_funding_fetcher: Callable[
+        [datetime],
+        Awaitable[Mapping[str, Sequence[tuple[datetime, int | None, Decimal]]]],
+    ]
+    | None = None,
+) -> dict[str, list[tuple[datetime, int | None, Decimal]]]:
+    """Fetch global REST funding settlements once per run; fail fast on error."""
+    raw = (
+        await rest_funding_fetcher(start)
+        if rest_funding_fetcher is not None
+        else await src.fetch_rest_funding_settlements(start, client=rest_client)
+    )
+    return {str(k).strip().upper(): list(v) for k, v in raw.items()}
+
+
 def _parse_and_build_day(
     symbol: str,
     day: date,
@@ -340,9 +367,22 @@ def _parse_and_build_day(
     paths: Mapping[str, list[Path]],
     end_exclusive: datetime,
     co_modes: Sequence[Mapping[str, Any]] = (),
+    rest_settlements: Sequence[tuple[datetime, int | None, Decimal]] = (),
 ) -> list[dict[str, Any]]:
-    def _merge(ds: str, fn: Callable[[Path], Mapping[Any, Any]]) -> dict[Any, Any]:
-        return {k: v for p in paths[ds] for k, v in fn(p).items()}
+    win_start = _day_utc(day) - timedelta(hours=24)
+
+    def _merge(
+        ds: str,
+        fn: Callable[[Path, datetime | None, datetime | None], Mapping[Any, Any]],
+    ) -> dict[Any, Any]:
+        return {
+            k: v for p in paths[ds] for k, v in fn(p, win_start, end_exclusive).items()
+        }
+
+    file_settlements = [
+        s for p in paths["fundingRate"] for s in src.parse_funding_rate_zip(p)
+    ]
+    settlements = src.merge_funding_settlements(file_settlements, rest_settlements)
 
     return src.build_archive_day_rows(
         symbol,
@@ -351,9 +391,7 @@ def _parse_and_build_day(
         mark_ohlc=_merge("markPriceKlines", src.parse_price_kline_zip),
         index_ohlc=_merge("indexPriceKlines", src.parse_price_kline_zip),
         prem_ohlc=_merge("premiumIndexKlines", src.parse_price_kline_zip),
-        settlements=[
-            s for p in paths["fundingRate"] for s in src.parse_funding_rate_zip(p)
-        ],
+        settlements=settlements,
         metrics=[m for p in paths["metrics"] for m in src.parse_metrics_zip(p)],
         onboard_at=onboard_at,
         end_exclusive=end_exclusive,
@@ -455,8 +493,9 @@ async def _run_coin_day(
     file_cache: dict[str, Path | None],
     pool_exec: ProcessPoolExecutor | None,
     co_modes: Sequence[Mapping[str, Any]],
+    rest_settlements: Sequence[tuple[datetime, int | None, Decimal]] | None = None,
     process_coin_day: Callable[
-        [Mapping[str, Any], date], Awaitable[tuple[int, dict[str, str | None]]]
+        [Mapping[str, Any], date], Awaitable[tuple[int, dict[str, Any]]]
     ]
     | None,
 ) -> tuple[int, bool]:
@@ -469,10 +508,22 @@ async def _run_coin_day(
             elif onboard is not None and end_excl <= onboard.astimezone(timezone.utc):
                 written, sf = 0, {"not_listed_yet": True}
             else:
-                paths, sf = await _download_coin_day(
+                paths, raw_sf = await _download_coin_day(
                     dl, str(meta["binance_symbol"]), day, file_cache
                 )
-                args = (sym, day, onboard, paths, end_excl, list(co_modes))
+                sf: dict[str, Any] = dict(raw_sf)
+                use_rest = rest_settlements is not None and day >= _MONTHLY_CUTOFF
+                if use_rest:
+                    sf["fundingRate_rest"] = True
+                args = (
+                    sym,
+                    day,
+                    onboard,
+                    paths,
+                    end_excl,
+                    list(co_modes),
+                    list(rest_settlements) if use_rest else [],
+                )
                 rows = (
                     await asyncio.get_running_loop().run_in_executor(
                         pool_exec, _parse_and_build_day, *args
@@ -507,8 +558,14 @@ async def run_history(
     dry_run: bool = False,
     redis: Any = None,
     downloader: src.ArchiveDownloader | None = None,
+    rest_client: Any = None,
+    rest_funding_fetcher: Callable[
+        [datetime],
+        Awaitable[Mapping[str, Sequence[tuple[datetime, int | None, Decimal]]]],
+    ]
+    | None = None,
     process_coin_day: Callable[
-        [Mapping[str, Any], date], Awaitable[tuple[int, dict[str, str | None]]]
+        [Mapping[str, Any], date], Awaitable[tuple[int, dict[str, Any]]]
     ]
     | None = None,
 ) -> dict[str, Any]:
@@ -535,6 +592,19 @@ async def run_history(
             "done_pairs": len(done),
             "stopped_reason": None,
         }
+
+    needs_rest_funding = process_coin_day is None and any(
+        day >= _MONTHLY_CUTOFF
+        and any(not _is_not_listed_yet(m.get("onboard_at"), day) for m in pending)
+        for day, pending in pending_by_day.items()
+    )
+    rest_funding: dict[str, list[tuple[datetime, int | None, Decimal]]] | None = None
+    if needs_rest_funding:
+        rest_funding = await _load_rest_funding(
+            _day_utc(_MONTHLY_CUTOFF),
+            rest_client=rest_client,
+            rest_funding_fetcher=rest_funding_fetcher,
+        )
 
     work_dir.mkdir(parents=True, exist_ok=True)
     co_modes_by_sym = await load_candles_only_modes(pool)
@@ -581,6 +651,13 @@ async def run_history(
                             file_cache=file_cache,
                             pool_exec=pool_exec,
                             co_modes=co_modes_by_sym.get(str(m["symbol"]), ()),
+                            rest_settlements=(
+                                rest_funding.get(
+                                    str(m["binance_symbol"]).strip().upper(), ()
+                                )
+                                if rest_funding is not None and day >= _MONTHLY_CUTOFF
+                                else None
+                            ),
                             process_coin_day=process_coin_day,
                         )
                         for m in pending
@@ -618,22 +695,36 @@ async def _recompute_for_proof(
     dl: src.ArchiveDownloader,
     symbols: Sequence[str] | None,
     file_cache: dict[str, Path | None],
+    *,
+    rest_client: Any = None,
+    rest_funding_fetcher: Callable[
+        [datetime],
+        Awaitable[Mapping[str, Sequence[tuple[datetime, int | None, Decimal]]]],
+    ]
+    | None = None,
 ) -> Callable[[str, datetime], Awaitable[Mapping[str, Any] | None]]:
     meta_by_sym = {
         m["symbol"]: m for m in await load_active_symbols(pool, symbols=symbols)
     }
     co_modes_by_sym = await load_candles_only_modes(pool)
     day_cache: dict[tuple[str, date], dict[datetime, dict[str, Any]]] = {}
+    rest_funding: dict[str, list[tuple[datetime, int | None, Decimal]]] | None = None
 
     async def _recompute(symbol: str, minute: datetime) -> Mapping[str, Any] | None:
+        nonlocal rest_funding
         day = minute.astimezone(timezone.utc).date()
         if (symbol, day) not in day_cache:
             meta = meta_by_sym.get(symbol)
             if meta is None:
                 return None
-            paths, _ = await _download_coin_day(
-                dl, str(meta["binance_symbol"]), day, file_cache
-            )
+            bsym = str(meta["binance_symbol"])
+            if day >= _MONTHLY_CUTOFF and rest_funding is None:
+                rest_funding = await _load_rest_funding(
+                    _day_utc(_MONTHLY_CUTOFF),
+                    rest_client=rest_client,
+                    rest_funding_fetcher=rest_funding_fetcher,
+                )
+            paths, _ = await _download_coin_day(dl, bsym, day, file_cache)
             rows = _parse_and_build_day(
                 symbol,
                 day,
@@ -641,6 +732,9 @@ async def _recompute_for_proof(
                 paths,
                 _day_utc(day) + timedelta(days=1),
                 co_modes_by_sym.get(symbol, ()),
+                rest_funding.get(bsym.strip().upper(), ())
+                if rest_funding is not None and day >= _MONTHLY_CUTOFF
+                else (),
             )
             day_cache[(symbol, day)] = {r["time"]: r for r in rows}
         return day_cache[(symbol, day)].get(minute.astimezone(timezone.utc))

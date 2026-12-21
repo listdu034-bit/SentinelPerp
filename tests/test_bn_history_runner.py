@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import subprocess
 import sys
 import zipfile
 from collections import namedtuple
@@ -620,6 +621,10 @@ async def test_run_history_synthetic_zips_no_network_and_cleanup(monkeypatch, tm
     async def _fetcher(url: str) -> tuple[int, bytes]:
         return (200, blobs[url]) if url in blobs else (404, b"")
 
+    class _EmptyRestClient:
+        async def funding_rate(self, **_: Any) -> list[dict[str, Any]]:
+            return []
+
     conn = _FakeConn()
     async with ArchiveDownloader(tmp_path, fetcher=_fetcher) as dl:
         res = await run_history(
@@ -629,6 +634,7 @@ async def test_run_history_synthetic_zips_no_network_and_cleanup(monkeypatch, tm
             work_dir=tmp_path,
             workers=1,
             downloader=dl,
+            rest_client=_EmptyRestClient(),
         )
     assert res["errors"] == 0
     assert res["rows_written"] == 1
@@ -639,6 +645,7 @@ async def test_run_history_synthetic_zips_no_network_and_cleanup(monkeypatch, tm
     src_map = json.loads(done_rec[4])
     assert src_map["klines"] is not None
     assert src_map["metrics"] is None  # 404 recorded as None for coverage_report
+    assert src_map["fundingRate_rest"] is True
 
 
 async def test_run_history_skips_pre_onboard_and_handles_coin_error(
@@ -699,3 +706,179 @@ async def test_run_history_skips_pre_onboard_and_handles_coin_error(
     assert "corrupt zip" in (conn_err.progress[-1][5] or "")
     assert not any("public.compress_chunk(" in s for s, _ in conn_err.executed)
     assert conn_err.comp_job["scheduled"] is True
+
+
+async def test_run_history_december_rest_funding_transition_fail_fast_and_proof(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(
+        hist.shutil,
+        "disk_usage",
+        lambda _: _DiskUsage(200 * 1024**3, 100 * 1024**3, 100 * 1024**3),
+    )
+    day = date(2026, 12, 5)
+    d_nov30 = datetime(2026, 11, 30, 0, 0, tzinfo=timezone.utc)
+    d_dec01 = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+    d_dec05 = datetime(2026, 12, 5, 0, 0, tzinfo=timezone.utc)
+
+    # Monthly 2026-11 fundingRate zip with 1h gaps.
+    nov_fr_lines = ["calc_time,funding_interval_hours,last_funding_rate"]
+    for h in range(24):
+        ts_ms = int((d_nov30 + timedelta(hours=h)).timestamp() * 1000)
+        nov_fr_lines.append(f"{ts_ms},1,0.0001")
+    nov_fr_zip = _zip_csv(
+        "BARDUSDT-fundingRate-2026-11.csv", "\n".join(nov_fr_lines) + "\n"
+    )
+
+    # Daily klines + premium for 2026-12-05 around the 08:00 UTC transition.
+    k_lines = []
+    p_lines = []
+    for m in range(7 * 60 + 55, 8 * 60 + 3):
+        ts_ms = int((d_dec05 + timedelta(minutes=m)).timestamp() * 1000)
+        k_lines.append(f"{ts_ms},100,101,99,100.5,10,{ts_ms + 59999},1005,25,6,603,0")
+    for m in range(3 * 60, 8 * 60 + 3):
+        ts_ms = int((d_dec05 + timedelta(minutes=m)).timestamp() * 1000)
+        p_lines.append(
+            f"{ts_ms},0.0002,0.0002,0.0002,0.0002,0,{ts_ms + 59999},0,0,0,0,0"
+        )
+    k_zip = _zip_csv("BARDUSDT-1m-2026-12-05.csv", "\n".join(k_lines) + "\n")
+    p_zip = _zip_csv("BARDUSDT-1m-2026-12-05.csv", "\n".join(p_lines) + "\n")
+
+    blobs: dict[str, bytes] = {}
+    for suffix, data in (
+        ("daily/klines/BARDUSDT/1m/BARDUSDT-1m-2026-12-05.zip", k_zip),
+        ("daily/premiumIndexKlines/BARDUSDT/1m/BARDUSDT-1m-2026-12-05.zip", p_zip),
+        ("monthly/fundingRate/BARDUSDT/BARDUSDT-fundingRate-2026-11.zip", nov_fr_zip),
+    ):
+        url = f"https://data.binance.vision/data/futures/um/{suffix}"
+        blobs[url] = data
+        blobs[f"{url}.CHECKSUM"] = (
+            f"{hashlib.sha256(data).hexdigest()}  f.zip\n".encode()
+        )
+
+    async def _fetcher(url: str) -> tuple[int, bytes]:
+        return (200, blobs[url]) if url in blobs else (404, b"")
+
+    rest_times = [d_dec01 + timedelta(hours=h) for h in range(4 * 24 + 5)] + [
+        d_dec05 + timedelta(hours=8),
+        d_dec05 + timedelta(hours=12),
+    ]
+    rest_rows = [
+        {
+            "symbol": "BARDUSDT",
+            "fundingTime": int(ts.timestamp() * 1000),
+            "fundingRate": "0.0001",
+        }
+        for ts in rest_times
+    ]
+
+    class _MockRestClient:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def funding_rate(self, **kwargs: Any) -> list[dict[str, Any]]:
+            self.calls += 1
+            st = kwargs.get("start_time") or 0
+            lim = kwargs.get("limit") or 1000
+            return [r for r in rest_rows if r["fundingTime"] >= st][:lim]
+
+    active = [
+        {"symbol": "BARD-USDT-SWAP", "binance_symbol": "BARDUSDT", "onboard_at": None}
+    ]
+
+    # 1) REST funding error aborts run_history BEFORE writing any row or progress!
+    class _FailingRestClient:
+        async def funding_rate(self, **_: Any) -> list[dict[str, Any]]:
+            raise RuntimeError("REST funding unavailable")
+
+    conn_fail = _FakeConn(active_symbols=active)
+    async with ArchiveDownloader(tmp_path / "fail", fetcher=_fetcher) as dl_fail:
+        with pytest.raises(RuntimeError, match="REST funding unavailable"):
+            await run_history(
+                _FakePool(conn_fail),
+                since=day,
+                until=day,
+                work_dir=tmp_path / "fail",
+                workers=1,
+                downloader=dl_fail,
+                rest_client=_FailingRestClient(),
+            )
+    assert conn_fail.copied == []
+    assert conn_fail.progress == []
+    assert conn_fail.comp_job["scheduled"] is True
+
+    # 2) Successful REST fetch transitions interval 1 -> 4 at 07:59 (end=08:00)
+    #    and records source_files["fundingRate_rest"] is True.
+    rest_client = _MockRestClient()
+    conn_ok = _FakeConn(active_symbols=active)
+    async with ArchiveDownloader(tmp_path / "ok", fetcher=_fetcher) as dl_ok:
+        res = await run_history(
+            _FakePool(conn_ok),
+            since=day,
+            until=day,
+            work_dir=tmp_path / "ok",
+            workers=1,
+            downloader=dl_ok,
+            rest_client=rest_client,
+        )
+    assert res["errors"] == 0
+    assert res["rows_written"] == 8
+    assert rest_client.calls == 1
+    done_rec = conn_ok.progress[-1]
+    assert done_rec[2] == "done"
+    assert json.loads(done_rec[4])["fundingRate_rest"] is True
+
+    idx_time = ALL_COLUMNS.index("time")
+    idx_iv = ALL_COLUMNS.index("funding_interval_hours")
+    by_min = {rec[idx_time]: rec[idx_iv] for rec in conn_ok.copied[0][1]}
+    assert by_min[d_dec05 + timedelta(hours=7, minutes=58)] == 1
+    assert by_min[d_dec05 + timedelta(hours=7, minutes=59)] == 4
+    assert by_min[d_dec05 + timedelta(hours=8, minutes=0)] == 4
+
+    # 3) _recompute_for_proof (--spot-audit / --overlap) uses exact same REST path.
+    proof_rest = _MockRestClient()
+    async with ArchiveDownloader(tmp_path / "proof", fetcher=_fetcher) as dl_proof:
+        recompute = await hist._recompute_for_proof(
+            _FakePool(conn_ok), dl_proof, None, {}, rest_client=proof_rest
+        )
+        r_before = await recompute(
+            "BARD-USDT-SWAP", d_dec05 + timedelta(hours=7, minutes=58)
+        )
+        r_after = await recompute(
+            "BARD-USDT-SWAP", d_dec05 + timedelta(hours=7, minutes=59)
+        )
+    assert r_before is not None and r_before["funding_interval_hours"] == 1
+    assert r_after is not None and r_after["funding_interval_hours"] == 4
+    assert proof_rest.calls == 1
+
+
+def test_import_history_modules_with_cryptofeed_blocked():
+    """Fresh Python process proves history* + rest import cleanly without cryptofeed."""
+    script = """
+import sys
+
+class _BlockCryptofeed:
+    def find_spec(self, fullname, path, target=None):
+        if fullname == "cryptofeed" or fullname.startswith("cryptofeed."):
+            raise ModuleNotFoundError("cryptofeed blocked by test")
+        return None
+
+sys.meta_path.insert(0, _BlockCryptofeed())
+sys.modules["cryptofeed"] = None
+
+import backend.binance.history
+import backend.binance.history_sources
+import backend.binance.history_proof
+import backend.binance.rest
+
+assert sys.modules.get("cryptofeed") is None
+assert "backend.binance.ingest" not in sys.modules
+assert "backend.binance.refill" not in sys.modules
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"

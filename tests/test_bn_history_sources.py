@@ -6,11 +6,13 @@ import asyncio
 import hashlib
 import io
 import sys
+import time
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 
@@ -28,7 +30,9 @@ from backend.binance.history_sources import (
     archive_url,
     build_archive_day_rows,
     estimate_funding_series,
+    fetch_rest_funding_settlements,
     funding_interval_at,
+    merge_funding_settlements,
     parse_funding_rate_zip,
     parse_kline_zip,
     parse_metrics_zip,
@@ -798,3 +802,323 @@ def test_build_archive_day_rows_collection_modes_candles_only_and_incomplete_day
     assert r_resumed["basis_status"] == "VALID"
     assert r_resumed["cvd"] is None
     assert r_resumed["cvd_status"] == "INCOMPLETE_DAY"
+
+
+def test_archive_url_unicode_chinese_symbols_and_ascii_local_paths(tmp_path: Path):
+    chinese_symbols = (
+        "哈基米USDT",
+        "币安人生USDT",
+        "我踏马来了USDT",
+        "牛来USDT",
+        "龙虾USDT",
+    )
+    good_zip = _make_zip_bytes("a.csv", "1,2,3\n")
+    good_sha = hashlib.sha256(good_zip).hexdigest()
+
+    urls: list[str] = []
+    for sym in chinese_symbols:
+        qsym = quote(sym, safe="")
+        assert qsym != sym and qsym.isascii()
+        u_k = archive_url("klines", sym, "2026-11", monthly=True)
+        assert (
+            u_k == f"{ARCHIVE_BASE_URL}/monthly/klines/{qsym}/1m/{qsym}-1m-2026-11.zip"
+        )
+        assert u_k.isascii()
+        u_fr = archive_url("fundingRate", sym, "2026-11", monthly=True)
+        assert u_fr == (
+            f"{ARCHIVE_BASE_URL}/monthly/fundingRate/"
+            f"{qsym}/{qsym}-fundingRate-2026-11.zip"
+        )
+        u_m = archive_url("metrics", sym, "2026-11-05", monthly=False)
+        assert (
+            u_m
+            == f"{ARCHIVE_BASE_URL}/daily/metrics/{qsym}/{qsym}-metrics-2026-11-05.zip"
+        )
+        urls.append(u_k)
+
+    # All invalid symbols must be refused.
+    for bad in (
+        "",
+        "../x",
+        "a/b",
+        "a%2f",
+        "BTC USDT",
+        "BTC?x",
+        "BTC#x",
+        " BTCUSDT",
+        "BTCUSDT ",
+        "BTC\tUSDT",
+        "BTC.USDT",
+    ):
+        with pytest.raises(ValueError):
+            archive_url("klines", bad, "2026-11", monthly=True)
+
+    async def fake_fetch(url: str) -> tuple[int, bytes]:
+        if url.endswith(".CHECKSUM"):
+            return 200, f"{good_sha}  f.zip\n".encode()
+        return 200, good_zip
+
+    async def _run() -> None:
+        dl = ArchiveDownloader(tmp_path, fetcher=fake_fetch)
+        paths = [await dl.download(u, verify_checksum=True) for u in urls]
+        assert all(p is not None and p.exists() for p in paths)
+        names = [p.name for p in paths if p is not None]
+        assert len(set(names)) == len(chinese_symbols)
+        for name in names:
+            assert name.isascii(), f"Local filename not ASCII: {name!r}"
+            assert name.endswith(".zip")
+
+    asyncio.run(_run())
+
+
+def test_fetch_rest_funding_settlements_pagination_merge_and_interval_transition(
+    tmp_path: Path,
+):
+    d_nov30 = datetime(2026, 11, 30, 0, 0, tzinfo=UTC)
+    d_dec01 = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+    d_dec05 = datetime(2026, 12, 5, 0, 0, tzinfo=UTC)
+
+    # 1. Multi-page pagination with shared-timestamp boundary + 1s pacing + ms jitter.
+    t0 = _ms(d_dec01)
+    t1 = _ms(d_dec01 + timedelta(hours=1))
+    t2 = _ms(d_dec01 + timedelta(hours=2))
+    all_items = [
+        {"symbol": "ACEUSDT", "fundingTime": t0 + 12, "fundingRate": "0.0001"},
+        {"symbol": "BTCUSDT", "fundingTime": t1, "fundingRate": "0.0002"},
+        {"symbol": "ACEUSDT", "fundingTime": t1, "fundingRate": "0.0003"},
+        {"symbol": "ETHUSDT", "fundingTime": t1, "fundingRate": "0.0004"},
+        {"symbol": "ACEUSDT", "fundingTime": t2 + 5, "fundingRate": "-0.0001"},
+    ]
+
+    class _PagedClient:
+        def __init__(self) -> None:
+            self.calls: list[tuple[int | None, int | None]] = []
+
+        async def funding_rate(
+            self,
+            *,
+            symbol: str | None = None,
+            start_time: int | None = None,
+            end_time: int | None = None,
+            limit: int | None = None,
+        ) -> list[dict[str, Any]]:
+            self.calls.append((start_time, limit))
+            filtered = [x for x in all_items if x["fundingTime"] >= (start_time or 0)]
+            return filtered[: limit or 1000]
+
+    sleeps: list[float] = []
+
+    async def fake_sleep(sec: float) -> None:
+        sleeps.append(sec)
+
+    client = _PagedClient()
+    res = asyncio.run(
+        fetch_rest_funding_settlements(
+            d_dec01,
+            client=client,
+            page_limit=3,
+            pace_seconds=1.0,
+            sleep=fake_sleep,
+        )
+    )
+    # Page 1: 3 items (min=t0+12, max=t1); page 2 starts at t1 and gets next 3;
+    # page 3 advances cleanly without dropping any symbol at t1.
+    assert len(sleeps) >= 1 and all(s == 1.0 for s in sleeps)
+    assert set(res) == {"ACEUSDT", "BTCUSDT", "ETHUSDT"}
+    assert res["ACEUSDT"] == [
+        (d_dec01, None, Decimal("0.0001")),
+        (d_dec01 + timedelta(hours=1), None, Decimal("0.0003")),
+        (d_dec01 + timedelta(hours=2), None, Decimal("-0.0001")),
+    ]
+    assert res["ETHUSDT"] == [(d_dec01 + timedelta(hours=1), None, Decimal("0.0004"))]
+
+    # Fail-fast on REST exception or bad payload type.
+    class _BrokenClient:
+        async def funding_rate(self, **_: Any) -> Any:
+            raise RuntimeError("503 upstream")
+
+    with pytest.raises(RuntimeError, match="503 upstream"):
+        asyncio.run(
+            fetch_rest_funding_settlements(
+                d_dec01, client=_BrokenClient(), sleep=fake_sleep
+            )
+        )
+
+    class _BadPayloadClient:
+        async def funding_rate(self, **_: Any) -> Any:
+            return {"code": -1003, "msg": "too many requests"}
+
+    with pytest.raises(ValueError, match="Unexpected"):
+        asyncio.run(
+            fetch_rest_funding_settlements(
+                d_dec01, client=_BadPayloadClient(), sleep=fake_sleep
+            )
+        )
+
+    # 2. Interval transition: 1h in November (monthly ZIP), 4h from 2026-12-05 (REST).
+    nov_lines = ["calc_time,funding_interval_hours,last_funding_rate"]
+    for h in range(24):
+        nov_lines.append(f"{_ms(d_nov30 + timedelta(hours=h))},1,0.0001")
+    nov_zip = _write_zip(tmp_path / "nov_fr.zip", "fr.csv", "\n".join(nov_lines) + "\n")
+    file_settlements = parse_funding_rate_zip(nov_zip)
+
+    # REST: 1h settlements through 2026-12-05 04:00, then 4h settlements (08:00, 12:00).
+    rest_times = [d_dec01 + timedelta(hours=h) for h in range(4 * 24 + 5)] + [
+        d_dec05 + timedelta(hours=8),
+        d_dec05 + timedelta(hours=12),
+    ]
+    rest_items = [
+        {"symbol": "BARDUSDT", "fundingTime": _ms(ts), "fundingRate": "0.0001"}
+        for ts in rest_times
+    ]
+
+    class _TransClient:
+        async def funding_rate(self, **kwargs: Any) -> list[dict[str, Any]]:
+            st = kwargs.get("start_time") or 0
+            lim = kwargs.get("limit") or 1000
+            return [x for x in rest_items if x["fundingTime"] >= st][:lim]
+
+    rest_map = asyncio.run(
+        fetch_rest_funding_settlements(d_dec01, client=_TransClient(), sleep=fake_sleep)
+    )
+    merged = merge_funding_settlements(file_settlements, rest_map["BARDUSDT"])
+
+    # Before first completed 4h gap (07:58, end=07:59) -> 1; at 07:59 (end=08:00) -> 4!
+    assert funding_interval_at(d_dec05 + timedelta(hours=7, minutes=58), merged) == 1
+    assert funding_interval_at(d_dec05 + timedelta(hours=7, minutes=59), merged) == 4
+    assert funding_interval_at(d_dec05 + timedelta(hours=8, minutes=0), merged) == 4
+
+    klines = {
+        d_dec05 + timedelta(minutes=m): _kline_dict(d_dec05 + timedelta(minutes=m))
+        for m in range(7 * 60 + 50, 8 * 60 + 5)
+    }
+    prem = {
+        d_dec05 + timedelta(minutes=m): (
+            Decimal("0.0002"),
+            Decimal("0.0002"),
+            Decimal("0.0002"),
+            Decimal("0.0002"),
+        )
+        for m in range(3 * 60, 8 * 60 + 5)
+    }
+    rows = build_archive_day_rows(
+        "BARD-USDT-SWAP",
+        date(2026, 12, 5),
+        klines=klines,
+        mark_ohlc={},
+        index_ohlc={},
+        prem_ohlc=prem,
+        settlements=merged,
+        metrics=[],
+        end_exclusive=d_dec05 + timedelta(hours=8, minutes=5),
+    )
+    by_min = {r["time"]: r for r in rows}
+    assert (
+        by_min[d_dec05 + timedelta(hours=7, minutes=58)]["funding_interval_hours"] == 1
+    )
+    assert (
+        by_min[d_dec05 + timedelta(hours=7, minutes=59)]["funding_interval_hours"] == 4
+    )
+    assert (
+        by_min[d_dec05 + timedelta(hours=8, minutes=0)]["funding_interval_hours"] == 4
+    )
+
+
+def test_windowed_parse_full_month_bit_identical_and_speed(tmp_path: Path):
+    """43,200 rows x 4 monthly ZIPs: windowed parse is bit-identical and < 1.3s."""
+    month_start = datetime(2026, 11, 1, 0, 0, tzinfo=UTC)
+    total_mins = 30 * 1440  # 43,200 rows (full November)
+    base_ms = _ms(month_start)
+
+    k_lines = [
+        "open_time,open,high,low,close,volume,close_time,quote_volume,count,taker_buy_volume,taker_buy_quote_volume,ignore"
+    ]
+    m_lines = ["open_time,open,high,low,close,ignore,close_time,i1,i2,i3,i4,i5"]
+    i_lines = ["open_time,open,high,low,close,ignore,close_time,i1,i2,i3,i4,i5"]
+    p_lines = ["open_time,open,high,low,close,ignore,close_time,i1,i2,i3,i4,i5"]
+
+    for idx in range(total_mins):
+        ms = base_ms + idx * 60_000
+        px = 100.0 + (idx % 200) * 0.05
+        k_lines.append(
+            f"{ms},{px:.2f},{px + 0.5:.2f},{px - 0.5:.2f},{px + 0.1:.2f},"
+            f"12.5,{ms + 59999},{px * 12.5:.2f},30,7.0,{px * 7.0:.2f},0"
+        )
+        m_lines.append(
+            f"{ms},{px + 0.05:.2f},{px + 0.55:.2f},{px - 0.45:.2f},"
+            f"{px + 0.15:.2f},0,{ms + 59999},0,0,0,0,0"
+        )
+        i_lines.append(
+            f"{ms},{px:.2f},{px + 0.5:.2f},{px - 0.5:.2f},"
+            f"{px + 0.1:.2f},0,{ms + 59999},0,0,0,0,0"
+        )
+        pr = 0.0001 + (idx % 20 - 10) * 0.00001
+        p_lines.append(
+            f"{ms},{pr:.6f},{pr + 0.00005:.6f},{pr - 0.00005:.6f},"
+            f"{pr:.6f},0,{ms + 59999},0,0,0,0,0"
+        )
+
+    k_zip = _write_zip(tmp_path / "k_nov.zip", "k.csv", "\n".join(k_lines) + "\n")
+    m_zip = _write_zip(tmp_path / "m_nov.zip", "m.csv", "\n".join(m_lines) + "\n")
+    i_zip = _write_zip(tmp_path / "i_nov.zip", "i.csv", "\n".join(i_lines) + "\n")
+    p_zip = _write_zip(tmp_path / "p_nov.zip", "p.csv", "\n".join(p_lines) + "\n")
+
+    day = date(2026, 11, 20)
+    day_start = datetime(2026, 11, 20, 0, 0, tzinfo=UTC)
+    win_start = day_start - timedelta(hours=24)
+    win_end = day_start + timedelta(days=1)
+
+    settlements = [
+        (month_start + timedelta(hours=8 * j), 8, Decimal("0.0001")) for j in range(90)
+    ]
+
+    # 1. Full parse (unwindowed)
+    k_full = parse_kline_zip(k_zip)
+    m_full = parse_price_kline_zip(m_zip)
+    i_full = parse_price_kline_zip(i_zip)
+    p_full = parse_price_kline_zip(p_zip)
+    rows_full = build_archive_day_rows(
+        "ENA-USDT-SWAP",
+        day,
+        klines=k_full,
+        mark_ohlc=m_full,
+        index_ohlc=i_full,
+        prem_ohlc=p_full,
+        settlements=settlements,
+        metrics=[],
+        end_exclusive=win_end,
+    )
+
+    # 2. Windowed parse + build_archive_day_rows (timed!)
+    t0 = time.perf_counter()
+    k_win = parse_kline_zip(k_zip, win_start, win_end)
+    m_win = parse_price_kline_zip(m_zip, win_start, win_end)
+    i_win = parse_price_kline_zip(i_zip, win_start, win_end)
+    p_win = parse_price_kline_zip(p_zip, win_start, win_end)
+    rows_win = build_archive_day_rows(
+        "ENA-USDT-SWAP",
+        day,
+        klines=k_win,
+        mark_ohlc=m_win,
+        index_ohlc=i_win,
+        prem_ohlc=p_win,
+        settlements=settlements,
+        metrics=[],
+        end_exclusive=win_end,
+    )
+    elapsed_s = time.perf_counter() - t0
+
+    # Parser outputs match filtered full dicts exactly.
+    assert k_win == {t: v for t, v in k_full.items() if win_start <= t < win_end}
+    assert m_win == {t: v for t, v in m_full.items() if win_start <= t < win_end}
+    assert i_win == {t: v for t, v in i_full.items() if win_start <= t < win_end}
+    assert p_win == {t: v for t, v in p_full.items() if win_start <= t < win_end}
+    assert len(k_win) == 2880
+
+    # Built day rows are 100% bit-identical across all 1,440 minutes!
+    assert len(rows_win) == 1440
+    assert rows_win == rows_full
+    print(f"NOV_COIN_DAY_WINDOWED_SECONDS={elapsed_s:.3f}")
+    assert elapsed_s < 1.3, (
+        f"Windowed November coin-day took {elapsed_s:.3f}s (>= 1.3s)"
+    )

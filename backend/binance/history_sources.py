@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import numpy as np
 
@@ -40,7 +40,10 @@ ARCHIVE_OI_MAX_AGE = 360
 ARCHIVE_OI_DELAY_S = 60
 ARCHIVE_RATIO_DELAY_S = 280
 ARCHIVE_RATIO_MAX_AGE = 600
+FUNDING_REST_PAGE_LIMIT = 1000
+FUNDING_REST_PACE_SECONDS = 1.0
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _MIN = timedelta(minutes=1)
 _KLINE_DS = frozenset(
     {"klines", "markPriceKlines", "indexPriceKlines", "premiumIndexKlines"}
@@ -53,22 +56,28 @@ _RETRY_ERRS: tuple[type[BaseException], ...] = (
 )
 
 
+def _valid_symbol(sym: str) -> bool:
+    return bool(sym) and all(ch.isalnum() or ch in "_-" for ch in sym)
+
+
 def archive_url(
     dataset: str, binance_symbol: str, period: str, *, monthly: bool
 ) -> str:
     """Build deterministic data.binance.vision USDT-M archive URL."""
-    sym, per = binance_symbol.strip().upper(), period.strip()
-    if not _TOKEN.match(sym) or not _TOKEN.match(per):
+    sym, per = binance_symbol.upper(), period.strip()
+    if not _valid_symbol(sym) or not _TOKEN.match(per):
         raise ValueError(f"Invalid symbol/period: {binance_symbol!r}, {period!r}")
+    qsym = quote(sym, safe="")
     if dataset in _KLINE_DS:
         g = "monthly" if monthly else "daily"
-        return f"{ARCHIVE_BASE_URL}/{g}/{dataset}/{sym}/1m/{sym}-1m-{per}.zip"
+        return f"{ARCHIVE_BASE_URL}/{g}/{dataset}/{qsym}/1m/{qsym}-1m-{per}.zip"
     if dataset == "fundingRate" and monthly:
         return (
-            f"{ARCHIVE_BASE_URL}/monthly/fundingRate/{sym}/{sym}-fundingRate-{per}.zip"
+            f"{ARCHIVE_BASE_URL}/monthly/fundingRate/"
+            f"{qsym}/{qsym}-fundingRate-{per}.zip"
         )
     if dataset == "metrics" and not monthly:
-        return f"{ARCHIVE_BASE_URL}/daily/metrics/{sym}/{sym}-metrics-{per}.zip"
+        return f"{ARCHIVE_BASE_URL}/daily/metrics/{qsym}/{qsym}-metrics-{per}.zip"
     raise ValueError(f"Unsupported archive dataset/granularity: {dataset!r}")
 
 
@@ -177,10 +186,16 @@ class ArchiveDownloader:
                 hashlib.sha256(data).hexdigest(), exp
             ):
                 raise ValueError(f"SHA-256 checksum mismatch for {url}")
-        base = re.sub(
-            r"[^A-Za-z0-9._-]+", "_", Path(urlparse(url).path).name or "a.zip"
+        base = (
+            re.sub(
+                r"[^A-Za-z0-9._-]+", "_", Path(urlparse(url).path).name or "a.zip"
+            ).strip("_")
+            or "a.zip"
         )
-        dest = self.work_dir / f"{hashlib.sha256(url.encode()).hexdigest()[:12]}_{base}"
+        dest = (
+            self.work_dir
+            / f"{hashlib.sha256(url.encode('utf-8')).hexdigest()[:12]}_{base}"
+        )
         tmp = self.work_dir / f".{dest.name}.{uuid.uuid4().hex}.part"
         try:
             tmp.write_bytes(data)
@@ -235,15 +250,85 @@ def _is_hdr(cell: str) -> bool:
     return bool(s) and not (s[0].isdigit() or s[0] == "-")
 
 
-def parse_kline_zip(path: Path | str) -> dict[datetime, dict[str, Any]]:
+def _dt_to_ms_ceil(dt: datetime | None) -> int | None:
+    if dt is None:
+        return None
+    u = (
+        dt.astimezone(timezone.utc)
+        if dt.tzinfo is not None
+        else dt.replace(tzinfo=timezone.utc)
+    )
+    delta = u - _EPOCH
+    total_us = (delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds
+    return (total_us + 999) // 1000
+
+
+def _iter_kline_rows(
+    path: Path | str,
+    start_ms: int | None,
+    end_ms: int | None,
+):
+    """Stream (utc_minute, fields) from kline ZIP, skipping out-of-range rows first."""
+    with zipfile.ZipFile(path, "r") as zf:
+        names = [n for n in zf.namelist() if not n.endswith("/")]
+        if not names:
+            raise ValueError(f"Empty zip archive: {path}")
+        for name in names:
+            data = zf.read(name)
+            if data.startswith(b"\xef\xbb\xbf"):
+                data = data[3:]
+            first_row = True
+            for line in data.splitlines():
+                if not line:
+                    continue
+                comma = line.find(b",")
+                if comma < 0:
+                    if not line.strip():
+                        continue
+                    if first_row:
+                        first_row = False
+                        s0 = line.strip()
+                        if s0 and not (48 <= s0[0] <= 57 or s0[0] == 45):
+                            continue
+                    raise ValueError("Malformed kline row (missing comma)")
+                first = line[:comma].strip()
+                if len(first) >= 2 and first[0] == 34 and first[-1] == 34:
+                    first = first[1:-1].strip()
+                if not first:
+                    if not line.replace(b",", b"").strip():
+                        continue
+                    raise ValueError("Invalid epoch ms: ''")
+                if first_row:
+                    first_row = False
+                    if not (48 <= first[0] <= 57 or first[0] == 45):
+                        continue
+                try:
+                    ms = int(first)
+                except ValueError as exc:
+                    raise ValueError(f"Invalid epoch ms: {first!r}") from exc
+                if (start_ms is not None and ms < start_ms) or (
+                    end_ms is not None and ms >= end_ms
+                ):
+                    continue
+                if ms <= 0 or ms % 60_000 != 0:
+                    raise ValueError(f"Invalid epoch ms: {first!r}")
+                t = datetime.fromtimestamp(ms / 1000.0, tz=timezone.utc)
+                text = line.decode("utf-8")
+                cols = next(csv.reader([text])) if '"' in text else text.split(",")
+                yield t, cols
+
+
+def parse_kline_zip(
+    path: Path | str,
+    start: datetime | None = None,
+    end: datetime | None = None,
+) -> dict[datetime, dict[str, Any]]:
     """Parse 1m klines zip into UTC-minute dict with numeric & OHLC checks."""
+    start_ms, end_ms = _dt_to_ms_ceil(start), _dt_to_ms_ceil(end)
     out: dict[datetime, dict[str, Any]] = {}
-    for i, r in enumerate(_zip_rows(path)):
-        if i == 0 and _is_hdr(r[0]):
-            continue
+    for t, r in _iter_kline_rows(path, start_ms, end_ms):
         if len(r) < 11:
             raise ValueError(f"Malformed kline row (len={len(r)})")
-        t = _ms_utc(r[0], minute=True)
         op, hi, lo, cl = (_dec(r[j], pos=True) for j in (1, 2, 3, 4))
         trades = int(r[8].strip())
         if not (lo <= op <= hi and lo <= cl <= hi) or trades < 0:
@@ -264,15 +349,15 @@ def parse_kline_zip(path: Path | str) -> dict[datetime, dict[str, Any]]:
 
 def parse_price_kline_zip(
     path: Path | str,
+    start: datetime | None = None,
+    end: datetime | None = None,
 ) -> dict[datetime, tuple[Decimal, Decimal, Decimal, Decimal]]:
     """Parse mark/index/premiumIndex 1m klines zip into minute -> (o, h, l, c)."""
+    start_ms, end_ms = _dt_to_ms_ceil(start), _dt_to_ms_ceil(end)
     out: dict[datetime, tuple[Decimal, Decimal, Decimal, Decimal]] = {}
-    for i, r in enumerate(_zip_rows(path)):
-        if i == 0 and _is_hdr(r[0]):
-            continue
+    for t, r in _iter_kline_rows(path, start_ms, end_ms):
         if len(r) < 5:
             raise ValueError(f"Malformed price kline row (len={len(r)})")
-        t = _ms_utc(r[0], minute=True)
         op, hi, lo, cl = (_dec(r[j], neg=True) for j in (1, 2, 3, 4))
         if not (lo <= op <= hi and lo <= cl <= hi):
             raise ValueError(f"Invalid price OHLC at {t}")
@@ -299,6 +384,131 @@ def parse_funding_rate_zip(
             raise ValueError(f"Malformed fundingRate row (len={len(r)})")
     rows.sort(key=lambda x: x[0])
     return rows
+
+
+def merge_funding_settlements(
+    *sources: Sequence[tuple[datetime, int | None, Decimal]],
+) -> list[tuple[datetime, int | None, Decimal]]:
+    """Merge funding settlements by UTC time (deduped, sorted ascending)."""
+    by_time: dict[datetime, tuple[datetime, int | None, Decimal]] = {}
+    for seq in sources:
+        for ts, iv, rate in seq:
+            tu = ts.astimezone(timezone.utc)
+            prev = by_time.get(tu)
+            if prev is None:
+                by_time[tu] = (tu, iv, rate)
+            else:
+                by_time[tu] = (tu, iv if iv is not None else prev[1], rate)
+    return [by_time[k] for k in sorted(by_time)]
+
+
+def _parse_rest_funding_item(
+    item: Any,
+) -> tuple[str, int, tuple[datetime, int | None, Decimal]] | None:
+    if not isinstance(item, Mapping):
+        return None
+    raw_sym = item.get("symbol")
+    if not isinstance(raw_sym, str) or not raw_sym.strip():
+        return None
+    raw_ts = item.get("fundingTime")
+    if raw_ts is None or isinstance(raw_ts, bool):
+        return None
+    try:
+        raw_ms = int(raw_ts)
+    except (TypeError, ValueError):
+        return None
+    if raw_ms <= 0:
+        return None
+    raw_rate = item.get("fundingRate")
+    if raw_rate is None or raw_rate == "":
+        return None
+    try:
+        rate = Decimal(str(raw_rate).strip())
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if not rate.is_finite():
+        return None
+    minute_ms = (raw_ms // 60_000) * 60_000
+    settled_at = datetime.fromtimestamp(minute_ms / 1000.0, tz=timezone.utc)
+    return raw_sym.strip().upper(), raw_ms, (settled_at, None, rate)
+
+
+async def fetch_rest_funding_settlements(
+    start: datetime,
+    *,
+    end: datetime | None = None,
+    client: Any | None = None,
+    pace_seconds: float = FUNDING_REST_PACE_SECONDS,
+    page_limit: int = FUNDING_REST_PAGE_LIMIT,
+    sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+) -> dict[str, list[tuple[datetime, int | None, Decimal]]]:
+    """Fetch global /fapi/v1/fundingRate via BinanceRestClient, paced at 1 req/s.
+
+    Fails fast on any REST error (no silent fallback). Imports BinanceRestClient
+    lazily from backend.binance.rest (uses ccxt, never cryptofeed).
+    """
+    start_ms = _dt_to_ms_ceil(start)
+    assert start_ms is not None
+    end_ms = _dt_to_ms_ceil(end)
+    if end_ms is not None and end_ms < start_ms:
+        return {}
+
+    own_client = client is None
+    if own_client:
+        from backend.binance.rest import BinanceRestClient
+
+        client = BinanceRestClient()
+
+    by_symbol: dict[str, dict[datetime, tuple[datetime, int | None, Decimal]]] = {}
+    cursor_ms = start_ms
+    pages = 0
+    try:
+        while True:
+            if pages > 0 and pace_seconds > 0:
+                await sleep(pace_seconds)
+            kwargs: dict[str, Any] = {"limit": page_limit, "start_time": cursor_ms}
+            if end_ms is not None:
+                kwargs["end_time"] = end_ms
+            rows = await client.funding_rate(**kwargs)
+            pages += 1
+            if not isinstance(rows, list):
+                raise ValueError(
+                    f"Unexpected /fapi/v1/fundingRate payload: {type(rows).__name__}"
+                )
+            if not rows:
+                break
+            raw_times: list[int] = []
+            for item in rows:
+                parsed = _parse_rest_funding_item(item)
+                if parsed is None:
+                    continue
+                bsym, raw_ms, entry = parsed
+                raw_times.append(raw_ms)
+                if end_ms is not None and raw_ms > end_ms:
+                    continue
+                by_symbol.setdefault(bsym, {})[entry[0]] = entry
+            if not raw_times:
+                raise ValueError(
+                    "REST /fapi/v1/fundingRate page contained no valid fundingTime rows"
+                )
+            min_ms, max_ms = min(raw_times), max(raw_times)
+            if len(rows) < page_limit:
+                break
+            if max_ms == min_ms or max_ms < cursor_ms:
+                next_cursor_ms = max(max_ms, cursor_ms) + 1
+            else:
+                next_cursor_ms = max_ms
+            if end_ms is not None and next_cursor_ms > end_ms:
+                break
+            cursor_ms = next_cursor_ms
+    finally:
+        if own_client:
+            await client.close()
+
+    return {
+        bsym: [entries[t] for t in sorted(entries)]
+        for bsym, entries in by_symbol.items()
+    }
 
 
 def parse_metrics_zip(path: Path | str) -> list[dict[str, Any]]:
