@@ -24,6 +24,7 @@ from typing import Literal
 
 from pydantic import BaseModel, field_validator
 
+from backend.config.settings import venue_cache_key
 from backend.library.case_anchors import score_slot_candidates
 from backend.opportunities.common import (
     EXCLUDED_SYMBOLS,
@@ -1465,6 +1466,7 @@ async def publish_slots_redis(
     thin_book_keys: (
         set[tuple[str, Direction]] | frozenset[tuple[str, Direction]]
     ) = frozenset(),
+    venue: str = "okx",
 ) -> None:
     if redis is None:
         return
@@ -1505,7 +1507,7 @@ async def publish_slots_redis(
         "slots": serialized,
     }
     await redis.set(
-        PICK_SLOTS_REDIS_KEY,
+        venue_cache_key(PICK_SLOTS_REDIS_KEY, venue),
         json.dumps(payload),
         ex=PICK_SLOTS_REDIS_TTL,
     )

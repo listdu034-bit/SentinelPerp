@@ -5,10 +5,12 @@ import logging
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from redis.exceptions import RedisError
 
 from backend.api.dependencies import get_db, get_redis
+from backend.api.pipeline import request_venue
+from backend.config.settings import venue_cache_key
 from backend.library.cycle_detector import DAY
 from backend.library.cycle_matches import RISE_BUCKETS, latest_match
 from backend.library.cycle_profiles import first_hour, segments
@@ -265,14 +267,16 @@ async def cycle_stats(db: DB):
 
 @router.get("/open")
 async def open_cycles(
+    request: Request,
     db: DB,
     redis: Redis,
     symbol: Annotated[str | None, Query(max_length=100)] = None,
 ):
+    cache_key = venue_cache_key(OPEN_CYCLES_CACHE_KEY, request_venue(request))
     payload = None
     if redis is not None:
         try:
-            cached = await redis.get(OPEN_CYCLES_CACHE_KEY)
+            cached = await redis.get(cache_key)
             if cached:
                 payload = decode(cached)
         except (RedisError, OSError):
@@ -282,7 +286,7 @@ async def open_cycles(
         if redis is not None:
             try:
                 await redis.set(
-                    OPEN_CYCLES_CACHE_KEY,
+                    cache_key,
                     json.dumps(payload, allow_nan=False),
                     ex=OPEN_CYCLES_CACHE_TTL,
                 )
@@ -292,21 +296,25 @@ async def open_cycles(
 
 
 @router.get("/rules")
-async def library_rules(db: DB, redis: Redis):
+async def library_rules(request: Request, db: DB, redis: Redis):
+    venue = request_venue(request)
+    cache_key = venue_cache_key(LIBRARY_RULES_CACHE_KEY, venue)
     payload = None
     if redis is not None:
         try:
-            cached = await redis.get(LIBRARY_RULES_CACHE_KEY)
+            cached = await redis.get(cache_key)
             if cached:
                 payload = decode(cached)
         except (RedisError, OSError):
             log.warning("library_rules redis get failed; falling back to DB")
     if payload is None:
         payload = await read_library_rules(db)
+        if venue == "binance" and isinstance(payload, dict):
+            payload = {**payload, "venue": "binance"}
         if redis is not None:
             try:
                 await redis.set(
-                    LIBRARY_RULES_CACHE_KEY,
+                    cache_key,
                     json.dumps(payload, allow_nan=False),
                     ex=LIBRARY_RULES_CACHE_TTL,
                 )

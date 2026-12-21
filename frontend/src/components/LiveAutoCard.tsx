@@ -16,6 +16,7 @@ export const LIVE_AUTO_QUERY_KEY = ['okx-live-auto-bot'] as const;
 export const LIVE_ARM_CONFIRM_PHRASE = '开启实盘自动交易';
 
 const BANNER_TEXT = '前瞻样本不足（2027-01-25 复查），开启即用真实资金';
+const TRADING_DISABLED_REASON = '当前数据源为币安，OKX 下单已停用';
 const DEFAULT_MAX_LEVERAGE = 20;
 const DEFAULT_SAFE_LEVERAGE: LiveAutoSafeLeverage = { long: 7, short: 4 };
 const BASE_LEVERAGE_TICKS = [1, 3, 5, 10, 20] as const;
@@ -106,7 +107,7 @@ const EXIT_REASON_LABELS: Record<string, string> = {
 
 function fmtPx(value: number | null): string {
   if (value == null || !Number.isFinite(value)) return '—';
-  return Number(value.toPrecision(6)).toString();
+  return value.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 6 });
 }
 
 function shortSym(symbol: string): string {
@@ -125,6 +126,9 @@ function exitLabel(reason: string | null, signalLabel: string | null): string {
 
 function statePillText(bot?: LiveAutoStatusResponse): { text: string; tone: 'armed' | 'stopped' | 'idle' } {
   if (!bot) return { text: '未开启', tone: 'idle' };
+  if (bot.trading_disabled || bot.venue === 'binance') {
+    return { text: '交易已停用', tone: 'stopped' };
+  }
   if (bot.armed) return { text: '运行中', tone: 'armed' };
   if (bot.disarm_reason === 'user_stop') {
     return { text: '已停止（手动停止）', tone: 'stopped' };
@@ -239,9 +243,13 @@ export default function LiveAutoCard({
   ]);
 
   const pill = statePillText(bot);
+  const isTradingDisabled = Boolean(bot?.trading_disabled || bot?.venue === 'binance');
+  const tradingDisabledReason = bot?.trading_disabled_reason?.trim() || TRADING_DISABLED_REASON;
+  const editDisabled = busy || isTradingDisabled;
+  const stopDisabled = busy || (isTradingDisabled && !bot?.armed);
   const hasSide = draftLong || draftShort;
   const needsJevKey = draftSource === 'jev' && !bot?.jev_key_configured;
-  const canArm = Boolean(bot?.key_configured) && hasSide && !needsJevKey;
+  const canArm = Boolean(bot?.key_configured) && hasSide && !needsJevKey && !isTradingDisabled;
   const ticks = leverageTicks(maxLeverage);
   const longLevWarn = sideLeverageWarning('long', draftLongLev, safeLeverage.long);
   const shortLevWarn = sideLeverageWarning('short', draftShortLev, safeLeverage.short);
@@ -413,6 +421,7 @@ export default function LiveAutoCard({
   }
 
   function openArmDialog() {
+    if (isTradingDisabled) return;
     setConfirmInput('');
     setConfirmModal(currentDraft());
   }
@@ -422,13 +431,20 @@ export default function LiveAutoCard({
 
   return (
     <section className="sg-panel live-auto-card" aria-label="实盘自动下单">
-      <div className="live-auto-banner" role="note">
-        {BANNER_TEXT}
-      </div>
+      {isTradingDisabled ? (
+        <div className="live-auto-banner is-disabled" role="note">
+          OKX 账户 · 交易已停用：{tradingDisabledReason}
+        </div>
+      ) : (
+        <div className="live-auto-banner" role="note">
+          {BANNER_TEXT}
+        </div>
+      )}
 
       <div className="live-auto-head">
         <div className="live-auto-title-row">
           <h2>实盘自动下单</h2>
+          {isTradingDisabled && <span className="live-auto-pill is-venue">OKX 账户</span>}
           <span
             className={`live-auto-pill${
               pill.tone === 'armed' ? ' is-armed' : pill.tone === 'stopped' ? ' is-stopped' : ''
@@ -452,7 +468,7 @@ export default function LiveAutoCard({
             <button
               type="button"
               className="sg-button live-auto-stop-btn"
-              disabled={busy}
+              disabled={stopDisabled}
               onClick={() => void handleStop()}
             >
               停止自动交易
@@ -496,7 +512,7 @@ export default function LiveAutoCard({
                 aria-label="允许做多"
                 aria-checked={draftLong}
                 className={`live-auto-btn is-long${draftLong ? ' is-active' : ''}`}
-                disabled={busy}
+                disabled={editDisabled}
                 onClick={() => handleSideToggle('long')}
               >
                 做多：{draftLong ? '开' : '关'}
@@ -507,7 +523,7 @@ export default function LiveAutoCard({
                 aria-label="允许做空"
                 aria-checked={draftShort}
                 className={`live-auto-btn is-short${draftShort ? ' is-active' : ''}`}
-                disabled={busy}
+                disabled={editDisabled}
                 onClick={() => handleSideToggle('short')}
               >
                 做空：{draftShort ? '开' : '关'}
@@ -521,7 +537,7 @@ export default function LiveAutoCard({
                 role="radio"
                 aria-checked={draftSource === 'jev'}
                 className={`live-auto-btn${draftSource === 'jev' ? ' is-active' : ''}`}
-                disabled={busy}
+                disabled={editDisabled}
                 onClick={() => handleSourceChange('jev')}
               >
                 Jev（默认）
@@ -531,7 +547,7 @@ export default function LiveAutoCard({
                 role="radio"
                 aria-checked={draftSource === 'rule_top2'}
                 className={`live-auto-btn${draftSource === 'rule_top2' ? ' is-active' : ''}`}
-                disabled={busy}
+                disabled={editDisabled}
                 onClick={() => handleSourceChange('rule_top2')}
               >
                 规则前 2
@@ -561,7 +577,7 @@ export default function LiveAutoCard({
                   value={draftLongLev}
                   aria-label="做多杠杆"
                   aria-valuetext={`${draftLongLev} 倍`}
-                  disabled={busy}
+                  disabled={editDisabled}
                   onChange={e => setDraftLongLev(clampLeverage(Number(e.target.value), maxLeverage))}
                   onPointerUp={() => applyArmedChange(currentDraft())}
                   onMouseUp={() => applyArmedChange(currentDraft())}
@@ -618,7 +634,7 @@ export default function LiveAutoCard({
                   value={draftShortLev}
                   aria-label="做空杠杆"
                   aria-valuetext={`${draftShortLev} 倍`}
-                  disabled={busy}
+                  disabled={editDisabled}
                   onChange={e =>
                     setDraftShortLev(clampLeverage(Number(e.target.value), maxLeverage))
                   }
@@ -669,7 +685,7 @@ export default function LiveAutoCard({
                   type="button"
                   className="live-auto-step-btn"
                   aria-label="减少最多持仓"
-                  disabled={busy || draftMaxPositions <= MIN_POSITIONS}
+                  disabled={editDisabled || draftMaxPositions <= MIN_POSITIONS}
                   onClick={() => handleMaxPositionsChange(draftMaxPositions - 1, true)}
                 >
                   −
@@ -683,7 +699,7 @@ export default function LiveAutoCard({
                   max={MAX_POSITIONS}
                   step={1}
                   value={draftMaxPositions}
-                  disabled={busy}
+                  disabled={editDisabled}
                   onChange={e => handleMaxPositionsChange(Number(e.target.value), false)}
                   onBlur={() => applyArmedChange(currentDraft())}
                   onKeyDown={e => {
@@ -698,7 +714,7 @@ export default function LiveAutoCard({
                   type="button"
                   className="live-auto-step-btn"
                   aria-label="增加最多持仓"
-                  disabled={busy || draftMaxPositions >= MAX_POSITIONS}
+                  disabled={editDisabled || draftMaxPositions >= MAX_POSITIONS}
                   onClick={() => handleMaxPositionsChange(draftMaxPositions + 1, true)}
                 >
                   +
@@ -715,7 +731,7 @@ export default function LiveAutoCard({
                   type="button"
                   className="live-auto-step-btn"
                   aria-label="减少日亏停机"
-                  disabled={busy || draftDailyLossPctInt <= MIN_DAILY_LOSS_PCT}
+                  disabled={editDisabled || draftDailyLossPctInt <= MIN_DAILY_LOSS_PCT}
                   onClick={() => handleDailyLossChange(draftDailyLossPctInt - 1, true)}
                 >
                   −
@@ -729,7 +745,7 @@ export default function LiveAutoCard({
                   max={MAX_DAILY_LOSS_PCT}
                   step={1}
                   value={draftDailyLossPctInt}
-                  disabled={busy}
+                  disabled={editDisabled}
                   onChange={e => handleDailyLossChange(Number(e.target.value), false)}
                   onBlur={() => applyArmedChange(currentDraft())}
                   onKeyDown={e => {
@@ -744,7 +760,7 @@ export default function LiveAutoCard({
                   type="button"
                   className="live-auto-step-btn"
                   aria-label="增加日亏停机"
-                  disabled={busy || draftDailyLossPctInt >= MAX_DAILY_LOSS_PCT}
+                  disabled={editDisabled || draftDailyLossPctInt >= MAX_DAILY_LOSS_PCT}
                   onClick={() => handleDailyLossChange(draftDailyLossPctInt + 1, true)}
                 >
                   +
@@ -761,7 +777,7 @@ export default function LiveAutoCard({
                   type="button"
                   className="live-auto-step-btn"
                   aria-label="减少冷却"
-                  disabled={busy || draftCooldownHours <= MIN_COOLDOWN_HOURS}
+                  disabled={editDisabled || draftCooldownHours <= MIN_COOLDOWN_HOURS}
                   onClick={() => handleCooldownChange(draftCooldownHours - 1, true)}
                 >
                   −
@@ -775,7 +791,7 @@ export default function LiveAutoCard({
                   max={MAX_COOLDOWN_HOURS}
                   step={1}
                   value={draftCooldownHours}
-                  disabled={busy}
+                  disabled={editDisabled}
                   onChange={e => handleCooldownChange(Number(e.target.value), false)}
                   onBlur={() => applyArmedChange(currentDraft())}
                   onKeyDown={e => {
@@ -790,7 +806,7 @@ export default function LiveAutoCard({
                   type="button"
                   className="live-auto-step-btn"
                   aria-label="增加冷却"
-                  disabled={busy || draftCooldownHours >= MAX_COOLDOWN_HOURS}
+                  disabled={editDisabled || draftCooldownHours >= MAX_COOLDOWN_HOURS}
                   onClick={() => handleCooldownChange(draftCooldownHours + 1, true)}
                 >
                   +
@@ -807,12 +823,18 @@ export default function LiveAutoCard({
             <span>
               自动浮盈亏 {bot.unrealized_pnl == null ? '—' : formatUsdtSigned(bot.unrealized_pnl)}
             </span>
-            {!bot.key_configured && <span className="live-auto-warn">需先配置实盘 OKX 密钥</span>}
-            {!hasSide && !bot.armed && (
-              <span className="live-auto-warn">请至少开启做多或做空方向后再启动</span>
-            )}
-            {needsJevKey && (
-              <span className="live-auto-warn">未配置 Jev Key，无法以 Jev 来源开启</span>
+            {isTradingDisabled ? (
+              <span className="live-auto-warn">{tradingDisabledReason}</span>
+            ) : (
+              <>
+                {!bot.key_configured && <span className="live-auto-warn">需先配置实盘 OKX 密钥</span>}
+                {!hasSide && !bot.armed && (
+                  <span className="live-auto-warn">请至少开启做多或做空方向后再启动</span>
+                )}
+                {needsJevKey && (
+                  <span className="live-auto-warn">未配置 Jev Key，无法以 Jev 来源开启</span>
+                )}
+              </>
             )}
           </div>
 

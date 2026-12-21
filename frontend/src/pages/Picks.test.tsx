@@ -495,3 +495,14 @@ it('shows muted 盘口太薄 badge for thin_book candidates on desktop and phone
   const phonePool = screen.getByRole('region', { name: '候选池' });
   expect(await within(phonePool).findByText('盘口太薄')).toBeTruthy();
 });
+
+it('replaces Jev ordering subtitle when trading is disabled on Binance', async () => {
+  const base = makePoolFixture();
+  mock.onGet('/api/picks/slots').reply(200, {
+    ...base,
+    venue: 'binance',
+    trading_disabled: true,
+  });
+  renderPicks();
+  expect(await screen.findByText('CANDIDATE POOL · 仅供观察 · 交易已停用')).toBeTruthy();
+});

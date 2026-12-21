@@ -14,8 +14,10 @@ from redis.exceptions import RedisError
 
 from backend.api.auth import socket_user, watch_socket_auth
 from backend.api.observe import METRICS
+from backend.api.pipeline import request_venue
 from backend.api.routes.status import market_snapshot
 from backend.api.schemas import TradeResponse
+from backend.config.settings import venue_cache_key
 
 router = APIRouter()
 log = structlog.get_logger(__name__)
@@ -93,12 +95,19 @@ def note_producer_redis_error(error):
 async def market(ws):
     """One producer per API process publishes snapshots to a Redis channel."""
     redis = ws.app.state.redis.connection()
+    venue = request_venue(ws)
+    channel = venue_cache_key("market:overview", venue)
     while True:
         try:
             async with redis.pubsub() as pubsub:
-                await pubsub.subscribe("market:overview")
+                await pubsub.subscribe(channel)
                 async with ws.app.state.database.pool.acquire() as db:
-                    await send(ws, await market_snapshot(db, redis))
+                    snapshot = (
+                        await market_snapshot(db, redis, venue="binance")
+                        if venue == "binance"
+                        else await market_snapshot(db, redis)
+                    )
+                    await send(ws, snapshot)
                 while True:
                     message = await pubsub.get_message(
                         ignore_subscribe_messages=True, timeout=1
@@ -114,12 +123,20 @@ async def market(ws):
 async def market_publisher(app):
     import logging
 
+    venue = request_venue(app)
+    channel = venue_cache_key("market:overview", venue)
     while True:
         try:
             async with app.state.database.pool.acquire() as db:
-                snapshot = await market_snapshot(db, app.state.redis.connection())
+                snapshot = (
+                    await market_snapshot(
+                        db, app.state.redis.connection(), venue="binance"
+                    )
+                    if venue == "binance"
+                    else await market_snapshot(db, app.state.redis.connection())
+                )
             await app.state.redis.connection().publish(
-                "market:overview", json.dumps(jsonable_encoder(snapshot))
+                channel, json.dumps(jsonable_encoder(snapshot))
             )
         except Exception:
             logging.getLogger(__name__).exception("Market broadcast failed")

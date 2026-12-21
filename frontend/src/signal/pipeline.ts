@@ -52,6 +52,7 @@ export interface PipelineCollector {
   completeness:{missing_candle_minutes_recent:number|null;trade_repair_failures:number|null}|null;
 }
 export interface PipelineStatus {
+  venue?: 'okx' | 'binance' | string;
   time:string;expected_symbols:number|null;latest_minute:string|null;latest_final_minute:string|null;provisional_rows:number|null;
   window:{start:string;end:string;minutes:number}|null;window_rows:number|null;window_final_rows:number|null;quality_avg:number|null;
   sources:Partial<Record<SourceKey,Record<string,number>>>|null;minutes:PipelineMinute[]|null;hours:PipelineHour[]|null;collector:PipelineCollector|null;degraded:boolean;

@@ -235,6 +235,9 @@ export const deskFixture = {
   market_minute_at: stamp(-161_000),
   slow_cached_at: stamp(-18_000),
   header: {
+    venue: 'binance',
+    data_since: '2026-12-21T08:42:00Z',
+    history_hours: 72,
     contracts: 289,
     latest_final_minute: stamp(-480_000),
     open_up_cycles: 71,

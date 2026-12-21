@@ -81,9 +81,10 @@ export function errorMessage(error: unknown) {
   return translateBackendError(error instanceof Error ? error.message : typeof error==='string' ? error : "请求失败");
 }
 
-export const usePipelineStatus = () => useQuery({
+export const usePipelineStatus = (options?: { enabled?: boolean }) => useQuery({
   queryKey: ['status', 'pipeline'],
   queryFn: ({signal}) => get<import('./signal/pipeline').PipelineStatus>('/status/pipeline',signal),
+  enabled: options?.enabled ?? true,
   refetchInterval: 30000,
   refetchIntervalInBackground: false,
 });

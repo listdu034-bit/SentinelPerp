@@ -29,12 +29,12 @@ export function RollingCard({symbol,time,phone}:{symbol:string;time?:string;phon
     <p className="mk-footnote">{rollingFootnote}</p>
   </section>;
 }
-export function CurrentMinute({row}:{row?:MinuteRow}) {
+export function CurrentMinute({row,unit='张'}:{row?:MinuteRow;unit?:'张'|'币'}) {
   return <section className="sg-panel mk-card" aria-label="当前分钟"><header className="mk-card-heading"><h2>当前分钟</h2>{row && <span className="sg-number">{clockMinute(row.time)} · {row.is_final?'final':'未 final'} · 质量 <MarketCell row={row} field="quality"/></span>}</header>
     {!row ? <p className="mk-empty">暂无分钟结果</p> : <dl className="mk-current">
       <div><dt>成交</dt><dd><StateTag state={sourceState(row,'trade_status')} label="成交"/><span><MarketCell row={row} field="volume_usd" showStatus={false}/> · <MarketCell row={row} field="delta_usd" showStatus={false}/></span></dd></div>
       <div><dt>盘口</dt><dd><StateTag state={sourceState(row,'book_status')} label="盘口"/><span>OBI <MarketCell row={row} field="obi_10bps" showStatus={false}/> · 点差 <MarketCell row={row} field="spread_bps" showStatus={false}/></span></dd></div>
-      <div><dt>持仓</dt><dd><StateTag state={sourceState(row,'oi_status')} label="持仓"/><span><MarketCell row={row} field="oi" showStatus={false}/>{sourceState(row,'oi_status')==='VALID'?' 张':''}</span></dd></div>
+      <div><dt>持仓</dt><dd><StateTag state={sourceState(row,'oi_status')} label="持仓"/><span><MarketCell row={row} field="oi" showStatus={false}/>{sourceState(row,'oi_status')==='VALID'?` ${unit}`:''}</span></dd></div>
       <div><dt>资金费率</dt><dd><StateTag state={sourceState(row,'funding_status')} label="资金费率"/><MarketCell row={row} field="funding_rate" showStatus={false}/></dd></div>
       <div><dt>基差 mark/index</dt><dd><StateTag state={sourceState(row,'basis_status')} label="基差"/><span><MarketCell row={row} field="basis_mark_index_bps" showStatus={false}/>{sourceState(row,'basis_status')==='VALID'?' bps':''}</span></dd></div>
       <div><dt>清算</dt><dd><StateTag state={sourceState(row,'liq_status')} label="清算"/>{sourceState(row,'liq_status')==='NONE_OBSERVED'?<span className="sg-muted">公开频道未见</span>:<MarketCell row={row} field="liquidations" showStatus={false}/>}</dd></div>

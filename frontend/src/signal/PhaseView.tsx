@@ -94,7 +94,7 @@ export function PhaseStrip({ symbol }: { symbol: string }) {
     <h2>60 天阶段</h2>
     {query.isLoading ? <p role="status">读取阶段历史…</p> :
       query.isError && status !== 404 ? <p role="alert">阶段历史暂时不可用 <button className="sg-button" onClick={() => void query.refetch()}>重试</button></p> :
-      rows.length === 0 ? <p>暂无阶段历史</p> : <>
+      rows.length === 0 ? <p className="sg-muted">数据积累中，暂无阶段历史</p> : <>
         <div className="phase-dates"><time>{phaseDay.format(today - 59 * dayMs)}</time><time>{phaseDay.format(today)}</time></div>
         <PhaseStripCells rows={rows} start={today - 59 * dayMs} end={today} today={today} />
         <PhaseLegend />

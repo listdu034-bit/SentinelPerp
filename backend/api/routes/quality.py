@@ -2,10 +2,11 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from backend.api.dependencies import TimeRange, filters, get_db, get_redis
 from backend.api.pagination import Page, Params, query_page
+from backend.api.pipeline import request_venue
 from backend.api.quality_overview import quality_overview
 from backend.api.schemas import QualityLogResponse, QualityOverview
 
@@ -42,7 +43,10 @@ async def logs(
 
 
 @router.get("/quality/overview", response_model=QualityOverview)
-async def overview(db=Depends(get_db), redis=Depends(get_redis)):
+async def overview(request: Request, db=Depends(get_db), redis=Depends(get_redis)):
+    venue = request_venue(request)
+    if venue == "binance":
+        return await quality_overview(db, redis, venue="binance")
     return await quality_overview(db, redis)
 
 

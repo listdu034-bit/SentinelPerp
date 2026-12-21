@@ -111,3 +111,8 @@ it('hides the quality axis label in the phone tier so price ticks remain clear',
   // jsdom does not lay out the chart; assert the phone-tier hiding rule.
   expect(marketStyles).toMatch(/\.mk-phone\s+\.mk-chart-quality-label\s*\{\s*display:\s*none;?\s*\}/);
 });
+
+it('uses 币 volume unit for Binance candles in legend', () => {
+  render(<CandleChart rows={rows.map(row => ({ ...row, exchange: 'BINANCE' }))} />);
+  expect(screen.getByRole('status').textContent).toContain('量 20.0 币');
+});

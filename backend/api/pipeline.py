@@ -4,6 +4,7 @@ import asyncio
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from backend.api.observe import METRICS
 from backend.api.schemas import (
@@ -21,11 +22,26 @@ from backend.collector.trade_status import (
     read_trade_shards,
     trade_heartbeat_age,
 )
+from backend.config.settings import venue_cache_key
 
 MINUTE = timedelta(minutes=1)
 HOUR = timedelta(hours=1)
 CACHE_KEY = "api:status:pipeline:v2"
+BINANCE_STATUS_KEY = "collector:binance:status"
+BINANCE_STATUS_TTL = 60
+BINANCE_FEATURES_STATUS_KEY = "collector:binance:features:status"
+BINANCE_FEATURES_STATUS_TTL = 180
 BUILD_SECONDS = 4
+
+
+def request_venue(obj) -> Literal["okx", "binance"]:
+    app = getattr(obj, "app", obj)
+    state = getattr(app, "state", None)
+    settings = getattr(state, "settings", None)
+    venue = getattr(settings, "venue", "okx")
+    return "binance" if venue == "binance" else "okx"
+
+
 SOURCES = {
     "trade": ("trade_status", {"VALID", "ZERO"}),
     "book": ("book_status", {"VALID"}),
@@ -80,8 +96,192 @@ def selected_fields(state, key, fields):
     return {field: value.get(field) for field in fields}
 
 
-def heartbeat_age(ttl):
-    return max(0, 120 - ttl / 1000) if ttl >= 0 else None
+def heartbeat_age(ttl, ttl_seconds=120):
+    return max(0, ttl_seconds - ttl / 1000) if ttl >= 0 else None
+
+
+def _parse_iso(value):
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return (
+        dt.replace(tzinfo=timezone.utc)
+        if dt.tzinfo is None
+        else dt.astimezone(timezone.utc)
+    )
+
+
+async def read_binance_status(redis):
+    raw = await redis.get(BINANCE_STATUS_KEY)
+    ttl = await redis.pttl(BINANCE_STATUS_KEY) if raw else -2
+    state = json.loads(raw) if raw and ttl != -2 else None
+    feat_raw = await redis.get(BINANCE_FEATURES_STATUS_KEY)
+    feat_ttl = await redis.pttl(BINANCE_FEATURES_STATUS_KEY) if feat_raw else -2
+    features = json.loads(feat_raw) if feat_raw and feat_ttl != -2 else None
+    return state, ttl, features, feat_ttl
+
+
+def binance_collector_snapshot(state, ttl, features=None, features_ttl=-2, now=None):
+    """Map collector:binance:status + features status onto PipelineCollector."""
+    state = state or {}
+    datasets = state.get("datasets") if isinstance(state.get("datasets"), dict) else {}
+    connections = (
+        state.get("connections") if isinstance(state.get("connections"), dict) else {}
+    )
+    streams: dict[str, float | None] | None = None
+    if connections:
+        group_map = {
+            "klines": "kline",
+            "mark": "mark",
+            "liquidations": "liquidation",
+        }
+        grouped: dict[str, float | None] = {}
+        for info in connections.values():
+            if not isinstance(info, dict):
+                continue
+            key = group_map.get(info.get("group"), info.get("group"))
+            if not isinstance(key, str) or not key:
+                continue
+            ts = info.get("last_message")
+            if isinstance(ts, (int, float)):
+                prev = grouped.get(key)
+                grouped[key] = float(ts) if prev is None else max(prev, float(ts))
+            elif key not in grouped:
+                grouped[key] = None
+        if grouped:
+            streams = grouped
+
+    book_ds = datasets.get("book") if isinstance(datasets.get("book"), dict) else None
+    book_rest = (
+        {
+            "last_sweep_seconds": book_ds.get("round_seconds"),
+            "minutes_missed": book_ds.get("skipped_rounds"),
+            "not_reached": book_ds.get("missing_last_round"),
+            "rate_limits": book_ds.get("skipped_weight"),
+            "failures": book_ds.get("dropped_failed"),
+        }
+        if book_ds is not None
+        else None
+    )
+
+    ratio_ds = (
+        datasets.get("ratios") if isinstance(datasets.get("ratios"), dict) else None
+    )
+    long_short = (
+        {
+            "failures": ratio_ds.get("failed_last_round"),
+            "catchup_still_missing": ratio_ds.get("left_out"),
+        }
+        if ratio_ds is not None
+        else None
+    )
+
+    write = None
+    if datasets:
+        dropped = sum(
+            int(ds.get("dropped") or 0)
+            for ds in datasets.values()
+            if isinstance(ds, dict)
+        )
+        dropped_failed = sum(
+            int(ds.get("dropped_failed") or 0)
+            for ds in datasets.values()
+            if isinstance(ds, dict)
+        )
+        write = {
+            "paused": False,
+            "pause_count": dropped_failed,
+            "dropped": dropped,
+            "dropped_failed": dropped_failed,
+        }
+
+    kline_ds = (
+        datasets.get("kline_1m") if isinstance(datasets.get("kline_1m"), dict) else None
+    )
+    completeness = (
+        {"missing_candle_minutes_recent": kline_ds.get("missing_last_minute")}
+        if kline_ds is not None
+        else None
+    )
+
+    obs_syms = state.get("observation_symbols")
+    collection_modes = (
+        {"candles_only": obs_syms} if isinstance(obs_syms, list) else None
+    )
+
+    feat_summary = None
+    if isinstance(features, dict):
+        last_min_dt = _parse_iso(features.get("last_minute"))
+        final_min_dt = _parse_iso(features.get("final_minute"))
+        ref_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        delay_s = (
+            max(0.0, (ref_now - last_min_dt).total_seconds())
+            if last_min_dt is not None
+            else None
+        )
+        final_delay_s = (
+            max(0.0, (ref_now - final_min_dt).total_seconds())
+            if final_min_dt is not None
+            else None
+        )
+        feat_summary = {
+            "heartbeat_age_seconds": heartbeat_age(
+                features_ttl, BINANCE_FEATURES_STATUS_TTL
+            ),
+            "last_minute": features.get("last_minute"),
+            "final_minute": features.get("final_minute"),
+            "feature_delay_seconds": round(delay_s, 1) if delay_s is not None else None,
+            "final_delay_seconds": (
+                round(final_delay_s, 1) if final_delay_s is not None else None
+            ),
+            "coins": features.get("coins"),
+            "seconds_per_tick": features.get("seconds_per_tick"),
+            "backlog_minutes": features.get("backlog_minutes"),
+            "oi_stale_event_coins": features.get("oi_stale_event_coins"),
+            "last_error": features.get("last_error"),
+            "last_error_at": features.get("last_error_at"),
+        }
+
+    errors: list[tuple[datetime, str, str | None]] = []
+    epoch = datetime.fromtimestamp(0, tz=timezone.utc)
+    for src in (state, features or {}):
+        err = src.get("last_error")
+        if err:
+            err_at_raw = src.get("last_error_at")
+            errors.append((_parse_iso(err_at_raw) or epoch, str(err), err_at_raw))
+    last_error = None
+    last_error_at = None
+    if errors:
+        _, last_error, last_error_at = max(errors, key=lambda item: item[0])
+
+    feed_connections = (
+        [{"name": name, **info} for name, info in connections.items()]
+        if connections
+        else None
+    )
+
+    instruments = state.get("active_symbols")
+    if instruments is None and isinstance(features, dict):
+        instruments = features.get("coins")
+
+    return PipelineCollector(
+        heartbeat_age_seconds=heartbeat_age(ttl, BINANCE_STATUS_TTL),
+        instruments=instruments,
+        collection_modes=collection_modes,
+        streams=streams,
+        write=write,
+        book_rest=book_rest,
+        long_short=long_short,
+        completeness=completeness,
+        feed_connections=feed_connections,
+        datasets=datasets or None,
+        features=feat_summary,
+        last_error=last_error,
+        last_error_at=last_error_at,
+    )
 
 
 def loop_snapshot(state):
@@ -294,10 +494,13 @@ class HourRange:
     end: datetime
     expected: int | None
     cacheable: bool
+    venue: str = "okx"
 
     @property
     def key(self):
-        return "api:status:pipeline:hour:" + self.hour.isoformat()
+        return venue_cache_key(
+            "api:status:pipeline:hour:" + self.hour.isoformat(), self.venue
+        )
 
 
 def hour_ranges(result):
@@ -306,6 +509,7 @@ def hour_ranges(result):
     if latest is None:
         return []
     current = latest.replace(minute=0, second=0, microsecond=0)
+    venue = getattr(result, "venue", "okx")
     ranges = []
     for i in range(24):
         hour = current - (23 - i) * HOUR
@@ -320,7 +524,7 @@ def hour_ranges(result):
             and hour + HOUR <= result.latest_final_minute
             and hour != current
         )
-        ranges.append(HourRange(hour, end, expected, cacheable))
+        ranges.append(HourRange(hour, end, expected, cacheable, venue))
     return ranges
 
 
@@ -374,28 +578,43 @@ def with_api_status(result):
     return result
 
 
-async def pipeline_status(db, redis, now=None):
+async def pipeline_status(
+    db, redis, now=None, *, venue: Literal["okx", "binance"] = "okx"
+):
     now = now or datetime.now(timezone.utc)
-    result = PipelineStatusResponse(time=now)
+    result = PipelineStatusResponse(time=now, venue=venue)
+    cache_key = venue_cache_key(CACHE_KEY, venue)
     try:
         async with asyncio.timeout(BUILD_SECONDS):
-            cached = await redis.get(CACHE_KEY)
+            cached = await redis.get(cache_key)
             if cached:
                 cached_status = PipelineStatusResponse.model_validate_json(cached)
                 return with_api_status(cached_status)
             try:
-                raw = await redis.get("collector:status")
-                ttl = await redis.pttl("collector:status") if raw else -2
-                state = json.loads(raw) if ttl != -2 else {}
-                books, books_ttl = await read_book_status(redis, state)
-                if ttl != -2 or books is not None:
-                    trades = await read_trade_status(redis, state)
-                    result.collector = collector_snapshot(
-                        state, ttl, books, books_ttl, trades
+                if venue == "binance":
+                    bn_state, bn_ttl, feat_state, feat_ttl = await read_binance_status(
+                        redis
                     )
-                    instruments = result.collector.instruments
-                    if instruments is not None and instruments > 0:
-                        result.expected_symbols = instruments
+                    if bn_state is not None or feat_state is not None:
+                        result.collector = binance_collector_snapshot(
+                            bn_state, bn_ttl, feat_state, feat_ttl, now
+                        )
+                        instruments = result.collector.instruments
+                        if instruments is not None and instruments > 0:
+                            result.expected_symbols = instruments
+                else:
+                    raw = await redis.get("collector:status")
+                    ttl = await redis.pttl("collector:status") if raw else -2
+                    state = json.loads(raw) if ttl != -2 else {}
+                    books, books_ttl = await read_book_status(redis, state)
+                    if ttl != -2 or books is not None:
+                        trades = await read_trade_status(redis, state)
+                        result.collector = collector_snapshot(
+                            state, ttl, books, books_ttl, trades
+                        )
+                        instruments = result.collector.instruments
+                        if instruments is not None and instruments > 0:
+                            result.expected_symbols = instruments
             except TimeoutError:
                 result.degraded = True
             try:
@@ -436,7 +655,7 @@ async def pipeline_status(db, redis, now=None):
                 except TimeoutError:
                     result.degraded = True
             if not result.degraded:
-                await redis.set(CACHE_KEY, result.model_dump_json(), ex=30)
+                await redis.set(cache_key, result.model_dump_json(), ex=30)
     except TimeoutError:
         result.degraded = True
     return with_api_status(result)

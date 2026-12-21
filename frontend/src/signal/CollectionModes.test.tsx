@@ -27,7 +27,7 @@ it('lists reference modes and requires confirmation before resuming trades',asyn
 });
 it('normalizes an added market and explains irreversible trade omission',async()=>{
   const {mock}=show();await screen.findByRole('button',{name:'恢复采集成交 BTC-USDT-SWAP'});
-  fireEvent.change(screen.getByRole('textbox',{name:'新增参考币'}),{target:{value:'sol'}});
+  fireEvent.change(screen.getByRole('textbox',{name:'加入观察队列'}),{target:{value:'sol'}});
   fireEvent.click(screen.getByRole('button',{name:'设为参考币'}));
   expect(screen.getByRole('dialog').textContent).toContain('SOL-USDT-SWAP');
   expect(screen.getByRole('dialog').textContent).toContain('期间的成交之后无法补回');
@@ -66,7 +66,13 @@ it('labels candles-only symbols and does not claim the other sources stay on',as
   mock.onPut('/collection/modes/ETH-USDT-SWAP').reply(200,{effective_minute:'2026-11-22T09:03:00Z'});
   expect(await screen.findByText('仅 K 线')).toBeTruthy();
   expect(screen.getByRole('button',{name:'改为参考模式 BTC-USDT-SWAP'})).toBeTruthy();
-  fireEvent.change(screen.getByRole('textbox',{name:'新增参考币'}),{target:{value:'eth'}});
+  fireEvent.click(screen.getByRole('button',{name:'恢复全部采集 BTC-USDT-SWAP'}));
+  const leaveDialog=screen.getByRole('dialog');
+  expect(leaveDialog.textContent).toContain('恢复 BTC-USDT-SWAP 的全部数据采集');
+  expect(leaveDialog.textContent).toContain('停采期间的数据仍为空');
+  expect(leaveDialog.textContent).not.toContain('其他数据源保持采集');
+  fireEvent.click(screen.getByRole('button',{name:'取消'}));
+  fireEvent.change(screen.getByRole('textbox',{name:'加入观察队列'}),{target:{value:'eth'}});
   fireEvent.click(screen.getByRole('button',{name:'设为仅 K 线'}));
   const dialog=screen.getByRole('dialog');
   expect(dialog.textContent).toContain('ETH-USDT-SWAP');
@@ -84,4 +90,24 @@ it('formats a pending candles-only switch and its close in UTC',async()=>{
   show(false,{...snapshot,history:[opening,closing]});
   expect(await screen.findByText('ETH-USDT-SWAP · 切换仅 K 线 · 将于 09:03 UTC 生效')).toBeTruthy();
   expect(screen.getByText('BTC-USDT-SWAP · 结束仅 K 线 · 将于 09:04 UTC 生效')).toBeTruthy();
+});
+
+it('defaults form submission to candles_only and shows Binance observation copy', async () => {
+  const { mock } = show();
+  mock.onPut('/collection/modes/HYPE-USDT-SWAP').reply(200, { effective_minute: '2026-11-22T09:03:00Z' });
+  expect(
+    await screen.findByText(
+      '“仅 K 线”的币只保留币安 1 分钟 K 线，其他数据暂停采集，停采期间的数据补不回来；“参考模式”仅作大盘参考，不参与信号排名。',
+    ),
+  ).toBeTruthy();
+  const input = await screen.findByRole('textbox', { name: '加入观察队列' });
+  expect(input.getAttribute('placeholder')).toBe('输入币名，如 HYPE');
+  fireEvent.change(input, { target: { value: 'hype' } });
+  fireEvent.submit(input.closest('form')!);
+  const dialog = screen.getByRole('dialog');
+  expect(dialog.textContent).toContain('HYPE-USDT-SWAP');
+  expect(dialog.textContent).toContain('1 分钟 K 线');
+  fireEvent.click(screen.getByRole('button', { name: '确认切换' }));
+  await waitFor(() => expect(mock.history.put).toHaveLength(1));
+  expect(JSON.parse(mock.history.put[0].data)).toEqual({ mode: 'candles_only' });
 });

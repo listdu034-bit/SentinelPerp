@@ -2433,3 +2433,376 @@ BEGIN
 END
 $bn_features$;
 COMMIT;
+
+-- Mirror migrate_bn_switch.sql (Step S8). Runs only when bn.market_features_1m
+-- and the M2/library derived tables are already present.
+DO $bn_switch$
+DECLARE
+    tbl TEXT;
+    seq TEXT;
+    fk RECORD;
+BEGIN
+    IF to_regclass('bn.market_features_1m') IS NULL
+       OR to_regclass('public.library_cases') IS NULL
+       OR to_regclass('public.library_cycle_matches') IS NULL
+       OR to_regclass('public.library_cycle_analyses') IS NULL
+       OR to_regclass('public.feature_vectors') IS NULL THEN
+        RETURN;
+    END IF;
+
+    PERFORM set_config('lock_timeout', '2s', true);
+
+    CREATE OR REPLACE VIEW bn.candles AS
+    SELECT
+        time,
+        'BINANCE'::text AS exchange,
+        symbol,
+        receipt_timestamp,
+        '1m'::text AS interval,
+        open,
+        high,
+        low,
+        close,
+        volume
+    FROM public.bn_kline_1m;
+
+    CREATE OR REPLACE VIEW bn.candles_5m AS
+    SELECT
+        public.time_bucket(INTERVAL '5 minutes', time) AS time,
+        'BINANCE'::text AS exchange,
+        symbol,
+        public.first(open, time) AS open,
+        max(high) AS high,
+        min(low) AS low,
+        public.last(close, time) AS close,
+        sum(volume) AS volume
+    FROM public.bn_kline_1m
+    GROUP BY public.time_bucket(INTERVAL '5 minutes', time), symbol;
+
+    CREATE OR REPLACE VIEW bn.candles_1h AS
+    SELECT
+        public.time_bucket(INTERVAL '1 hour', time) AS time,
+        'BINANCE'::text AS exchange,
+        symbol,
+        public.first(open, time) AS open,
+        max(high) AS high,
+        min(low) AS low,
+        public.last(close, time) AS close,
+        sum(volume) AS volume
+    FROM public.bn_kline_1m
+    GROUP BY public.time_bucket(INTERVAL '1 hour', time), symbol;
+
+    CREATE OR REPLACE VIEW bn.candles_1d AS
+    SELECT
+        public.time_bucket(INTERVAL '1 day', time) AS time,
+        'BINANCE'::text AS exchange,
+        symbol,
+        public.first(open, time) AS open,
+        max(high) AS high,
+        min(low) AS low,
+        public.last(close, time) AS close,
+        sum(volume) AS volume
+    FROM public.bn_kline_1m
+    GROUP BY public.time_bucket(INTERVAL '1 day', time), symbol;
+
+    CREATE OR REPLACE VIEW bn.open_interest AS
+    SELECT
+        time,
+        'BINANCE'::text AS exchange,
+        symbol,
+        receipt_timestamp,
+        open_interest
+    FROM public.bn_open_interest;
+
+    CREATE OR REPLACE VIEW bn.funding_rates AS
+    SELECT
+        time,
+        'BINANCE'::text AS exchange,
+        symbol,
+        receipt_timestamp,
+        funding_rate_est AS funding_rate,
+        next_funding_time
+    FROM public.bn_mark_1m;
+
+    CREATE OR REPLACE VIEW bn.liquidations AS
+    SELECT
+        time,
+        'BINANCE'::text AS exchange,
+        symbol,
+        receipt_timestamp,
+        concat_ws(
+            ':',
+            (extract(epoch FROM time) * 1000)::bigint,
+            symbol,
+            side,
+            quantity,
+            price
+        ) AS liquidation_id,
+        side,
+        quantity,
+        price
+    FROM public.bn_liquidations;
+
+    CREATE OR REPLACE VIEW bn.long_short_ratios AS
+    SELECT
+        time,
+        symbol,
+        CASE metric
+            WHEN 'global_account' THEN 'all_accounts'::text
+            WHEN 'top_position' THEN 'top_positions'::text
+            ELSE metric
+        END AS metric,
+        '5m'::text AS period,
+        ratio,
+        receipt_timestamp
+    FROM public.bn_ratios_5m;
+
+    CREATE OR REPLACE VIEW bn.orderbook_snapshots AS
+    SELECT
+        time,
+        'BINANCE'::text AS exchange,
+        symbol,
+        receipt_timestamp,
+        event_time AS book_timestamp,
+        bids,
+        asks,
+        mid,
+        bid_qty_px_5bps,
+        bid_qty_px_10bps,
+        bid_qty_px_25bps,
+        ask_qty_px_5bps,
+        ask_qty_px_10bps,
+        ask_qty_px_25bps,
+        bid_covered_bps,
+        ask_covered_bps,
+        bid_exhausted,
+        ask_exhausted,
+        depth_source
+    FROM public.bn_book_1m;
+
+    CREATE OR REPLACE VIEW bn.mark_index_prices AS
+    SELECT
+        time,
+        'BINANCE'::text AS exchange,
+        symbol,
+        receipt_timestamp,
+        mark_price,
+        index_price,
+        event_time AS mark_timestamp,
+        CASE
+            WHEN index_price IS NOT NULL THEN event_time
+            ELSE NULL::timestamptz
+        END AS index_timestamp
+    FROM public.bn_mark_1m;
+
+    CREATE OR REPLACE VIEW bn.mark_index_candles AS
+    SELECT
+        time,
+        symbol,
+        'mark'::text AS source,
+        mark_price AS open,
+        mark_price AS high,
+        mark_price AS low,
+        mark_price AS close,
+        receipt_timestamp
+    FROM public.bn_mark_1m
+    UNION ALL
+    SELECT
+        time,
+        symbol,
+        'index'::text AS source,
+        index_price AS open,
+        index_price AS high,
+        index_price AS low,
+        index_price AS close,
+        receipt_timestamp
+    FROM public.bn_mark_1m
+    WHERE index_price IS NOT NULL;
+
+    CREATE OR REPLACE VIEW bn.trades AS
+    SELECT
+        NULL::timestamptz AS time,
+        NULL::text AS exchange,
+        NULL::text AS symbol,
+        NULL::timestamptz AS receipt_timestamp,
+        NULL::text AS trade_id,
+        NULL::integer AS trade_count,
+        NULL::numeric AS price,
+        NULL::numeric AS quantity,
+        NULL::text AS side
+    WHERE FALSE;
+
+    FOREACH tbl IN ARRAY ARRAY[
+        'phase_days', 'phase_runs', 'phase_cycles', 'phase_hours', 'phase_hour_run',
+        'top_warning_days', 'top_warning_runs', 'top_warning_live', 'top_warning_events',
+        'top_watch_state', 'top_watch_signals',
+        'library_cases', 'library_case_digests', 'library_case_analyses',
+        'library_cycles', 'library_cycle_legacy_cases',
+        'library_cycle_matches', 'library_cycle_analyses',
+        'cycle_watch_squeeze', 'cycle_watch_rocket', 'cycle_type_events',
+        'case_anchors', 'case_signals',
+        'jev_decisions', 'jev_exit_observations', 'pick_slot_events',
+        'quality_logs', 'feed_episodes',
+        'feature_invalidations', 'feature_invalidations_recent',
+        'basis_feature_invalidations', 'liquidation_feature_invalidations',
+        'feature_cvd_invalidations', 'cvd_rollup_ready',
+        'cvd_backfill_days', 'cvd_backfill_progress',
+        'mark_index_candle_revisions', 'trade_repaired_minutes', 'trade_notional_1m',
+        'feature_analysis_tasks', 'feature_containers',
+        'feature_cases', 'feature_vectors', 'analysis_explanations',
+        'coin_pick_runs', 'coin_picks',
+        'opportunity_models', 'opportunity_predictions',
+        'consensus_runs', 'consensus_conditions', 'consensus_scans', 'consensus_signals',
+        'mover_engine_state', 'mover_events'
+    ] LOOP
+        EXECUTE format(
+            'CREATE TABLE IF NOT EXISTS bn.%I ('
+            'LIKE public.%I '
+            'INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY '
+            'INCLUDING CONSTRAINTS INCLUDING INDEXES)',
+            tbl, tbl
+        );
+    END LOOP;
+
+    CREATE TABLE IF NOT EXISTS bn.library_case_minutes (
+        LIKE bn.market_features_1m,
+        case_id UUID NOT NULL REFERENCES bn.library_cases(id) ON DELETE CASCADE,
+        PRIMARY KEY (case_id, symbol, time)
+    );
+    CREATE TABLE IF NOT EXISTS bn.library_cycle_minutes (
+        LIKE bn.market_features_1m,
+        cycle_id BIGINT NOT NULL REFERENCES bn.library_cycles(id) ON DELETE CASCADE,
+        PRIMARY KEY (cycle_id, symbol, time),
+        CHECK (symbol NOT IN ('BTC-USDT-SWAP', 'ETH-USDT-SWAP'))
+    );
+    CREATE TABLE IF NOT EXISTS bn.library_reference_minutes (
+        LIKE bn.market_features_1m,
+        PRIMARY KEY (symbol, time),
+        CHECK (symbol IN ('BTC-USDT-SWAP', 'ETH-USDT-SWAP'))
+    );
+
+    PERFORM public.create_hypertable(
+        'bn.quality_logs', 'time',
+        chunk_time_interval => INTERVAL '1 day', if_not_exists => TRUE
+    );
+    PERFORM public.add_retention_policy(
+        'bn.quality_logs', INTERVAL '7 days', if_not_exists => TRUE
+    );
+    PERFORM public.create_hypertable(
+        'bn.feed_episodes', 'started_at',
+        chunk_time_interval => INTERVAL '30 days', if_not_exists => TRUE
+    );
+    PERFORM public.add_retention_policy(
+        'bn.feed_episodes', INTERVAL '180 days', if_not_exists => TRUE
+    );
+    PERFORM public.create_hypertable(
+        'bn.mark_index_candle_revisions', 'time',
+        chunk_time_interval => INTERVAL '1 day', if_not_exists => TRUE
+    );
+    PERFORM public.add_retention_policy(
+        'bn.mark_index_candle_revisions', INTERVAL '7 days', if_not_exists => TRUE
+    );
+    PERFORM public.create_hypertable(
+        'bn.trade_repaired_minutes', 'time',
+        chunk_time_interval => INTERVAL '1 day', if_not_exists => TRUE
+    );
+    PERFORM public.add_retention_policy(
+        'bn.trade_repaired_minutes', INTERVAL '7 days', if_not_exists => TRUE
+    );
+    PERFORM public.create_hypertable(
+        'bn.trade_notional_1m', 'time',
+        chunk_time_interval => INTERVAL '1 day', if_not_exists => TRUE,
+        create_default_indexes => FALSE
+    );
+    PERFORM public.add_retention_policy(
+        'bn.trade_notional_1m', INTERVAL '7 days', if_not_exists => TRUE
+    );
+
+    FOREACH tbl IN ARRAY ARRAY[
+        'cycle_type_events', 'case_anchors', 'case_signals',
+        'jev_decisions', 'jev_exit_observations', 'pick_slot_events',
+        'coin_pick_runs', 'coin_picks', 'mover_events'
+    ] LOOP
+        seq := tbl || '_id_seq';
+        EXECUTE format('CREATE SEQUENCE IF NOT EXISTS bn.%I AS bigint', seq);
+        EXECUTE format('ALTER SEQUENCE bn.%I OWNED BY bn.%I.id', seq, tbl);
+        EXECUTE format(
+            'ALTER TABLE bn.%I ALTER COLUMN id SET DEFAULT nextval(%L::regclass)',
+            tbl, 'bn.' || seq
+        );
+    END LOOP;
+
+    FOR fk IN
+        SELECT * FROM (VALUES
+            ('library_case_digests', 'library_case_digests_case_id_fkey',
+                'FOREIGN KEY (case_id) REFERENCES bn.library_cases(id) ON DELETE CASCADE'),
+            ('library_case_analyses', 'library_case_analyses_case_id_fkey',
+                'FOREIGN KEY (case_id) REFERENCES bn.library_cases(id) ON DELETE CASCADE'),
+            ('library_cycles', 'library_cycles_linked_cycle_id_fkey',
+                'FOREIGN KEY (linked_cycle_id) REFERENCES bn.library_cycles(id) ON DELETE SET NULL'),
+            ('library_cycle_legacy_cases', 'library_cycle_legacy_cases_cycle_id_fkey',
+                'FOREIGN KEY (cycle_id) REFERENCES bn.library_cycles(id) ON DELETE CASCADE'),
+            ('library_cycle_matches', 'library_cycle_matches_cycle_id_fkey',
+                'FOREIGN KEY (cycle_id) REFERENCES bn.library_cycles(id) ON DELETE CASCADE'),
+            ('library_cycle_analyses', 'library_cycle_analyses_cycle_id_fkey',
+                'FOREIGN KEY (cycle_id) REFERENCES bn.library_cycles(id) ON DELETE CASCADE'),
+            ('cvd_backfill_progress', 'cvd_backfill_progress_day_fkey',
+                'FOREIGN KEY (day) REFERENCES bn.cvd_backfill_days(day) ON DELETE CASCADE'),
+            ('feature_cases', 'feature_cases_task_id_fkey',
+                'FOREIGN KEY (task_id) REFERENCES bn.feature_analysis_tasks(id)'),
+            ('feature_cases', 'feature_cases_container_id_fkey',
+                'FOREIGN KEY (container_id) REFERENCES bn.feature_containers(id) ON DELETE SET NULL'),
+            ('feature_vectors', 'feature_vectors_case_id_fkey',
+                'FOREIGN KEY (case_id) REFERENCES bn.feature_cases(id) ON DELETE CASCADE'),
+            ('coin_picks', 'coin_picks_run_id_fkey',
+                'FOREIGN KEY (run_id) REFERENCES bn.coin_pick_runs(id) ON DELETE CASCADE'),
+            ('opportunity_predictions', 'opportunity_predictions_model_version_fkey',
+                'FOREIGN KEY (model_version) REFERENCES bn.opportunity_models(version)'),
+            ('consensus_conditions', 'consensus_conditions_run_id_fkey',
+                'FOREIGN KEY (run_id) REFERENCES bn.consensus_runs(id) ON DELETE CASCADE'),
+            ('consensus_scans', 'consensus_scans_run_id_fkey',
+                'FOREIGN KEY (run_id) REFERENCES bn.consensus_runs(id) ON DELETE CASCADE'),
+            ('consensus_signals', 'consensus_signals_condition_id_fkey',
+                'FOREIGN KEY (condition_id) REFERENCES bn.consensus_conditions(id) ON DELETE CASCADE'),
+            ('consensus_signals', 'consensus_signals_run_id_fkey',
+                'FOREIGN KEY (run_id) REFERENCES bn.consensus_runs(id) ON DELETE CASCADE'),
+            ('mover_events', 'mover_events_case_id_fkey',
+                'FOREIGN KEY (case_id) REFERENCES bn.library_cases(id) ON DELETE SET NULL')
+        ) AS t(tbl, conname, def)
+    LOOP
+        IF NOT EXISTS (
+            SELECT 1
+            FROM pg_constraint
+            WHERE conrelid = format('bn.%I', fk.tbl)::regclass
+              AND conname = fk.conname
+        ) THEN
+            EXECUTE format(
+                'ALTER TABLE bn.%I ADD CONSTRAINT %I %s',
+                fk.tbl, fk.conname, fk.def
+            );
+        END IF;
+    END LOOP;
+
+    EXECUTE $ddl$
+CREATE MATERIALIZED VIEW IF NOT EXISTS bn.market_features_status_1h
+WITH (timescaledb.continuous, timescaledb.materialized_only = true) AS
+SELECT public.time_bucket(INTERVAL '1 hour', time) AS bucket, symbol,
+    count(*) AS present_minutes,
+    bool_and(is_final IS TRUE) AS all_final,
+    count(*) FILTER (WHERE trade_status = 'ZERO' OR (trade_status = 'VALID' AND abs(delta_usd) < 'Infinity'::float8 AND abs(volume_usd) < 'Infinity'::float8 AND abs(buy_volume_usd) < 'Infinity'::float8 AND abs(sell_volume_usd) < 'Infinity'::float8)) AS trade_valid_minutes,
+    sum(delta_usd) FILTER (WHERE trade_status = 'VALID' AND abs(delta_usd) < 'Infinity'::float8 AND abs(volume_usd) < 'Infinity'::float8 AND abs(buy_volume_usd) < 'Infinity'::float8 AND abs(sell_volume_usd) < 'Infinity'::float8)::float8 AS delta_usd,
+    sum(volume_usd) FILTER (WHERE trade_status = 'VALID' AND abs(delta_usd) < 'Infinity'::float8 AND abs(volume_usd) < 'Infinity'::float8 AND abs(buy_volume_usd) < 'Infinity'::float8 AND abs(sell_volume_usd) < 'Infinity'::float8)::float8 AS volume_usd,
+    sum(buy_volume_usd) FILTER (WHERE trade_status = 'VALID' AND abs(delta_usd) < 'Infinity'::float8 AND abs(volume_usd) < 'Infinity'::float8 AND abs(buy_volume_usd) < 'Infinity'::float8 AND abs(sell_volume_usd) < 'Infinity'::float8)::float8 AS buy_volume_usd,
+    sum(sell_volume_usd) FILTER (WHERE trade_status = 'VALID' AND abs(delta_usd) < 'Infinity'::float8 AND abs(volume_usd) < 'Infinity'::float8 AND abs(buy_volume_usd) < 'Infinity'::float8 AND abs(sell_volume_usd) < 'Infinity'::float8)::float8 AS sell_volume_usd,
+    count(*) FILTER (WHERE liq_status = 'NONE_OBSERVED' OR (liq_status = 'OBSERVED' AND abs(long_liq_usd) < 'Infinity'::float8 AND abs(short_liq_usd) < 'Infinity'::float8)) AS liq_valid_minutes,
+    sum(long_liq_usd) FILTER (WHERE liq_status = 'OBSERVED' AND abs(long_liq_usd) < 'Infinity'::float8 AND abs(short_liq_usd) < 'Infinity'::float8)::float8 AS long_liq_usd,
+    sum(short_liq_usd) FILTER (WHERE liq_status = 'OBSERVED' AND abs(long_liq_usd) < 'Infinity'::float8 AND abs(short_liq_usd) < 'Infinity'::float8)::float8 AS short_liq_usd
+FROM bn.market_features_1m
+GROUP BY public.time_bucket(INTERVAL '1 hour', time), symbol
+WITH NO DATA;
+$ddl$;
+    PERFORM public.add_continuous_aggregate_policy('bn.market_features_status_1h',
+        start_offset => INTERVAL '4 days', end_offset => INTERVAL '1 hour',
+        schedule_interval => INTERVAL '5 minutes', if_not_exists => TRUE);
+END
+$bn_switch$;

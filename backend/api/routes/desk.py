@@ -1,5 +1,6 @@
 """Read-only cold-neon desk snapshots and chart series using local market data."""
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from math import isfinite
@@ -9,8 +10,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from backend.api.dependencies import Symbol, get_db, get_redis
-from backend.api.pipeline import pipeline_status
+from backend.api.pipeline import pipeline_status, request_venue
 from backend.api.schemas import PipelineStatusResponse
+from backend.binance.features import LIVE_MINUTE_START
+from backend.config.settings import venue_cache_key, venue_exchange
 from backend.features.hourly import floor_hour
 from backend.opportunities.cycle_watch import latest_published_hour
 from backend.opportunities.cycle_watch_read import (
@@ -78,6 +81,10 @@ DESK_CACHE_TTL = 10
 DESK_SLOW_CACHE_KEY = "api:desk:slow:v2"
 DESK_SLOW_CACHE_TTL = 60
 DESK_LIVE_CACHE_TTL = 2
+BINANCE_QUOTES_KEY = "collector:binance:quotes"
+BINANCE_QUOTE_MAX_AGE = timedelta(minutes=15)
+BINANCE_DATA_SINCE = LIVE_MINUTE_START.strftime("%Y-%m-%dT%H:%M:%SZ")
+BINANCE_TRADING_DISABLED_REASON = "当前数据源为币安，OKX 下单已停用"
 BOT_STATUS_SQL = (
     "SELECT jev_enabled, allow_long, allow_short, disarm_reason "
     "FROM trade_bot_settings WHERE exchange = 'okx' AND env = 'live'"
@@ -277,7 +284,7 @@ SELECT EXISTS (
 ) OR EXISTS (
     SELECT 1 FROM trades WHERE symbol = $1 AND time >= $3
 ) OR EXISTS (
-    SELECT 1 FROM candles WHERE symbol = $1 AND exchange = 'OKX'
+    SELECT 1 FROM candles WHERE symbol = $1 AND exchange = $4
 )
 """
 
@@ -433,7 +440,14 @@ class Header(BaseModel):
     bot_state: BotState = "paused"
     bot_directions: BotDirections | None = None
     bot_disarm_reason: str | None = None
+    venue: Literal["okx", "binance"] = "okx"
+    data_since: str | None = None
+    history_hours: float | None = None
+    trading_disabled_reason: str | None = None
     pipeline: PipelineStatusResponse
+
+
+DeskHeader = Header
 
 
 class StarCoin(BaseModel):
@@ -1051,9 +1065,12 @@ def _build_heat_rows(
     return result
 
 
-async def _read_slow_snapshot(db, redis, now) -> SlowSnapshot:
+async def _read_slow_snapshot(
+    db, redis, now, *, venue: Literal["okx", "binance"] = "okx"
+) -> SlowSnapshot:
+    slow_key = venue_cache_key(DESK_SLOW_CACHE_KEY, venue)
     if redis is not None:
-        cached = await redis.get(DESK_SLOW_CACHE_KEY)
+        cached = await redis.get(slow_key)
         if cached:
             return SlowSnapshot.model_validate_json(cached)
 
@@ -1088,16 +1105,18 @@ async def _read_slow_snapshot(db, redis, now) -> SlowSnapshot:
         phase_base=phase_base,
     )
     if redis is not None:
-        await redis.set(
-            DESK_SLOW_CACHE_KEY, snapshot.model_dump_json(), ex=DESK_SLOW_CACHE_TTL
-        )
+        await redis.set(slow_key, snapshot.model_dump_json(), ex=DESK_SLOW_CACHE_TTL)
     return snapshot
 
 
-async def read_desk(db, redis, now):
-    pipeline = await pipeline_status(db, redis, now)
+async def read_desk(db, redis, now, *, venue: Literal["okx", "binance"] = "okx"):
+    pipeline = (
+        await pipeline_status(db, redis, now, venue="binance")
+        if venue == "binance"
+        else await pipeline_status(db, redis, now)
+    )
     warnings = await read_top_warnings(db, now, include_history=False)
-    slow = await _read_slow_snapshot(db, redis, now)
+    slow = await _read_slow_snapshot(db, redis, now, venue=venue)
 
     since_7d = now - timedelta(days=7)
 
@@ -1116,7 +1135,9 @@ async def read_desk(db, redis, now):
         ref_highs = await read_open_cycle_highs(db, now, timeout=4)
         fallback_syms = sorted(past_top_syms - ref_highs.keys())
         if fallback_syms:
-            ref_highs.update(await read_low30_highs(db, now, fallback_syms, timeout=4))
+            ref_highs.update(
+                await read_low30_highs(db, now, fallback_syms, timeout=4, venue=venue)
+            )
         squeeze_events = await db.fetch(SQUEEZE_EVENTS_SQL, since_7d, timeout=4)
         warning_events = await db.fetch(WARNING_EVENTS_SQL, since_7d, timeout=4)
         bot_row = await db.fetchrow(BOT_STATUS_SQL, timeout=4)
@@ -1231,8 +1252,21 @@ async def read_desk(db, redis, now):
     tw_tally = top_watch.tally
     rk_tally = slow.rocket_tally
 
-    bot_state, bot_directions, bot_disarm_reason = derive_bot_header_status(bot_row)
-    bot_running = bot_state == "running"
+    if venue == "binance":
+        bot_state, bot_directions, bot_disarm_reason = "paused", None, None
+        bot_running = False
+    else:
+        bot_state, bot_directions, bot_disarm_reason = derive_bot_header_status(bot_row)
+        bot_running = bot_state == "running"
+    data_since = BINANCE_DATA_SINCE if venue == "binance" else None
+    history_hours = (
+        round(max(0.0, (now - LIVE_MINUTE_START).total_seconds() / 3600.0), 1)
+        if venue == "binance"
+        else None
+    )
+    trading_disabled_reason = (
+        BINANCE_TRADING_DISABLED_REASON if venue == "binance" else None
+    )
 
     return DeskResponse(
         header=Header(
@@ -1249,6 +1283,10 @@ async def read_desk(db, redis, now):
             bot_state=bot_state,
             bot_directions=bot_directions,
             bot_disarm_reason=bot_disarm_reason,
+            venue=venue,
+            data_since=data_since,
+            history_hours=history_hours,
+            trading_disabled_reason=trading_disabled_reason,
             pipeline=pipeline.model_copy(update={"minutes": None, "hours": None}),
         ),
         generated_at=now,
@@ -1293,12 +1331,13 @@ def _age_seconds(ts: datetime | None, now: datetime) -> int | None:
 
 
 async def _is_known_symbol(request: Request, db, redis, symbol: str, now: datetime):
+    venue = request_venue(request)
     runtime = getattr(request.app.state, "m2", None)
     if runtime is not None and getattr(runtime, "catalog", None):
         return symbol in runtime.catalog
     if redis is not None:
         try:
-            cached = await redis.get("api:instruments")
+            cached = await redis.get(venue_cache_key("api:instruments", venue))
             if cached:
                 rows = json.loads(cached)
                 if isinstance(rows, list) and rows:
@@ -1313,26 +1352,84 @@ async def _is_known_symbol(request: Request, db, redis, symbol: str, now: dateti
                 symbol,
                 now - timedelta(days=1),
                 now - timedelta(minutes=15),
+                venue_exchange(venue),
                 timeout=2,
             )
         )
 
 
-async def read_live_coin(db, symbol: str, now: datetime) -> LiveCoinResponse:
+async def _read_binance_quote(
+    redis, symbol: str, now: datetime
+) -> tuple[float, datetime] | None:
+    if redis is None:
+        return None
+    try:
+        async with asyncio.timeout(1):
+            raw = await redis.get(BINANCE_QUOTES_KEY)
+    except Exception:
+        return None
+    if not raw:
+        return None
+    try:
+        payload = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    quotes = payload.get("quotes") if isinstance(payload, dict) else None
+    entry = quotes.get(symbol) if isinstance(quotes, dict) else None
+    if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+        return None
+    price = _finite(entry[0])
+    if price is None or price <= 0:
+        return None
+    raw_ts = entry[1]
+    if not isinstance(raw_ts, str):
+        return None
+    try:
+        ev_time = datetime.fromisoformat(raw_ts)
+    except ValueError:
+        return None
+    ev_time = (
+        ev_time.replace(tzinfo=timezone.utc)
+        if ev_time.tzinfo is None
+        else ev_time.astimezone(timezone.utc)
+    )
+    if ev_time < now - BINANCE_QUOTE_MAX_AGE or ev_time > now + timedelta(minutes=1):
+        return None
+    return price, ev_time
+
+
+async def read_live_coin(
+    db,
+    symbol: str,
+    now: datetime,
+    *,
+    redis=None,
+    venue: Literal["okx", "binance"] = "okx",
+) -> LiveCoinResponse:
     """Single-coin real-time probe on raw tables (no raw open_interest)."""
     trade_since = now - timedelta(minutes=15)
     sample_since = now - timedelta(minutes=30)
 
+    bn_quote = (
+        await _read_binance_quote(redis, symbol, now) if venue == "binance" else None
+    )
+
     async with db.transaction(isolation="repeatable_read", readonly=True):
         await db.execute(LIVE_STATEMENT_TIMEOUT_SQL)
-        trade_row = await db.fetchrow(
-            LIVE_TRADE_SQL, symbol, trade_since, now, timeout=2
-        )
-        price = _finite(trade_row["price"]) if trade_row is not None else None
-        price_at = trade_row["time"] if price is not None else None
-        price_source: Literal["trade", "minute"] | None = (
-            "trade" if price is not None else None
-        )
+        price: float | None = None
+        price_at: datetime | None = None
+        price_source: Literal["trade", "minute"] | None = None
+        if venue == "binance":
+            if bn_quote is not None:
+                price, price_at = bn_quote
+                price_source = "trade"
+        else:
+            trade_row = await db.fetchrow(
+                LIVE_TRADE_SQL, symbol, trade_since, now, timeout=2
+            )
+            price = _finite(trade_row["price"]) if trade_row is not None else None
+            price_at = trade_row["time"] if price is not None else None
+            price_source = "trade" if price is not None else None
         if price is None:
             min_row = await db.fetchrow(
                 LIVE_MINUTE_PRICE_SQL, symbol, sample_since, now, timeout=2
@@ -1455,12 +1552,19 @@ async def read_chart(db, symbol, bar, now, watch_line):
 
 
 @router.get("", response_model=DeskResponse)
-async def desk(db=Depends(get_db), redis=Depends(get_redis)):
-    cached = await redis.get(DESK_CACHE_KEY)
+async def desk(request: Request, db=Depends(get_db), redis=Depends(get_redis)):
+    venue = request_venue(request)
+    cache_key = venue_cache_key(DESK_CACHE_KEY, venue)
+    cached = await redis.get(cache_key)
     if cached:
         return DeskResponse.model_validate_json(cached)
-    result = await read_desk(db, redis, datetime.now(timezone.utc))
-    await redis.set(DESK_CACHE_KEY, result.model_dump_json(), ex=DESK_CACHE_TTL)
+    now = datetime.now(timezone.utc)
+    result = (
+        await read_desk(db, redis, now, venue="binance")
+        if venue == "binance"
+        else await read_desk(db, redis, now)
+    )
+    await redis.set(cache_key, result.model_dump_json(), ex=DESK_CACHE_TTL)
     return result
 
 
@@ -1468,23 +1572,33 @@ async def desk(db=Depends(get_db), redis=Depends(get_redis)):
 async def live_coin(
     symbol: Symbol, request: Request, db=Depends(get_db), redis=Depends(get_redis)
 ):
-    key = f"api:desk:live:v1:{symbol}"
+    venue = request_venue(request)
+    key = venue_cache_key(f"api:desk:live:v1:{symbol}", venue)
     cached = await redis.get(key)
     if cached:
         return LiveCoinResponse.model_validate_json(cached)
     now = datetime.now(timezone.utc)
     if not await _is_known_symbol(request, db, redis, symbol, now):
         raise HTTPException(404, "未知合约。")
-    result = await read_live_coin(db, symbol, now)
+    result = (
+        await read_live_coin(db, symbol, now, redis=redis, venue="binance")
+        if venue == "binance"
+        else await read_live_coin(db, symbol, now)
+    )
     await redis.set(key, result.model_dump_json(), ex=DESK_LIVE_CACHE_TTL)
     return result
 
 
 @router.get("/chart/{symbol}", response_model=ChartResponse)
 async def chart(
-    symbol: Symbol, bar: Bar = "1H", db=Depends(get_db), redis=Depends(get_redis)
+    symbol: Symbol,
+    request: Request,
+    bar: Bar = "1H",
+    db=Depends(get_db),
+    redis=Depends(get_redis),
 ):
-    key = f"api:desk:chart:v4:{symbol}:{bar}"
+    venue = request_venue(request)
+    key = venue_cache_key(f"api:desk:chart:v4:{symbol}:{bar}", venue)
     cached = await redis.get(key)
     if cached:
         return ChartResponse.model_validate_json(cached)

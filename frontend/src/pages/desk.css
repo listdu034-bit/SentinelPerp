@@ -1,7 +1,8 @@
 .desk-page.desk-neon,
 .picks-page.desk-neon,
 .desk-neon.dn-health-popover,
-.desk-neon.dn-health-sheet {
+.desk-neon.dn-health-sheet,
+.desk-neon.dn-obs-dialog {
   --dn-bg: #04060A;
   --dn-panel: #070B11;
   --dn-line: #142130;
@@ -122,6 +123,51 @@
   border-color: var(--dn-red);
   color: var(--dn-red);
   box-shadow: 0 0 8px rgba(255, 59, 107, .22);
+}
+
+/* Binance venue / fresh-start compact notice bar */
+.dn-venue-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 20px;
+  border-bottom: 1px solid var(--dn-line);
+  background: rgba(46, 230, 214, .05);
+  font: 400 12px/1.35 var(--dn-mono);
+  color: var(--dn-secondary);
+}
+.dn-venue-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(46, 230, 214, .45);
+  background: rgba(46, 230, 214, .1);
+  color: var(--dn-cyan);
+  font: 600 11px/1.3 var(--dn-sans);
+}
+.dn-venue-text {
+  color: var(--dn-text);
+  overflow-wrap: anywhere;
+}
+.dn-venue-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--dn-line);
+  background: var(--dn-inner);
+  color: var(--dn-secondary);
+  font: 500 11px/1.3 var(--dn-sans);
+}
+.dn-acct-chip.is-disabled {
+  border-color: rgba(255, 59, 107, .55);
+  color: var(--dn-red);
+  background: rgba(255, 59, 107, .1);
+}
+@media (max-width: 640px) {
+  .dn-venue-bar { padding: 6px 12px; font-size: 11.5px; }
 }
 
 /* Desk header system health chip & popover / mobile sheet */
@@ -247,6 +293,120 @@
 .dn-health-section {
   display: flex;
   flex-direction: column;
+}
+
+/* Desk header observation queue button & dialog */
+.dn-obs-btn {
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--dn-line);
+  border-radius: 4px;
+  padding: 6px 10px;
+  color: var(--dn-text);
+  font: 600 12px/1.2 var(--dn-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+.dn-obs-btn:hover,
+.dn-obs-btn[aria-expanded='true'] {
+  border-color: var(--dn-cyan);
+  background: var(--dn-inner);
+  color: var(--dn-strong);
+}
+.dn-obs-btn.is-active {
+  border-color: rgba(46, 230, 214, .45);
+  color: var(--dn-cyan);
+}
+.dn-obs-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 6, 10, .72);
+  z-index: 70;
+}
+.dn-obs-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(560px, calc(100vw - 24px));
+  max-height: min(85vh, 680px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  z-index: 71;
+  background: var(--dn-panel);
+  border: 1px solid var(--dn-line);
+  border-radius: 8px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .65);
+  padding: 16px;
+}
+.dn-obs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--dn-line);
+}
+.dn-obs-title {
+  font: 700 15px/1.2 var(--dn-sans);
+  color: var(--dn-strong);
+}
+.dn-obs-body {
+  min-width: 0;
+}
+.dn-obs-dialog .cm-panel p,
+.dn-obs-dialog .cm-panel .sg-muted {
+  color: var(--dn-secondary);
+}
+.dn-obs-dialog .cm-panel li {
+  border-bottom-color: var(--dn-line);
+  color: var(--dn-strong);
+}
+.dn-obs-dialog .cm-panel small {
+  color: var(--dn-muted);
+}
+.dn-obs-dialog .cm-mode-tag {
+  color: var(--dn-cyan);
+  border-color: rgba(46, 230, 214, .35);
+  border-radius: 3px;
+}
+.dn-obs-dialog .cm-add label {
+  color: var(--dn-secondary);
+  font-size: 12px;
+}
+.dn-obs-dialog .cm-add input {
+  background: var(--dn-bg);
+  color: var(--dn-strong);
+  border-color: var(--dn-line);
+  border-radius: 4px;
+}
+.dn-obs-dialog .cm-panel button,
+.dn-obs-dialog .sg-button {
+  appearance: none;
+  background: var(--dn-inner);
+  color: var(--dn-text);
+  border: 1px solid var(--dn-line);
+  border-radius: 4px;
+  padding: 6px 10px;
+  font: 600 12px/1.2 var(--dn-sans);
+  cursor: pointer;
+}
+.dn-obs-dialog .cm-panel button:hover,
+.dn-obs-dialog .sg-button:hover {
+  background: var(--dn-inner);
+  border-color: var(--dn-muted);
+  color: var(--dn-strong);
+}
+.dn-obs-dialog .cm-panel button.cm-primary,
+.dn-obs-dialog .sg-button.cm-primary {
+  border-color: var(--dn-cyan);
+  color: var(--dn-cyan);
 }
 .dn-health-sec-title {
   font: 600 11px/1.2 var(--dn-sans);

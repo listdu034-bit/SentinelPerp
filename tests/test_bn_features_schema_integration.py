@@ -24,7 +24,11 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
     conn = await asyncpg.connect(dsn)
     mig = (SCRIPTS / "migrate_bn_features.sql").read_text()
     rb = (SCRIPTS / "rollback_bn_features.sql").read_text()
+    mig_switch = (SCRIPTS / "migrate_bn_switch.sql").read_text()
+    rb_switch = (SCRIPTS / "rollback_bn_switch.sql").read_text()
     try:
+        # Remove S8 switch objects first so S5-only invariants & S5 rollback run cleanly
+        await conn.execute(rb_switch)
         # Idempotent migrate
         await conn.execute(mig)
         await conn.execute(mig)
@@ -102,12 +106,13 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
         assert "receipt_timestamp" in idx_def
         assert "source = 'rest'" in idx_def
 
-        # No user triggers or continuous aggregates copied into bn
+        # No user triggers (other than TimescaleDB's ts_insert_blocker) or caggs in bn
         user_triggers = await conn.fetchval(
             "SELECT count(*) FROM pg_trigger t "
             "JOIN pg_class c ON c.oid = t.tgrelid "
             "JOIN pg_namespace n ON n.oid = c.relnamespace "
-            "WHERE n.nspname = 'bn' AND NOT t.tgisinternal"
+            "WHERE n.nspname = 'bn' AND NOT t.tgisinternal "
+            "AND t.tgname <> 'ts_insert_blocker'"
         )
         assert user_triggers == 0
         bn_caggs = await conn.fetchval(
@@ -227,6 +232,7 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
     finally:
         await conn.execute("DROP TABLE IF EXISTS bn.keep_me")
         await conn.execute(mig)
+        await conn.execute(mig_switch)
         hist_mig = SCRIPTS / "migrate_bn_history.sql"
         if hist_mig.exists():
             await conn.execute(hist_mig.read_text())

@@ -29,6 +29,7 @@ from backend.binance.ingest import (
     BnRatio5mWriter,
     MarkMinuteAggregator,
     parse_kline_event,
+    parse_kline_quote,
     parse_liquidation_event,
     parse_mark_event,
 )
@@ -62,6 +63,10 @@ log = structlog.get_logger(__name__)
 OWNER_KEY = "collector:binance:owner"
 STATUS_KEY = "collector:binance:status"
 STATUS_TTL = 60
+QUOTES_KEY = "collector:binance:quotes"
+QUOTES_TTL = 30
+QUOTES_FLUSH_SECONDS = 2.0
+QUOTES_WARN_INTERVAL_SECONDS = 60.0
 STATUS_LOG_INTERVAL_SECONDS = 60.0
 HEARTBEAT_SECONDS = 5.0
 MARK_FLUSH_POLL_SECONDS = 0.5
@@ -222,6 +227,10 @@ class BinanceCollector:
         self._symbol_map: dict[str, str] = {}
         self._symbol_windows: list[SymbolWindow] = []
         self._modes: dict[str, list[dict[str, Any]]] = {}
+        self._quotes: dict[str, tuple[float, str]] = {}
+        self.quote_publish_errors = 0
+        self.last_quote_publish_at: datetime | None = None
+        self._last_quote_warn: float | None = None
         self.last_error: str | None = None
         self.last_error_at: datetime | None = None
         self._last_status_log: float | None = None
@@ -230,6 +239,7 @@ class BinanceCollector:
             on_mark=self.on_mark,
             on_liquidation=self.on_liquidation,
             per_connection_limit=settings.binance_per_connection_limit,
+            candle_closed_only=False,
             wall_clock=self._wall_clock,
         )
         self.refiller = refiller or KlineRefiller(
@@ -284,6 +294,10 @@ class BinanceCollector:
         self.last_error_at = self._wall_clock().astimezone(timezone.utc)
 
     async def on_kline(self, obj: Any, receipt_ts: float) -> None:
+        quote = parse_kline_quote(obj, self._symbol_map)
+        if quote is not None:
+            sym, price, ev_time = quote
+            self._quotes[sym] = (price, ev_time.isoformat())
         receipt = datetime.fromtimestamp(float(receipt_ts), tz=timezone.utc)
         row = parse_kline_event(obj, self._symbol_map, receipt, stats=self.parse_stats)
         if row is not None:
@@ -389,6 +403,8 @@ class BinanceCollector:
             return False
         self._symbol_windows = windows
         self._symbol_map = {w.binance_symbol: w.symbol for w in windows}
+        active_syms = set(self._symbol_map.values())
+        self._quotes = {s: v for s, v in self._quotes.items() if s in active_syms}
         return True
 
     async def sync_universe(self, *, start: bool = False) -> None:
@@ -550,6 +566,12 @@ class BinanceCollector:
                 + self.funding_collector.stats["ignored_unknown"]
             ),
             "used_weight_1m": self.live_client.used_weight_1m,
+            "quote_publish_errors": self.quote_publish_errors,
+            "last_quote_publish_at": (
+                self.last_quote_publish_at.isoformat()
+                if self.last_quote_publish_at is not None
+                else None
+            ),
             "last_error": last_err,
             "last_error_at": last_err_at.isoformat() if last_err_at else None,
         }
@@ -695,6 +717,41 @@ class BinanceCollector:
                 self._record_error(f"book: {type(exc).__name__}")
                 log.warning("binance_book_round_failed", exc_info=True)
 
+    async def publish_quotes_once(self) -> bool:
+        if not self._quotes:
+            return False
+        published_at = self._wall_clock().astimezone(timezone.utc)
+        payload = {
+            "updated_at": published_at.isoformat(),
+            "quotes": {sym: [px, ts] for sym, (px, ts) in self._quotes.items()},
+        }
+        try:
+            async with asyncio.timeout(1):
+                await self.redis.connection().set(
+                    QUOTES_KEY, json.dumps(payload), ex=QUOTES_TTL
+                )
+            self.last_quote_publish_at = published_at
+            return True
+        except Exception:
+            self.quote_publish_errors += 1
+            now = self._clock()
+            if (
+                self._last_quote_warn is None
+                or (now - self._last_quote_warn) >= QUOTES_WARN_INTERVAL_SECONDS
+            ):
+                self._last_quote_warn = now
+                log.warning(
+                    "binance_quotes_cache_failed",
+                    errors=self.quote_publish_errors,
+                    exc_info=True,
+                )
+            return False
+
+    async def _quotes_loop(self) -> None:
+        while True:
+            await self._sleep(QUOTES_FLUSH_SECONDS)
+            await self.publish_quotes_once()
+
     async def _heartbeat_loop(self) -> None:
         while True:
             feed_task = getattr(self.feed_manager, "task", None)
@@ -782,6 +839,7 @@ class BinanceCollector:
                         asyncio.create_task(self._ratio_loop(), name="binance-ratios"),
                         asyncio.create_task(self._book_loop(), name="binance-book"),
                         asyncio.create_task(self._modes_loop(), name="binance-modes"),
+                        asyncio.create_task(self._quotes_loop(), name="binance-quotes"),
                         asyncio.create_task(
                             self._heartbeat_loop(), name="binance-heartbeat"
                         ),

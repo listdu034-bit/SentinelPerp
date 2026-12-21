@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -76,14 +77,25 @@ def _fake_src(
 
 
 def test_no_binance_image_only_imports():
-    forbidden = {
+    forbidden = (
         "backend.binance.main",
         "backend.binance.refill",
         "backend.binance.ingest",
         "backend.binance.rest",
         "backend.binance.feeds",
-    }
-    assert forbidden.isdisjoint(sys.modules)
+    )
+    code = (
+        "import sys, backend.binance.features_main; "
+        f"bad = [m for m in {forbidden!r} if m in sys.modules]; "
+        "assert not bad, bad"
+    )
+    res = subprocess.run(
+        [sys.executable, "-c", code],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
 
 
 def test_seconds_until_minute_offset():

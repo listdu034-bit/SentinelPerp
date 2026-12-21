@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import * as Dialog from '@radix-ui/react-dialog';
 import { Link } from 'react-router-dom';
 import { authHttp } from '../auth';
 import type {
@@ -8,6 +9,7 @@ import type {
   PickSlotItem,
   PickSlotsResponse,
 } from '../types';
+import { CollectionModes, useCollectionModes } from '../signal/CollectionModes';
 import type { OpenCycle } from '../signal/directionalCycles';
 import { DeskChartPanel, PhasePortraitPanel, useDeskChart } from './DeskChart';
 import StarMapTorus, { type TorusAnchorTelemetry } from './StarMapTorus';
@@ -15,8 +17,10 @@ import DeskOrderPulses from './DeskOrderPulses';
 import DeskSystemHealth from './DeskSystemHealth';
 import {
   beijing, beijingClock, botChipState, buildTickerItems, coin, feedKindMeta,
-  feedTime, formatAge, heatCellColor, lagClock, lagSource, lagTone,
-  price, resolveCoin, signedPercent, utcClock,
+  feedTime, formatAge, formatFreshStartNotice,
+  FRESH_START_FULL_HOURS, FRESH_START_PHASE_HOURS, FRESH_START_SHORT_HOURS,
+  heatCellColor, isFreshStartAccumulating,
+  lagClock, lagSource, lagTone, price, resolveCoin, signedPercent, utcClock,
   type Bar, type DeskData, type FeedItem, type HeatRow,
 } from './deskData';
 import { retTone } from './picksData';
@@ -49,6 +53,69 @@ function useReducedMotion() {
     return () => media.removeEventListener?.('change', onChange);
   }, []);
   return reduced;
+}
+
+function DeskObservationControl() {
+  const [open, setOpen] = useState(false);
+  const modesQuery = useCollectionModes();
+  const symbols = useMemo(() => {
+    if (!modesQuery.data) return null;
+    return Array.from(
+      new Set([
+        ...(modesQuery.data.reference_symbols ?? []),
+        ...(modesQuery.data.candles_only_symbols ?? []),
+      ]),
+    );
+  }, [modesQuery.data]);
+  const failed = modesQuery.isError || !symbols;
+  const count = symbols ? symbols.length : null;
+  const names = symbols?.map(coin).join('、') ?? '';
+  const titleText = modesQuery.isError
+    ? '观察队列暂不可用'
+    : count === null
+      ? '加载观察队列…'
+      : count > 0
+        ? `观察队列：${names}`
+        : '观察队列暂无合约';
+
+  return (
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Trigger asChild>
+        <button
+          type="button"
+          className={`dn-obs-btn${count && count > 0 ? ' is-active' : ''}`}
+          data-desk-obs="trigger"
+          aria-expanded={open}
+          title={titleText}
+        >
+          观察队列 {failed ? '—' : count}
+        </button>
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dn-obs-overlay" />
+        <Dialog.Content className="sg desk-neon dn-obs-dialog" data-desk-obs="dialog">
+          <div className="dn-obs-head">
+            <Dialog.Title className="dn-obs-title">观察队列</Dialog.Title>
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                className="dn-health-close"
+                aria-label="关闭观察队列"
+              >
+                ×
+              </button>
+            </Dialog.Close>
+          </div>
+          <Dialog.Description className="dn-sr-only">
+            管理观察队列与合约采集范围
+          </Dialog.Description>
+          <div className="dn-obs-body">
+            <CollectionModes embedded />
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
 }
 
 function DeskHeader({
@@ -96,6 +163,7 @@ function DeskHeader({
         <div className="dn-counter-label">采集延迟</div>
         <div className={`dn-counter-value${lagClass ? ` ${lagClass}` : ''}`}>{lagClock(lagAt, nowMs)}</div>
       </div>
+      <DeskObservationControl />
       <DeskSystemHealth nowMs={nowMs} />
       <div className="dn-clock-box">
         <div className="dn-utc">{utcClock(nowMs)}</div>
@@ -110,7 +178,13 @@ function DeskHeader({
   </div>;
 }
 
-function LiveTicker({ feed, reducedMotion }: { feed: FeedItem[]; reducedMotion: boolean }) {
+function LiveTicker({
+  feed, reducedMotion, accumulating,
+}: {
+  feed: FeedItem[];
+  reducedMotion: boolean;
+  accumulating?: boolean;
+}) {
   const items = useMemo(() => buildTickerItems(feed), [feed]);
   return <div className="dn-ticker" role="region" aria-label="实时信号滚动条">
     <div className="dn-live-badge"><span className="dn-live-dot" aria-hidden="true">●</span> LIVE</div>
@@ -127,14 +201,14 @@ function LiveTicker({ feed, reducedMotion }: { feed: FeedItem[]; reducedMotion: 
           ))}
         </div>
       ) : (
-        <div className="dn-tape-empty">近 7 天暂无信号记录</div>
+        <div className="dn-tape-empty">{accumulating ? '数据积累中 · 暂无信号记录' : '近 7 天暂无信号记录'}</div>
       )}
     </div>
   </div>;
 }
 
 function CandidatePoolPanel({
-  data, isError, symbol, pick, nowMs, maxPositions,
+  data, isError, symbol, pick, nowMs, maxPositions, accumulating, tradingDisabled,
 }: {
   data?: PickSlotsResponse;
   isError: boolean;
@@ -142,6 +216,8 @@ function CandidatePoolPanel({
   pick: (sym: string) => void;
   nowMs: number;
   maxPositions: number;
+  accumulating?: boolean;
+  tradingDisabled?: boolean;
 }) {
   const jevCap = data?.jev_pool_cap ?? DEFAULT_JEV_POOL_CAP;
   const slots = data?.slots ?? [];
@@ -160,7 +236,7 @@ function CandidatePoolPanel({
       ) : !data ? (
         <p className="dn-empty" role="status">加载候选池…</p>
       ) : slots.length === 0 ? (
-        <p className="dn-empty">暂无符合规则的币</p>
+        <p className="dn-empty">{accumulating ? '积累中 · 暂无符合规则的币' : '暂无符合规则的币'}</p>
       ) : (
         <div className="dn-slots-list">
           {slots.map((slot, index) => {
@@ -249,7 +325,11 @@ function CandidatePoolPanel({
         </div>
       )}
       <div className="dn-picks-foot">
-        <span className="dn-panel-sub">Jev 从全部候选中选 ≤{maxPositions} 个下单</span>
+        <span className="dn-panel-sub">
+          {tradingDisabled
+            ? '仅供观察 · 交易已停用'
+            : `Jev 从全部候选中选 ≤${maxPositions} 个下单`}
+        </span>
         <Link className="dn-picks-more" to="/picks">候选池与计分板 →</Link>
       </div>
     </div>
@@ -433,10 +513,14 @@ function LiveHeroPanel({
   liveError: boolean;
 }) {
   const maxSlots = resolveMaxPositions(live);
+  const tradingDisabled = Boolean(live?.trading_disabled || live?.venue === 'binance');
+  const disabledReason = live?.trading_disabled_reason?.trim() || '当前数据源为币安，OKX 下单已停用';
   return <section className="dn-panel dn-hero" aria-label="实盘绩效">
     <div className="dn-panel-head">
       <h2>◆ 实盘 <span className="dn-panel-head-sub">· Jev {maxSlots} 仓</span></h2>
-      <span className="dn-acct-chip is-live">实盘</span>
+      <span className={`dn-acct-chip is-live${tradingDisabled ? ' is-disabled' : ''}`}>
+        {tradingDisabled ? '交易已停用' : '实盘'}
+      </span>
     </div>
     <div className="dn-panel-body dn-hero-body">
       {liveError ? (
@@ -456,7 +540,11 @@ function LiveHeroPanel({
           <div className="dn-hero-foot">
             <p className="dn-hero-settings">{liveSubLabel(live)}</p>
             <p className="dn-perf-meta">
-              {live.armed ? '已开启 · 暂无实盘收益记录' : '实盘自动交易未开启'}
+              {tradingDisabled
+                ? disabledReason
+                : live.armed
+                  ? '已开启 · 暂无实盘收益记录'
+                  : '实盘自动交易未开启'}
             </p>
           </div>
         </div>
@@ -489,6 +577,8 @@ function OrdersPanel({
   onHoverOrder?: (sym: string | null) => void;
 }) {
   const maxSlots = resolveMaxPositions(live);
+  const tradingDisabled = Boolean(live?.trading_disabled || live?.venue === 'binance');
+  const disabledReason = live?.trading_disabled_reason?.trim() || '当前数据源为币安，OKX 下单已停用';
   const positions = (live?.positions ?? []).map(pos => normalizeLivePosition(pos, nowMs));
   const closed = (live?.closed_trades ?? []).map(normalizeLiveClosed);
   const slotCount = Math.max(maxSlots, positions.length);
@@ -529,14 +619,18 @@ function OrdersPanel({
             data-order-armed={String(Boolean(live.armed))}
           >
             <strong>
-              {live.armed
-                ? '空仓观望 · 等待信号'
-                : live.disarm_reason && live.disarm_reason !== 'user_stop'
-                  ? `已自动停：${disarmReasonLabel(live.disarm_reason, live.daily_loss_pct)}`
-                  : '实盘自动交易未开启 · 在账户页开启'}
+              {tradingDisabled
+                ? '交易已停用 · OKX 下单已停用'
+                : live.armed
+                  ? '空仓观望 · 等待信号'
+                  : live.disarm_reason && live.disarm_reason !== 'user_stop'
+                    ? `已自动停：${disarmReasonLabel(live.disarm_reason, live.daily_loss_pct)}`
+                    : '实盘自动交易未开启 · 在账户页开启'}
             </strong>
             <span className="dn-empty-sub">
-              Jev 从候选池前 12 中选 ≤{maxSlots} 个下单 · 实盘
+              {tradingDisabled
+                ? disabledReason
+                : `Jev 从候选池前 12 中选 ≤${maxSlots} 个下单 · 实盘`}
             </span>
           </div>
         ) : (
@@ -644,13 +738,14 @@ function OrdersPanel({
 }
 
 function FeedPanel({
-  feed, symbol, pick, nowMs, status,
+  feed, symbol, pick, nowMs, status, accumulating,
 }: {
   feed: FeedItem[];
   symbol?: string;
   pick: (sym: string) => void;
   nowMs: number;
   status?: string;
+  accumulating?: boolean;
 }) {
   return <section className="dn-panel dn-feed" aria-label="信号流">
     <div className="dn-panel-head">
@@ -661,7 +756,7 @@ function FeedPanel({
       {status ? (
         <p className="dn-empty" role={status.includes('失败') ? 'alert' : 'status'}>{status}</p>
       ) : !feed.length ? (
-        <p className="dn-empty">近 7 天暂无信号记录</p>
+        <p className="dn-empty">{accumulating ? '积累中 · 暂无信号记录' : '近 7 天暂无信号记录'}</p>
       ) : (
         <div className="dn-feed-list">
           {feed.map(item => {
@@ -780,9 +875,26 @@ export default function Desk() {
     ...(liveAutoQuery.data?.positions ?? []).map(p => `${p.id}:${p.symbol}:${p.side}:${p.status}`),
   ].join('|');
 
+  const freshNotice = formatFreshStartNotice(data?.header, nowMs);
+  const venueAccumulating = isFreshStartAccumulating(data?.header, FRESH_START_FULL_HOURS);
+  const phaseAccumulating = isFreshStartAccumulating(data?.header, FRESH_START_PHASE_HOURS);
+  const shortAccumulating = isFreshStartAccumulating(data?.header, FRESH_START_SHORT_HOURS);
+  const tradingDisabled = Boolean(
+    data?.header.trading_disabled_reason?.trim()
+    || liveAutoQuery.data?.trading_disabled
+    || liveAutoQuery.data?.venue === 'binance',
+  );
+
   return <div className={`desk-page desk-neon${reducedMotion ? ' is-reduced-motion' : ''}`}>
     <DeskHeader data={data} nowMs={nowMs} />
-    <LiveTicker feed={data?.feed ?? []} reducedMotion={reducedMotion} />
+    {freshNotice && (
+      <div className="dn-venue-bar" data-desk-venue={data?.header.venue ?? 'binance'} role="note">
+        <span className="dn-venue-badge">币安</span>
+        <span className="dn-venue-text">{freshNotice}</span>
+        {venueAccumulating && <span className="dn-venue-pill">积累中</span>}
+      </div>
+    )}
+    <LiveTicker feed={data?.feed ?? []} reducedMotion={reducedMotion} accumulating={shortAccumulating} />
     {isError && <div className="dn-alert" role="alert">交易台数据加载失败</div>}
     <div ref={gridRef} className="dn-grid">
       <LiveHeroPanel
@@ -790,7 +902,7 @@ export default function Desk() {
         liveError={liveAutoQuery.isError}
       />
       <DeskChartPanel symbol={symbol} bar={bar} setBar={setBar} query={chartQuery} deskStatus={status} />
-      <PhasePortraitPanel symbol={symbol} query={chartQuery} deskStatus={status} />
+      <PhasePortraitPanel symbol={symbol} query={chartQuery} deskStatus={status} accumulating={phaseAccumulating} />
       <StarMapTorus
         data={data}
         slotsData={slotsQuery.data}
@@ -821,6 +933,8 @@ export default function Desk() {
         pick={setSelection}
         nowMs={nowMs}
         maxPositions={maxPositions}
+        accumulating={shortAccumulating}
+        tradingDisabled={tradingDisabled}
       />
       <DeskOrderPulses
         gridRef={gridRef}
@@ -831,7 +945,7 @@ export default function Desk() {
         ordersKey={ordersKey}
       />
       <HeatPanel heat={data?.heat ?? []} mode={data?.heat_mode} heatEnd={data?.heat_end} symbol={symbol} pick={setSelection} status={status} />
-      <FeedPanel feed={data?.feed ?? []} symbol={symbol} pick={setSelection} nowMs={nowMs} status={status} />
+      <FeedPanel feed={data?.feed ?? []} symbol={symbol} pick={setSelection} nowMs={nowMs} status={status} accumulating={shortAccumulating} />
     </div>
   </div>;
 }

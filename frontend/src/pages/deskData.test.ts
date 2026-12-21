@@ -2,9 +2,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   botChipState, bpsPercent, buildTickerItems, compactCoins, evaluateHintAvoid, feedTime,
-  formatAge, fundingPercent, heatCellColor, lagClock, lagSource, lagTone, layoutStars,
-  mergeLiveCoin, price, resolveCoin, riseTypeLabel, signedPercent, squeezeChipMeta,
-  starColorHex, starColorLabel, starRingRadius, starTags, topChipMeta, topTypeLabel,
+  formatAge, formatFreshStartNotice,
+  FRESH_START_FULL_HOURS, FRESH_START_PHASE_HOURS, FRESH_START_SHORT_HOURS,
+  fundingPercent, heatCellColor, isFreshStartAccumulating,
+  lagClock, lagSource, lagTone, layoutStars, mergeLiveCoin, price, resolveCoin, riseTypeLabel,
+  signedPercent, squeezeChipMeta, starColorHex, starColorLabel, starRingRadius, starTags,
+  topChipMeta, topTypeLabel,
   type DeskData, type FeedItem, type LiveCoinData, type StarCoin,
 } from './deskData';
 import { linePath } from './DeskChart';
@@ -368,5 +371,46 @@ describe('desk neon data helpers', () => {
 
     // Mismatched symbol leaves selected coin untouched.
     expect(mergeLiveCoin(base, { ...live, symbol: 'OTHER-USDT-SWAP' })).toBe(base);
+  });
+
+  it('formats Binance fresh-start notice and disabled trading bot chip', () => {
+    const base = {
+      contracts: 512, latest_final_minute: null, open_up_cycles: 0, squeeze_count: 0,
+      lit_count: 0, top_watch_24h_count: 0, bot_enabled: false, bot_paused: true,
+    };
+    const now = Date.parse('2026-12-21T13:12:00Z');
+    expect(formatFreshStartNotice(base, now)).toBeNull();
+    expect(isFreshStartAccumulating(base)).toBe(false);
+    expect(formatFreshStartNotice({
+      ...base, venue: 'binance', data_since: '2026-12-21T08:42:00Z', history_hours: 0.4,
+    }, now)).toBe('数据自 12-21 起重新积累 · < 1 小时');
+    expect(formatFreshStartNotice({
+      ...base, venue: 'binance', data_since: '2026-12-21T08:42:00Z', history_hours: 4.5,
+    }, now)).toBe('数据自 12-21 起重新积累 · 4.5 小时');
+    expect(isFreshStartAccumulating({
+      ...base, venue: 'binance', data_since: '2026-12-21T08:42:00Z', history_hours: 4.5,
+    }, FRESH_START_SHORT_HOURS)).toBe(true);
+    expect(formatFreshStartNotice({
+      ...base, venue: 'binance', data_since: '2026-12-21T08:42:00Z', history_hours: 72,
+    }, now)).toBe('数据自 12-21 起重新积累 · 72 小时');
+    // At 72h: short (<24h) is done, phase (<600h) and venue pill (<720h) still accumulating.
+    const h72 = { ...base, venue: 'binance' as const, data_since: '2026-12-21T08:42:00Z', history_hours: 72 };
+    expect(isFreshStartAccumulating(h72, FRESH_START_SHORT_HOURS)).toBe(false);
+    expect(isFreshStartAccumulating(h72, FRESH_START_PHASE_HOURS)).toBe(true);
+    expect(isFreshStartAccumulating(h72, FRESH_START_FULL_HOURS)).toBe(true);
+    const h600 = { ...h72, history_hours: 600 };
+    expect(isFreshStartAccumulating(h600, FRESH_START_PHASE_HOURS)).toBe(false);
+    expect(isFreshStartAccumulating(h600, FRESH_START_FULL_HOURS)).toBe(true);
+    expect(isFreshStartAccumulating({ ...h72, history_hours: 720 }, FRESH_START_FULL_HOURS)).toBe(false);
+    // trading_disabled_reason takes precedence even if bot_state says 'running'.
+    expect(botChipState({
+      ...base,
+      venue: 'binance',
+      bot_enabled: true,
+      bot_paused: false,
+      bot_state: 'running',
+      bot_directions: '多空',
+      trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
+    })).toEqual({ label: '交易已停用', tone: 'paused', active: false });
   });
 });

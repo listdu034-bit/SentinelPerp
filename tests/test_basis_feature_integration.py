@@ -379,7 +379,8 @@ async def test_queue_cleanup_uses_catalog_actual_feature_existence_and_rotates()
         retention = await db.pool.fetchval(
             "SELECT (config->>'drop_after')::interval "
             "FROM timescaledb_information.jobs "
-            "WHERE hypertable_name='market_features_1m' "
+            "WHERE hypertable_schema='public' "
+            "AND hypertable_name='market_features_1m' "
             "AND proc_name='policy_retention'"
         )
         assert retention == timedelta(days=180)

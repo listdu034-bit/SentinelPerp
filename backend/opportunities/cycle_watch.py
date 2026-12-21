@@ -61,6 +61,7 @@ TOP_TYPE_PRECEDENCE: tuple[TopType, ...] = (
 # Live provisional top types T1-T4 on open cycles after running high H at h_H
 # (2026-12-16, decision 24). Reset on every new high; paper-measured only.
 TOP_VOL_P0_LOOKBACK = 7 * DAY
+TOP_VOL_P0_MIN_HOURS_BINANCE = 100
 TOP_CLIMAX_VOL_MULT = 3.0
 TOP_T1_MAX_HOURS = 6.0
 TOP_T1_MAX_PRICE_RATIO = 0.90
@@ -172,6 +173,31 @@ SELECT t.cycle_id,
              AND f.volume_usd >= 0
              AND f.volume_usd < 'Infinity'
        ) AS vol_p0
+FROM targets t
+LEFT JOIN feature_hourly f
+  ON f.symbol = t.symbol
+ AND f.hour >= t.start_at - interval '7 days'
+ AND f.hour < t.start_at
+GROUP BY t.cycle_id
+"""
+
+VOL_P0_BINANCE_BATCH_SQL = """
+WITH targets AS (
+    SELECT *
+    FROM unnest($1::bigint[], $2::text[], $3::timestamptz[])
+        AS t(cycle_id, symbol, start_at)
+)
+SELECT t.cycle_id,
+       CASE WHEN count(*) FILTER (
+           WHERE f.volume_usd IS NOT NULL
+             AND f.volume_usd >= 0
+             AND f.volume_usd < 'Infinity'
+       ) >= 100
+       THEN avg(f.volume_usd) FILTER (
+           WHERE f.volume_usd IS NOT NULL
+             AND f.volume_usd >= 0
+             AND f.volume_usd < 'Infinity'
+       ) END AS vol_p0
 FROM targets t
 LEFT JOIN feature_hourly f
   ON f.symbol = t.symbol
@@ -683,6 +709,7 @@ def classify_top_type(
     funding_at_h_bps: float | None,
     after_long_liq: float,
     after_short_liq: float,
+    t3_allowed: bool = True,
 ) -> TopType | None:
     """Causal provisional top classifier with precedence T1 > T2 > T3 > T4."""
     if not (finite(elapsed_h) and positive(running_high) and positive(cur_price)):
@@ -707,7 +734,8 @@ def classify_top_type(
     ):
         return "t2_post_short"
     if (
-        el >= TOP_T3_MIN_HOURS
+        t3_allowed
+        and el >= TOP_T3_MIN_HOURS
         and not is_climax
         and positive(min_low_since_h)
         and float(min_low_since_h) >= TOP_T3_MIN_LOW_RATIO * high
@@ -738,6 +766,7 @@ def evaluate_squeeze_phase(
     ref_high=None,
     start_price=None,
     vol_p0=None,
+    require_vol_p0_for_t3: bool = False,
 ):
     """Evaluate pump/fall squeeze, rise type S1-S4, and live top type T1-T4."""
     ref_hour = floor_hour(now) if now is not None else latest_pub
@@ -950,6 +979,7 @@ def evaluate_squeeze_phase(
         funding_at_h_bps=funding_at_h_bps,
         after_long_liq=after_long_liq,
         after_short_liq=after_short_liq,
+        t3_allowed=not require_vol_p0_for_t3 or positive(vol_p0),
     )
     top_metrics = (
         {
@@ -1629,16 +1659,19 @@ def compute_paper_short_alt_baseline(hourly_rows_by_symbol, start_hour):
     return sum(nets) / len(nets) if nets else None
 
 
-async def _load_vol_p0(db, open_cycles, state=None):
+async def _load_vol_p0(db, open_cycles, state=None, *, venue: str = "okx"):
     """Return cached 7d pre-start avg hourly volume per open cycle_id."""
     cache = state.setdefault("vol_p0", {}) if state is not None else {}
-    open_keys = {(row["id"], row["start_at"]) for row in open_cycles}
+    open_keys = {(row["id"], row["start_at"], venue) for row in open_cycles}
     for stale in [key for key in cache if key not in open_keys]:
         del cache[stale]
-    missing = [row for row in open_cycles if (row["id"], row["start_at"]) not in cache]
+    missing = [
+        row for row in open_cycles if (row["id"], row["start_at"], venue) not in cache
+    ]
     if missing:
+        sql = VOL_P0_BINANCE_BATCH_SQL if venue == "binance" else VOL_P0_BATCH_SQL
         rows = await db.fetch(
-            VOL_P0_BATCH_SQL,
+            sql,
             [row["id"] for row in missing],
             [row["symbol"] for row in missing],
             [row["start_at"] for row in missing],
@@ -1646,11 +1679,15 @@ async def _load_vol_p0(db, open_cycles, state=None):
         fetched = {row["cycle_id"]: row["vol_p0"] for row in rows}
         for row in missing:
             val = fetched.get(row["id"])
-            cache[(row["id"], row["start_at"])] = float(val) if positive(val) else None
-    return {row["id"]: cache.get((row["id"], row["start_at"])) for row in open_cycles}
+            cache[(row["id"], row["start_at"], venue)] = (
+                float(val) if positive(val) else None
+            )
+    return {
+        row["id"]: cache.get((row["id"], row["start_at"], venue)) for row in open_cycles
+    }
 
 
-async def _scan_squeeze(db, now, latest_pub, *, state=None):
+async def _scan_squeeze(db, now, latest_pub, *, state=None, venue: str = "okx"):
     """Evaluate active pump/fall squeezes, S1-S4 rise types, and T1-T4 top types."""
     excluded = list(EXCLUDED_SYMBOLS)
     open_cycles = await db.fetch(OPEN_CYCLES_SQL, excluded, now)
@@ -1690,7 +1727,7 @@ async def _scan_squeeze(db, now, latest_pub, *, state=None):
 
     # Shared rule v2.1 reference high (open cycle hourly + minute highs).
     cycle_highs = await read_open_cycle_highs(db, now, symbols=symbols, timeout=None)
-    vol_p0_by_cycle = await _load_vol_p0(db, open_cycles, state=state)
+    vol_p0_by_cycle = await _load_vol_p0(db, open_cycles, state=state, venue=venue)
     entry_bar_time = floor_minute(now) + MINUTE
 
     for cycle in open_cycles:
@@ -1702,6 +1739,7 @@ async def _scan_squeeze(db, now, latest_pub, *, state=None):
             ref_high=cycle_highs.get(cycle["symbol"]),
             start_price=cycle["start_price"],
             vol_p0=vol_p0_by_cycle.get(cycle["id"]),
+            require_vol_p0_for_t3=(venue == "binance"),
         )
         active_kind = result["active_kind"]
         retail_ls = result["retail_ls"]
@@ -2186,11 +2224,11 @@ def scan_slot(now):
     return 4
 
 
-async def run(db, now, *, state=None):
+async def run(db, now, *, state=None, venue: str = "okx"):
     """Run inside the scheduler's advisory-locked transaction."""
     await db.execute(STATEMENT_TIMEOUT_SQL)
     latest_pub = latest_published_hour(now)
-    await _scan_squeeze(db, now, latest_pub, state=state)
+    await _scan_squeeze(db, now, latest_pub, state=state, venue=venue)
     should_scan = True
     scan_key = None
     if state is not None:
