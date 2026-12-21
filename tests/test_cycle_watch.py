@@ -707,11 +707,11 @@ async def test_scan_slot_forces_live_window_scan_with_unchanged_watermark(
     scans = []
     fail_once = False
 
-    async def tracked_scan(conn, now, latest_pub):
+    async def tracked_scan(conn, now, latest_pub, *, venue="okx"):
         scans.append(now)
         if fail_once:
             raise RuntimeError("injected hourly scan error")
-        return await real_scan(conn, now, latest_pub)
+        return await real_scan(conn, now, latest_pub, venue=venue)
 
     monkeypatch.setattr(cw, "_scan_hourly", tracked_scan)
     state = {}

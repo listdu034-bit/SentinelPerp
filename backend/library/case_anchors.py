@@ -26,6 +26,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from backend.binance.features import is_pre_live_cycle
 from backend.features.hourly import HOUR, floor_hour
 from backend.opportunities.common import (
     ENTRY_PRICES_SQL,
@@ -892,7 +893,9 @@ async def _label_anchor_1m_live(
     return True
 
 
-async def run_case_anchors_hourly(db: Any, now: datetime) -> dict[str, int]:
+async def run_case_anchors_hourly(
+    db: Any, now: datetime, *, venue: str = "okx"
+) -> dict[str, int]:
     """Hourly job (minute 18): create anchors, label matured, score new anchors."""
     await db.execute(HOURLY_TIMEOUT_SQL)
     await db.execute(FORCE_CUSTOM_PLAN_SQL)
@@ -908,6 +911,8 @@ async def run_case_anchors_hourly(db: Any, now: datetime) -> dict[str, int]:
             latest_pub - 2 * HOUR,
         )
         for cyc in cycles:
+            if is_pre_live_cycle(cyc["start_at"], venue=venue):
+                continue
             bars = [
                 dict(r)
                 for r in await db.fetch(
@@ -1009,6 +1014,7 @@ async def score_slot_candidates(
     long_candidates: Sequence[Mapping[str, Any]],
     now: datetime,
     negative_cache: dict[tuple[str, str], datetime] | None = None,
+    venue: str = "okx",
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     """Score new T4 short candidates and long candidates once each -> case_signals.
 
@@ -1118,6 +1124,9 @@ async def score_slot_candidates(
             _mark_neg("t4_candidate", ref)
             continue
         meta = cycle_meta[int(cid_raw)]
+        if is_pre_live_cycle(meta.get("start_at"), venue=venue):
+            _mark_neg("t4_candidate", ref)
+            continue
         first_at = ev.get("first_at")
         q_cap = latest_cap
         if first_at is not None:
@@ -1202,6 +1211,9 @@ async def score_slot_candidates(
                 _mark_neg("long_candidate", ref)
             continue
         meta = cycle_meta[int(cid_raw)]
+        if is_pre_live_cycle(meta.get("start_at"), venue=venue):
+            _mark_neg("long_candidate", ref)
+            continue
         q_hour = await db.fetchval(LATEST_PUBLISHED_HOUR_SQL, latest_cap)
         if q_hour is None or q_hour < meta["start_at"]:
             _mark_neg("long_candidate", ref)

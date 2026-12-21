@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from math import isfinite
 from typing import Literal
 
+from backend.binance.features import is_pre_live_cycle
 from backend.features.hourly import floor_hour
 from backend.opportunities.reference_high import (
     latest_published_hour,
@@ -1690,7 +1691,11 @@ async def _load_vol_p0(db, open_cycles, state=None, *, venue: str = "okx"):
 async def _scan_squeeze(db, now, latest_pub, *, state=None, venue: str = "okx"):
     """Evaluate active pump/fall squeezes, S1-S4 rise types, and T1-T4 top types."""
     excluded = list(EXCLUDED_SYMBOLS)
-    open_cycles = await db.fetch(OPEN_CYCLES_SQL, excluded, now)
+    open_cycles = [
+        row
+        for row in await db.fetch(OPEN_CYCLES_SQL, excluded, now)
+        if not is_pre_live_cycle(row["start_at"], venue=venue)
+    ]
     active_rows = await db.fetch(ACTIVE_SQUEEZE_SQL)
     active_events = await db.fetch(ACTIVE_TYPE_EVENTS_SQL)
     active_by_key = {(row["cycle_id"], row["kind"]): row for row in active_rows}
@@ -1855,12 +1860,16 @@ async def _scan_squeeze(db, now, latest_pub, *, state=None, venue: str = "okx"):
             )
 
 
-async def _scan_hourly(db, now, latest_pub):
+async def _scan_hourly(db, now, latest_pub, *, venue: str = "okx"):
     """Evaluate pre-registered rocket_fade strictly on published hourly bars only."""
     excluded = list(EXCLUDED_SYMBOLS)
-    candidates = await db.fetch(
-        ROCKET_CANDIDATES_SQL, excluded, now - ROCKET_CANDIDATE_LOOKBACK
-    )
+    candidates = [
+        row
+        for row in await db.fetch(
+            ROCKET_CANDIDATES_SQL, excluded, now - ROCKET_CANDIDATE_LOOKBACK
+        )
+        if not is_pre_live_cycle(row["start_at"], venue=venue)
+    ]
     if not candidates:
         return
 
@@ -2237,7 +2246,7 @@ async def run(db, now, *, state=None, venue: str = "okx"):
         if state.get("scan_key") == scan_key:
             should_scan = False
     if should_scan:
-        await _scan_hourly(db, now, latest_pub)
+        await _scan_hourly(db, now, latest_pub, venue=venue)
         if state is not None:
             state["scan_key"] = scan_key
     await _fill_pending(db, now)

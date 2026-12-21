@@ -404,6 +404,18 @@ describe('desk neon data helpers', () => {
     expect(isFreshStartAccumulating(h600, FRESH_START_PHASE_HOURS)).toBe(false);
     expect(isFreshStartAccumulating(h600, FRESH_START_FULL_HOURS)).toBe(true);
     expect(isFreshStartAccumulating({ ...h72, history_hours: 720 }, FRESH_START_FULL_HOURS)).toBe(false);
+    // After archive history publish (2026-11-05): notice notes missing liq/book before 12-21
+    // and accumulating is false for all three thresholds.
+    const published = {
+      ...base,
+      venue: 'binance' as const,
+      data_since: '2026-11-05T00:00:00Z',
+      history_hours: 1120,
+    };
+    expect(formatFreshStartNotice(published, now)).toBe('数据自 11-05 起 · 12-21 前无爆仓和盘口数据');
+    expect(isFreshStartAccumulating(published, FRESH_START_SHORT_HOURS)).toBe(false);
+    expect(isFreshStartAccumulating(published, FRESH_START_PHASE_HOURS)).toBe(false);
+    expect(isFreshStartAccumulating(published, FRESH_START_FULL_HOURS)).toBe(false);
     // trading_disabled_reason takes precedence even if bot_state says 'running'.
     expect(botChipState({
       ...base,

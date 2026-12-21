@@ -171,11 +171,25 @@ SET state=EXCLUDED.state, price=EXCLUDED.price, ls=EXCLUDED.ls, tp=EXCLUDED.tp,
         ELSE EXCLUDED.unlit_since END
 WHERE live.updated_at <= EXCLUDED.updated_at
 """
+KNOWN_NON_LIT_STATES = ("none", "pump", "half", "past_top")
 OPEN_SQL = """
 INSERT INTO top_warning_events (symbol, lit_at, price, ls, tp, low30, ls_min, tp_max)
 SELECT symbol, date_trunc('minute', updated_at), price, ls, tp, low30, ls_min, tp_max
 FROM top_warning_live
 WHERE updated_at = $1 AND state = 'lit'
+ON CONFLICT DO NOTHING
+"""
+OPEN_BINANCE_SQL = """
+INSERT INTO top_warning_events (symbol, lit_at, price, ls, tp, low30, ls_min, tp_max)
+SELECT v.symbol, date_trunc('minute', $1::timestamptz), v.price, v.ls, v.tp,
+       v.low30, v.ls_min, v.tp_max
+FROM unnest(
+    $2::text[], $3::double precision[], $4::double precision[], $5::double precision[],
+    $6::double precision[], $7::double precision[], $8::double precision[]
+) AS v(symbol, price, ls, tp, low30, ls_min, tp_max)
+JOIN top_warning_live live ON live.symbol = v.symbol
+WHERE live.state IN ('none', 'pump', 'half', 'past_top')
+  AND live.updated_at <= $1::timestamptz
 ON CONFLICT DO NOTHING
 """
 CLOSE_SQL = """
@@ -314,6 +328,22 @@ async def run(db, now, *, venue: str = "okx"):
                 now,
             )
         )
-    await db.executemany(UPSERT_SQL, rows)
-    await db.execute(OPEN_SQL, now)
+    if venue == "binance":
+        lit_rows = [r for r in rows if r[1] == "lit"]
+        if lit_rows:
+            await db.execute(
+                OPEN_BINANCE_SQL,
+                now,
+                [r[0] for r in lit_rows],
+                [r[2] for r in lit_rows],
+                [r[3] for r in lit_rows],
+                [r[4] for r in lit_rows],
+                [r[5] for r in lit_rows],
+                [r[6] for r in lit_rows],
+                [r[7] for r in lit_rows],
+            )
+        await db.executemany(UPSERT_SQL, rows)
+    else:
+        await db.executemany(UPSERT_SQL, rows)
+        await db.execute(OPEN_SQL, now)
     await db.execute(CLOSE_SQL, now)

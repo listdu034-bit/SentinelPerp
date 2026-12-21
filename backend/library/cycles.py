@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from itertools import batched, chain, groupby
 from time import perf_counter
 
+from backend.binance.features import LIVE_HOURLY_START, is_pre_live_cycle
 from backend.features.hourly import CYCLE_HISTORY_SQL, HOUR, floor_hour
 from backend.features.invalidation import FEATURE_FINAL_DELAY
 from backend.library.cycle_detector import BASE_HOURS, DAY, Cycle, detect, ready_before
@@ -202,7 +203,7 @@ async def save(db, cycle):
 
 
 async def finish_snapshot(
-    db, cycle, through, *, previous_start=None, open_profile=False
+    db, cycle, through, *, previous_start=None, open_profile=False, venue: str = "okx"
 ):
     start, end, snapshot_end = coverage(cycle, through)
     own_reference = cycle["symbol"] in REFERENCES
@@ -266,10 +267,11 @@ async def finish_snapshot(
     if open_profile:
         profile_seconds = perf_counter() - began
     if cycle["status"] == "complete":
-        if dict(cycle).get("fall_type") is None:
-            await compute_and_store_fall_label(db, cycle)
-        if dict(cycle).get("st_type_basis") is None:
-            await compute_and_store_st_labels(db, cycle)
+        if not is_pre_live_cycle(cycle["start_at"], venue=venue):
+            if dict(cycle).get("fall_type") is None:
+                await compute_and_store_fall_label(db, cycle, venue=venue)
+            if dict(cycle).get("st_type_basis") is None:
+                await compute_and_store_st_labels(db, cycle, venue=venue)
         await db.execute(
             "INSERT INTO library_cycle_analyses (cycle_id) VALUES ($1) "
             "ON CONFLICT (cycle_id) DO NOTHING",
@@ -293,9 +295,10 @@ async def minute_columns(db):
     ]
 
 
-async def run(db, now):
+async def run(db, now, *, venue: str = "okx"):
     """Run under the scheduler's transaction lock."""
     began = perf_counter()
+    min_trigger_at = LIVE_HOURLY_START if venue == "binance" else None
     through = final_minute(now)
     end = floor_hour(through + MINUTE)
     start = end - 48 * HOUR
@@ -314,6 +317,8 @@ async def run(db, now):
     pending = {}
     changed = set()
     for row in stored:
+        if min_trigger_at is not None and row["trigger_at"] < min_trigger_at:
+            continue
         existing.setdefault(row["symbol"], []).append(
             Cycle(**{key: row[key] for key in (*FIELDS, "id")})
         )
@@ -355,6 +360,8 @@ async def run(db, now):
                 existing=existing.get(symbol, ()),
                 complete_from=complete,
             ):
+                if min_trigger_at is not None and cycle.trigger_at < min_trigger_at:
+                    continue
                 prior = pending.get(cycle.id)
                 if prior is not None and prior["evaluated_at"] == cycle.evaluated_at:
                     continue
@@ -372,12 +379,18 @@ async def run(db, now):
             and cycle["status"] == "open"
             and cycle["top_at"] >= through - 7 * DAY
         )
-        seconds = await finish_snapshot(db, cycle, through, open_profile=open_profile)
+        seconds = await finish_snapshot(
+            db, cycle, through, open_profile=open_profile, venue=venue
+        )
         if open_profile:
-            open_ids.append(cycle["id"])
+            if not is_pre_live_cycle(cycle["start_at"], venue=venue):
+                open_ids.append(cycle["id"])
             open_profile_seconds += seconds
     matching_began = perf_counter()
-    await record_matches(db, open_ids, end - HOUR)
+    if venue == "binance":
+        await record_matches(db, open_ids, end - HOUR, venue=venue)
+    else:
+        await record_matches(db, open_ids, end - HOUR)
     return {
         "symbols": len(names),
         "cycles": len(pending),

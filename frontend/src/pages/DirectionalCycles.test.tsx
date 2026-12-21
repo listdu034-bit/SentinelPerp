@@ -628,3 +628,76 @@ it('renders empty fresh-start library cleanly with accumulating notice', async (
   expect(await screen.findByText('数据积累中，暂无已完成周期。')).toBeTruthy();
   expect(screen.getByRole('region', { name: '全部已完成周期' })).toBeTruthy();
 });
+
+it('shows 数据不足 for pre-live Binance cycles with NULL type and S/T/fall types', async () => {
+  const preLiveCompleted: Cycle = {
+    ...cycle,
+    id: 301,
+    symbol: 'HOME-USDT-SWAP',
+    type: null,
+    start_at: '2026-12-21T08:00:00Z',
+    rise_type: null,
+    top_type: null,
+    top_clear_reason: null,
+    fall_type: null,
+    fall_type_basis: null,
+    fall_metrics: null,
+    type_insufficient: true,
+  };
+  const preLiveOpen: OpenCycle = {
+    id: 302,
+    symbol: 'HOME-USDT-SWAP',
+    start_at: '2026-12-21T08:00:00Z',
+    start_price: 0.003003,
+    trigger_at: '2026-12-21T09:00:00Z',
+    extreme_at: '2026-12-21T11:00:00Z',
+    extreme_price: 0.005978,
+    running_high: 0.005978,
+    current_price: 0.005852,
+    price_at: '2026-12-21T11:59:00Z',
+    rise_now_pct: 94.87,
+    drawdown_from_high_pct: -2.11,
+    hours_since_trigger: 3.0,
+    type: null,
+    rise_type: null,
+    top_type: null,
+    top_clear_reason: null,
+    type_insufficient: true,
+    exit_signal: null,
+    exit_signal_label: null,
+    exit_signal_at: null,
+    t3_platform_warning: false,
+  };
+  mock.onGet('/library/cycles').reply(200, { cycles: [preLiveCompleted], total: 1 });
+  mock.onGet('/library/cycles/open').reply(200, {
+    cycles: [preLiveOpen],
+    total: 1,
+    as_of: '2026-12-21T12:00:00Z',
+  });
+  mount('/library', <DirectionalCycles />);
+  const completeTable = await screen.findByRole('table', { name: '已完成周期' });
+  expect(within(completeTable).getAllByText('数据不足')).toHaveLength(2);
+
+  fireEvent.click(screen.getByRole('tab', { name: '进行中' }));
+  const openTable = await screen.findByRole('table', { name: '进行中周期' });
+  expect(within(openTable).getByText('数据不足')).toBeTruthy();
+
+  cleanup();
+  client.clear();
+  mock.onGet('/library/cycles/1').reply(200, {
+    ...detail,
+    symbol: 'HOME-USDT-SWAP',
+    type: null,
+    rise_type: null,
+    top_type: null,
+    top_clear_reason: null,
+    fall_type: null,
+    fall_type_basis: null,
+    fall_metrics: null,
+    type_insufficient: true,
+  });
+  mountDetail();
+  const strip = await screen.findByRole('region', { name: '周期链路' });
+  expect(within(strip).getAllByText('数据不足')).toHaveLength(3);
+  expect(screen.getAllByText('数据不足')).toHaveLength(4);
+});

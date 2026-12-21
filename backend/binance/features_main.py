@@ -40,7 +40,8 @@ from backend.binance.integrity import (
     run_and_record_binance_integrity,
 )
 from backend.config.settings import Settings, get_settings
-from backend.features.hourly import complete_window, upsert_hours
+from backend.features import hourly as hourly_mod
+from backend.features.hourly import complete_window
 from backend.features.invalidation import FEATURE_FINAL_DELAY
 from backend.storage.redis_client import RedisClient
 from backend.utils.logger import configure_logging
@@ -140,6 +141,11 @@ def status_summary(
         and (end - src["oi_event_time"]).total_seconds() > OI_EVENT_STALE_SECONDS
     )
     return counts, stale_oi_events
+
+
+async def upsert_hours(conn: Any, start: datetime, end: datetime) -> dict[str, int]:
+    """Run hourly rollup for schema bn with NULL liquidations when NOT_COLLECTED."""
+    return await hourly_mod.upsert_hours(conn, start, end, null_uncollected_liq=True)
 
 
 async def run_hourly(
@@ -436,14 +442,19 @@ class BinanceFeaturesRunner:
                     )
 
 
-async def _make_pool(settings: Settings) -> asyncpg.Pool:
+async def _make_pool(
+    settings: Settings, *, command_timeout: float | None = None
+) -> asyncpg.Pool:
+    timeout = (
+        settings.db_command_timeout if command_timeout is None else command_timeout
+    )
     async for attempt in io_retry(settings):
         with attempt:
             return await asyncpg.create_pool(
                 settings.database_url.get_secret_value(),
                 min_size=settings.db_pool_min_size,
                 max_size=settings.db_pool_size,
-                command_timeout=settings.db_command_timeout,
+                command_timeout=timeout,
             )
     raise RuntimeError("unreachable")
 
