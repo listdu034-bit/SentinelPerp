@@ -1,0 +1,96 @@
+{
+  "manifest": [
+    {
+      "page": "login",
+      "width": 1440,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-1440.png"
+    },
+    {
+      "page": "login",
+      "width": 1440,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-1440.png"
+    },
+    {
+      "page": "desk",
+      "width": 1440,
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/desk-1440.png",
+      "starmapRenderer": "webgl"
+    },
+    {
+      "page": "desk",
+      "width": 1440,
+      "scenario": "health",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/desk-health-1440.png"
+    },
+    {
+      "page": "login",
+      "width": 1024,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-1024.png"
+    },
+    {
+      "page": "login",
+      "width": 1024,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-1024.png"
+    },
+    {
+      "page": "desk",
+      "width": 1024,
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/desk-1024.png",
+      "starmapRenderer": "webgl"
+    },
+    {
+      "page": "market",
+      "width": 1024,
+      "actual": "/markets/BTC-USDT-SWAP",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-1024.png"
+    },
+    {
+      "page": "market",
+      "width": 1024,
+      "scenario": "reference",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-reference-1024.png"
+    },
+    {
+      "page": "login",
+      "width": 390,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-390.png"
+    },
+    {
+      "page": "login",
+      "width": 390,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-390.png"
+    },
+    {
+      "page": "desk",
+      "width": 390,
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/desk-390.png",
+      "starmapRenderer": "webgl"
+    },
+    {
+      "page": "desk",
+      "width": 390,
+      "scenario": "health",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/desk-health-390.png"
+    }
+  ],
+  "failures": [
+    {
+      "width": 1440,
+      "stage": "desk-observation",
+      "error": "locator.waitFor: Timeout 15000ms exceeded.\nCall log:\n  - waiting for locator('[data-desk-obs=\"dialog\"]').getByText('BTC-USDT-SWAP', { exact: true }) to be visible\n\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1295:71"
+    },
+    {
+      "width": 390,
+      "stage": "desk-observation",
+      "error": "locator.waitFor: Timeout 15000ms exceeded.\nCall log:\n  - waiting for locator('[data-desk-obs=\"dialog\"]').getByText('BTC-USDT-SWAP', { exact: true }) to be visible\n\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1295:71"
+    }
+  ],
+  "unexpected": [],
+  "error": "Error: 2 screenshot width(s) failed; inspect failure-*.png/html/json\n    at file:///home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1709:30"
+}
