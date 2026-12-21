@@ -17,6 +17,7 @@ import structlog
 
 from backend.binance.ingest import parse_funding_rate, parse_rest_kline
 from backend.binance.rest import BinanceRestClient, RateLimited
+from backend.storage.collection_modes import candles_only
 from backend.utils.retry import io_retry
 
 log = structlog.get_logger(__name__)
@@ -432,6 +433,7 @@ class SettledFundingCollector:
         funding_writer: Any,
         symbol_map_provider: Callable[[], Mapping[str, str]],
         *,
+        modes_provider: Callable[[], Any] | None = None,
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], datetime] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -440,6 +442,7 @@ class SettledFundingCollector:
         self.live_client = live_client
         self.funding_writer = funding_writer
         self.symbol_map_provider = symbol_map_provider
+        self._modes_provider = modes_provider or (lambda: {})
         self._clock = clock
         self._wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
         self._sleep = sleep
@@ -496,6 +499,7 @@ class SettledFundingCollector:
             receipt = (
                 receipt_override if receipt_override is not None else self._wall_clock()
             )
+            modes = self._modes_provider()
             raw_times: list[int] = []
             for item in rows:
                 ts_ms = (
@@ -506,7 +510,7 @@ class SettledFundingCollector:
                 if ts_ms is not None:
                     raw_times.append(ts_ms)
                 row = parse_funding_rate(item, symbol_map, receipt, stats=self.stats)
-                if row is not None:
+                if row is not None and not candles_only(modes, row.symbol, row.time):
                     await self.funding_writer.write(row)
                     self.stats["rows"] += 1
                     total_written += 1

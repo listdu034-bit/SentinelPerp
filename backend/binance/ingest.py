@@ -14,6 +14,12 @@ import structlog
 from cryptofeed.backends.backend import RetryPolicy
 from cryptofeed.backends.postgres import PostgresCallback
 
+from backend.collector.book_depth import (
+    BandDepth,
+    band_invalid_reason,
+    book_band_depth,
+)
+
 log = structlog.get_logger(__name__)
 
 MINUTE = timedelta(minutes=1)
@@ -95,10 +101,39 @@ class Ratio5mRow:
     receipt_timestamp: datetime
 
 
+@dataclass(frozen=True)
+class Book1mRow:
+    time: datetime
+    symbol: str
+    event_time: datetime
+    receipt_timestamp: datetime
+    mid: Decimal
+    bid_qty_px_5bps: Decimal | None
+    bid_qty_px_10bps: Decimal | None
+    bid_qty_px_25bps: Decimal | None
+    ask_qty_px_5bps: Decimal | None
+    ask_qty_px_10bps: Decimal | None
+    ask_qty_px_25bps: Decimal | None
+    bid_covered_bps: Decimal | None
+    ask_covered_bps: Decimal | None
+    bid_exhausted: bool
+    ask_exhausted: bool
+    depth_source: str
+    requested_levels: int
+    bids: list[list[str]]
+    asks: list[list[str]]
+
+
 RATIO_METRICS: tuple[str, ...] = ("global_account", "top_position")
 
 StreamRow = (
-    Kline1mRow | Mark1mRow | LiquidationRow | FundingRow | OpenInterestRow | Ratio5mRow
+    Kline1mRow
+    | Mark1mRow
+    | LiquidationRow
+    | FundingRow
+    | OpenInterestRow
+    | Ratio5mRow
+    | Book1mRow
 )
 
 
@@ -679,6 +714,65 @@ def parse_ratio_5m(
     )
 
 
+def parse_book_snapshot(
+    raw: Any,
+    symbol: str,
+    row_time: datetime,
+    requested: int,
+    receipt: datetime,
+    *,
+    stats: Counter[str] | None = None,
+) -> tuple[Book1mRow | None, BandDepth | None]:
+    """Parse /fapi/v1/depth using E (not T) and backend.collector.book_depth."""
+    if not isinstance(raw, Mapping):
+        if stats is not None:
+            stats["invalid"] += 1
+            stats["invalid:malformed"] += 1
+        return None, None
+    event_time = _ms_to_utc(raw.get("E"))
+    if event_time is None:
+        if stats is not None:
+            stats["invalid"] += 1
+            stats["invalid:malformed"] += 1
+        return None, None
+    if event_time >= row_time + MINUTE:
+        if stats is not None:
+            stats["late_dropped"] += 1
+        return None, None
+    band = book_band_depth(raw, requested)
+    if band is None:
+        reason = band_invalid_reason(raw, requested)
+        if stats is not None:
+            stats["invalid"] += 1
+            stats[f"invalid:{reason}"] += 1
+        return None, None
+    v = band.values
+    top_bids = [[str(p), str(q)] for p, q in raw["bids"][:10]]
+    top_asks = [[str(p), str(q)] for p, q in raw["asks"][:10]]
+    row = Book1mRow(
+        time=row_time,
+        symbol=symbol,
+        event_time=event_time,
+        receipt_timestamp=receipt,
+        mid=v["mid"],
+        bid_qty_px_5bps=v["bid_qty_px_5bps"],
+        bid_qty_px_10bps=v["bid_qty_px_10bps"],
+        bid_qty_px_25bps=v["bid_qty_px_25bps"],
+        ask_qty_px_5bps=v["ask_qty_px_5bps"],
+        ask_qty_px_10bps=v["ask_qty_px_10bps"],
+        ask_qty_px_25bps=v["ask_qty_px_25bps"],
+        bid_covered_bps=v["bid_covered_bps"],
+        ask_covered_bps=v["ask_covered_bps"],
+        bid_exhausted=v["bid_exhausted"],
+        ask_exhausted=v["ask_exhausted"],
+        depth_source="rest_depth",
+        requested_levels=requested,
+        bids=top_bids,
+        asks=top_asks,
+    )
+    return row, band
+
+
 class MarkMinuteAggregator:
     """Hold per-symbol last mark sample before minute close; flush 3s after close."""
 
@@ -920,4 +1014,34 @@ class BnRatio5mWriter(BinancePostgresWriter):
             row.long_share,
             row.short_share,
             row.receipt_timestamp,
+        )
+
+
+class BnBookWriter(BinancePostgresWriter):
+    default_table = "bn_book_1m"
+
+    def _pk_key(self, row: Book1mRow) -> tuple[datetime, str]:
+        return (row.time, row.symbol)
+
+    def _row(self, row: Book1mRow) -> tuple[Any, ...]:
+        return (
+            row.time,
+            row.symbol,
+            row.event_time,
+            row.receipt_timestamp,
+            row.mid,
+            row.bid_qty_px_5bps,
+            row.bid_qty_px_10bps,
+            row.bid_qty_px_25bps,
+            row.ask_qty_px_5bps,
+            row.ask_qty_px_10bps,
+            row.ask_qty_px_25bps,
+            row.bid_covered_bps,
+            row.ask_covered_bps,
+            row.bid_exhausted,
+            row.ask_exhausted,
+            row.depth_source,
+            row.requested_levels,
+            row.bids,
+            row.asks,
         )

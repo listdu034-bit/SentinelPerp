@@ -655,10 +655,11 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
         async def shared_handler(method, url, kwargs):
             return shared_outcomes.pop(0)
 
-        live, backfill, data = make_rest_clients(
+        live, backfill, data, book = make_rest_clients(
             "https://fapi.binance.com",
             backfill_rate_limit_ms=250,
             data_rate_limit_ms=100,
+            book_rate_limit_ms=5,
             session=FakeHttpSession(shared_handler),
             clock=lambda: now[0],
         )
@@ -666,7 +667,8 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
             assert backfill.exchange.rateLimit == 250
             assert backfill.exchange.enableRateLimit is True
             assert data.exchange.rateLimit == 100
-            assert live.latch is backfill.latch is data.latch
+            assert book.exchange.rateLimit == 5
+            assert live.latch is backfill.latch is data.latch is book.latch
             with pytest.raises(RateLimited) as live_429:
                 await live.exchange_info()
             assert live_429.value.latched is False
@@ -677,10 +679,14 @@ async def test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese():
             with pytest.raises(RateLimited) as data_latched:
                 await data.global_long_short_account_ratio("BTCUSDT")
             assert data_latched.value.latched is True
+            with pytest.raises(RateLimited) as book_latched:
+                await book.depth("BTCUSDT")
+            assert book_latched.value.latched is True
         finally:
             await live.close()
             await backfill.close()
             await data.close()
+            await book.close()
 
         # 10) Two concurrent calls: one 429 and one 200 => correct latch and weight
         gate = asyncio.Event()
