@@ -24,6 +24,7 @@ from typing import Literal
 
 from pydantic import BaseModel, field_validator
 
+from backend.binance.features import is_pre_live_cycle
 from backend.config.settings import venue_cache_key
 from backend.library.case_anchors import score_slot_candidates
 from backend.opportunities.common import (
@@ -102,7 +103,7 @@ RULE_TIER = {
 
 ACTIVE_RISE_TYPES_SQL = """
 SELECT cte.symbol, cte.cycle_id, cte.kind, cte.type, cte.first_at,
-       cte.price_at, cte.ref_high, cte.metrics, lc.start_price
+       cte.price_at, cte.ref_high, cte.metrics, lc.start_price, lc.start_at
 FROM cycle_type_events cte
 LEFT JOIN library_cycles lc ON lc.id = cte.cycle_id
 WHERE cte.cleared_at IS NULL
@@ -112,7 +113,7 @@ WHERE cte.cleared_at IS NULL
 
 ACTIVE_S1_SQUEEZE_SQL = """
 SELECT s.symbol, s.cycle_id, s.kind, s.squeeze_type,
-       s.on_at AS first_at, s.funding_bps_last, s.metrics, lc.start_price
+       s.on_at AS first_at, s.funding_bps_last, s.metrics, lc.start_price, lc.start_at
 FROM cycle_watch_squeeze s
 LEFT JOIN library_cycles lc ON lc.id = s.cycle_id
 WHERE s.off_at IS NULL AND s.kind = 'pump' AND s.squeeze_type = 's1_slow'
@@ -127,7 +128,7 @@ WHERE off_at IS NULL AND kind = 'pump'
 ACTIVE_SHORT_T4_SQL = """
 SELECT cte.id AS event_id, cte.symbol, cte.cycle_id, cte.kind, cte.type,
        cte.first_at, cte.price_at, cte.ref_high, cte.ref_high_at,
-       cte.short_exit_reason, cte.metrics, lc.start_price
+       cte.short_exit_reason, cte.metrics, lc.start_price, lc.start_at
 FROM cycle_type_events cte
 LEFT JOIN library_cycles lc ON lc.id = cte.cycle_id
 WHERE cte.cleared_at IS NULL
@@ -1152,6 +1153,7 @@ async def run_slots_db_tick(
     now: datetime,
     *,
     state: dict | None = None,
+    venue: str = "okx",
 ) -> dict:
     """Evaluate all confirmed rule candidates (no cap, no pick_slot_events writes)."""
     await db.execute(SCAN_TIMEOUT_SQL)
@@ -1162,12 +1164,24 @@ async def run_slots_db_tick(
     )
     prev_top_keys: set[tuple[str, Direction]] = set(mem.get("prev_top_keys") or ())
 
-    cycle_types = [dict(r) for r in await db.fetch(ACTIVE_RISE_TYPES_SQL)]
-    active_squeezes = [dict(r) for r in await db.fetch(ACTIVE_S1_SQUEEZE_SQL)]
+    cycle_types = [
+        dict(r)
+        for r in await db.fetch(ACTIVE_RISE_TYPES_SQL)
+        if not is_pre_live_cycle(r.get("start_at"), venue=venue)
+    ]
+    active_squeezes = [
+        dict(r)
+        for r in await db.fetch(ACTIVE_S1_SQUEEZE_SQL)
+        if not is_pre_live_cycle(r.get("start_at"), venue=venue)
+    ]
     pump_squeeze_syms = {
         r["symbol"] for r in await db.fetch(ACTIVE_PUMP_SQUEEZE_SYMS_SQL)
     }
-    t4_events = [dict(r) for r in await db.fetch(ACTIVE_SHORT_T4_SQL)]
+    t4_events = [
+        dict(r)
+        for r in await db.fetch(ACTIVE_SHORT_T4_SQL)
+        if not is_pre_live_cycle(r.get("start_at"), venue=venue)
+    ]
 
     # Active exit signals act as hard LONG entry bans.
     active_exits: dict[str, str] = {}
@@ -1226,6 +1240,7 @@ async def run_slots_db_tick(
                         long_candidates=long_score_inputs,
                         now=now,
                         negative_cache=working_neg,
+                        venue=venue,
                     )
         except Exception:
             log.exception("case scoring failed")

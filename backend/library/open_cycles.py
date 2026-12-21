@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from backend.binance.features import is_pre_live_cycle
 from backend.library.fall_labels import RISE_PRIORITY, TOP_PRIORITY
 from backend.opportunities.exit_signals import (
     FORCE_CUSTOM_PLAN_SQL,
@@ -137,6 +138,8 @@ def select_open_cycle_s_t(
 async def read_open_cycles(
     db: Any,
     now: datetime | None = None,
+    *,
+    venue: str = "okx",
 ) -> dict[str, Any]:
     """Load all open up-cycles with live price, drawdown, S -> T, and exit signal."""
     as_of = now or datetime.now(timezone.utc)
@@ -179,9 +182,13 @@ async def read_open_cycles(
         cur_price = _finite_pos(live["price_close"]) if live is not None else None
         price_at = live["price_at"] if live is not None else None
 
-        rise_type, top_type, top_clear_reason, active_ref_high = select_open_cycle_s_t(
-            events_by_cycle.get(cid, ()), as_of
-        )
+        type_insufficient = is_pre_live_cycle(row["start_at"], venue=venue)
+        if type_insufficient:
+            rise_type = top_type = top_clear_reason = active_ref_high = None
+        else:
+            rise_type, top_type, top_clear_reason, active_ref_high = (
+                select_open_cycle_s_t(events_by_cycle.get(cid, ()), as_of)
+            )
 
         high_candidates = [
             v
@@ -240,6 +247,7 @@ async def read_open_cycles(
                 "rise_type": rise_type,
                 "top_type": top_type,
                 "top_clear_reason": top_clear_reason,
+                "type_insufficient": type_insufficient,
                 "exit_signal": exit_sig,
                 "exit_signal_label": exit_label,
                 "exit_signal_at": _iso(exit_at),

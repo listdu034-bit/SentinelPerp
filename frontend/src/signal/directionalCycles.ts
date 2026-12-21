@@ -131,6 +131,7 @@ export interface Cycle {
   top_type_source?: STTypeSource | null;
   top_clear_reason?: string | null;
   st_type_basis?: STTypeBasis | null;
+  type_insufficient?: boolean;
   analysis_status: AnalysisStatus;
   has_legacy?: boolean;
 }
@@ -269,6 +270,7 @@ export interface OpenCycle {
   rise_type: RiseType | string | null;
   top_type: TopType | string | null;
   top_clear_reason: string | null;
+  type_insufficient?: boolean;
   exit_signal: string | null;
   exit_signal_label: string | null;
   exit_signal_at: string | null;

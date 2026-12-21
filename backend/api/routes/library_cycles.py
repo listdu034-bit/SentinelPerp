@@ -10,6 +10,7 @@ from redis.exceptions import RedisError
 
 from backend.api.dependencies import get_db, get_redis
 from backend.api.pipeline import request_venue
+from backend.binance.features import is_pre_live_cycle
 from backend.config.settings import venue_cache_key
 from backend.library.cycle_detector import DAY
 from backend.library.cycle_matches import RISE_BUCKETS, latest_match
@@ -199,6 +200,27 @@ def decode(value):
     return json.loads(value) if isinstance(value, str) else value
 
 
+def _apply_pre_live_type_guard(item: dict, *, venue: str) -> dict:
+    pre_live = is_pre_live_cycle(item.get("start_at"), venue=venue)
+    item["type_insufficient"] = pre_live
+    if pre_live:
+        for key in (
+            "rise_type",
+            "rise_type_source",
+            "top_type",
+            "top_type_source",
+            "top_clear_reason",
+            "hindsight_rise_type",
+            "hindsight_top_type",
+            "fall_type",
+            "fall_type_basis",
+            "fall_metrics",
+        ):
+            if key in item:
+                item[key] = None
+    return item
+
+
 @router.get("")
 async def list_cycles(
     db: DB,
@@ -209,7 +231,9 @@ async def list_cycles(
     rise_type: Annotated[RiseType | None, Query()] = None,
     top_type: Annotated[TopType | None, Query()] = None,
     fall_type: Annotated[FallType | None, Query()] = None,
+    request: Request = None,  # type: ignore[assignment]
 ):
+    venue = request_venue(request) if request is not None else "okx"
     rows = await db.fetch(
         f"""WITH classified AS (
                 SELECT c.*, {CYCLE_TYPE_SQL} AS type
@@ -249,6 +273,7 @@ async def list_cycles(
             continue
         item = {key: value for key, value in dict(row).items() if key != "total"}
         item["fall_metrics"] = decode(item.get("fall_metrics"))
+        _apply_pre_live_type_guard(item, venue=venue)
         cycles.append(item)
     return {
         "cycles": cycles,
@@ -272,7 +297,8 @@ async def open_cycles(
     redis: Redis,
     symbol: Annotated[str | None, Query(max_length=100)] = None,
 ):
-    cache_key = venue_cache_key(OPEN_CYCLES_CACHE_KEY, request_venue(request))
+    venue = request_venue(request)
+    cache_key = venue_cache_key(OPEN_CYCLES_CACHE_KEY, venue)
     payload = None
     if redis is not None:
         try:
@@ -282,7 +308,11 @@ async def open_cycles(
         except (RedisError, OSError):
             log.warning("open_cycles redis get failed; falling back to DB")
     if payload is None:
-        payload = await read_open_cycles(db)
+        payload = await (
+            read_open_cycles(db, venue="binance")
+            if venue == "binance"
+            else read_open_cycles(db)
+        )
         if redis is not None:
             try:
                 await redis.set(
@@ -345,7 +375,12 @@ async def cycle_match(cycle_id: int, db: DB):
 
 
 @router.get("/{cycle_id}")
-async def cycle_detail(cycle_id: int, db: DB):
+async def cycle_detail(
+    cycle_id: int,
+    db: DB,
+    request: Request = None,  # type: ignore[assignment]
+):
+    venue = request_venue(request) if request is not None else "okx"
     row = await db.fetchrow(
         f"""SELECT {COLUMNS}, {CYCLE_TYPE_SQL} AS type, c.profile,
                    {ST_SELECT_COLUMNS},
@@ -364,6 +399,7 @@ async def cycle_detail(cycle_id: int, db: DB):
         raise HTTPException(404, "Cycle not found")
     cycle = dict(row)
     cycle["fall_metrics"] = decode(cycle.get("fall_metrics"))
+    _apply_pre_live_type_guard(cycle, venue=venue)
     cycle["profile"] = decode(cycle["profile"])
     cycle["legacy_analysis"] = decode(cycle["legacy_analysis"])
     cycle["segments"] = segments(cycle, await first_hour(db, cycle))

@@ -13,11 +13,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from backend.binance.features import LIVE_HOURLY_START
+from backend.binance.features import LIVE_HOURLY_START, is_pre_live_cycle
 from backend.config.settings import Settings
 from backend.features import runtime as runtime_mod
 from backend.features.hourly import HOUR
-from backend.library import case_anchors, cycles
+from backend.library import case_anchors, cycles, fall_labels, open_cycles, st_labels
 from backend.opportunities import (
     chooser,
     cycle_watch,
@@ -439,6 +439,35 @@ class CyclePipelineFakeDB:
                 and c["status"] == "open"
                 and c["symbol"] not in excluded
             ]
+        if sql == cycle_watch.HOURLY_BARS_SQL:
+            syms, lo, hi = args
+            sym_set = set(syms)
+            return [
+                dict(r)
+                for r in self.hourly
+                if r["symbol"] in sym_set and lo <= r["hour"] <= hi
+            ]
+        if sql == cycle_watch.SQUEEZE_MINUTE_BARS_SQL:
+            return []
+        if sql == reference_high.OPEN_CYCLE_HIGHS_SQL:
+            return []
+        if sql in (
+            cycle_watch.VOL_P0_BINANCE_BATCH_SQL,
+            cycle_watch.VOL_P0_BATCH_SQL,
+        ):
+            return [{"cycle_id": cid, "vol_p0": 1000.0} for cid in args[0]]
+        if sql == case_anchors.SYMBOL_HOURLY_RANGE_SQL:
+            sym, lo, hi = args
+            return [
+                dict(r)
+                for r in self.hourly
+                if r["symbol"] == sym and lo <= r["hour"] <= hi
+            ]
+        if sql == case_anchors.CYCLE_META_BY_IDS_SQL:
+            ids = set(args[0])
+            return [dict(c) for c in self.library_cycles if c["id"] in ids]
+        if sql == case_anchors.EXISTING_SIGNALS_BY_REFS_SQL:
+            return []
         if sql in (
             cycle_watch.ACTIVE_SQUEEZE_SQL,
             cycle_watch.ACTIVE_TYPE_EVENTS_SQL,
@@ -554,6 +583,8 @@ class CyclePipelineFakeDB:
         if sql == case_anchors.INSERT_CASE_SIGNAL_SQL:
             self.case_signals.append(args)
             return len(self.case_signals)
+        if sql == cycle_watch.CYCLE_WATERMARK_SQL:
+            return None
         raise AssertionError(f"Unexpected fetchval SQL: {sql[:120]}")
 
     async def execute(self, sql: str, *args):
@@ -810,3 +841,408 @@ async def test_runtime_cycle_library_tick_passes_venue(monkeypatch, venue: str):
 
     assert len(seen_calls) == 1
     assert seen_calls[0]["venue"] == venue
+
+
+def _home_real_hours() -> list[dict]:
+    """Real Binance HOME-USDT-SWAP hours from 2026-12-20 22:00 .. 2026-12-21 11:00."""
+    specs = [
+        (datetime(2026, 12, 20, 22, 0, tzinfo=UTC), 0.0030090, 0.0030710, 0.0030350),
+        (datetime(2026, 12, 21, 7, 0, tzinfo=UTC), 0.0030430, 0.0030800, 0.0030470),
+        (datetime(2026, 12, 21, 8, 0, tzinfo=UTC), 0.0030030, 0.0030570, 0.0030050),
+        (datetime(2026, 12, 21, 9, 0, tzinfo=UTC), 0.0030040, 0.0046690, 0.0043990),
+        (datetime(2026, 12, 21, 10, 0, tzinfo=UTC), 0.0042290, 0.0050850, 0.0050030),
+        (datetime(2026, 12, 21, 11, 0, tzinfo=UTC), 0.0049780, 0.0059780, 0.0058520),
+    ]
+    return [
+        {
+            "symbol": "HOME-USDT-SWAP",
+            "hour": hour,
+            "open": close,
+            "low": low,
+            "high": high,
+            "close": close,
+            "volume_usd": 500_000.0,
+            "oi_usd": 100_000.0 * (1.0 + 0.4 * idx),
+            "funding_avg": -0.0012,
+            "funding_minutes": 60,
+            "account_ls_last": 0.7,
+            "basis_avg": -10.0,
+            "short_liq_usd": 10_000.0 if hour >= LIVE_HOURLY_START else None,
+            "long_liq_usd": 100.0 if hour >= LIVE_HOURLY_START else None,
+            "final_minutes": 60,
+        }
+        for idx, (hour, low, high, close) in enumerate(specs)
+    ]
+
+
+async def test_home_real_hours_kept_on_trigger_cutoff_with_null_types_and_zero_events(
+    monkeypatch,
+):
+    monkeypatch.setattr(cycles, "record_matches", AsyncMock())
+    fall_spy = AsyncMock()
+    st_spy = AsyncMock()
+    monkeypatch.setattr(cycles, "compute_and_store_fall_label", fall_spy)
+    monkeypatch.setattr(cycles, "compute_and_store_st_labels", st_spy)
+
+    # 1) Real HOME-USDT-SWAP hours + a pump triggered 12-20 20:00 still open.
+    dec20_open = _make_flat_hours(
+        "OLD20-USDT-SWAP", datetime(2026, 12, 19, 12, 0, tzinfo=UTC), 48, 1.0
+    )
+    for idx, px in ((31, 1.0), (32, 1.35), (33, 1.5), (34, 1.6)):
+        # idx=32 is 2026-12-20 20:00 UTC -> trigger_at < LIVE_HOURLY_START
+        dec20_open[idx].update(close=px, high=px, low=px)
+    for row in dec20_open[35:]:
+        row.update(close=1.55, high=1.6, low=1.5)
+
+    db = CyclePipelineFakeDB(_home_real_hours() + dec20_open)
+    now = datetime(2026, 12, 21, 12, 16, tzinfo=UTC)
+
+    summary = await cycles.run(db, now, venue="binance")
+    assert summary["cycles"] == 1
+    assert len(db.library_cycles) == 1
+
+    home = db.library_cycles[0]
+    assert home["symbol"] == "HOME-USDT-SWAP"
+    assert home["status"] == "open"
+    assert home["start_at"] == datetime(2026, 12, 21, 8, 0, tzinfo=UTC)
+    assert home["start_price"] == pytest.approx(0.0030030)
+    assert home["trigger_at"] == datetime(2026, 12, 21, 9, 0, tzinfo=UTC)
+    assert home["extreme_at"] == datetime(2026, 12, 21, 11, 0, tzinfo=UTC)
+    assert home["extreme_price"] == pytest.approx(0.0059780)
+    assert home["rise_pct"] == pytest.approx((0.0059780 / 0.0030030 - 1.0) * 100.0)
+    assert is_pre_live_cycle(home["start_at"], venue="binance") is True
+    assert home["fall_type"] is None
+    assert home["st_type_basis"] is None
+
+    # Pre-live cycle creates ZERO downstream events/signals/decisions.
+    await cycle_watch.run(db, now, venue="binance")
+    assert db.cycle_watch_squeeze == []
+    assert db.cycle_type_events == []
+    assert db.cycle_watch_rocket == []
+
+    slot_info = await slots.run_slots_db_tick(db, now, venue="binance")
+    assert slot_info["slots"] == []
+    assert (
+        chooser.should_run_chooser(
+            slots=slot_info["slots"],
+            membership_changed=slot_info["membership_changed"],
+            last_decided_at=None,
+            open_positions_count=0,
+            max_positions=4,
+            now=now,
+        )
+        is None
+    )
+    assert db.jev_decisions == []
+
+    # Test case_anchors right at trigger_at + 0h checkpoint (latest_pub = 09:00)
+    # as well as at now (12:16) to prove pre-live HOME creates zero anchors/signals.
+    for anchor_now in (
+        home["trigger_at"] + HOUR + timedelta(minutes=18),
+        now,
+    ):
+        anchor_summary = await case_anchors.run_case_anchors_hourly(
+            db, anchor_now, venue="binance"
+        )
+        assert anchor_summary == {"created": 0, "labeled": 0, "scored": 0}
+    assert db.case_anchors == []
+    assert db.case_signals == []
+
+    t4_scores, long_scores = await case_anchors.score_slot_candidates(
+        db,
+        short_t4_events=[{"event_id": 1, "cycle_id": home["id"], "first_at": now}],
+        long_candidates=[{"cycle_id": home["id"], "rule": "s1_slow"}],
+        now=now,
+        venue="binance",
+    )
+    assert t4_scores == {}
+    assert long_scores == {}
+    assert db.case_signals == []
+
+    # Even once completed, S/T/fall labels stay NULL (helpers skip pre-live cycles).
+    completed_home = {
+        **home,
+        "status": "complete",
+        "end_at": datetime(2026, 12, 22, 12, 0, tzinfo=UTC),
+        "end_reason": "round_trip",
+        "low_at": datetime(2026, 12, 22, 12, 0, tzinfo=UTC),
+        "low_price": 0.0030,
+    }
+    await cycles.finish_snapshot(db, completed_home, now, venue="binance")
+    assert fall_spy.await_count == 0
+    assert st_spy.await_count == 0
+    assert (
+        await st_labels.compute_and_store_st_labels(db, completed_home, venue="binance")
+        is None
+    )
+    assert (
+        await fall_labels.compute_and_store_fall_label(
+            db, completed_home, venue="binance"
+        )
+        is None
+    )
+
+
+async def test_post_live_dec22_pump_gets_normal_types_events_and_anchors(monkeypatch):
+    monkeypatch.setattr(cycles, "record_matches", AsyncMock())
+    fall_spy = AsyncMock()
+    st_spy = AsyncMock()
+    monkeypatch.setattr(cycles, "compute_and_store_fall_label", fall_spy)
+    monkeypatch.setattr(cycles, "compute_and_store_st_labels", st_spy)
+
+    # Pump starting 2026-12-22 00:00 UTC (>= LIVE_HOURLY_START), rising > 6h with
+    # squeeze conditions so cycle_watch writes squeeze + type events and case_anchors
+    # writes anchors.
+    start = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
+    rows = []
+    for i in range(24):
+        h = start + i * HOUR
+        if i < 12:
+            low, high, close = 1.0, 1.01, 1.0
+            oi_usd = 100_000.0
+            fund = 0.0
+            ls = 1.2
+            sliq = 0.0
+        elif i == 12:
+            # 2026-12-22 00:00 exact low anchor -> start_at = 2026-12-22 00:00
+            low, high, close = 0.99, 1.0, 0.995
+            oi_usd = 100_000.0
+            fund = -0.0012
+            ls = 0.7
+            sliq = 5_000.0
+        else:
+            step = i - 12
+            px = 0.995 * (1.0 + 0.08 * step)
+            low, high, close = px * 0.98, px * 1.02, px
+            oi_usd = 100_000.0 * (1.0 + 0.08 * step) * 1.6
+            fund = -0.0015
+            ls = 0.65
+            sliq = 20_000.0
+        rows.append(
+            {
+                "symbol": "DEC22EV-USDT-SWAP",
+                "hour": h,
+                "open": close,
+                "low": low,
+                "high": high,
+                "close": close,
+                "volume_usd": 500_000.0,
+                "oi_usd": oi_usd,
+                "funding_avg": fund,
+                "funding_minutes": 60,
+                "account_ls_last": ls,
+                "basis_avg": -10.0,
+                "short_liq_usd": sliq,
+                "long_liq_usd": 100.0,
+                "final_minutes": 60,
+            }
+        )
+
+    db = CyclePipelineFakeDB(rows)
+    now = datetime(2026, 12, 22, 12, 18, tzinfo=UTC)
+
+    summary = await cycles.run(db, now, venue="binance")
+    assert summary["cycles"] == 1
+    saved = db.library_cycles[0]
+    assert saved["symbol"] == "DEC22EV-USDT-SWAP"
+    assert saved["start_at"] == datetime(2026, 12, 22, 0, 0, tzinfo=UTC)
+    assert is_pre_live_cycle(saved["start_at"], venue="binance") is False
+
+    # Downstream jobs fire normally on post-live cycles.
+    await cycle_watch.run(db, now, venue="binance")
+    assert len(db.cycle_watch_squeeze) >= 1
+    assert len(db.cycle_type_events) >= 1
+
+    # Anchor checkpoint trigger_at + 6h (latest_pub = trigger_at + 6h) creates anchor.
+    anchor_now = saved["trigger_at"] + 7 * HOUR + timedelta(minutes=18)
+    anchor_res = await case_anchors.run_case_anchors_hourly(
+        db, anchor_now, venue="binance"
+    )
+    assert anchor_res["created"] >= 1
+    assert len(db.case_anchors) >= 1
+
+    # Completing a post-live cycle computes both fall and S/T labels normally.
+    completed = {
+        **saved,
+        "status": "complete",
+        "end_at": datetime(2026, 12, 23, 0, 0, tzinfo=UTC),
+        "end_reason": "round_trip",
+        "low_at": datetime(2026, 12, 23, 0, 0, tzinfo=UTC),
+        "low_price": 0.99,
+    }
+    await cycles.finish_snapshot(db, completed, now, venue="binance")
+    assert fall_spy.await_count == 1
+    assert st_spy.await_count == 1
+
+
+async def test_library_cycle_routes_flag_pre_live_type_insufficient_on_binance(
+    monkeypatch,
+):
+    import httpx
+    from fastapi import FastAPI
+
+    from backend.api.dependencies import get_db, get_redis
+    from backend.api.routes import library_cycles as route_mod
+
+    pre_start = datetime(2026, 12, 21, 8, 0, tzinfo=UTC)
+    post_start = datetime(2026, 12, 22, 0, 0, tzinfo=UTC)
+    now = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+
+    class RouteFakeDB:
+        @asynccontextmanager
+        async def transaction(self, **kwargs):
+            yield
+
+        async def execute(self, sql: str, *args):
+            return None
+
+        async def fetchval(self, sql: str, *args):
+            return pre_start
+
+        async def fetch(self, sql: str, *args):
+            if sql == open_cycles.OPEN_CYCLES_SQL:
+                return [
+                    {
+                        "id": 1,
+                        "symbol": "HOME-USDT-SWAP",
+                        "start_at": pre_start,
+                        "start_price": 0.003003,
+                        "trigger_at": LIVE_HOURLY_START,
+                        "extreme_at": datetime(2026, 12, 21, 11, 0, tzinfo=UTC),
+                        "extreme_price": 0.005978,
+                        "low_at": None,
+                        "low_price": None,
+                        "evaluated_at": datetime(2026, 12, 21, 11, 0, tzinfo=UTC),
+                    },
+                    {
+                        "id": 2,
+                        "symbol": "DEC22-USDT-SWAP",
+                        "start_at": post_start,
+                        "start_price": 1.0,
+                        "trigger_at": post_start + 2 * HOUR,
+                        "extreme_at": post_start + 4 * HOUR,
+                        "extreme_price": 1.6,
+                        "low_at": None,
+                        "low_price": None,
+                        "evaluated_at": post_start + 4 * HOUR,
+                    },
+                ]
+            if sql in (
+                open_cycles.OPEN_LIVE_PRICES_SQL,
+                open_cycles.OPEN_CYCLE_EVENTS_SQL,
+            ):
+                return []
+            if "FROM (SELECT count(*) AS total FROM filtered)" in sql:
+                return [
+                    {
+                        "id": 1,
+                        "symbol": "HOME-USDT-SWAP",
+                        "status": "complete",
+                        "start_at": pre_start,
+                        "start_price": 0.003003,
+                        "trigger_at": LIVE_HOURLY_START,
+                        "top_at": datetime(2026, 12, 21, 11, 0, tzinfo=UTC),
+                        "top_price": 0.005978,
+                        "low_at": datetime(2026, 12, 22, 11, 0, tzinfo=UTC),
+                        "low_price": 0.0030,
+                        "rise_pct": 99.1,
+                        "fall_pct": 49.8,
+                        "hours_up": 3.0,
+                        "hours_down": 24.0,
+                        "st_type_basis": None,
+                        "fall_type": None,
+                        "fall_type_basis": None,
+                        "fall_metrics": None,
+                        "type": "other",
+                        "rise_type": None,
+                        "rise_type_source": None,
+                        "top_type": None,
+                        "top_type_source": None,
+                        "top_clear_reason": None,
+                        "analysis_status": None,
+                        "has_legacy": False,
+                        "total": 1,
+                    }
+                ]
+            if sql == route_mod.SERIES:
+                return []
+            raise AssertionError(f"Unexpected fetch SQL: {sql[:100]}")
+
+        async def fetchrow(self, sql: str, *args):
+            return {
+                "id": 1,
+                "symbol": "HOME-USDT-SWAP",
+                "status": "complete",
+                "start_at": pre_start,
+                "start_price": 0.003003,
+                "trigger_at": LIVE_HOURLY_START,
+                "top_at": datetime(2026, 12, 21, 11, 0, tzinfo=UTC),
+                "top_price": 0.005978,
+                "low_at": datetime(2026, 12, 22, 11, 0, tzinfo=UTC),
+                "low_price": 0.0030,
+                "rise_pct": 99.1,
+                "fall_pct": 49.8,
+                "hours_up": 3.0,
+                "hours_down": 24.0,
+                "st_type_basis": None,
+                "fall_type": None,
+                "fall_type_basis": None,
+                "fall_metrics": None,
+                "type": "other",
+                "profile": None,
+                "rise_type": None,
+                "rise_type_source": None,
+                "top_type": None,
+                "top_type_source": None,
+                "top_clear_reason": None,
+                "hindsight_rise_type": None,
+                "hindsight_top_type": None,
+                "analysis_status": None,
+                "analysis_text": None,
+                "analysis_error": None,
+                "legacy_analysis": None,
+            }
+
+    monkeypatch.setattr(
+        open_cycles,
+        "evaluate_live_exit_signals",
+        AsyncMock(return_value={}),
+    )
+
+    app = FastAPI()
+    app.state.settings = Settings(_env_file=None, venue="binance")
+    app.include_router(route_mod.router, prefix="/api")
+    app.dependency_overrides[get_db] = lambda: RouteFakeDB()
+    app.dependency_overrides[get_redis] = lambda: None
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        open_resp = await client.get("/api/library/cycles/open")
+        assert open_resp.status_code == 200
+        by_sym = {c["symbol"]: c for c in open_resp.json()["cycles"]}
+        assert by_sym["HOME-USDT-SWAP"]["type_insufficient"] is True
+        assert by_sym["HOME-USDT-SWAP"]["rise_type"] is None
+        assert by_sym["HOME-USDT-SWAP"]["top_type"] is None
+        assert by_sym["DEC22-USDT-SWAP"]["type_insufficient"] is False
+
+        list_resp = await client.get("/api/library/cycles")
+        assert list_resp.status_code == 200
+        item = list_resp.json()["cycles"][0]
+        assert item["type_insufficient"] is True
+        assert item["rise_type"] is None
+        assert item["top_type"] is None
+        assert item["fall_type"] is None
+
+        detail_resp = await client.get("/api/library/cycles/1")
+        assert detail_resp.status_code == 200
+        det = detail_resp.json()
+        assert det["type_insufficient"] is True
+        assert det["rise_type"] is None
+        assert det["top_type"] is None
+        assert det["fall_type"] is None
+
+    # Direct Python call without request keeps OKX default (type_insufficient=False).
+    direct = await route_mod.list_cycles(RouteFakeDB(), limit=50)
+    assert direct["cycles"][0]["type_insufficient"] is False
+    _ = now

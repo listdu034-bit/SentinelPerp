@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from backend.binance.features import is_pre_live_cycle
 from backend.opportunities.cycle_watch import (
     DAY,
     EXCLUDED_SYMBOLS,
@@ -340,10 +341,13 @@ async def compute_and_store_st_labels(
     cycle: Mapping[str, Any],
     *,
     force: bool = False,
+    venue: str = "okx",
 ) -> STClassification | None:
     """Compute and persist hindsight rise_type/top_type/st_type_basis for one cycle."""
     row = dict(cycle)
     if row.get("status") != "complete":
+        return None
+    if is_pre_live_cycle(row.get("start_at"), venue=venue):
         return None
     if not force and row.get("st_type_basis") is not None:
         return None
