@@ -228,6 +228,7 @@ async def test_find_catchup_minutes_queries_24h_oldest_first():
     sql, args = captured[0]
     assert "public.bn_kline_1m" in sql
     assert "bn.market_features_1m" in sql
+    assert "f.time >= $1 AND f.time <= $2" in sql
     assert "ORDER BY k.time ASC" in sql
     assert args == (
         datetime(2026, 12, 21, 12, 15, tzinfo=timezone.utc),

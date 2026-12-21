@@ -77,6 +77,20 @@ def seconds_until_minute_offset(now: datetime, offset_seconds: float) -> float:
     return (target - utc).total_seconds()
 
 
+_CATCHUP_MINUTES_SQL = (
+    "SELECT k.time FROM ("
+    "  SELECT DISTINCT time FROM public.bn_kline_1m "
+    "  WHERE time >= $1 AND time <= $2"
+    ") k "
+    "WHERE NOT EXISTS ("
+    "  SELECT 1 FROM bn.market_features_1m f "
+    "  WHERE f.time = k.time "
+    "    AND f.time >= $1 AND f.time <= $2 "
+    "    AND f.is_final IS TRUE"
+    ") ORDER BY k.time ASC"
+)
+
+
 async def find_catchup_minutes(pool: Any, now: datetime) -> list[datetime]:
     """Oldest-first 24h minutes with bn_kline_1m rows and no final bn feature row."""
     now_utc = now.astimezone(timezone.utc)
@@ -85,18 +99,7 @@ async def find_catchup_minutes(pool: Any, now: datetime) -> list[datetime]:
     if start > cutoff:
         return []
     async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            "SELECT k.time FROM ("
-            "  SELECT DISTINCT time FROM public.bn_kline_1m "
-            "  WHERE time >= $1 AND time <= $2"
-            ") k "
-            "WHERE NOT EXISTS ("
-            "  SELECT 1 FROM bn.market_features_1m f "
-            "  WHERE f.time = k.time AND f.is_final IS TRUE"
-            ") ORDER BY k.time ASC",
-            start,
-            cutoff,
-        )
+        rows = await conn.fetch(_CATCHUP_MINUTES_SQL, start, cutoff)
     return [r["time"].astimezone(timezone.utc) for r in rows]
 
 
