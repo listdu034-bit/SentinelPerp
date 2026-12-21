@@ -41,7 +41,7 @@ ARCHIVE_OI_DELAY_S = 60
 ARCHIVE_RATIO_DELAY_S = 280
 ARCHIVE_RATIO_MAX_AGE = 600
 FUNDING_REST_PAGE_LIMIT = 1000
-FUNDING_REST_PACE_SECONDS = 1.0
+FUNDING_REST_PACE_SECONDS = 3.0
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _MIN = timedelta(minutes=1)
@@ -457,7 +457,7 @@ async def fetch_rest_funding_settlements(
     if own_client:
         from backend.binance.rest import BinanceRestClient
 
-        client = BinanceRestClient()
+        client = BinanceRestClient(max_retries_on_failure=0)
 
     by_symbol: dict[str, dict[datetime, tuple[datetime, int | None, Decimal]]] = {}
     cursor_ms = start_ms

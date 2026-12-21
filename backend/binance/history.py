@@ -8,12 +8,14 @@ import json
 import os
 import shutil
 import sys
+import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 import structlog
@@ -61,6 +63,12 @@ CHUNK_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '300s'"
 RUNNER_COMMAND_TIMEOUT_SECONDS = 360.0
 RESUME_COMPRESSION_ATTEMPTS = 3
 RESUME_COMPRESSION_RETRY_DELAY_SECONDS = 1.0
+FUNDING_REST_FILENAME = "funding-rest.json"
+FUNDING_REST_PACE_SECONDS = src.FUNDING_REST_PACE_SECONDS
+FUNDING_REST_CHECKPOINT_PAGES = 20
+FUNDING_REST_MAX_USED_WEIGHT_1M = 1500
+FUNDING_STOP_EXIT_CODE = 3
+FUNDING_RATE_LIMIT_STATUSES = frozenset({403, 418, 429})
 _MONTHLY_CUTOFF = date(2026, 12, 1)
 _KLINE_DS = ("klines", "markPriceKlines", "indexPriceKlines", "premiumIndexKlines")
 
@@ -375,23 +383,387 @@ async def load_candles_only_modes(pool: Any) -> dict[str, list[dict[str, Any]]]:
     return index_by_symbol([dict(r) for r in rows])
 
 
-async def _load_rest_funding(
-    start: datetime,
+class FundingPhaseStopped(RuntimeError):
+    """Raised when --phase funding stops early (403/418/429 or high Redis weight)."""
+
+    def __init__(
+        self,
+        reason: str,
+        *,
+        status: int | None = None,
+        summary: Mapping[str, Any] | None = None,
+        exit_code: int = FUNDING_STOP_EXIT_CODE,
+    ) -> None:
+        self.reason = reason
+        self.status = status
+        self.summary = dict(summary or {})
+        self.exit_code = exit_code
+        super().__init__(reason)
+
+
+def _funding_rest_path(work_dir: Path) -> Path:
+    return Path(work_dir) / FUNDING_REST_FILENAME
+
+
+def _funding_phase_cmd(work_dir: Path) -> str:
+    return f"python -m backend.binance.history --phase funding --work-dir {work_dir}"
+
+
+def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
+    try:
+        tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _parse_iso_utc(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _rate_limit_status(exc: BaseException) -> int | None:
+    for attr in ("status", "http_status", "status_code"):
+        val = getattr(exc, attr, None)
+        if isinstance(val, int) and val in FUNDING_RATE_LIMIT_STATUSES:
+            return val
+    resp = getattr(exc, "response", None)
+    resp_code = getattr(resp, "status_code", None)
+    if isinstance(resp_code, int) and resp_code in FUNDING_RATE_LIMIT_STATUSES:
+        return resp_code
+    return None
+
+
+async def _check_collector_weight_guard(redis: Any) -> tuple[bool, str | None]:
+    """Read collector:binance:status; stop if key missing or used_weight_1m > 1500."""
+    if redis is None:
+        return False, f"{COLLECTOR_STATUS_KEY} missing (Redis not connected)"
+    try:
+        conn = redis.connection()
+        async with asyncio.timeout(2):
+            raw = await conn.get(COLLECTOR_STATUS_KEY)
+            if not raw:
+                return False, f"{COLLECTOR_STATUS_KEY} missing"
+            pttl_fn = getattr(conn, "pttl", None)
+            if pttl_fn is not None:
+                ttl_ms = await pttl_fn(COLLECTOR_STATUS_KEY)
+                if ttl_ms == -2 or ttl_ms == 0:
+                    return False, f"{COLLECTOR_STATUS_KEY} expired"
+        payload = json.loads(raw)
+        if not isinstance(payload, Mapping):
+            return False, f"{COLLECTOR_STATUS_KEY} invalid payload"
+        weight = payload.get("used_weight_1m")
+        if weight is not None and float(weight) > FUNDING_REST_MAX_USED_WEIGHT_1M:
+            return (
+                False,
+                f"collector used_weight_1m={weight} > "
+                f"{FUNDING_REST_MAX_USED_WEIGHT_1M}",
+            )
+        return True, None
+    except Exception as exc:
+        return False, f"{COLLECTOR_STATUS_KEY} read failed: {exc}"
+
+
+def load_funding_rest_file(
+    work_dir: Path,
     *,
-    rest_client: Any = None,
-    rest_funding_fetcher: Callable[
-        [datetime],
-        Awaitable[Mapping[str, Sequence[tuple[datetime, int | None, Decimal]]]],
-    ]
-    | None = None,
+    required_until: datetime,
 ) -> dict[str, list[tuple[datetime, int | None, Decimal]]]:
-    """Fetch global REST funding settlements once per run; fail fast on error."""
-    raw = (
-        await rest_funding_fetcher(start)
-        if rest_funding_fetcher is not None
-        else await src.fetch_rest_funding_settlements(start, client=rest_client)
-    )
-    return {str(k).strip().upper(): list(v) for k, v in raw.items()}
+    """Read and validate <work-dir>/funding-rest.json; NEVER makes REST calls."""
+    path = _funding_rest_path(work_dir)
+    cmd = _funding_phase_cmd(work_dir)
+    if not path.exists():
+        raise RuntimeError(f"Missing funding cache {path}; run: {cmd}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(
+            f"Invalid funding cache {path}: {exc}; re-run: {cmd}"
+        ) from exc
+    if not isinstance(data, Mapping):
+        raise RuntimeError(f"Invalid funding cache {path}; re-run: {cmd}")
+    if data.get("complete") is not True:
+        raise RuntimeError(
+            f"Incomplete funding cache {path} (complete={data.get('complete')!r}); "
+            f"resume with: {cmd}"
+        )
+    fetched_to = _parse_iso_utc(data.get("fetched_to"))
+    req_utc = required_until.astimezone(timezone.utc)
+    if fetched_to is None or fetched_to < req_utc:
+        got = fetched_to.isoformat() if fetched_to is not None else "missing"
+        raise RuntimeError(
+            f"Funding cache {path} covers through {got}, earlier than required "
+            f"{req_utc.isoformat()}; update with: {cmd}"
+        )
+    raw_rows = data.get("rows")
+    if not isinstance(raw_rows, Mapping):
+        raise RuntimeError(
+            f"Invalid funding cache {path} (rows missing); re-run: {cmd}"
+        )
+
+    out: dict[str, list[tuple[datetime, int | None, Decimal]]] = {}
+    for raw_sym, items in raw_rows.items():
+        if not isinstance(items, Sequence) or isinstance(items, (str, bytes)):
+            raise RuntimeError(
+                f"Invalid funding cache {path} for {raw_sym}; re-run: {cmd}"
+            )
+        dedup: dict[datetime, tuple[datetime, int | None, Decimal]] = {}
+        for pair in items:
+            if not isinstance(pair, Sequence) or len(pair) < 2:
+                continue
+            try:
+                raw_ms = int(pair[0])
+                rate = Decimal(str(pair[1]).strip())
+            except (ValueError, TypeError, InvalidOperation):
+                continue
+            if raw_ms <= 0 or not rate.is_finite():
+                continue
+            minute_ms = (raw_ms // 60_000) * 60_000
+            settled_at = datetime.fromtimestamp(minute_ms / 1000.0, tz=timezone.utc)
+            dedup[settled_at] = (settled_at, None, rate)
+        if dedup:
+            out[str(raw_sym).strip().upper()] = [dedup[t] for t in sorted(dedup)]
+    return out
+
+
+async def run_funding_phase(
+    *,
+    work_dir: Path = DEFAULT_WORK_DIR,
+    redis: Any = None,
+    client: Any = None,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    pace_seconds: float = FUNDING_REST_PACE_SECONDS,
+    page_limit: int = src.FUNDING_REST_PAGE_LIMIT,
+    checkpoint_pages: int = FUNDING_REST_CHECKPOINT_PAGES,
+    sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+    wall_clock: Callable[[], datetime] | None = None,
+    clock: Callable[[], float] = monotonic,
+) -> dict[str, Any]:
+    """Fetch December REST funding once into <work-dir>/funding-rest.json.
+
+    Resumes from saved cursor on restart, appends from last stored timestamp on
+    later runs, checkpoints every 20 pages, checks Redis used_weight_1m <= 1500
+    before each request, and stops immediately (exit code 3) on 403/418/429.
+    """
+    t0 = clock()
+    now_utc = (
+        end or (wall_clock() if wall_clock is not None else datetime.now(timezone.utc))
+    ).astimezone(timezone.utc)
+    default_from = (start or _day_utc(_MONTHLY_CUTOFF)).astimezone(timezone.utc)
+    start_ms = src._dt_to_ms_ceil(default_from)
+    end_ms = src._dt_to_ms_ceil(now_utc)
+    assert start_ms is not None and end_ms is not None
+
+    path = _funding_rest_path(work_dir)
+    by_symbol: dict[str, dict[int, str]] = {}
+    fetched_from_dt = default_from
+    existing_fetched_to_dt: datetime | None = None
+    existing_complete = False
+    existing_cursor_ms: int | None = None
+
+    if path.exists():
+        raw_existing = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw_existing, Mapping):
+            parsed_from = _parse_iso_utc(raw_existing.get("fetched_from"))
+            if parsed_from is not None and parsed_from < fetched_from_dt:
+                fetched_from_dt = parsed_from
+            existing_fetched_to_dt = _parse_iso_utc(raw_existing.get("fetched_to"))
+            existing_complete = raw_existing.get("complete") is True
+            raw_cursor = raw_existing.get("cursor_ms")
+            if isinstance(raw_cursor, int) and raw_cursor > 0:
+                existing_cursor_ms = raw_cursor
+            raw_rows = raw_existing.get("rows")
+            if isinstance(raw_rows, Mapping):
+                for raw_sym, items in raw_rows.items():
+                    if not isinstance(items, Sequence) or isinstance(
+                        items, (str, bytes)
+                    ):
+                        continue
+                    sym_key = str(raw_sym).strip().upper()
+                    sym_map = by_symbol.setdefault(sym_key, {})
+                    for pair in items:
+                        if isinstance(pair, Sequence) and len(pair) >= 2:
+                            try:
+                                ms = int(pair[0])
+                                rate_str = str(pair[1]).strip()
+                                if ms > 0 and Decimal(rate_str).is_finite():
+                                    sym_map[ms] = rate_str
+                            except (ValueError, TypeError, InvalidOperation):
+                                continue
+
+    max_stored_ms: int | None = None
+    for sym_map in by_symbol.values():
+        if sym_map:
+            sym_max = max(sym_map)
+            if max_stored_ms is None or sym_max > max_stored_ms:
+                max_stored_ms = sym_max
+
+    if not existing_complete and existing_cursor_ms is not None:
+        cursor_ms = existing_cursor_ms
+    elif max_stored_ms is not None:
+        cursor_ms = max_stored_ms
+    elif existing_fetched_to_dt is not None:
+        cursor_ms = src._dt_to_ms_ceil(existing_fetched_to_dt) or start_ms
+    else:
+        cursor_ms = start_ms
+
+    pages = 0
+
+    def _counts() -> tuple[int, int]:
+        return sum(len(m) for m in by_symbol.values()), len(by_symbol)
+
+    def _current_fetched_to() -> datetime:
+        if max_stored_ms is not None:
+            return datetime.fromtimestamp(max_stored_ms / 1000.0, tz=timezone.utc)
+        return existing_fetched_to_dt or fetched_from_dt
+
+    def _save(*, complete: bool, cursor: int, fetched_to_dt: datetime) -> None:
+        serialized = {
+            bsym: [[ms, sym_map[ms]] for ms in sorted(sym_map)]
+            for bsym, sym_map in sorted(by_symbol.items())
+            if sym_map
+        }
+        _write_json_atomic(
+            path,
+            {
+                "fetched_from": fetched_from_dt.isoformat(),
+                "fetched_to": fetched_to_dt.isoformat(),
+                "cursor_ms": cursor,
+                "complete": complete,
+                "rows": serialized,
+            },
+        )
+
+    def _stop(reason: str, *, status: int | None = None) -> None:
+        _save(complete=False, cursor=cursor_ms, fetched_to_dt=_current_fetched_to())
+        total_rows, coins = _counts()
+        summary = {
+            "phase": "funding",
+            "path": str(path),
+            "complete": False,
+            "stopped": True,
+            "reason": reason,
+            "status": status,
+            "cursor_ms": cursor_ms,
+            "pages": pages,
+            "rows": total_rows,
+            "coins": coins,
+            "seconds": round(clock() - t0, 3),
+        }
+        log.warning("bn_history_funding_stopped", **summary)
+        raise FundingPhaseStopped(reason, status=status, summary=summary)
+
+    own_client = client is None
+    if own_client:
+        from backend.binance.rest import BinanceRestClient
+
+        client = BinanceRestClient(max_retries_on_failure=0)
+
+    try:
+        while cursor_ms <= end_ms:
+            if pages > 0 and pace_seconds > 0:
+                await sleep(pace_seconds)
+            ok, guard_reason = await _check_collector_weight_guard(redis)
+            if not ok:
+                _stop(guard_reason or "collector_status_guard")
+            try:
+                rows = await client.funding_rate(
+                    limit=page_limit,
+                    start_time=cursor_ms,
+                    end_time=end_ms,
+                )
+            except Exception as exc:
+                status = _rate_limit_status(exc)
+                if status is not None:
+                    _stop(f"Binance HTTP {status}: {exc}", status=status)
+                raise
+            pages += 1
+            if not isinstance(rows, list):
+                raise ValueError(
+                    f"Unexpected /fapi/v1/fundingRate payload: {type(rows).__name__}"
+                )
+            if not rows:
+                break
+            raw_times: list[int] = []
+            for item in rows:
+                if not isinstance(item, Mapping):
+                    continue
+                raw_sym = item.get("symbol")
+                if not isinstance(raw_sym, str) or not raw_sym.strip():
+                    continue
+                try:
+                    raw_ms = int(item.get("fundingTime"))  # type: ignore[arg-type]
+                except (TypeError, ValueError):
+                    continue
+                if raw_ms <= 0:
+                    continue
+                raw_rate = item.get("fundingRate")
+                if raw_rate is None or raw_rate == "":
+                    continue
+                rate_str = str(raw_rate).strip()
+                try:
+                    if not Decimal(rate_str).is_finite():
+                        continue
+                except (InvalidOperation, ValueError):
+                    continue
+                raw_times.append(raw_ms)
+                if raw_ms > end_ms:
+                    continue
+                bsym = raw_sym.strip().upper()
+                by_symbol.setdefault(bsym, {})[raw_ms] = rate_str
+                if max_stored_ms is None or raw_ms > max_stored_ms:
+                    max_stored_ms = raw_ms
+            if not raw_times:
+                raise ValueError(
+                    "REST /fapi/v1/fundingRate page contained no valid fundingTime rows"
+                )
+            min_ms, max_ms = min(raw_times), max(raw_times)
+            if len(rows) < page_limit:
+                break
+            if max_ms == min_ms or max_ms < cursor_ms:
+                next_cursor_ms = max(max_ms, cursor_ms) + 1
+            else:
+                next_cursor_ms = max_ms
+            cursor_ms = next_cursor_ms
+            if cursor_ms > end_ms:
+                break
+            if checkpoint_pages > 0 and pages % checkpoint_pages == 0:
+                _save(
+                    complete=False,
+                    cursor=cursor_ms,
+                    fetched_to_dt=_current_fetched_to(),
+                )
+    finally:
+        if own_client:
+            await client.close()
+
+    final_cursor = max_stored_ms if max_stored_ms is not None else start_ms
+    _save(complete=True, cursor=final_cursor, fetched_to_dt=now_utc)
+    total_rows, coins = _counts()
+    summary = {
+        "phase": "funding",
+        "path": str(path),
+        "fetched_from": fetched_from_dt.isoformat(),
+        "fetched_to": now_utc.isoformat(),
+        "complete": True,
+        "pages": pages,
+        "rows": total_rows,
+        "coins": coins,
+        "seconds": round(clock() - t0, 3),
+    }
+    log.info("bn_history_funding_done", **summary)
+    return summary
 
 
 def _parse_and_build_day(
@@ -592,18 +964,14 @@ async def run_history(
     dry_run: bool = False,
     redis: Any = None,
     downloader: src.ArchiveDownloader | None = None,
-    rest_client: Any = None,
-    rest_funding_fetcher: Callable[
-        [datetime],
-        Awaitable[Mapping[str, Sequence[tuple[datetime, int | None, Decimal]]]],
-    ]
-    | None = None,
     process_coin_day: Callable[
         [Mapping[str, Any], date], Awaitable[tuple[int, dict[str, Any]]]
     ]
     | None = None,
 ) -> dict[str, Any]:
-    """Run resumable minutes backfill or atomic publish (hours + cagg + ANALYZE)."""
+    """Run funding cache fetch, resumable minutes backfill, or atomic publish."""
+    if phase == "funding":
+        return await run_funding_phase(work_dir=work_dir, redis=redis)
     if phase == "publish":
         return await pub.publish_history(
             pool,
@@ -635,18 +1003,20 @@ async def run_history(
             "stopped_reason": None,
         }
 
-    needs_rest_funding = process_coin_day is None and any(
-        day >= _MONTHLY_CUTOFF
-        and any(not _is_not_listed_yet(m.get("onboard_at"), day) for m in pending)
+    dec_pending_days = [
+        day
         for day, pending in pending_by_day.items()
-    )
+        if day >= _MONTHLY_CUTOFF
+        and any(not _is_not_listed_yet(m.get("onboard_at"), day) for m in pending)
+    ]
+    needs_rest_funding = process_coin_day is None and bool(dec_pending_days)
     rest_funding: dict[str, list[tuple[datetime, int | None, Decimal]]] | None = None
     if needs_rest_funding:
-        rest_funding = await _load_rest_funding(
-            _day_utc(_MONTHLY_CUTOFF),
-            rest_client=rest_client,
-            rest_funding_fetcher=rest_funding_fetcher,
+        required_until = min(
+            _day_utc(max(dec_pending_days)) + timedelta(days=1),
+            LIVE_MINUTE_START,
         )
+        rest_funding = load_funding_rest_file(work_dir, required_until=required_until)
 
     work_dir.mkdir(parents=True, exist_ok=True)
     co_modes_by_sym = await load_candles_only_modes(pool)
@@ -739,34 +1109,34 @@ async def _recompute_for_proof(
     symbols: Sequence[str] | None,
     file_cache: dict[str, Path | None],
     *,
-    rest_client: Any = None,
-    rest_funding_fetcher: Callable[
-        [datetime],
-        Awaitable[Mapping[str, Sequence[tuple[datetime, int | None, Decimal]]]],
-    ]
-    | None = None,
+    work_dir: Path | None = None,
 ) -> Callable[[str, datetime], Awaitable[Mapping[str, Any] | None]]:
     meta_by_sym = {
         m["symbol"]: m for m in await load_active_symbols(pool, symbols=symbols)
     }
     co_modes_by_sym = await load_candles_only_modes(pool)
     day_cache: dict[tuple[str, date], dict[datetime, dict[str, Any]]] = {}
+    cache_dir = work_dir if work_dir is not None else dl.work_dir
     rest_funding: dict[str, list[tuple[datetime, int | None, Decimal]]] | None = None
+    verified_until: datetime | None = None
 
     async def _recompute(symbol: str, minute: datetime) -> Mapping[str, Any] | None:
-        nonlocal rest_funding
+        nonlocal rest_funding, verified_until
         day = minute.astimezone(timezone.utc).date()
         if (symbol, day) not in day_cache:
             meta = meta_by_sym.get(symbol)
             if meta is None:
                 return None
             bsym = str(meta["binance_symbol"])
-            if day >= _MONTHLY_CUTOFF and rest_funding is None:
-                rest_funding = await _load_rest_funding(
-                    _day_utc(_MONTHLY_CUTOFF),
-                    rest_client=rest_client,
-                    rest_funding_fetcher=rest_funding_fetcher,
-                )
+            if day >= _MONTHLY_CUTOFF:
+                req_until = min(_day_utc(day) + timedelta(days=1), LIVE_MINUTE_START)
+                if rest_funding is None or (
+                    verified_until is not None and req_until > verified_until
+                ):
+                    rest_funding = load_funding_rest_file(
+                        cache_dir, required_until=req_until
+                    )
+                    verified_until = req_until
             paths, _ = await _download_coin_day(dl, bsym, day, file_cache)
             rows = _parse_and_build_day(
                 symbol,
@@ -789,9 +1159,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Binance archive history backfill (S6)")
     p.add_argument(
         "--phase",
-        choices=("minutes", "publish"),
+        choices=("funding", "minutes", "publish"),
         default="minutes",
-        help="minutes: bn.market_features_1m only; publish: hours + cagg + ANALYZE",
+        help=(
+            "funding: cache December REST funding; "
+            "minutes: bn.market_features_1m only; "
+            "publish: hours + cagg + ANALYZE"
+        ),
     )
     p.add_argument("--since", type=date.fromisoformat, default=src.ARCHIVE_START)
     p.add_argument("--until", type=date.fromisoformat, default=None)
@@ -809,6 +1183,22 @@ def build_parser() -> argparse.ArgumentParser:
 async def _run_cli(args: argparse.Namespace) -> int:
     settings = get_settings()
     configure_logging(settings.log_level)
+    if args.phase == "funding":
+        async with AsyncExitStack() as stack:
+            redis = RedisClient(settings)
+            stack.push_async_callback(redis.close)
+            await redis.connect()
+            try:
+                summary = await run_funding_phase(work_dir=args.work_dir, redis=redis)
+            except FundingPhaseStopped as exc:
+                print(json.dumps(exc.summary, indent=2))
+                return exc.exit_code
+            except RuntimeError as exc:
+                print(json.dumps({"phase": "funding", "error": str(exc)}, indent=2))
+                return 1
+        print(json.dumps(summary, indent=2))
+        return 0
+
     syms = (
         [s.strip() for s in args.symbols.split(",") if s.strip()]
         if args.symbols
@@ -836,30 +1226,36 @@ async def _run_cli(args: argparse.Namespace) -> int:
             dl = await stack.enter_async_context(src.ArchiveDownloader(args.work_dir))
             fcache: dict[str, Path | None] = {}
             stack.callback(lambda: [dl.cleanup(p) for p in fcache.values()])
-            recompute = await _recompute_for_proof(pool, dl, syms, fcache)
-            if args.spot_audit is not None:
-                rep = await proof.spot_audit_archive(
-                    pool, args.spot_audit, recompute_fn=recompute, seed=args.seed
-                )
-                print(json.dumps(rep, indent=2))
-                return 0 if not rep["differences"] else 1
-            async with pool.acquire() as conn:
-                live = [
-                    dict(r)
-                    for r in await conn.fetch(
-                        "SELECT * FROM bn.market_features_1m "
-                        "WHERE data_source = 'live' AND time >= $1 AND time < $2 "
-                        "AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))",
-                        _day_utc(args.since),
-                        _day_utc(until_day) + timedelta(days=1),
-                        syms,
+            recompute = await _recompute_for_proof(
+                pool, dl, syms, fcache, work_dir=args.work_dir
+            )
+            try:
+                if args.spot_audit is not None:
+                    rep = await proof.spot_audit_archive(
+                        pool, args.spot_audit, recompute_fn=recompute, seed=args.seed
                     )
+                    print(json.dumps(rep, indent=2))
+                    return 0 if not rep["differences"] else 1
+                async with pool.acquire() as conn:
+                    live = [
+                        dict(r)
+                        for r in await conn.fetch(
+                            "SELECT * FROM bn.market_features_1m "
+                            "WHERE data_source = 'live' AND time >= $1 AND time < $2 "
+                            "AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))",
+                            _day_utc(args.since),
+                            _day_utc(until_day) + timedelta(days=1),
+                            syms,
+                        )
+                    ]
+                arch = [
+                    r
+                    for lr in live
+                    if (r := await recompute(str(lr["symbol"]), lr["time"])) is not None
                 ]
-            arch = [
-                r
-                for lr in live
-                if (r := await recompute(str(lr["symbol"]), lr["time"])) is not None
-            ]
+            except RuntimeError as exc:
+                print(json.dumps({"phase": args.phase, "error": str(exc)}, indent=2))
+                return 1
             print(json.dumps(proof.compare_overlap_rows(live, arch), indent=2))
             return 0
         redis = None
@@ -898,6 +1294,7 @@ publish_history = pub.publish_history
 verify_publish_readiness = pub.verify_publish_readiness
 
 __all__ = [
+    "FundingPhaseStopped",
     "build_parser",
     "check_operational_guards",
     "compress_day_chunks",
@@ -907,11 +1304,13 @@ __all__ = [
     "iter_days_newest_first",
     "load_active_symbols",
     "load_done_pairs",
+    "load_funding_rest_file",
     "main",
     "pause_compression_job",
     "publish_history",
     "record_progress",
     "resume_compression_job",
+    "run_funding_phase",
     "run_history",
     "upsert_archive_day_hours",
     "verify_publish_readiness",

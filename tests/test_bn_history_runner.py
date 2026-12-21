@@ -11,6 +11,7 @@ import zipfile
 from collections import namedtuple
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -633,9 +634,15 @@ async def test_run_history_synthetic_zips_no_network_and_cleanup(monkeypatch, tm
     async def _fetcher(url: str) -> tuple[int, bytes]:
         return (200, blobs[url]) if url in blobs else (404, b"")
 
-    class _EmptyRestClient:
-        async def funding_rate(self, **_: Any) -> list[dict[str, Any]]:
-            return []
+    hist._write_json_atomic(
+        tmp_path / hist.FUNDING_REST_FILENAME,
+        {
+            "fetched_from": "2026-12-01T00:00:00+00:00",
+            "fetched_to": "2026-12-21T00:00:00+00:00",
+            "complete": True,
+            "rows": {},
+        },
+    )
 
     conn = _FakeConn()
     async with ArchiveDownloader(tmp_path, fetcher=_fetcher) as dl:
@@ -646,7 +653,6 @@ async def test_run_history_synthetic_zips_no_network_and_cleanup(monkeypatch, tm
             work_dir=tmp_path,
             workers=1,
             downloader=dl,
-            rest_client=_EmptyRestClient(),
         )
     assert res["errors"] == 0
     assert res["rows_written"] == 1
@@ -798,14 +804,11 @@ async def test_run_history_december_rest_funding_transition_fail_fast_and_proof(
         {"symbol": "BARD-USDT-SWAP", "binance_symbol": "BARDUSDT", "onboard_at": None}
     ]
 
-    # 1) REST funding error aborts run_history BEFORE writing any row or progress!
-    class _FailingRestClient:
-        async def funding_rate(self, **_: Any) -> list[dict[str, Any]]:
-            raise RuntimeError("REST funding unavailable")
-
+    # 1) Missing funding-rest.json refuses BEFORE writing any row or progress
+    #    and tells the user which --phase funding command to run.
     conn_fail = _FakeConn(active_symbols=active)
     async with ArchiveDownloader(tmp_path / "fail", fetcher=_fetcher) as dl_fail:
-        with pytest.raises(RuntimeError, match="REST funding unavailable"):
+        with pytest.raises(RuntimeError, match="--phase funding"):
             await run_history(
                 _FakePool(conn_fail),
                 since=day,
@@ -813,29 +816,55 @@ async def test_run_history_december_rest_funding_transition_fail_fast_and_proof(
                 work_dir=tmp_path / "fail",
                 workers=1,
                 downloader=dl_fail,
-                rest_client=_FailingRestClient(),
             )
     assert conn_fail.copied == []
     assert conn_fail.progress == []
     assert conn_fail.comp_job["scheduled"] is True
 
-    # 2) Successful REST fetch transitions interval 1 -> 4 at 07:59 (end=08:00)
-    #    and records source_files["fundingRate_rest"] is True.
+    # 2) Populate funding-rest.json via --phase funding, then prove minutes and
+    #    _recompute_for_proof read ONLY the file with ZERO REST calls!
+    ok_dir = tmp_path / "ok"
     rest_client = _MockRestClient()
+    ok_redis = _FakeRedis(
+        [],
+        collector_raw=json.dumps({"used_weight_1m": 120}),
+    )
+
+    async def _no_sleep(_sec: float) -> None:
+        return None
+
+    f_res = await hist.run_funding_phase(
+        work_dir=ok_dir,
+        redis=ok_redis,
+        client=rest_client,
+        start=d_dec01,
+        end=datetime(2026, 12, 6, 0, 0, tzinfo=timezone.utc),
+        sleep=_no_sleep,
+    )
+    assert f_res["complete"] is True
+    assert f_res["pages"] == 1
+    assert f_res["coins"] == 1
+    assert f_res["rows"] == len(rest_rows)
+    assert rest_client.calls == 1
+
+    # Block any accidental REST call during minutes / spot-audit / overlap!
+    def _forbid_rest(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("minutes/proof phase must NEVER call Binance REST")
+
+    monkeypatch.setattr(hist.src, "fetch_rest_funding_settlements", _forbid_rest)
+
     conn_ok = _FakeConn(active_symbols=active)
-    async with ArchiveDownloader(tmp_path / "ok", fetcher=_fetcher) as dl_ok:
+    async with ArchiveDownloader(ok_dir, fetcher=_fetcher) as dl_ok:
         res = await run_history(
             _FakePool(conn_ok),
             since=day,
             until=day,
-            work_dir=tmp_path / "ok",
+            work_dir=ok_dir,
             workers=1,
             downloader=dl_ok,
-            rest_client=rest_client,
         )
     assert res["errors"] == 0
     assert res["rows_written"] == 8
-    assert rest_client.calls == 1
     done_rec = conn_ok.progress[-1]
     assert done_rec[2] == "done"
     assert json.loads(done_rec[4])["fundingRate_rest"] is True
@@ -847,11 +876,10 @@ async def test_run_history_december_rest_funding_transition_fail_fast_and_proof(
     assert by_min[d_dec05 + timedelta(hours=7, minutes=59)] == 4
     assert by_min[d_dec05 + timedelta(hours=8, minutes=0)] == 4
 
-    # 3) _recompute_for_proof (--spot-audit / --overlap) uses exact same REST path.
-    proof_rest = _MockRestClient()
-    async with ArchiveDownloader(tmp_path / "proof", fetcher=_fetcher) as dl_proof:
+    # 3) _recompute_for_proof (--spot-audit / --overlap) reads ONLY funding-rest.json.
+    async with ArchiveDownloader(ok_dir, fetcher=_fetcher) as dl_proof:
         recompute = await hist._recompute_for_proof(
-            _FakePool(conn_ok), dl_proof, None, {}, rest_client=proof_rest
+            _FakePool(conn_ok), dl_proof, None, {}, work_dir=ok_dir
         )
         r_before = await recompute(
             "BARD-USDT-SWAP", d_dec05 + timedelta(hours=7, minutes=58)
@@ -861,7 +889,6 @@ async def test_run_history_december_rest_funding_transition_fail_fast_and_proof(
         )
     assert r_before is not None and r_before["funding_interval_hours"] == 1
     assert r_after is not None and r_after["funding_interval_hours"] == 4
-    assert proof_rest.calls == 1
 
 
 def test_import_history_modules_with_cryptofeed_blocked():
@@ -957,3 +984,270 @@ async def test_run_cli_uses_360s_command_timeout_for_minutes_phase(
     assert seen_timeouts == [360.0]
     assert hist.ARCHIVE_STATEMENT_TIMEOUT_SQL == "SET LOCAL statement_timeout = '30s'"
     assert hist.CHUNK_STATEMENT_TIMEOUT_SQL == "SET LOCAL statement_timeout = '300s'"
+
+
+async def test_funding_phase_checkpoint_403_stop_resume_and_append(tmp_path):
+    from backend.binance.rest import RateLimited
+
+    t0 = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+    ms0 = int(t0.timestamp() * 1000)
+    # 50 rows across 25 pages (page_limit=2): BTCUSDT + ETHUSDT every hour.
+    all_rows = [
+        {
+            "symbol": "BTCUSDT" if i % 2 == 0 else "ETHUSDT",
+            "fundingTime": ms0 + (i // 2) * 3_600_000,
+            "fundingRate": f"0.000{(i % 5) + 1}",
+        }
+        for i in range(50)
+    ]
+
+    class _InterruptibleClient:
+        def __init__(self, *, fail_on_call: int | None, status: int = 403) -> None:
+            self.fail_on_call = fail_on_call
+            self.status = status
+            self.calls: list[tuple[int | None, int | None]] = []
+            self.failed_calls = 0
+
+        async def funding_rate(self, **kwargs: Any) -> list[dict[str, Any]]:
+            st = kwargs.get("start_time") or 0
+            et = kwargs.get("end_time")
+            lim = kwargs.get("limit") or 1000
+            self.calls.append((st, et))
+            if self.fail_on_call is not None and len(self.calls) == self.fail_on_call:
+                self.failed_calls += 1
+                raise RateLimited(
+                    self.status,
+                    "/fapi/v1/fundingRate",
+                    retry_after=60.0,
+                    until=120.0,
+                )
+            return [
+                r
+                for r in all_rows
+                if r["fundingTime"] >= st and (et is None or r["fundingTime"] <= et)
+            ][:lim]
+
+    sleeps: list[float] = []
+
+    async def _rec_sleep(sec: float) -> None:
+        sleeps.append(sec)
+
+    ok_redis = _FakeRedis([], collector_raw=json.dumps({"used_weight_1m": 400}))
+    end1 = datetime(2026, 12, 20, 23, 59, tzinfo=timezone.utc)
+
+    # 1) Hit HTTP 403 on call 22 (after 20-page checkpoint) -> stops after
+    #    EXACTLY 1 failed request, saves cursor, exit_code == 3, 3s pacing.
+    c1 = _InterruptibleClient(fail_on_call=22, status=403)
+    with pytest.raises(hist.FundingPhaseStopped) as exc_info:
+        await hist.run_funding_phase(
+            work_dir=tmp_path,
+            redis=ok_redis,
+            client=c1,
+            start=t0,
+            end=end1,
+            page_limit=2,
+            checkpoint_pages=20,
+            sleep=_rec_sleep,
+        )
+    assert exc_info.value.exit_code == 3
+    assert exc_info.value.status == 403
+    assert len(c1.calls) == 22
+    assert c1.failed_calls == 1
+    assert len(sleeps) == 21 and all(s == 3.0 for s in sleeps)
+
+    saved_partial = json.loads(
+        (tmp_path / hist.FUNDING_REST_FILENAME).read_text(encoding="utf-8")
+    )
+    assert saved_partial["complete"] is False
+    saved_cursor = saved_partial["cursor_ms"]
+    assert saved_cursor > ms0
+
+    # 2) Resume continues from saved cursor without re-fetching earlier pages.
+    c2 = _InterruptibleClient(fail_on_call=None)
+    res2 = await hist.run_funding_phase(
+        work_dir=tmp_path,
+        redis=ok_redis,
+        client=c2,
+        start=t0,
+        end=end1,
+        page_limit=2,
+        checkpoint_pages=20,
+        sleep=_rec_sleep,
+    )
+    assert c2.calls[0][0] == saved_cursor
+    assert res2["complete"] is True
+    assert res2["coins"] == 2
+    assert res2["rows"] == 50
+    assert res2["pages"] < 10
+    assert res2["seconds"] >= 0.0
+
+    # 3) Later append run (e.g. next day for 12-21) starts from last stored time
+    #    and appends new settlements cleanly.
+    extra_ms = int(datetime(2026, 12, 21, 8, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    all_rows.append(
+        {"symbol": "BTCUSDT", "fundingTime": extra_ms, "fundingRate": "-0.0005"}
+    )
+    c3 = _InterruptibleClient(fail_on_call=None)
+    end2 = datetime(2026, 12, 21, 13, 0, tzinfo=timezone.utc)
+    res3 = await hist.run_funding_phase(
+        work_dir=tmp_path,
+        redis=ok_redis,
+        client=c3,
+        start=t0,
+        end=end2,
+        page_limit=2,
+        checkpoint_pages=20,
+        sleep=_rec_sleep,
+    )
+    assert c3.calls[0][0] == ms0 + 24 * 3_600_000  # last stored ms before append
+    assert res3["complete"] is True
+    assert res3["rows"] == 51
+    assert res3["fetched_to"] == end2.isoformat()
+
+
+@pytest.mark.parametrize("status", [403, 418, 429])
+async def test_funding_phase_cli_returns_exit_code_3_on_rate_limit(
+    monkeypatch, tmp_path, status: int
+):
+    from backend.binance.rest import RateLimited
+
+    class _DummyRedis:
+        def __init__(self, _settings: Any) -> None:
+            pass
+
+        async def connect(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+        def connection(self) -> Any:
+            return _FakeRedis(
+                [], collector_raw=json.dumps({"used_weight_1m": 100})
+            ).connection()
+
+    real_run_funding_phase = hist.run_funding_phase
+
+    async def _fail_funding_phase(*, work_dir: Path, redis: Any) -> dict[str, Any]:
+        class _OneShotFail:
+            calls = 0
+
+            async def funding_rate(self, **_: Any) -> list[dict[str, Any]]:
+                self.calls += 1
+                raise RateLimited(
+                    status, "/fapi/v1/fundingRate", retry_after=60.0, until=120.0
+                )
+
+        c = _OneShotFail()
+        try:
+            return await real_run_funding_phase(
+                work_dir=work_dir, redis=redis, client=c
+            )
+        finally:
+            assert c.calls == 1
+
+    monkeypatch.setattr(hist, "RedisClient", _DummyRedis)
+    monkeypatch.setattr(hist, "run_funding_phase", _fail_funding_phase)
+    monkeypatch.setattr(hist, "configure_logging", lambda *_: None)
+
+    args = hist.build_parser().parse_args(
+        ["--phase", "funding", "--work-dir", str(tmp_path)]
+    )
+    assert await hist._run_cli(args) == 3
+
+
+async def test_funding_phase_stops_on_high_redis_weight_or_missing_status(tmp_path):
+    class _NeverCallClient:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def funding_rate(self, **_: Any) -> list[dict[str, Any]]:
+            self.calls += 1
+            return []
+
+    # 1) used_weight_1m > 1500 stops BEFORE making any REST request.
+    c_heavy = _NeverCallClient()
+    heavy_redis = _FakeRedis([], collector_raw=json.dumps({"used_weight_1m": 1501}))
+    with pytest.raises(hist.FundingPhaseStopped) as exc_heavy:
+        await hist.run_funding_phase(
+            work_dir=tmp_path / "heavy", redis=heavy_redis, client=c_heavy
+        )
+    assert exc_heavy.value.exit_code == 3
+    assert "1501" in exc_heavy.value.reason
+    assert c_heavy.calls == 0
+
+    # 2) Missing collector:binance:status stops BEFORE making any REST request.
+    c_miss = _NeverCallClient()
+    miss_redis = _FakeRedis([], collector_pttl=-2, collector_raw=None)
+    with pytest.raises(hist.FundingPhaseStopped) as exc_miss:
+        await hist.run_funding_phase(
+            work_dir=tmp_path / "miss", redis=miss_redis, client=c_miss
+        )
+    assert exc_miss.value.exit_code == 3
+    assert "missing" in exc_miss.value.reason
+    assert c_miss.calls == 0
+
+
+def test_load_funding_rest_file_refusal_cases_and_live_cap(tmp_path):
+    req_dec20 = datetime(2026, 12, 21, 0, 0, tzinfo=timezone.utc)
+    req_dec21 = LIVE_MINUTE_START  # 2026-12-21 08:42 UTC cap
+
+    # 1) Missing file -> refuses with --phase funding hint
+    with pytest.raises(RuntimeError, match="--phase funding"):
+        hist.load_funding_rest_file(tmp_path / "none", required_until=req_dec20)
+
+    # 2) complete != True -> refuses with --phase funding hint
+    d_inc = tmp_path / "incomplete"
+    hist._write_json_atomic(
+        d_inc / hist.FUNDING_REST_FILENAME,
+        {
+            "fetched_from": "2026-12-01T00:00:00+00:00",
+            "fetched_to": "2026-12-21T12:00:00+00:00",
+            "complete": False,
+            "rows": {},
+        },
+    )
+    with pytest.raises(RuntimeError, match="Incomplete funding cache.*--phase funding"):
+        hist.load_funding_rest_file(d_inc, required_until=req_dec20)
+
+    # 3) fetched_to earlier than end of requested day -> refuses
+    d_early = tmp_path / "early"
+    hist._write_json_atomic(
+        d_early / hist.FUNDING_REST_FILENAME,
+        {
+            "fetched_from": "2026-12-01T00:00:00+00:00",
+            "fetched_to": "2026-12-20T12:00:00+00:00",
+            "complete": True,
+            "rows": {},
+        },
+    )
+    with pytest.raises(RuntimeError, match="earlier than required.*--phase funding"):
+        hist.load_funding_rest_file(d_early, required_until=req_dec20)
+
+    # 4) fetched_to == LIVE_MINUTE_START (08:42) satisfies 2026-12-21 (capped)
+    d_cap = tmp_path / "cap"
+    hist._write_json_atomic(
+        d_cap / hist.FUNDING_REST_FILENAME,
+        {
+            "fetched_from": "2026-12-01T00:00:00+00:00",
+            "fetched_to": LIVE_MINUTE_START.isoformat(),
+            "complete": True,
+            "rows": {
+                "BTCUSDT": [
+                    [
+                        int(
+                            datetime(
+                                2026, 12, 21, 8, 0, tzinfo=timezone.utc
+                            ).timestamp()
+                            * 1000
+                        ),
+                        "0.0001",
+                    ]
+                ]
+            },
+        },
+    )
+    loaded = hist.load_funding_rest_file(d_cap, required_until=req_dec21)
+    assert loaded["BTCUSDT"] == [
+        (datetime(2026, 12, 21, 8, 0, tzinfo=timezone.utc), None, Decimal("0.0001"))
+    ]
