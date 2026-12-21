@@ -2,9 +2,13 @@
 # All execution is restricted to hosted Actions; bash -n is safe on the host.
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true ]] || { echo 'GitHub Actions only' >&2; exit 2; }
-: "${CI_ARTIFACTS:?}" "${CI_DB_CONTAINER:?}" "${CI_REDIS_CONTAINER:?}"
-[[ $CI_DB_CONTAINER == heavy-db-* && $CI_REDIS_CONTAINER == heavy-redis-* ]] || exit 2
+: "${CI_ARTIFACTS:?}"
 mkdir -p "$CI_ARTIFACTS"
+
+require_containers() {
+  : "${CI_DB_CONTAINER:?}" "${CI_REDIS_CONTAINER:?}"
+  [[ $CI_DB_CONTAINER == heavy-db-* && $CI_REDIS_CONTAINER == heavy-redis-* ]] || exit 2
+}
 
 logged() {
   local label=$1 start end status start_ns end_ns
@@ -167,26 +171,34 @@ suite() {
       echo 'Not applicable: no selected cases' > "$directory/not-applicable.txt"
       return 0
     fi
+  elif [[ $phase == suite-1 || $phase == suite-2 || $phase == suite-3 ]]; then
+    mapfile -t heavy < "$CI_ARTIFACTS/heavy-selectors.txt"
+    for item in "${heavy[@]}"; do
+      [[ -n $item ]] && deselections+=("--deselect=$item")
+    done
+    local shard_output
+    shard_output=$(python ci/shard_tests.py files "$phase")
+    selectors=()
+    if [[ -n $shard_output ]]; then
+      mapfile -t selectors <<< "$shard_output"
+    fi
+    if (( ${#selectors[@]} == 0 )); then
+      echo "No test files assigned to $phase." >&2
+      return 1
+    fi
   elif [[ $phase == full ]]; then
     mapfile -t heavy < "$CI_ARTIFACTS/heavy-selectors.txt"
-    for item in "${heavy[@]}"; do deselections+=("--deselect=$item"); done
-    # Exclude Binance test files that import cryptofeed 3 (directly or via
-    # backend/binance/ingest.py -> cryptofeed.backends.postgres; requires
-    # Python 3.13 and is covered by the dedicated `binance` CI job).
-    deselections+=(
-      "--ignore=tests/test_bn_feeds.py"
-      "--ignore=tests/test_bn_ingest.py"
-      "--ignore=tests/test_bn_refill.py"
-      "--ignore=tests/test_bn_oi_ratios.py"
-      "--ignore=tests/test_bn_book.py"
-      "--ignore=tests/test_bn_main.py"
-      "--ignore=tests/test_bn_streams_integration.py"
-      "--ignore=tests/test_bn_oi_ratios_integration.py"
-      "--ignore=tests/test_bn_book_integration.py"
-      "--ignore=tests/test_bn_switch_quotes.py"
-    )
+    for item in "${heavy[@]}"; do
+      [[ -n $item ]] && deselections+=("--deselect=$item")
+    done
+    local ignores_output ignores=()
+    ignores_output=$(python ci/shard_tests.py ignores)
+    if [[ -n $ignores_output ]]; then
+      mapfile -t ignores <<< "$ignores_output"
+      deselections+=("${ignores[@]}")
+    fi
   else
-    echo "Unknown suite phase: $phase (expected full, heavy, or binance)" >&2
+    echo "Unknown suite phase: $phase (expected full, suite-1, suite-2, suite-3, heavy, or binance)" >&2
     return 2
   fi
   if python -m pytest -p ci.pytest_artifacts -rA \
@@ -303,13 +315,25 @@ cleanup() {
   return "$status"
 }
 
+collect_ids() {
+  local out_file=$1 ignores_output ignores=()
+  mkdir -p "$(dirname "$out_file")"
+  ignores_output=$(python ci/shard_tests.py ignores)
+  if [[ -n $ignores_output ]]; then
+    mapfile -t ignores <<< "$ignores_output"
+  fi
+  python -m pytest --collect-only -q "${ignores[@]}" tests > "$out_file"
+  echo "Collected test nodeids into $out_file ($(wc -l < "$out_file") lines)"
+}
+
 case ${1:-} in
   select) logged select select_heavy ;;
   diff) logged diff git diff --check "$(merge_base)" HEAD ;;
-  start) logged start start_services ;;
-  initialize) logged initialize initialize ;;
-  suite) logged "suite-${2:?full, heavy, or binance}" suite "$2" ;;
-  roundtrip) logged roundtrip roundtrip ;;
-  cleanup) logged cleanup cleanup ;;
-  *) echo 'Expected select/diff/start/initialize/suite full|heavy|binance/roundtrip/cleanup' >&2; exit 2 ;;
+  collect-ids) logged collect-ids collect_ids "${2:?output file required}" ;;
+  start) require_containers; logged start start_services ;;
+  initialize) require_containers; logged initialize initialize ;;
+  suite) require_containers; logged "suite-${2:?full, suite-1, suite-2, suite-3, heavy, or binance}" suite "$2" ;;
+  roundtrip) require_containers; logged roundtrip roundtrip ;;
+  cleanup) require_containers; logged cleanup cleanup ;;
+  *) echo 'Expected select/diff/collect-ids/start/initialize/suite full|suite-1|suite-2|suite-3|heavy|binance/roundtrip/cleanup' >&2; exit 2 ;;
 esac

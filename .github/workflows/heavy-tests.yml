@@ -22,17 +22,19 @@ env:
   BASE_REF: ${{ inputs.BASE_REF || vars.BASE_REF || 'e8c36c3' }}
 
 jobs:
-  backend:
+  backend-part:
     if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    outputs:
-      steps_json: ${{ toJSON(steps) }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [suite-1, suite-2, suite-3, heavy, roundtrip]
     env:
-      CI_DB_CONTAINER: heavy-db-${{ github.run_id }}-${{ github.run_attempt }}
-      CI_REDIS_CONTAINER: heavy-redis-${{ github.run_id }}-${{ github.run_attempt }}
-      CI_DB_IMAGE: heavy-db:${{ github.run_id }}-${{ github.run_attempt }}
-      CI_ARTIFACTS: ${{ github.workspace }}/ci-artifacts/backend
+      CI_DB_CONTAINER: heavy-db-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+      CI_REDIS_CONTAINER: heavy-redis-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+      CI_DB_IMAGE: heavy-db-${{ matrix.part }}:${{ github.run_id }}-${{ github.run_attempt }}
+      CI_ARTIFACTS: ${{ github.workspace }}/ci-artifacts/backend-part/${{ matrix.part }}
       TEST_DATABASE_URL: postgresql://ci_test:ci_disposable@127.0.0.1:55432/ci_test
       TEST_M2_DATABASE_URL: postgresql://ci_test:ci_disposable@127.0.0.1:55432/ci_m2
       TEST_REDIS_URL: redis://127.0.0.1:56379/15
@@ -58,9 +60,9 @@ jobs:
         run: |
           mkdir -p "$CI_ARTIFACTS"
           python ci/environment.py
-      - name: Select heavy cases once for both suites
+      - name: Select heavy cases once for suite and heavy parts
         id: select
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part != 'roundtrip' && steps.prepare.outcome == 'success' }}
         run: bash ci/backend.sh select
       - name: Install backend requirements
         id: dependencies
@@ -68,12 +70,6 @@ jobs:
         run: |
           set -o pipefail
           python -m pip install -r requirements-dev.txt 2>&1 | tee "$CI_ARTIFACTS/pip.log"
-      - name: Benchmark legacy and batch trade ingest
-        id: trade_ingest_benchmark
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: |
-          python -m ci.benchmark_trade_ingest \
-            --output "$CI_ARTIFACTS/trade-ingest-benchmark.json"
       - name: Build and start disposable TimescaleDB and Redis
         id: start
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
@@ -82,48 +78,223 @@ jobs:
         id: initialize
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: bash ci/backend.sh initialize
+      - name: Check whether this shard needs the pre-migration old API image
+        id: old_api_check
+        if: ${{ !cancelled() && startsWith(matrix.part, 'suite-') && steps.prepare.outcome == 'success' }}
+        run: |
+          needs_old_api=$(python ci/shard_tests.py needs-old-api "${{ matrix.part }}")
+          echo "needs_old_api=$needs_old_api" >> "$GITHUB_OUTPUT"
       - name: Build API from the commit before long/short feature migration
         id: old_api
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.old_api_check.outcome == 'success' && steps.old_api_check.outputs.needs_old_api == 'true' }}
         run: |
           set -o pipefail
           bash ci/build-old-api.sh 2>&1 | tee "$CI_ARTIFACTS/old-api-build.log"
-      - name: Full backend suite excluding selected heavy cases
-        id: full
-        if: ${{ !cancelled() && steps.initialize.outcome == 'success' && steps.dependencies.outcome == 'success' && steps.select.outcome == 'success' }}
-        run: bash ci/backend.sh suite full
+      - name: Run backend suite shard
+        id: suite
+        if: ${{ !cancelled() && startsWith(matrix.part, 'suite-') && steps.initialize.outcome == 'success' && steps.dependencies.outcome == 'success' && steps.select.outcome == 'success' && steps.old_api_check.outcome == 'success' && (steps.old_api_check.outputs.needs_old_api != 'true' || steps.old_api.outcome == 'success') }}
+        run: bash ci/backend.sh suite "${{ matrix.part }}"
+      - name: Benchmark legacy and batch trade ingest
+        id: trade_ingest_benchmark
+        if: ${{ !cancelled() && matrix.part == 'heavy' && steps.dependencies.outcome == 'success' }}
+        run: |
+          python -m ci.benchmark_trade_ingest \
+            --output "$CI_ARTIFACTS/trade-ingest-benchmark.json"
       - name: Run selected heavy cases once
         id: heavy
-        if: ${{ !cancelled() && steps.initialize.outcome == 'success' && steps.dependencies.outcome == 'success' && steps.select.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'heavy' && steps.initialize.outcome == 'success' && steps.dependencies.outcome == 'success' && steps.select.outcome == 'success' }}
         run: bash ci/backend.sh suite heavy
       - name: New migration round trips
         id: migrations
-        if: ${{ !cancelled() && steps.initialize.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'roundtrip' && steps.initialize.outcome == 'success' }}
         run: bash ci/backend.sh roundtrip
       - name: Ruff check
         id: ruff_check
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'roundtrip' && steps.dependencies.outcome == 'success' }}
         run: |
           set -o pipefail
           ruff check 2>&1 | tee "$CI_ARTIFACTS/ruff-check.log"
       - name: Ruff format check
         id: ruff_format
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'roundtrip' && steps.dependencies.outcome == 'success' }}
         run: |
           set -o pipefail
           ruff format --check 2>&1 | tee "$CI_ARTIFACTS/ruff-format.log"
       - name: Merge-base diff check
         id: diff
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'roundtrip' && steps.checkout.outcome == 'success' }}
         run: bash ci/backend.sh diff
       - name: Collect logs and remove disposable services
         id: cleanup
         if: ${{ always() && steps.checkout.outcome == 'success' }}
         run: bash ci/backend.sh cleanup
-      - name: Backend counts and every skip reason (both suites)
-        id: summary
-        if: ${{ always() && steps.checkout.outcome == 'success' && steps.python.outcome == 'success' }}
-        run: python ci/junit_summary.py --label backend --no-skips 'ci-artifacts/backend/*/junit.xml'
+      - name: Record backend part result
+        id: record_part_result
+        if: always()
+        env:
+          CI_PART: ${{ matrix.part }}
+          CI_STEPS_JSON: ${{ toJSON(steps) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          part = os.environ["CI_PART"]
+          steps = json.loads(os.environ["CI_STEPS_JSON"])
+          required = {
+              "suite-1": ["checkout", "python", "prepare", "select", "dependencies", "start", "initialize", "old_api_check", "suite"],
+              "suite-2": ["checkout", "python", "prepare", "select", "dependencies", "start", "initialize", "old_api_check", "suite"],
+              "suite-3": ["checkout", "python", "prepare", "select", "dependencies", "start", "initialize", "old_api_check", "suite"],
+              "heavy": ["checkout", "python", "prepare", "select", "dependencies", "start", "initialize", "trade_ingest_benchmark", "heavy"],
+              "roundtrip": ["checkout", "python", "prepare", "dependencies", "start", "initialize", "migrations", "ruff_check", "ruff_format", "diff"],
+          }.get(part, [])
+          ignored = {"cleanup", "record_part_result", "upload"}
+          req_ok = bool(required) and all(
+              steps.get(name, {}).get("outcome") == "success" for name in required
+          )
+          other_ok = all(
+              data.get("outcome") in {"success", "skipped"}
+              for name, data in steps.items()
+              if name not in ignored
+          )
+          payload = {
+              "part": part,
+              "outcome": "success" if (req_ok and other_ok) else "failure",
+              "steps": {
+                  name: {
+                      "outcome": data.get("outcome", "unavailable"),
+                      "conclusion": data.get("conclusion", "unavailable"),
+                  }
+                  for name, data in steps.items()
+              },
+          }
+          out_dir = Path(os.environ["CI_ARTIFACTS"])
+          out_dir.mkdir(parents=True, exist_ok=True)
+          (out_dir / "part-result.json").write_text(json.dumps(payload, indent=2) + "\n")
+          PY
+      - name: Upload backend part evidence even on failure
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-part-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-artifacts/backend-part/${{ matrix.part }}/
+          if-no-files-found: warn
+          retention-days: 14
+
+  backend:
+    needs: [backend-part]
+    if: ${{ always() && github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      steps_json: ${{ toJSON(steps) }}
+    env:
+      CI_ARTIFACTS: ${{ github.workspace }}/ci-artifacts/backend
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install backend requirements for test collection
+        id: dependencies
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.python.outcome == 'success' }}
+        run: |
+          mkdir -p "$CI_ARTIFACTS"
+          set -o pipefail
+          python -m pip install -r requirements-dev.txt 2>&1 | tee "$CI_ARTIFACTS/pip.log"
+      - name: Download suite-1 part artifact
+        id: download_suite_1
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-part-suite-1-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-artifacts/backend/suite-1
+      - name: Download suite-2 part artifact
+        id: download_suite_2
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-part-suite-2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-artifacts/backend/suite-2
+      - name: Download suite-3 part artifact
+        id: download_suite_3
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-part-suite-3-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-artifacts/backend/suite-3
+      - name: Download heavy part artifact
+        id: download_heavy
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-part-heavy-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-artifacts/backend/heavy
+      - name: Download roundtrip part artifact
+        id: download_roundtrip
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-part-roundtrip-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-artifacts/backend/roundtrip
+      - name: Collect authoritative backend test node IDs
+        id: collect_ids
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: |
+          mkdir -p "$CI_ARTIFACTS"
+          bash ci/backend.sh collect-ids "$CI_ARTIFACTS/collected-nodeids.txt"
+      - name: Verify part completeness, merge JUnit XML, and check counts
+        id: verify_and_merge
+        if: ${{ !cancelled() && steps.collect_ids.outcome == 'success' }}
+        run: |
+          python ci/junit_summary.py \
+            --label backend \
+            --no-skips \
+            --merge-junit "$CI_ARTIFACTS/junit-merged.xml" \
+            --verify-collected "$CI_ARTIFACTS/collected-nodeids.txt" \
+            --part-status-dir "$CI_ARTIFACTS" \
+            --expect-parts suite-1,suite-2,suite-3,heavy,roundtrip \
+            'ci-artifacts/backend/suite-*/suite-*/junit.xml' \
+            'ci-artifacts/backend/heavy/heavy/junit.xml'
+      - name: Append heavy selection and migration summaries
+        id: part_summaries
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        run: |
+          mkdir -p "$CI_ARTIFACTS"
+          for extra in "$CI_ARTIFACTS/heavy/summary.md" "$CI_ARTIFACTS/roundtrip/summary.md"; do
+            if [[ -f "$extra" ]]; then
+              { echo ""; cat "$extra"; } | tee -a "$CI_ARTIFACTS/summary.md" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+      - name: Require all backend-part matrix jobs to succeed
+        id: check_matrix_result
+        if: always()
+        env:
+          BACKEND_PART_RESULT: ${{ needs.backend-part.result }}
+        run: |
+          echo "backend-part matrix result: $BACKEND_PART_RESULT"
+          if [[ "$BACKEND_PART_RESULT" != "success" ]]; then
+            echo "One or more backend-part matrix jobs did not succeed ($BACKEND_PART_RESULT)." >&2
+            exit 1
+          fi
       - name: Upload backend evidence even on failure
         id: upload
         if: always()
