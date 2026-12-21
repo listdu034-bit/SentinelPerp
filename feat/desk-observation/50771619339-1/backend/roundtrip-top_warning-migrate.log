@@ -1,0 +1,9 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_top_warning.sql:18: NOTICE:  relation "top_warning_days" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_top_warning.sql:32: NOTICE:  relation "top_warning_runs" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+COMMIT
+psql:/task-scripts/migrate_top_warning.sql:34: NOTICE:  relation "idx_top_warning_runs_bar" already exists, skipping
