@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import math
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -22,7 +23,7 @@ BASE = datetime(2026, 11, 18, 4, 15, tzinfo=timezone.utc)
 class VirtualClock:
     def __init__(self, base=BASE, offset=60):
         self.base, self.offset, self.initial = base, offset, offset
-        self.started = 0.0
+        self.started = asyncio.get_running_loop().time()
         self.sleeps = []
 
     def wall(self):
@@ -36,7 +37,15 @@ class VirtualClock:
 
     async def sleep(self, seconds):
         self.sleeps.append(seconds)
-        self.offset += seconds
+        if seconds > 0:
+            target = self.mono() + seconds
+            self.offset += seconds
+            if self.mono() < target:
+                self.offset = self.initial + (target - self.started)
+                if self.mono() < target:
+                    self.offset = self.initial + (
+                        math.nextafter(target, math.inf) - self.started
+                    )
         await asyncio.sleep(0)
 
 
@@ -521,12 +530,12 @@ async def test_pacer_caps_rolling_window_on_late_small_round(clock):
         await client.close()
 
 
-async def test_cutoff_exact_for_non_round_host_monotonic_uptime(monkeypatch):
-    # Regression for run 50822424920: with (started + offset) - initial,
-    # started=250.48535571978033 rounded mono(280) - mono(60) to 219.99999999999994
-    # (< 220.0), causing all 6 catch-up requests to run instead of stopping at 1.
+@pytest.mark.parametrize("started", [0.0, 250.48535571978033, 1_000_000.123456])
+async def test_virtual_clock_cutoff_and_pacer_across_host_uptimes(monkeypatch, started):
+    # Regressions for runs 50822424920 (cutoff ULP drift at started=250.485...)
+    # and 50825747175 (pacer sleep ULP stall at started=0.0, offset=177.0 + 0.21).
     clock = VirtualClock()
-    clock.started = 250.48535571978033
+    clock.started = started
     install_clock(monkeypatch, clock)
     starts, calls = [], Counter()
 
@@ -546,3 +555,36 @@ async def test_cutoff_exact_for_non_round_host_monotonic_uptime(monkeypatch):
     assert len(starts) == 7 and all(start < 280 for start in starts)
     assert owner.status()["catchup_requests"] == 1
     assert owner.status()["catchup_still_missing"] == 5
+
+    clock2 = VirtualClock()
+    clock2.started = started
+    install_clock(monkeypatch, clock2)
+    client = RestClient("https://invalid.local", LongShortPacer())
+    pacer_calls, pacer_starts = Counter(), []
+
+    async def read(address):
+        key = pair(address)
+        pacer_calls[key] += 1
+        if key[1] == "top_accounts":
+            clock2.offset = 175
+            pacer_starts.append((key, clock2.offset))
+            raise HTTPError(429)
+        pacer_starts.append((key, clock2.offset))
+        stamp = BASE - timedelta(minutes=5) if pacer_calls[key] == 1 else BASE
+        return json.dumps({"code": "0", "data": payload(stamp)})
+
+    client.http.read = read
+    owner2 = LongShortCollector(MemoryDB(), client, lambda: {BTC})
+    try:
+        async with asyncio.timeout(2):
+            await owner2.round()
+        assert pacer_calls == {
+            (BTC, "all_accounts"): 2,
+            (BTC, "top_accounts"): 1,
+            (BTC, "top_positions"): 2,
+        }
+        assert pacer_starts[2][1] >= pacer_starts[1][1] + 2
+        assert owner2.status()["rate_limits"] == 1
+        assert owner2.status()["catchup_recovered"] == 2
+    finally:
+        await client.close()
