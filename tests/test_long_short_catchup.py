@@ -22,14 +22,17 @@ BASE = datetime(2026, 11, 18, 4, 15, tzinfo=timezone.utc)
 class VirtualClock:
     def __init__(self, base=BASE, offset=60):
         self.base, self.offset, self.initial = base, offset, offset
-        self.started = asyncio.get_running_loop().time()
+        self.started = 0.0
         self.sleeps = []
 
     def wall(self):
         return self.base.timestamp() + self.offset
 
     def mono(self):
-        return self.started + self.offset - self.initial
+        # Parenthesize (offset - initial) so mono(start) == started and
+        # mono(stop_offset) == started + (stop_offset - initial) bit-for-bit
+        # regardless of host monotonic uptime.
+        return self.started + (self.offset - self.initial)
 
     async def sleep(self, seconds):
         self.sleeps.append(seconds)
@@ -516,3 +519,30 @@ async def test_pacer_caps_rolling_window_on_late_small_round(clock):
         assert owner.status()["catchup_recovered"] == 3
     finally:
         await client.close()
+
+
+async def test_cutoff_exact_for_non_round_host_monotonic_uptime(monkeypatch):
+    # Regression for run 50822424920: with (started + offset) - initial,
+    # started=250.48535571978033 rounded mono(280) - mono(60) to 219.99999999999994
+    # (< 220.0), causing all 6 catch-up requests to run instead of stopping at 1.
+    clock = VirtualClock()
+    clock.started = 250.48535571978033
+    install_clock(monkeypatch, clock)
+    starts, calls = [], Counter()
+
+    def respond(path):
+        key = pair(path)
+        calls[key] += 1
+        starts.append(clock.offset)
+        if calls[key] == 2:
+            clock.offset = 280
+            return payload(BASE)
+        return payload(BASE - timedelta(minutes=5))
+
+    owner = LongShortCollector(
+        MemoryDB(), make_rest(respond), lambda: {BTC, "ETH-USDT-SWAP"}
+    )
+    await owner.round()
+    assert len(starts) == 7 and all(start < 280 for start in starts)
+    assert owner.status()["catchup_requests"] == 1
+    assert owner.status()["catchup_still_missing"] == 5
