@@ -149,6 +149,10 @@ class PipelineCollector(BaseModel):
     completeness: dict[str, int | float | None] | None = None
     liquidation_ws_replays: dict[str, int] | None = None
     feed_connections: list[dict] | None = None
+    datasets: dict[str, dict[str, Any]] | None = None
+    features: dict[str, Any] | None = None
+    last_error: str | None = None
+    last_error_at: str | None = None
 
 
 class ApiSlowRequest(BaseModel):
@@ -173,6 +177,7 @@ class ApiStatus(BaseModel):
 
 class PipelineStatusResponse(BaseModel):
     time: datetime
+    venue: Literal["okx", "binance"] = "okx"
     expected_symbols: int | None = None
     latest_minute: datetime | None = None
     latest_final_minute: datetime | None = None

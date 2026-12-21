@@ -670,6 +670,9 @@ export default function Picks() {
   const slotsQuery = usePickSlots();
   const paperShortQuery = usePaperShortSummary();
   const caseSignalsQuery = useCaseSignalsSummary();
+  const tradingDisabled = Boolean(
+    slotsQuery.data?.trading_disabled || slotsQuery.data?.venue === 'binance',
+  );
 
   return (
     <div className="picks-page desk-neon">
@@ -681,7 +684,9 @@ export default function Picks() {
           <div>
             <h1 className="dn-title">选币记录</h1>
             <div className="dn-subtitle">
-              CANDIDATE POOL · Jev 从全部候选中选 ≤2 个下单
+              {tradingDisabled
+                ? 'CANDIDATE POOL · 仅供观察 · 交易已停用'
+                : 'CANDIDATE POOL · Jev 从全部候选中选 ≤2 个下单'}
             </div>
           </div>
         </div>

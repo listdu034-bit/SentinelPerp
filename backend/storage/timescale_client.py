@@ -81,8 +81,11 @@ class TimescaleClient:
         while self.background_status()["paused"]:
             await asyncio.sleep(0.1)
 
-    async def connect(self) -> None:
+    async def connect(self, *, search_path: str | None = None) -> None:
         """Open the shared pool and start the shared and REST-book writers."""
+        pool_kwargs = {}
+        if search_path:
+            pool_kwargs["server_settings"] = {"search_path": search_path}
         async for attempt in io_retry(self.settings):
             with attempt:
                 self.pool = await asyncpg.create_pool(
@@ -90,6 +93,7 @@ class TimescaleClient:
                     min_size=self.settings.db_pool_min_size,
                     max_size=self.settings.db_pool_size,
                     command_timeout=self.settings.db_command_timeout,
+                    **pool_kwargs,
                 )
         self.accepting = True
         self.worker = asyncio.create_task(self._writer(), name="db-writer")

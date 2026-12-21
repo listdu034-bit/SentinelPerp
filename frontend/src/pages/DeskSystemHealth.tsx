@@ -64,6 +64,24 @@ export function combineHealthVerdicts(
     return { level: 'unknown', word: combinedHealthWords.unknown, firstReason: reason, fullReason: reason };
   }
 
+  if (pipeline?.venue === 'binance') {
+    const p = pipelineVerdict(pipeline, nowMs);
+    const reasons = [...p.reasons];
+    let level: CombinedHealthLevel = p.level;
+    if (quality?.degraded) {
+      if (level === 'ok') level = 'warn';
+      if (!reasons.includes('部分统计超时')) reasons.push('部分统计超时');
+    }
+    const unique = Array.from(new Set(reasons.filter(Boolean)));
+    const firstReason = unique[0] ?? '';
+    return {
+      level,
+      word: combinedHealthWords[level],
+      firstReason,
+      fullReason: unique.join('；'),
+    };
+  }
+
   const p = pipeline ? pipelineVerdict(pipeline, nowMs) : null;
   const q = quality ? qualityVerdict(quality, nowMs) : null;
 
@@ -97,7 +115,7 @@ export function sourceDotLevel(
 ): CombinedHealthLevel {
   if (!pipeline?.sources || pipeline.window_rows == null) return 'unknown';
   const dist = pipeline.sources[key];
-  if (!dist) return 'unknown';
+  if (!dist) return pipeline.venue === 'binance' && key === 'tls' ? 'ok' : 'unknown';
   const critical = ['MISSING', 'INVALID', 'UNKNOWN'].reduce(
     (sum, status) => sum + (dist[status] ?? 0),
     0,
@@ -197,6 +215,7 @@ function HealthDetailsBody({
   onClose?: () => void;
   showClose?: boolean;
 }) {
+  const isBinance = pipeline?.venue === 'binance';
   const lag = pipeline ? finalLag(pipeline, nowMs) : null;
   const lagLvl: CombinedHealthLevel = pipeline ? lagLevel(lag) : 'unknown';
   const expected = pipeline ? expectedWindowRows(pipeline) : null;
@@ -236,7 +255,10 @@ function HealthDetailsBody({
   let integrityText = '—';
   let integritySub: string | undefined;
   let integrityLvl: CombinedHealthLevel = 'unknown';
-  if (quality) {
+  if (isBinance && !latestIntegrity) {
+    integrityText = '币安模式未启用';
+    integrityLvl = 'ok';
+  } else if (quality) {
     if (!latestIntegrity) {
       integrityText = '暂无记录';
       integrityLvl = quality.integrity.runs === null ? 'unknown' : 'warn';
@@ -264,13 +286,17 @@ function HealthDetailsBody({
   const waitMin = queueWait(queue, nowMs);
   const queueLvl: CombinedHealthLevel =
     !queue
-      ? 'unknown'
+      ? (isBinance ? 'ok' : 'unknown')
       : waitMin != null && waitMin > 15
         ? 'bad'
         : (pendingTotal ?? 0) > 0
           ? 'warn'
           : 'ok';
-  const queueText = queue ? `${n(pendingTotal)} · 最久 ${queueWaitText(waitMin)}` : '—';
+  const queueText = queue
+    ? `${n(pendingTotal)} · 最久 ${queueWaitText(waitMin)}`
+    : isBinance
+      ? '币安模式直算'
+      : '—';
 
   const eventsSummary = summarizeEventsBySeverity(quality?.events?.groups);
   const snapshotIso = pipeline?.time ?? quality?.time;
@@ -314,7 +340,9 @@ function HealthDetailsBody({
           value={pipeline?.quality_avg != null ? n(pipeline.quality_avg, 3) : '—'}
           level={qualLvl}
         />
-        <HealthRow label="采集写入" value={writeText} level={writeLvl} />
+        {(write != null || !isBinance) && (
+          <HealthRow label="采集写入" value={writeText} level={writeLvl} />
+        )}
         <div className="dn-health-row">
           <div className="dn-health-row-main">
             <span className="dn-health-row-label">数据源</span>

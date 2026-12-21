@@ -70,7 +70,8 @@ async def test_database_retention_durable_dedup_and_latest():
         assert await restarted.reserve("trade", f"{symbol}:1", now.timestamp()) is None
         async with database.transaction() as connection:
             hypertables = await connection.fetch(
-                "SELECT hypertable_name FROM timescaledb_information.hypertables"
+                "SELECT hypertable_name FROM timescaledb_information.hypertables "
+                "WHERE hypertable_schema='public'"
             )
             assert set(EVENT_TABLES.values()) <= {
                 row["hypertable_name"] for row in hypertables

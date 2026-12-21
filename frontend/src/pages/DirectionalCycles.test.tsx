@@ -571,6 +571,7 @@ it('renders the rules tab with banner, 3 sections, 3-layer honest badges, and fi
 
   fireEvent.click(screen.getByRole('tab', { name: '规则' }));
   await screen.findByText('规则均处于前瞻验证期，模拟自动下单已关闭');
+  expect(screen.getByText('规则沿用原阈值，尚未用币安数据验证')).toBeTruthy();
   expect(screen.getByLabelText('位置').textContent).toBe('/library?tab=rules');
   expect(screen.getByRole('heading', { name: '涨法 · S1–S5' })).toBeTruthy();
   expect(screen.getByRole('heading', { name: '见顶 · T1–T5' })).toBeTruthy();
@@ -600,4 +601,30 @@ it('shows live vs hindsight source badges on the cycle detail S -> T strip', asy
   expect(within(strip).getByText('实时')).toBeTruthy();
   expect(within(strip).getByText('T4 多头拥挤回落')).toBeTruthy();
   expect(within(strip).getByText('事后')).toBeTruthy();
+});
+
+it('renders empty fresh-start library cleanly with accumulating notice', async () => {
+  mock.onGet('/library/cycles/stats').reply(200, {
+    total: 0,
+    median_rise_pct: null,
+    median_fall_pct: null,
+    median_hours_up: null,
+    median_hours_down: null,
+    round_trip_pct: null,
+    by_rise: [
+      { bucket: '<50', count: 0, median_fall_pct: null, median_hours_down: null },
+      { bucket: '50–100', count: 0, median_fall_pct: null, median_hours_down: null },
+      { bucket: '>=100', count: 0, median_fall_pct: null, median_hours_down: null },
+    ],
+    by_type: [
+      { type: 'squeeze', count: 0, median_rise_pct: null, median_fall_pct: null, median_hours_down: null, round_trip_pct: null },
+    ],
+    open: { total: 0, topped_over_72h: 0 },
+    stale: 0,
+    as_of: '2026-12-21T12:42:00Z',
+  });
+  mock.onGet('/library/cycles').reply(200, { cycles: [], total: 0 });
+  mount('/library', <DirectionalCycles />);
+  expect(await screen.findByText('数据积累中，暂无已完成周期。')).toBeTruthy();
+  expect(screen.getByRole('region', { name: '全部已完成周期' })).toBeTruthy();
 });

@@ -198,11 +198,12 @@ function PortraitPlot({ portrait, symbol }: { portrait: PhasePortrait; symbol: s
 }
 
 export function PhasePortraitPanel({
-  symbol, query, deskStatus,
+  symbol, query, deskStatus, accumulating,
 }: {
   symbol: string | undefined;
   query: UseQueryResult<ChartData>;
   deskStatus: string | undefined;
+  accumulating?: boolean;
 }) {
   const portrait = query.data?.phase_portrait ?? null;
   return <section className="dn-panel dn-phase" aria-label="周期相位">
@@ -214,7 +215,7 @@ export function PhasePortraitPanel({
       {query.isError ? <p className="dn-empty" role="alert">相位数据加载失败</p> :
         !query.data ? <p className="dn-empty" role="status">{deskStatus ?? (symbol ? '加载相位…' : '暂无选中币种')}</p> :
         portrait && portrait.points.length > 0 && symbol ? <PortraitPlot portrait={portrait} symbol={symbol} /> :
-        <p className="dn-empty">近 7 天暂无上涨周期相位数据</p>}
+        <p className="dn-empty">{accumulating ? '数据积累中，暂无上涨周期相位数据' : '近 7 天暂无上涨周期相位数据'}</p>}
     </div>
   </section>;
 }

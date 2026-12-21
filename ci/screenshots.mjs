@@ -8,6 +8,26 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { cycleHistoryFixture, phaseHistoryFixture } from '../frontend/e2e/fixtures/phase.mjs';
 import { caseSignalsSummaryFixture, deskBtwOpenCycle, deskChartFixture, deskFixture, deskLiveAutoFixture, deskLiveFixture, deskMemeOpenCycle, deskTime, paperShortSummaryFixture, pickSlotsFixture } from '../frontend/e2e/fixtures/desk.mjs';
 import { directionalCycles, directionalDetail, directionalOpenCycles, directionalRules, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
+import {
+  freshCaseSignalsFixture,
+  freshDeskChartFixture,
+  freshDeskFixture,
+  freshDirectionalCycles,
+  freshDirectionalOpenCycles,
+  freshDirectionalRules,
+  freshDirectionalStats,
+  freshLiveAutoFixture,
+  freshMarketCandles,
+  freshMarketMinutes,
+  freshMarketRolling,
+  freshPaperShortFixture,
+  freshPhaseHistory,
+  freshPickSlotsFixture,
+  freshPipelineFixture,
+  freshQualityFixture,
+  freshTime,
+  freshTradingDisabledReason,
+} from '../frontend/e2e/fixtures/fresh-start.mjs';
 
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('GitHub Actions only');
 const output = process.env.CI_ARTIFACTS;
@@ -306,12 +326,14 @@ try {
           return route.abort('blockedbyclient');
         }
         const path = decodeURIComponent(url.pathname);
+        const isFresh = evidence.stage.startsWith('fresh-');
         const reply = body => route.fulfill({ status: 200, json: body });
         if (path === '/users/me' && request.method() === 'GET') {
           if (request.headers().authorization !== `Bearer ${token}`) {
             unexpectedRequest('Fixture /users/me received no expected Bearer session');
             return route.fulfill({ status: 401, json: { detail: 'Fixture session missing' } });
           }
+          if (isFresh) return reply({ ...profile.user, expires_at: Date.parse(freshTime) / 1000 + 3600 });
           if (evidence.stage.startsWith('desk') || evidence.stage.startsWith('picks')) return reply({ ...profile.user, expires_at: Date.parse(deskTime) / 1000 + 3600 });
           if (evidence.stage.startsWith('quality')) return reply({ ...profile.user, expires_at: Date.parse(qualityFixture.time) / 1000 + 3600 });
           return reply(evidence.stage.startsWith('status')
@@ -330,6 +352,7 @@ try {
             : route.fulfill({ status: 404, json: { detail: 'Cycle not found' } });
         }
         if (path === '/api/library/cycles/open') {
+          if (isFresh) return reply(freshDirectionalOpenCycles);
           const openPool = evidence.stage === 'desk'
             ? [...directionalOpenCycles.cycles, deskBtwOpenCycle, deskMemeOpenCycle]
             : directionalOpenCycles.cycles;
@@ -339,8 +362,9 @@ try {
             : openPool;
           return reply({ cycles: filtered, total: filtered.length, as_of: directionalOpenCycles.as_of });
         }
-        if (path === '/api/library/cycles/rules') return reply(directionalRules);
+        if (path === '/api/library/cycles/rules') return reply(isFresh ? freshDirectionalRules : directionalRules);
         if (path === '/api/library/cycles') {
+          if (isFresh) return reply(freshDirectionalCycles);
           const typeFilter = url.searchParams.get('type');
           const riseFilter = url.searchParams.get('rise_type');
           const topFilter = url.searchParams.get('top_type');
@@ -353,7 +377,7 @@ try {
           );
           return reply({ cycles: filtered, total: filtered.length });
         }
-        if (path === '/api/library/cycles/stats') return reply(directionalStats);
+        if (path === '/api/library/cycles/stats') return reply(isFresh ? freshDirectionalStats : directionalStats);
         if (path === '/api/library/cycles/8/match') {
           const features = { volume_x_pre: 4.8, oi_change_pct: 21, retail_change: -.13, liquidation_log_ratio: Math.log(2.7) };
           const top = new Date(libraryPoints.top_at);
@@ -383,6 +407,7 @@ try {
         }
         if (path === '/api/exchanges/okx/bot/live-auto' && request.method() === 'GET') {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
+          if (isFresh) return reply(freshLiveAutoFixture);
           if (evidence.stage === 'desk') return reply(deskLiveAutoFixture);
           return reply({
             armed: false,
@@ -430,6 +455,7 @@ try {
         }
         const rolling = path.match(/^\/api\/features\/([^/]+)\/rolling$/);
         if (rolling) {
+          if (isFresh) return reply(freshMarketRolling(rolling[1], url.searchParams.get('start')));
           const row = rows.find(row => row.symbol === rolling[1]);
           const result = row ? {...row,time:url.searchParams.get('start')||row.time} : null;
           if(result && new URL(request.headers().referer||origin).searchParams.get('scenario')==='reference') {
@@ -441,45 +467,50 @@ try {
           return reply(result?[result]:[]);
         }
         if (/^\/api\/features\/[^/]+$/.test(path)) {
+          if (isFresh) return reply(freshMarketMinutes(path.split('/').at(-1)));
           const referenceScenario = new URL(request.headers().referer || origin).searchParams.get('scenario') === 'reference';
           return reply(referenceScenario ? minutes.map(row => ({...row,trade_status:'NOT_COLLECTED',cvd_status:'NOT_COLLECTED',volume_usd:null,delta_usd:null,buy_volume_usd:null,sell_volume_usd:null,cvd:null,trade_count:null,buy_sell_ratio:null,avg_trade_size_usd:null})) : minutes);
         }
         if (path.startsWith('/api/v1/candles/')) {
+          if (isFresh) return reply(freshMarketCandles(path.split('/').at(-1), url.searchParams.get('interval') || '1m'));
           const items = candles[url.searchParams.get('interval') || '1m'];
           return reply({ items, total: items.length, page: 1, size: 500, pages: 1 });
         }
         if (path === '/api/v1/market') return reply(profile.market);
         if (path === '/api/desk') {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
-          return reply(deskFixture);
+          return reply(isFresh ? freshDeskFixture : deskFixture);
         }
         if (path.startsWith('/api/desk/live/')) {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
           return reply(deskLiveFixture(decodeURIComponent(path.split('/').at(-1))));
         }
         if (path.startsWith('/api/desk/chart/')) return reply(
-          deskChartFixture(path.split('/').at(-1), url.searchParams.get('bar')),
+          isFresh
+            ? freshDeskChartFixture(path.split('/').at(-1), url.searchParams.get('bar'))
+            : deskChartFixture(path.split('/').at(-1), url.searchParams.get('bar')),
         );
         if (path === '/api/picks/slots') {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
-          return reply(pickSlotsFixture);
+          return reply(isFresh ? freshPickSlotsFixture : pickSlotsFixture);
         }
         if (path === '/api/picks/paper-short') {
-          return reply(paperShortSummaryFixture);
+          return reply(isFresh ? freshPaperShortFixture : paperShortSummaryFixture);
         }
         if (path === '/api/picks/case-signals') {
-          return reply(caseSignalsSummaryFixture);
+          return reply(isFresh ? freshCaseSignalsFixture : caseSignalsSummaryFixture);
         }
         if (path === '/api/v1/status/pipeline') {
-          return reply(deskPipelineFixture);
+          return reply(isFresh ? freshPipelineFixture : deskPipelineFixture);
         }
         if (path === '/api/v1/status') return reply(profile.market.status);
         if (path === '/api/v1/quality/summary') return reply({ by_symbol: {}, by_issue_type: {} });
         if (path === '/api/v1/quality/overview') {
-          return reply(deskQualityFixture);
+          return reply(isFresh ? freshQualityFixture : deskQualityFixture);
         }
         if (path.startsWith('/api/opportunity-model/phases/')) {
           const symbol = path.split('/').at(-1);
+          if (isFresh) return reply(freshPhaseHistory(symbol));
           return reply(url.searchParams.get('days') === '60' ? cycleHistoryFixture(symbol) : phaseHistoryFixture(symbol));
         }
         if (/^\/(api|users|auth)(\/|$)/.test(path)) {
@@ -533,6 +564,7 @@ try {
         await page.waitForURL(origin + '/desk');
         const desk = page.locator('.desk-page.desk-neon');
         await desk.getByRole('heading', { name: '交易台', level: 1, exact: true }).waitFor();
+        await desk.getByText('数据自 12-21 起重新积累 · 72 小时', { exact: true }).waitFor();
         await desk.getByText('自动交易 已暂停', { exact: true }).waitFor();
         await desk.getByRole('img', { name: '价格 K 线与持仓资金费' }).waitFor();
         const starmapRegion = desk.getByRole('region', { name: '全市场星图', exact: true });
@@ -1302,7 +1334,7 @@ try {
           });
           await obsEth.getByText('参考模式', { exact: true }).waitFor();
           await obsEth.getByRole('button', { name: '恢复采集成交 ETH-USDT-SWAP', exact: true }).waitFor();
-          await obsDialog.getByText(/“仅 K 线”的币只保留 1 分钟 K 线/).waitFor();
+          await obsDialog.getByText(/“仅 K 线”的币只保留币安 1 分钟 K 线/).waitFor();
           await paint(page);
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
             throw new Error(`Desk observation dialog caused horizontal overflow at ${width}px`);
@@ -1571,6 +1603,7 @@ try {
         await page.locator('.cycle-rule-card').first().waitFor();
         await paint(page);
         await page.getByText('规则均处于前瞻验证期，模拟自动下单已关闭', { exact: true }).waitFor();
+        await page.getByText('规则沿用原阈值，尚未用币安数据验证', { exact: true }).waitFor();
         await page.getByRole('heading', { name: '涨法 · S1–S5' }).waitFor();
         await page.getByRole('heading', { name: '见顶 · T1–T5' }).waitFor();
         await page.getByRole('heading', { name: '下跌 · F1–F5' }).waitFor();
@@ -1695,6 +1728,100 @@ try {
         const settingsShot = `${screenshotDir}/settings-exchanges-${width}.png`;
         await page.screenshot({ path: settingsShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'settings', width, scenario: 'exchanges', screenshot: settingsShot });
+
+        // Fresh-start Binance fixture (0-6h history, empty library/phases/candidates, OKX trading disabled)
+        await page.clock.setFixedTime(new Date(freshTime));
+
+        evidence.stage = 'fresh-desk';
+        await page.goto(origin + '/desk', { waitUntil: 'domcontentloaded' });
+        const freshDesk = page.locator('.desk-page.desk-neon');
+        await freshDesk.getByRole('heading', { name: '交易台', level: 1, exact: true }).waitFor();
+        await freshDesk.getByText('数据自 12-21 起重新积累 · 4 小时', { exact: true }).waitFor();
+        await freshDesk.locator('.dn-venue-bar').getByText('积累中', { exact: true }).waitFor();
+        await freshDesk.getByText('积累中 · 暂无符合规则的币', { exact: true }).waitFor();
+        await freshDesk.getByText('仅供观察 · 交易已停用', { exact: true }).waitFor();
+        await freshDesk.getByText('数据积累中，暂无上涨周期相位数据', { exact: true }).waitFor();
+        await freshDesk.getByText('交易已停用 · OKX 下单已停用', { exact: true }).waitFor();
+        await freshDesk.locator('[data-desk-health="chip"][data-health-level="ok"]').waitFor();
+        await paint(page);
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+          throw new Error(`Fresh-start Desk horizontal overflow at ${width}px`);
+        }
+        const deskFreshShot = `${screenshotDir}/desk-fresh-${width}.png`;
+        await page.screenshot({ path: deskFreshShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'desk', width, scenario: 'fresh', screenshot: deskFreshShot });
+
+        evidence.stage = 'fresh-picks';
+        await page.goto(origin + '/picks', { waitUntil: 'domcontentloaded' });
+        const freshPicks = page.locator('.picks-page.desk-neon');
+        await freshPicks.getByRole('heading', { name: '选币记录', level: 1, exact: true }).waitFor();
+        await freshPicks.getByText('CANDIDATE POOL · 仅供观察 · 交易已停用', { exact: true }).waitFor();
+        await freshPicks.getByText('暂无符合规则的币', { exact: true }).waitFor();
+        await freshPicks.getByText('样本不足', { exact: true }).first().waitFor();
+        await paint(page);
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+          throw new Error(`Fresh-start Picks horizontal overflow at ${width}px`);
+        }
+        const picksFreshShot = `${screenshotDir}/picks-fresh-${width}.png`;
+        await page.screenshot({ path: picksFreshShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'picks', width, scenario: 'fresh', screenshot: picksFreshShot });
+
+        evidence.stage = 'fresh-library';
+        await page.goto(origin + '/library', { waitUntil: 'domcontentloaded' });
+        await page.getByRole('heading', { name: '全部已完成周期', exact: true }).waitFor();
+        await page.getByText('数据积累中，暂无已完成周期。', { exact: true }).waitFor();
+        await paint(page);
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+          throw new Error(`Fresh-start Library horizontal overflow at ${width}px`);
+        }
+        const libraryFreshShot = `${screenshotDir}/library-fresh-${width}.png`;
+        await page.screenshot({ path: libraryFreshShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'library', width, scenario: 'fresh', screenshot: libraryFreshShot });
+
+        await page.getByRole('tab', { name: '规则', exact: true }).click();
+        await page.getByText('规则沿用原阈值，尚未用币安数据验证', { exact: true }).waitFor();
+
+        if (hasMarket) {
+          evidence.stage = 'fresh-market';
+          await page.goto(origin + '/markets/1000PEPE-USDT-SWAP', { waitUntil: 'domcontentloaded' });
+          await page.getByRole('heading', { name: '1000PEPE-USDT-SWAP', exact: true }).waitFor();
+          await page.locator('canvas').first().waitFor();
+          await page.getByText('数据积累中，暂无阶段历史', { exact: true }).waitFor();
+          await page.getByText('历史不足', { exact: true }).first().waitFor();
+          await page.getByText('24h 成交量（币）', { exact: true }).waitFor();
+          await page.getByText('持仓（币）', { exact: true }).first().waitFor();
+          if (await page.locator('.mk-page').evaluate(el => (el.textContent || '').includes('张'))) {
+            throw new Error(`Fresh-start Market page must use 币 instead of 张 at ${width}px`);
+          }
+          await paint(page);
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+            throw new Error(`Fresh-start Market horizontal overflow at ${width}px`);
+          }
+          const marketFreshShot = `${screenshotDir}/market-fresh-${width}.png`;
+          await page.screenshot({ path: marketFreshShot, fullPage: true, animations: 'disabled' });
+          manifest.push({ page: 'market', width, scenario: 'fresh', screenshot: marketFreshShot });
+        }
+
+        evidence.stage = 'fresh-account';
+        await page.goto(origin + '/account', { waitUntil: 'domcontentloaded' });
+        await page.getByRole('heading', { name: '账户', exact: true }).waitFor();
+        await page.getByText('12,345.67', { exact: true }).waitFor();
+        await page.getByText('OKX 账户 · 交易已停用', { exact: true }).waitFor();
+        await page.getByText(freshTradingDisabledReason, { exact: true }).first().waitFor();
+        const freshLiveAuto = page.getByRole('region', { name: '实盘自动下单', exact: true });
+        if (!await freshLiveAuto.getByRole('button', { name: '开启实盘自动交易', exact: true }).isDisabled()) {
+          throw new Error(`Fresh-start Account arm button must be disabled at ${width}px`);
+        }
+        if (!await freshLiveAuto.getByRole('switch', { name: '允许做多', exact: true }).isDisabled()) {
+          throw new Error(`Fresh-start Account long switch must be disabled at ${width}px`);
+        }
+        await paint(page);
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+          throw new Error(`Fresh-start Account horizontal overflow at ${width}px`);
+        }
+        const accountFreshShot = `${screenshotDir}/account-fresh-${width}.png`;
+        await page.screenshot({ path: accountFreshShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'account', width, scenario: 'fresh', screenshot: accountFreshShot });
       }
       if (evidence.unexpected.length || evidence.pageerror.length) throw new Error('Unexpected network request or page error; see width diagnostics');
       evidence.stage = 'complete';

@@ -96,3 +96,24 @@ it('keeps deliberately uncollected trades outside the failure count',()=>{
   expect(referenceBaseNames(['BTC-USDT-SWAP','ETH-USDT-SWAP'])).toBe('BTC、ETH');
   expect(referenceBaseNames([])).toBe('');
 });
+
+it('reports ok for Binance pipeline payloads without OKX trade_shards and with tls NOT_COLLECTED',()=>{
+  const data=clean();
+  data.venue='binance';
+  data.expected_symbols=512;
+  data.window_rows=512*60;
+  data.window_final_rows=512*60;
+  data.sources!.tls={NOT_COLLECTED:512*60};
+  data.collector={
+    heartbeat_age_seconds:4,
+    instruments:512,
+    streams:{kline:NOW/1000-5,mark:NOW/1000-5},
+    write:null,
+    loop:null,
+    book_rest:null,
+    mark_index:null,
+    long_short:null,
+    completeness:null,
+  };
+  expect(pipelineVerdict(data,NOW).level).toBe('ok');
+});

@@ -24,7 +24,11 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
     conn = await asyncpg.connect(dsn)
     mig = (SCRIPTS / "migrate_bn_features.sql").read_text()
     rb = (SCRIPTS / "rollback_bn_features.sql").read_text()
+    mig_switch = (SCRIPTS / "migrate_bn_switch.sql").read_text()
+    rb_switch = (SCRIPTS / "rollback_bn_switch.sql").read_text()
     try:
+        # Remove S8 switch objects first so S5-only invariants & S5 rollback run cleanly
+        await conn.execute(rb_switch)
         # Idempotent migrate
         await conn.execute(mig)
         await conn.execute(mig)
@@ -225,4 +229,5 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
     finally:
         await conn.execute("DROP TABLE IF EXISTS bn.keep_me")
         await conn.execute(mig)
+        await conn.execute(mig_switch)
         await conn.close()

@@ -44,6 +44,7 @@ from backend.trading.executor import (
     ACTIVE_AUTO_ENV,
     AUTO_PCT_MAX,
     AUTO_PCT_MIN,
+    BINANCE_TRADING_DISABLED_MSG,
     DEFAULT_ORDER_SOURCE,
     JEV_COOLDOWN_HOURS,
     JEV_MAX_POSITIONS,
@@ -586,7 +587,12 @@ async def live_auto_status(
 
     saved = _store(request).load(adapter.id, "live")
     key_configured = saved is not None
-    jev_key_configured = request.app.state.settings.jev_config() is not None
+    req_settings = getattr(request.app.state, "settings", None)
+    jev_key_configured = (
+        req_settings.jev_config() is not None if req_settings is not None else False
+    )
+    is_binance = bool(getattr(req_settings, "is_binance_venue", False))
+    venue = getattr(req_settings, "venue", "okx")
 
     live_pos_map: dict[tuple[str, str], dict] = {}
     unrealized_pnl: float | None = 0.0 if not active else None
@@ -607,7 +613,7 @@ async def live_auto_status(
 
     live_prices: dict[str, float] = {}
     live_exits = {}
-    if active:
+    if active and not is_binance:
         syms = sorted({t["symbol"] for t in active})
         for row in await db.fetch(JEV_LIVE_PRICES_SQL, syms, now - timedelta(hours=1)):
             live_prices[row["symbol"]] = float(row["price"])
@@ -620,8 +626,12 @@ async def live_auto_status(
         sym = trade["symbol"]
         side = trade["side"]
         entry_px = _float_or_none(trade["entry_px"] or trade["ref_px"])
-        cur_px = live_prices.get(sym)
         ex_pos = live_pos_map.get((sym, side))
+        cur_px = (
+            _float_or_none(ex_pos.get("mark_px"))
+            if is_binance and ex_pos is not None
+            else live_prices.get(sym)
+        )
         upl_usdt = _float_or_none(ex_pos.get("upl")) if ex_pos else None
         upl_ratio = _float_or_none(ex_pos.get("upl_ratio")) if ex_pos else None
         opened_at = trade["opened_at"] or trade["created_at"]
@@ -776,6 +786,11 @@ async def live_auto_status(
         "performance": performance,
         "positions": positions_out,
         "closed_trades": closed_out,
+        "venue": venue,
+        "trading_disabled": is_binance,
+        "trading_disabled_reason": (
+            BINANCE_TRADING_DISABLED_MSG if is_binance else None
+        ),
     }
 
 
@@ -788,6 +803,21 @@ async def save_live_auto_settings(
     response: Response,
 ):
     response.headers["Cache-Control"] = "no-store"
+    req_settings = getattr(request.app.state, "settings", None)
+    is_binance = bool(getattr(req_settings, "is_binance_venue", False))
+    if is_binance:
+        if settings.enabled:
+            raise HTTPException(403, BINANCE_TRADING_DISABLED_MSG)
+        modifying_config = (
+            settings.allow_long
+            or settings.allow_short
+            or bool(
+                settings.model_fields_set
+                - {"enabled", "allow_long", "allow_short", "confirm"}
+            )
+        )
+        if modifying_config:
+            raise HTTPException(403, BINANCE_TRADING_DISABLED_MSG)
     now = datetime.now(UTC)
     existing = await db.fetchrow(SETTINGS_ENV, "live")
     existing_map = dict(existing) if existing else {}

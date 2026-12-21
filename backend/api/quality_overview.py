@@ -3,6 +3,7 @@
 import asyncio
 import json
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from redis.exceptions import RedisError
 
@@ -12,6 +13,7 @@ from backend.api.schemas import (
     QualityOverview,
     RecomputeQueue,
 )
+from backend.config.settings import venue_cache_key
 from backend.features.quality_state import queue_snapshot
 
 CACHE_KEY = "api:quality:overview:v2"
@@ -49,7 +51,7 @@ async def cache_write(redis, key, value, ttl, result):
         result.degraded = True
 
 
-async def collect_events(db, redis, result, now):
+async def collect_events(db, redis, result, now, *, venue: str = "okx"):
     current = now.replace(minute=0, second=0, microsecond=0)
     start = current - 23 * HOUR
     groups = {}
@@ -57,7 +59,7 @@ async def collect_events(db, redis, result, now):
         hour = start + i * HOUR
         end = min(hour + HOUR, now)
         cacheable = hour + HOUR <= now
-        key = "api:quality:hour:" + hour.isoformat()
+        key = venue_cache_key("api:quality:hour:" + hour.isoformat(), venue)
         cached = await cache_read(redis, key, result) if cacheable else None
         rows = json.loads(cached) if cached else None
         if rows is None:
@@ -98,22 +100,29 @@ async def collect_events(db, redis, result, now):
     )
 
 
-async def quality_overview(db, redis, now=None):
+async def quality_overview(
+    db, redis, now=None, *, venue: Literal["okx", "binance"] = "okx"
+):
     now = now or datetime.now(timezone.utc)
     result = QualityOverview(time=now)
+    cache_key = venue_cache_key(CACHE_KEY, venue)
     try:
         async with asyncio.timeout(BUILD_SECONDS):
-            cached = await cache_read(redis, CACHE_KEY, result)
+            cached = await cache_read(redis, cache_key, result)
             if cached:
                 return QualityOverview.model_validate_json(cached)
-            try:
-                records = await redis.lrange("integrity:runs", 0, 95)
-                result.integrity.runs = [
-                    IntegrityRun.model_validate_json(record) for record in records
-                ]
-                result.integrity.latest = next(iter(result.integrity.runs), None)
-            except (RedisError, TimeoutError, ValueError):
-                result.degraded = True
+            if venue == "binance":
+                result.integrity.runs = []
+                result.integrity.latest = None
+            else:
+                try:
+                    records = await redis.lrange("integrity:runs", 0, 95)
+                    result.integrity.runs = [
+                        IntegrityRun.model_validate_json(record) for record in records
+                    ]
+                    result.integrity.latest = next(iter(result.integrity.runs), None)
+                except (RedisError, TimeoutError, ValueError):
+                    result.degraded = True
             try:
                 result.queue = RecomputeQueue.model_validate(await queue_snapshot(db))
             except TimeoutError:
@@ -126,12 +135,12 @@ async def quality_overview(db, redis, now=None):
                     now,
                     timeout=1,
                 )
-                await collect_events(db, redis, result, now)
+                await collect_events(db, redis, result, now, venue=venue)
             except TimeoutError:
                 result.degraded = True
             if not result.degraded:
                 await cache_write(
-                    redis, CACHE_KEY, result.model_dump_json(), 30, result
+                    redis, cache_key, result.model_dump_json(), 30, result
                 )
     except TimeoutError:
         result.degraded = True

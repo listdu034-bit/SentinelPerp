@@ -232,6 +232,7 @@ export interface RuleSection {
 }
 
 export interface LibraryRulesResponse {
+  venue?: 'okx' | 'binance' | string;
   as_of: string;
   banner: string;
   badges: {

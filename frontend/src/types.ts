@@ -195,6 +195,8 @@ export interface PickSlotItem {
 export interface PickSlotsResponse {
   generated_at: string;
   updated_at: string | null;
+  venue?: 'okx' | 'binance';
+  trading_disabled?: boolean;
   max_slots: number | null;
   max_short?: number | null;
   jev_pool_cap?: number;
@@ -276,6 +278,9 @@ export interface LiveAutoPerformance {
 }
 
 export interface LiveAutoStatusResponse {
+  venue?: "okx" | "binance" | string | null;
+  trading_disabled?: boolean;
+  trading_disabled_reason?: string | null;
   armed: boolean;
   allow_long: boolean;
   allow_short: boolean;

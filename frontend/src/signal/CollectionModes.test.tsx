@@ -92,12 +92,12 @@ it('formats a pending candles-only switch and its close in UTC',async()=>{
   expect(screen.getByText('BTC-USDT-SWAP · 结束仅 K 线 · 将于 09:04 UTC 生效')).toBeTruthy();
 });
 
-it('defaults form submission to candles_only and shows OKX + Binance observation copy', async () => {
+it('defaults form submission to candles_only and shows Binance observation copy', async () => {
   const { mock } = show();
   mock.onPut('/collection/modes/HYPE-USDT-SWAP').reply(200, { effective_minute: '2026-11-22T09:03:00Z' });
   expect(
     await screen.findByText(
-      '“仅 K 线”的币只保留 1 分钟 K 线，其他数据暂停采集，停采期间的数据补不回来；“参考模式”只停 OKX 逐笔成交。对 OKX 和币安同时生效。',
+      '“仅 K 线”的币只保留币安 1 分钟 K 线，其他数据暂停采集，停采期间的数据补不回来；“参考模式”仅作大盘参考，不参与信号排名。',
     ),
   ).toBeTruthy();
   const input = await screen.findByRole('textbox', { name: '加入观察队列' });
