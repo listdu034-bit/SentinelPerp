@@ -1,0 +1,11 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_cycle_type_events.sql:31: NOTICE:  relation "cycle_type_events" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_cycle_type_events.sql:35: NOTICE:  relation "idx_cycle_type_events_rise_uniq" already exists, skipping
+CREATE INDEX
+psql:CREATE INDEX
+/task-scripts/migrate_cycle_type_events.sql:38: NOTICE:  relation "idx_cycle_type_events_active" already exists, skipping
+psql:/task-scripts/migrate_cycle_type_events.sql:41: NOTICE:  relation "idx_cycle_type_events_unfilled" already exists, skipping
+CREATE INDEX
+COMMIT
