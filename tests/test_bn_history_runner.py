@@ -1165,15 +1165,23 @@ async def test_funding_phase_stops_on_high_redis_weight_or_missing_status(tmp_pa
             self.calls += 1
             return []
 
-    # 1) used_weight_1m > 1500 stops BEFORE making any REST request.
+    # 1) used_weight_1m > 2000 stops BEFORE making any REST request (1600 is allowed).
+    c_mid = _NeverCallClient()
+    mid_redis = _FakeRedis([], collector_raw=json.dumps({"used_weight_1m": 1600}))
+    mid_res = await hist.run_funding_phase(
+        work_dir=tmp_path / "mid", redis=mid_redis, client=c_mid
+    )
+    assert mid_res["complete"] is True
+    assert c_mid.calls == 1
+
     c_heavy = _NeverCallClient()
-    heavy_redis = _FakeRedis([], collector_raw=json.dumps({"used_weight_1m": 1501}))
+    heavy_redis = _FakeRedis([], collector_raw=json.dumps({"used_weight_1m": 2001}))
     with pytest.raises(hist.FundingPhaseStopped) as exc_heavy:
         await hist.run_funding_phase(
             work_dir=tmp_path / "heavy", redis=heavy_redis, client=c_heavy
         )
     assert exc_heavy.value.exit_code == 3
-    assert "1501" in exc_heavy.value.reason
+    assert "2001" in exc_heavy.value.reason
     assert c_heavy.calls == 0
 
     # 2) Missing collector:binance:status stops BEFORE making any REST request.

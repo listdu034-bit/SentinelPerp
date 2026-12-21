@@ -66,7 +66,7 @@ RESUME_COMPRESSION_RETRY_DELAY_SECONDS = 1.0
 FUNDING_REST_FILENAME = "funding-rest.json"
 FUNDING_REST_PACE_SECONDS = src.FUNDING_REST_PACE_SECONDS
 FUNDING_REST_CHECKPOINT_PAGES = 20
-FUNDING_REST_MAX_USED_WEIGHT_1M = 1500
+FUNDING_REST_MAX_USED_WEIGHT_1M = 2000
 FUNDING_STOP_EXIT_CODE = 3
 FUNDING_RATE_LIMIT_STATUSES = frozenset({403, 418, 429})
 _MONTHLY_CUTOFF = date(2026, 12, 1)
@@ -445,7 +445,7 @@ def _rate_limit_status(exc: BaseException) -> int | None:
 
 
 async def _check_collector_weight_guard(redis: Any) -> tuple[bool, str | None]:
-    """Read collector:binance:status; stop if key missing or used_weight_1m > 1500."""
+    """Read collector:binance:status; stop if key missing or used_weight_1m > 2000."""
     if redis is None:
         return False, f"{COLLECTOR_STATUS_KEY} missing (Redis not connected)"
     try:
@@ -553,7 +553,7 @@ async def run_funding_phase(
     """Fetch December REST funding once into <work-dir>/funding-rest.json.
 
     Resumes from saved cursor on restart, appends from last stored timestamp on
-    later runs, checkpoints every 20 pages, checks Redis used_weight_1m <= 1500
+    later runs, checkpoints every 20 pages, checks Redis used_weight_1m <= 2000
     before each request, and stops immediately (exit code 3) on 403/418/429.
     """
     t0 = clock()
