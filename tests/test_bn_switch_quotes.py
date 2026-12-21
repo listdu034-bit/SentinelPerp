@@ -98,6 +98,14 @@ class _FakeRedisClient:
 class _FakeWriter:
     def __init__(self):
         self.rows: list[Any] = []
+        self.last_minute = None
+        self.stats = SimpleNamespace(
+            written=0,
+            dropped_overflow=0,
+            dropped_failed=0,
+            conflicts=0,
+            last_error=None,
+        )
 
     async def write(self, row: Any) -> None:
         self.rows.append(row)
@@ -319,15 +327,35 @@ async def test_publish_quotes_once_writes_single_key_and_counts_redis_errors():
         },
     }
     assert collector.quote_publish_errors == 0
+    st = collector.build_status()
+    assert st["quote_publish_errors"] == 0
+    assert st["last_quote_publish_at"] == T0.isoformat()
 
-    # Redis error increments quote_publish_errors and NEVER raises
-    redis.conn.fail_set = OSError("redis down")
-    assert await collector.publish_quotes_once() is False
-    assert collector.quote_publish_errors == 1
+    # Redis error increments quote_publish_errors, rate-limits warning to once / 60s
+    from unittest.mock import patch
 
-    redis.conn.fail_set = TimeoutError("redis slow")
-    assert await collector.publish_quotes_once() is False
-    assert collector.quote_publish_errors == 2
+    clock_val = [100.0]
+    collector._clock = lambda: clock_val[0]
+    with patch("backend.binance.main.log.warning") as warn_mock:
+        redis.conn.fail_set = OSError("redis down")
+        assert await collector.publish_quotes_once() is False
+        assert collector.quote_publish_errors == 1
+        assert warn_mock.call_count == 1
+
+        clock_val[0] = 110.0
+        redis.conn.fail_set = TimeoutError("redis slow")
+        assert await collector.publish_quotes_once() is False
+        assert collector.quote_publish_errors == 2
+        assert warn_mock.call_count == 1  # suppressed within 60s
+
+        clock_val[0] = 161.0
+        assert await collector.publish_quotes_once() is False
+        assert collector.quote_publish_errors == 3
+        assert warn_mock.call_count == 2  # emitted after >= 60s
+
+    st_err = collector.build_status()
+    assert st_err["quote_publish_errors"] == 3
+    assert st_err["last_quote_publish_at"] == T0.isoformat()
 
     # _quotes_loop uses QUOTES_FLUSH_SECONDS (2.0s)
     sleeps: list[float] = []

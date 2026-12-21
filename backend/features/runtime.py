@@ -1095,6 +1095,7 @@ class M2Runtime:
             )
             result = PipelineStatusResponse(
                 time=now,
+                venue=getattr(self, "_venue", "okx"),
                 latest_minute=recent["latest_minute"],
                 latest_final_minute=recent["latest_final_minute"],
             )

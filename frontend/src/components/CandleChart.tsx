@@ -46,9 +46,11 @@ export default function CandleChart({
   currentStage,
   quality,
   height = 400,
+  unit,
 }: {
   quality?: MinuteRow[];
   height?: number;
+  unit?: '张' | '币';
   rows: CandleResponse[];
   phases?: Phase[];
   currentStage?: { time: string; label: string };
@@ -207,9 +209,10 @@ export default function CandleChart({
   const feature = displayed && rows[0]?.interval==='1m' ? quality?.find(row=>Date.parse(row.time)===Date.parse(displayed.time)) : undefined;
   const popupRow: MinuteRow | undefined = feature ?? (displayed ? {symbol:displayed.symbol,time:displayed.time,is_final:false} : undefined);
   const position = pointer ? tooltipPosition(pointer.x,pointer.y,container.current?.clientWidth??0,height) : undefined;
+  const qtyUnit = unit ?? (displayed?.exchange?.toUpperCase() === 'BINANCE' ? '币' : '张');
   return (
     <div className={'chart-box'+(quality!==undefined?' sg mk-chart':'')}>
-      {quality===undefined && <div className="chart-legend" role="status">{displayed ? `开 ${price(displayed.open)} 高 ${price(displayed.high)} 低 ${price(displayed.low)} 收 ${price(displayed.close)} 量 ${compact(displayed.volume)} 张` : '暂无 K 线数据'}</div>}
+      {quality===undefined && <div className="chart-legend" role="status">{displayed ? `开 ${price(displayed.open)} 高 ${price(displayed.high)} 低 ${price(displayed.low)} 收 ${price(displayed.close)} 量 ${compact(displayed.volume)} ${qtyUnit}` : '暂无 K 线数据'}</div>}
       <div className="chart-canvas" ref={container} style={{height}} role="img" aria-label="市场 OHLC K 线图" />
       {quality!==undefined && rows[0]?.interval==='1m' && <>
         <span className="mk-chart-axis-label" aria-label="可见区域最大成交额" style={{top:axis.paneHeight*.78-5}}>{axis.maximum===undefined?'—':money(axis.maximum)}</span>

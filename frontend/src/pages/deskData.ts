@@ -866,18 +866,28 @@ export function formatFreshStartNotice(
   return `数据自 ${md} 起重新积累 · ${formatted} 小时`;
 }
 
-export function isFreshStartAccumulating(header: DeskHeaderData | undefined): boolean {
+export const FRESH_START_SHORT_HOURS = 24;
+export const FRESH_START_PHASE_HOURS = 600;
+export const FRESH_START_FULL_HOURS = 720;
+
+export function isFreshStartAccumulating(
+  header: DeskHeaderData | undefined,
+  thresholdHours: number = FRESH_START_FULL_HOURS,
+): boolean {
   if (!header) return false;
   if (header.venue !== 'binance' && !header.data_since) return false;
   return (
     typeof header.history_hours === 'number'
     && Number.isFinite(header.history_hours)
-    && header.history_hours < 24
+    && header.history_hours < thresholdHours
   );
 }
 
 export function botChipState(header: DeskHeaderData | undefined): BotChipDisplay {
   if (!header) return { label: '自动交易 —', tone: 'paused', active: false };
+  if (header.trading_disabled_reason?.trim()) {
+    return { label: '交易已停用', tone: 'paused', active: false };
+  }
   const state: DeskBotState =
     header.bot_state ??
     (header.bot_paused ? 'paused' : header.bot_enabled ? 'running' : 'paused');
@@ -888,9 +898,6 @@ export function botChipState(header: DeskHeaderData | undefined): BotChipDisplay
       tone: 'running',
       active: true,
     };
-  }
-  if (header.trading_disabled_reason?.trim()) {
-    return { label: '交易已停用', tone: 'paused', active: false };
   }
   if (state === 'disarmed') {
     const raw = header.bot_disarm_reason?.trim() ?? '';

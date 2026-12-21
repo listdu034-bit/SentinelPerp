@@ -1252,8 +1252,12 @@ async def read_desk(db, redis, now, *, venue: Literal["okx", "binance"] = "okx")
     tw_tally = top_watch.tally
     rk_tally = slow.rocket_tally
 
-    bot_state, bot_directions, bot_disarm_reason = derive_bot_header_status(bot_row)
-    bot_running = bot_state == "running"
+    if venue == "binance":
+        bot_state, bot_directions, bot_disarm_reason = "paused", None, None
+        bot_running = False
+    else:
+        bot_state, bot_directions, bot_disarm_reason = derive_bot_header_status(bot_row)
+        bot_running = bot_state == "running"
     data_since = BINANCE_DATA_SINCE if venue == "binance" else None
     history_hours = (
         round(max(0.0, (now - LIVE_MINUTE_START).total_seconds() / 3600.0), 1)

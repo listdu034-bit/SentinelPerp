@@ -66,6 +66,7 @@ STATUS_TTL = 60
 QUOTES_KEY = "collector:binance:quotes"
 QUOTES_TTL = 30
 QUOTES_FLUSH_SECONDS = 2.0
+QUOTES_WARN_INTERVAL_SECONDS = 60.0
 STATUS_LOG_INTERVAL_SECONDS = 60.0
 HEARTBEAT_SECONDS = 5.0
 MARK_FLUSH_POLL_SECONDS = 0.5
@@ -228,6 +229,8 @@ class BinanceCollector:
         self._modes: dict[str, list[dict[str, Any]]] = {}
         self._quotes: dict[str, tuple[float, str]] = {}
         self.quote_publish_errors = 0
+        self.last_quote_publish_at: datetime | None = None
+        self._last_quote_warn: float | None = None
         self.last_error: str | None = None
         self.last_error_at: datetime | None = None
         self._last_status_log: float | None = None
@@ -563,6 +566,12 @@ class BinanceCollector:
                 + self.funding_collector.stats["ignored_unknown"]
             ),
             "used_weight_1m": self.live_client.used_weight_1m,
+            "quote_publish_errors": self.quote_publish_errors,
+            "last_quote_publish_at": (
+                self.last_quote_publish_at.isoformat()
+                if self.last_quote_publish_at is not None
+                else None
+            ),
             "last_error": last_err,
             "last_error_at": last_err_at.isoformat() if last_err_at else None,
         }
@@ -711,8 +720,9 @@ class BinanceCollector:
     async def publish_quotes_once(self) -> bool:
         if not self._quotes:
             return False
+        published_at = self._wall_clock().astimezone(timezone.utc)
         payload = {
-            "updated_at": self._wall_clock().astimezone(timezone.utc).isoformat(),
+            "updated_at": published_at.isoformat(),
             "quotes": {sym: [px, ts] for sym, (px, ts) in self._quotes.items()},
         }
         try:
@@ -720,10 +730,21 @@ class BinanceCollector:
                 await self.redis.connection().set(
                     QUOTES_KEY, json.dumps(payload), ex=QUOTES_TTL
                 )
+            self.last_quote_publish_at = published_at
             return True
         except Exception:
             self.quote_publish_errors += 1
-            log.warning("binance_quotes_cache_failed", exc_info=True)
+            now = self._clock()
+            if (
+                self._last_quote_warn is None
+                or (now - self._last_quote_warn) >= QUOTES_WARN_INTERVAL_SECONDS
+            ):
+                self._last_quote_warn = now
+                log.warning(
+                    "binance_quotes_cache_failed",
+                    errors=self.quote_publish_errors,
+                    exc_info=True,
+                )
             return False
 
     async def _quotes_loop(self) -> None:

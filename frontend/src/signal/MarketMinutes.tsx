@@ -4,13 +4,15 @@ import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from '@tan
 import { MarketCell, clockMinute } from './marketCells';
 import type { MinuteRow } from './marketData';
 
-const fields = [
-  ['time','时间'],['price_close','收盘'],['volume_usd','成交额'],['delta_usd','净流入'],
-  ['oi','持仓（张）'],['obi_10bps','OBI 10bps'],['spread_bps','点差 bps'],
-  ['liquidations','清算 多 / 空'],['basis_mark_index_bps','基差 bps'],['quality','质量'],
-] as const;
+function minuteFields(unit: '张' | '币') {
+  return [
+    ['time','时间'],['price_close','收盘'],['volume_usd','成交额'],['delta_usd','净流入'],
+    ['oi',`持仓（${unit}）`],['obi_10bps','OBI 10bps'],['spread_bps','点差 bps'],
+    ['liquidations','清算 多 / 空'],['basis_mark_index_bps','基差 bps'],['quality','质量'],
+  ] as const;
+}
 const priority = new Set(['time','price_close','volume_usd','delta_usd','quality']);
-export function MarketMinutes({rows,phone}:{rows:MinuteRow[];phone:boolean}) {
+export function MarketMinutes({rows,phone,unit='张'}:{rows:MinuteRow[];phone:boolean;unit?:'张'|'币'}) {
   const [limit,setLimit] = useState(60),[selected,setSelected] = useState<MinuteRow>();
   // Reset on prop transitions only. Even same-value passive setters enqueue
   // DefaultLane work in React 18, which a later sync parent render can replay.
@@ -19,9 +21,10 @@ export function MarketMinutes({rows,phone}:{rows:MinuteRow[];phone:boolean}) {
     if(selected!==undefined)setSelected(undefined);
   },[rows[0]?.symbol]);
   useEffect(()=>{if(!phone&&selected!==undefined)setSelected(undefined);},[phone]);
+  const fields=useMemo(()=>minuteFields(unit),[unit]);
   const columns=useMemo<ColumnDef<MinuteRow>[]>(()=>fields.filter(([id])=>!phone||priority.has(id)).map(([id,label])=>({
     id,header:label,cell:({row})=><MarketCell row={row.original} field={id} phone={phone}/>,
-  })),[phone]);
+  })),[fields,phone]);
   const data=useMemo(()=>rows.slice(0,limit),[rows,limit]);
   // This table has no pagination; internal resets must not schedule renders.
   const table=useReactTable({data,columns,autoResetPageIndex:false,getCoreRowModel:getCoreRowModel()});

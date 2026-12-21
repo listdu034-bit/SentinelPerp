@@ -50,6 +50,8 @@ class SlotSampleCounts(BaseModel):
 class PickSlotsResponse(BaseModel):
     generated_at: datetime
     updated_at: datetime | None = None
+    venue: str | None = None
+    trading_disabled: bool = False
     max_slots: int | None = None
     max_short: int | None = None
     jev_pool_cap: int = JEV_POOL_CAP
@@ -170,6 +172,8 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
     result = PickSlotsResponse(
         generated_at=now,
         updated_at=updated_at,
+        venue=venue,
+        trading_disabled=(venue == "binance"),
         max_slots=None,
         max_short=None,
         jev_pool_cap=JEV_POOL_CAP,

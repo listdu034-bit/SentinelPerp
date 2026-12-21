@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import * as ToggleGroup from '@radix-ui/react-toggle-group';
 import { useParams } from 'react-router-dom';
-import { useCandles, errorMessage } from '../api';
+import { useCandles, usePipelineStatus, errorMessage } from '../api';
 import { compact, percent, price } from '../format';
 import { windowChange } from '../rankingWindow';
 import CandleChart from '../components/CandleChart';
@@ -52,13 +52,16 @@ export default function Market() {
   const current=minutes[0],final=newestFinal(minutes,now);
   const rows=candles.data?.items??[];
   const latest=rows.slice().sort((a,b)=>Date.parse(b.time)-Date.parse(a.time))[0];
+  const exchangeFromCandles=(latest?.exchange??hourly.data?.items?.[0]?.exchange)?.toUpperCase();
+  const pipeline=usePipelineStatus({enabled:!exchangeFromCandles});
+  const qtyUnit:'币'|'张'=exchangeFromCandles==='BINANCE'||(!exchangeFromCandles&&pipeline.data?.venue==='binance')?'币':'张';
   const daily=dailyQuote(hourly.data?.items??[]),change=daily?.change;
   const tone=change!=null&&change>0?'sg-up':change!=null&&change<0?'sg-down':'';
   useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),60000);return()=>clearInterval(timer);},[]);
   return <Tooltip.Provider delayDuration={180}><div className={'sg mk-page mk-'+tier} data-layout={tier} ref={containerRef}><div className="mk-inner">
     <header className="mk-header" aria-label="合约行情">
       <div className="mk-quote"><div className="mk-identity"><h1>{symbol}</h1><span className="sg-tag">USDT 永续</span></div><div className={'mk-last '+tone}><strong>{price(latest?.close)}</strong><span>{change==null?'—':(change>0?'▲ ':change<0?'▼ ':'· ')+percent(change)} <small>24h</small></span></div></div>
-      <dl className="mk-stats"><div><dt>24h 高</dt><dd>{price(daily?.high)}</dd></div><div><dt>24h 低</dt><dd>{price(daily?.low)}</dd></div><div><dt>24h 成交量（张）</dt><dd>{compact(daily?.volume)}</dd></div><div><dt>资金费率</dt><dd>{current?<MarketCell row={current} field="funding_rate"/>:'—'}</dd></div><div><dt>持仓（张）</dt><dd>{current?<MarketCell row={current} field="oi"/>:'—'}</dd></div></dl>
+      <dl className="mk-stats"><div><dt>24h 高</dt><dd>{price(daily?.high)}</dd></div><div><dt>24h 低</dt><dd>{price(daily?.low)}</dd></div><div><dt>24h 成交量（{qtyUnit}）</dt><dd>{compact(daily?.volume)}</dd></div><div><dt>资金费率</dt><dd>{current?<MarketCell row={current} field="funding_rate"/>:'—'}</dd></div><div><dt>持仓（{qtyUnit}）</dt><dd>{current?<MarketCell row={current} field="oi"/>:'—'}</dd></div></dl>
       <div className="mk-header-right"><span className="mk-latest-final">最新 final <b>{final?clockMinute(final.time):'—'}</b></span><MarketSearch symbol={symbol}/></div>
     </header>
     {current?.trade_status==='NOT_COLLECTED'&&current.oi_status==='NOT_COLLECTED'?<p className="sg-muted cm-note">仅 K 线：只采集 1 分钟 K 线，其余来源为未采集，不计为缺失</p>:current?.trade_status==='NOT_COLLECTED'?<p className="sg-muted cm-note">参考币：用作大盘背景，不采集逐笔成交（成交量、CVD、买卖比为空）</p>:null}
@@ -68,10 +71,10 @@ export default function Market() {
     <Notice query={candles}/><Notice query={hourly}/><Notice query={features}/>
     {tier==='measuring'?<p role="status">加载合约布局…</p>:<div className="mk-grid">
       <section className="sg-panel mk-chart-panel" aria-label="K 线"><div className="mk-chart-toolbar"><ToggleGroup.Root className="sg-windows" type="single" aria-label="K 线周期" value={interval} onValueChange={next=>{if(next)setIntervalValue(next as Interval);}}>{(['1m','5m','1h','1d'] as const).map(value=><ToggleGroup.Item key={value} value={value}>{value}</ToggleGroup.Item>)}</ToggleGroup.Root><span>空心为涨 · 实心为跌 · 本地时间</span><div className="mk-strip-legend" aria-label="分钟质量图例"><span><i className="mk-strip-complete"/>完整</span><span><i className="mk-strip-partial"/>不全</span><span><i className="mk-strip-missing"/>缺失</span><span><i className="mk-strip-pending"/>未 final</span></div></div>
-        {rows.length?<CandleChart rows={rows} quality={minutes} height={phone?300:402}/>:<p className="mk-empty" role={candles.isPending?'status':undefined}>{candles.isPending?'加载 K 线…':'当前窗口没有 K 线数据'}</p>}
+        {rows.length?<CandleChart rows={rows} quality={minutes} height={phone?300:402} unit={qtyUnit}/>:<p className="mk-empty" role={candles.isPending?'status':undefined}>{candles.isPending?'加载 K 线…':'当前窗口没有 K 线数据'}</p>}
       </section>
-      <aside className="mk-rail" aria-label="滚动窗口与当前分钟"><RollingCard symbol={symbol} time={final?.time} phone={phone}/><CurrentMinute row={current}/></aside>
-      <div className="mk-table-slot">{features.isPending&&!features.data?<p role="status">加载分钟结果…</p>:<MarketMinutes rows={minutes} phone={phone}/>}</div>
+      <aside className="mk-rail" aria-label="滚动窗口与当前分钟"><RollingCard symbol={symbol} time={final?.time} phone={phone}/><CurrentMinute row={current} unit={qtyUnit}/></aside>
+      <div className="mk-table-slot">{features.isPending&&!features.data?<p role="status">加载分钟结果…</p>:<MarketMinutes rows={minutes} phone={phone} unit={qtyUnit}/>}</div>
     </div>}
   </div></div></Tooltip.Provider>;
 }

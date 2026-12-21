@@ -862,3 +862,70 @@ async def test_fresh_start_rule_jobs_zero_and_five_hours_no_false_signals():
     assert slot_res["slots"] == []
     assert slot_res["total_candidates"] == 0
     await cycle_watch.run(EmptyDB(), NOW, state={}, venue="binance")
+
+
+async def test_pipeline_hours_tick_writes_venue_prefixed_redis_keys():
+    now = datetime.now(timezone.utc).replace(minute=30, second=0, microsecond=0)
+    recent_row = {
+        "latest_minute": now - timedelta(minutes=1),
+        "latest_final_minute": now - timedelta(minutes=7),
+    }
+
+    class FakeDB:
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+
+        async def fetchval(self, sql, *args):
+            return True
+
+        async def fetchrow(self, sql, *args, **kwargs):
+            return recent_row
+
+        async def fetch(self, sql, *args, **kwargs):
+            return [
+                {
+                    "source": "trade",
+                    "status": "VALID",
+                    "count": 60,
+                    "final_count": 60,
+                }
+            ]
+
+    class FakePool:
+        @asynccontextmanager
+        async def acquire(self):
+            yield FakeDB()
+
+    class FakeRedis:
+        def __init__(self):
+            self.written: list[str] = []
+
+        async def get(self, key):
+            return None
+
+        async def pttl(self, key):
+            return -2
+
+        async def set(self, key, value, ex=None):
+            self.written.append(key)
+
+    for venue in ("okx", "binance"):
+        redis = FakeRedis()
+        rt = M2Runtime(
+            FakePool(),
+            SimpleNamespace(),
+            Settings(_env_file=None, venue=venue),
+            redis=redis,
+        )
+        await rt.pipeline_hours_tick()
+        assert len(redis.written) > 0
+        if venue == "binance":
+            assert all(
+                k.startswith("binance:api:status:pipeline:hour:") for k in redis.written
+            )
+            assert not any(
+                k.startswith("api:status:pipeline:hour:") for k in redis.written
+            )
+        else:
+            assert all(k.startswith("api:status:pipeline:hour:") for k in redis.written)

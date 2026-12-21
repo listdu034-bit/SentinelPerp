@@ -2,7 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   botChipState, bpsPercent, buildTickerItems, compactCoins, evaluateHintAvoid, feedTime,
-  formatAge, formatFreshStartNotice, fundingPercent, heatCellColor, isFreshStartAccumulating,
+  formatAge, formatFreshStartNotice,
+  FRESH_START_FULL_HOURS, FRESH_START_PHASE_HOURS, FRESH_START_SHORT_HOURS,
+  fundingPercent, heatCellColor, isFreshStartAccumulating,
   lagClock, lagSource, lagTone, layoutStars, mergeLiveCoin, price, resolveCoin, riseTypeLabel,
   signedPercent, squeezeChipMeta, starColorHex, starColorLabel, starRingRadius, starTags,
   topChipMeta, topTypeLabel,
@@ -387,15 +389,28 @@ describe('desk neon data helpers', () => {
     }, now)).toBe('数据自 12-21 起重新积累 · 4.5 小时');
     expect(isFreshStartAccumulating({
       ...base, venue: 'binance', data_since: '2026-12-21T08:42:00Z', history_hours: 4.5,
-    })).toBe(true);
+    }, FRESH_START_SHORT_HOURS)).toBe(true);
     expect(formatFreshStartNotice({
       ...base, venue: 'binance', data_since: '2026-12-21T08:42:00Z', history_hours: 72,
     }, now)).toBe('数据自 12-21 起重新积累 · 72 小时');
-    expect(isFreshStartAccumulating({
-      ...base, venue: 'binance', data_since: '2026-12-21T08:42:00Z', history_hours: 72,
-    })).toBe(false);
+    // At 72h: short (<24h) is done, phase (<600h) and venue pill (<720h) still accumulating.
+    const h72 = { ...base, venue: 'binance' as const, data_since: '2026-12-21T08:42:00Z', history_hours: 72 };
+    expect(isFreshStartAccumulating(h72, FRESH_START_SHORT_HOURS)).toBe(false);
+    expect(isFreshStartAccumulating(h72, FRESH_START_PHASE_HOURS)).toBe(true);
+    expect(isFreshStartAccumulating(h72, FRESH_START_FULL_HOURS)).toBe(true);
+    const h600 = { ...h72, history_hours: 600 };
+    expect(isFreshStartAccumulating(h600, FRESH_START_PHASE_HOURS)).toBe(false);
+    expect(isFreshStartAccumulating(h600, FRESH_START_FULL_HOURS)).toBe(true);
+    expect(isFreshStartAccumulating({ ...h72, history_hours: 720 }, FRESH_START_FULL_HOURS)).toBe(false);
+    // trading_disabled_reason takes precedence even if bot_state says 'running'.
     expect(botChipState({
-      ...base, venue: 'binance', trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
+      ...base,
+      venue: 'binance',
+      bot_enabled: true,
+      bot_paused: false,
+      bot_state: 'running',
+      bot_directions: '多空',
+      trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
     })).toEqual({ label: '交易已停用', tone: 'paused', active: false });
   });
 });

@@ -213,6 +213,8 @@ const emptyV3Arm = {
 
 export const freshPickSlotsFixture = {
   generated_at: freshTime,
+  venue: 'binance',
+  trading_disabled: true,
   updated_at: stamp(-30_000),
   max_slots: null,
   max_short: null,

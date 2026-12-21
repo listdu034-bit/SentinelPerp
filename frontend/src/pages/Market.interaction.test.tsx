@@ -6,11 +6,11 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { m2Http } from '../m2';
 import type { MinuteRow } from '../signal/marketData';
-const fixture=vi.hoisted(()=>({width:1440,rows:[] as MinuteRow[],rolling:vi.fn(),minutes:vi.fn(),chart:vi.fn()}));
+const fixture=vi.hoisted(()=>({width:1440,exchange:'OKX',rows:[] as MinuteRow[],rolling:vi.fn(),minutes:vi.fn(),chart:vi.fn()}));
 vi.mock('../signal/layout',()=>({useContainerWidth:()=>({containerRef:()=>{},width:fixture.width})}));
 vi.mock('../signal/marketData',async importOriginal=>({...await importOriginal<typeof import('../signal/marketData')>(),useMinuteRows:()=>({data:fixture.rows,isPending:false,isError:false,refetch:vi.fn()})}));
 vi.mock('../signal/data',async importOriginal=>({...await importOriginal<typeof import('../signal/data')>(),useRollingPoint:(symbol:string,time?:string)=>{fixture.rolling(symbol,time);return {data:[],isPending:false,isError:false};}}));
-vi.mock('../api',async importOriginal=>({...await importOriginal<typeof import('../api')>(),useCandles:()=>({data:{items:[{symbol:'BTC-USDT-SWAP',exchange:'OKX',interval:'1m',time:'2026-11-14T12:00:00Z',open:100,high:110,low:90,close:101,volume:12}]},isPending:false,isError:false,refetch:vi.fn()})}));
+vi.mock('../api',async importOriginal=>({...await importOriginal<typeof import('../api')>(),useCandles:()=>({data:{items:[{symbol:'BTC-USDT-SWAP',exchange:fixture.exchange,interval:'1m',time:'2026-11-14T12:00:00Z',open:100,high:110,low:90,close:101,volume:12}]},isPending:false,isError:false,refetch:vi.fn()})}));
 vi.mock('../components/CandleChart',()=>({default:({height}:{height:number})=>{fixture.chart();return <div data-testid="candle-chart" data-height={height}/>;}}));
 vi.mock('../signal/MarketMinutes',async importOriginal=>{
   const original=await importOriginal<typeof import('../signal/MarketMinutes')>();
@@ -35,7 +35,7 @@ beforeEach(() => {
     mock.onGet(`/opportunity-model/phases/${symbol}`).reply(200, { symbol, rows: [] });
   }
 });
-beforeEach(()=>{vi.spyOn(Date,'now').mockReturnValue(now);fixture.width=1440;fixture.rows=[minute(0,false),minute(1),minute(2)];fixture.rolling.mockClear();fixture.minutes.mockClear();fixture.chart.mockClear();});
+beforeEach(()=>{vi.spyOn(Date,'now').mockReturnValue(now);fixture.width=1440;fixture.exchange='OKX';fixture.rows=[minute(0,false),minute(1),minute(2)];fixture.rolling.mockClear();fixture.minutes.mockClear();fixture.chart.mockClear();});
 afterEach(()=>{cleanup();mock.restore();vi.restoreAllMocks();});
 it.each([[1440,'wide',10,402],[1000,'medium',10,402],[390,'phone',5,300]] as const)('uses container width %s for %s layout',(width,tier,columns,height)=>{
   fixture.width=width;const view=page();expect(view.container.querySelector('.mk-page')?.getAttribute('data-layout')).toBe(tier);
@@ -118,4 +118,14 @@ it('shows accumulating empty state when no phase rows exist on fresh start', asy
   page('BTC-USDT-SWAP');
   const region = within(screen.getByRole('region', { name: '60 天阶段' }));
   expect(await region.findByText('数据积累中，暂无阶段历史')).toBeTruthy();
+});
+
+it('uses 币 units instead of 张 across Market header, CurrentMinute, and MarketMinutes on Binance', () => {
+  fixture.exchange = 'BINANCE';
+  fixture.rows = [{ ...minute(0, true), oi: 2_500_000 }];
+  const view = page('BTC-USDT-SWAP');
+  expect(screen.getByText('24h 成交量（币）')).toBeTruthy();
+  expect(screen.getAllByText('持仓（币）').length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByRole('region', { name: '当前分钟' }).textContent).toContain('2.5M 币');
+  expect(view.container.textContent).not.toContain('张');
 });

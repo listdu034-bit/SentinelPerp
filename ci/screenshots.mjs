@@ -1739,6 +1739,7 @@ try {
         await freshDesk.getByText('数据自 12-21 起重新积累 · 4 小时', { exact: true }).waitFor();
         await freshDesk.locator('.dn-venue-bar').getByText('积累中', { exact: true }).waitFor();
         await freshDesk.getByText('积累中 · 暂无符合规则的币', { exact: true }).waitFor();
+        await freshDesk.getByText('仅供观察 · 交易已停用', { exact: true }).waitFor();
         await freshDesk.getByText('数据积累中，暂无上涨周期相位数据', { exact: true }).waitFor();
         await freshDesk.getByText('交易已停用 · OKX 下单已停用', { exact: true }).waitFor();
         await freshDesk.locator('[data-desk-health="chip"][data-health-level="ok"]').waitFor();
@@ -1754,6 +1755,7 @@ try {
         await page.goto(origin + '/picks', { waitUntil: 'domcontentloaded' });
         const freshPicks = page.locator('.picks-page.desk-neon');
         await freshPicks.getByRole('heading', { name: '选币记录', level: 1, exact: true }).waitFor();
+        await freshPicks.getByText('CANDIDATE POOL · 仅供观察 · 交易已停用', { exact: true }).waitFor();
         await freshPicks.getByText('暂无符合规则的币', { exact: true }).waitFor();
         await freshPicks.getByText('样本不足', { exact: true }).first().waitFor();
         await paint(page);
@@ -1786,6 +1788,11 @@ try {
           await page.locator('canvas').first().waitFor();
           await page.getByText('数据积累中，暂无阶段历史', { exact: true }).waitFor();
           await page.getByText('历史不足', { exact: true }).first().waitFor();
+          await page.getByText('24h 成交量（币）', { exact: true }).waitFor();
+          await page.getByText('持仓（币）', { exact: true }).first().waitFor();
+          if (await page.locator('.mk-page').evaluate(el => (el.textContent || '').includes('张'))) {
+            throw new Error(`Fresh-start Market page must use 币 instead of 张 at ${width}px`);
+          }
           await paint(page);
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
             throw new Error(`Fresh-start Market horizontal overflow at ${width}px`);

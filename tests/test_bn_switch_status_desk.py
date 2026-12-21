@@ -518,6 +518,9 @@ async def test_read_desk_binance_metadata_and_fresh_start_empty_data(monkeypatch
     monkeypatch.setattr(desk, "read_open_cycle_highs", _fake_empty_dict)
 
     class _EmptyDB:
+        def __init__(self, bot_row=None):
+            self._bot_row = bot_row
+
         @asynccontextmanager
         async def transaction(self, **kwargs):
             yield self
@@ -529,29 +532,44 @@ async def test_read_desk_binance_metadata_and_fresh_start_empty_data(monkeypatch
             return []
 
         async def fetchrow(self, sql, *args, **kwargs):
-            return None
+            return self._bot_row
 
+    armed_bot = {
+        "jev_enabled": True,
+        "allow_long": True,
+        "allow_short": True,
+        "disarm_reason": None,
+    }
     redis = FakeRedis()
-    res = await desk.read_desk(_EmptyDB(), redis, NOW, venue="binance")
+    res = await desk.read_desk(_EmptyDB(armed_bot), redis, NOW, venue="binance")
     assert res.header.venue == "binance"
     assert res.header.data_since == "2026-12-21T08:42:00Z"
     assert res.header.history_hours == round(
         (NOW - LIVE_MINUTE_START).total_seconds() / 3600.0, 1
     )
     assert res.header.trading_disabled_reason == "当前数据源为币安，OKX 下单已停用"
+    assert res.header.bot_state == "paused"
+    assert res.header.bot_enabled is False
+    assert res.header.bot_paused is True
+    assert res.header.bot_directions is None
+    assert res.header.bot_disarm_reason is None
     assert res.stars == []
     assert res.feed == []
     assert res.heat == []
     assert res.default_symbol is None
     assert "binance:api:desk:slow:v2" in redis.values
 
-    # OKX defaults keep optional metadata None and unprefixed cache key
+    # OKX defaults keep optional metadata None, unprefixed cache key, and live bot state
     redis_okx = FakeRedis()
-    res_okx = await desk.read_desk(_EmptyDB(), redis_okx, NOW, venue="okx")
+    res_okx = await desk.read_desk(_EmptyDB(armed_bot), redis_okx, NOW, venue="okx")
     assert res_okx.header.venue == "okx"
     assert res_okx.header.data_since is None
     assert res_okx.header.history_hours is None
     assert res_okx.header.trading_disabled_reason is None
+    assert res_okx.header.bot_state == "running"
+    assert res_okx.header.bot_enabled is True
+    assert res_okx.header.bot_paused is False
+    assert res_okx.header.bot_directions == "多空"
     assert "api:desk:slow:v2" in redis_okx.values
 
 
@@ -659,9 +677,14 @@ def test_picks_library_quality_routes_use_venue_prefixed_redis_keys(monkeypatch)
     with TestClient(app) as client:
         assert client.get("/api/picks/paper-short").status_code == 200
         assert client.get("/api/picks/case-signals").status_code == 200
-        assert client.get("/api/picks/slots").status_code == 200
+        slots_resp = client.get("/api/picks/slots")
+        assert slots_resp.status_code == 200
+        assert slots_resp.json()["venue"] == "binance"
+        assert slots_resp.json()["trading_disabled"] is True
         assert client.get("/api/library/cycles/open").status_code == 200
-        assert client.get("/api/library/cycles/rules").status_code == 200
+        rules_resp = client.get("/api/library/cycles/rules")
+        assert rules_resp.status_code == 200
+        assert rules_resp.json()["venue"] == "binance"
 
     assert f"binance:{picks.PAPER_SHORT_CACHE_KEY}" in redis.values
     assert f"binance:{picks.CASE_SIGNALS_CACHE_KEY}" in redis.values

@@ -17,7 +17,9 @@ import DeskOrderPulses from './DeskOrderPulses';
 import DeskSystemHealth from './DeskSystemHealth';
 import {
   beijing, beijingClock, botChipState, buildTickerItems, coin, feedKindMeta,
-  feedTime, formatAge, formatFreshStartNotice, heatCellColor, isFreshStartAccumulating,
+  feedTime, formatAge, formatFreshStartNotice,
+  FRESH_START_FULL_HOURS, FRESH_START_PHASE_HOURS, FRESH_START_SHORT_HOURS,
+  heatCellColor, isFreshStartAccumulating,
   lagClock, lagSource, lagTone, price, resolveCoin, signedPercent, utcClock,
   type Bar, type DeskData, type FeedItem, type HeatRow,
 } from './deskData';
@@ -206,7 +208,7 @@ function LiveTicker({
 }
 
 function CandidatePoolPanel({
-  data, isError, symbol, pick, nowMs, maxPositions, accumulating,
+  data, isError, symbol, pick, nowMs, maxPositions, accumulating, tradingDisabled,
 }: {
   data?: PickSlotsResponse;
   isError: boolean;
@@ -215,6 +217,7 @@ function CandidatePoolPanel({
   nowMs: number;
   maxPositions: number;
   accumulating?: boolean;
+  tradingDisabled?: boolean;
 }) {
   const jevCap = data?.jev_pool_cap ?? DEFAULT_JEV_POOL_CAP;
   const slots = data?.slots ?? [];
@@ -322,7 +325,11 @@ function CandidatePoolPanel({
         </div>
       )}
       <div className="dn-picks-foot">
-        <span className="dn-panel-sub">Jev 从全部候选中选 ≤{maxPositions} 个下单</span>
+        <span className="dn-panel-sub">
+          {tradingDisabled
+            ? '仅供观察 · 交易已停用'
+            : `Jev 从全部候选中选 ≤${maxPositions} 个下单`}
+        </span>
         <Link className="dn-picks-more" to="/picks">候选池与计分板 →</Link>
       </div>
     </div>
@@ -869,7 +876,14 @@ export default function Desk() {
   ].join('|');
 
   const freshNotice = formatFreshStartNotice(data?.header, nowMs);
-  const accumulating = isFreshStartAccumulating(data?.header);
+  const venueAccumulating = isFreshStartAccumulating(data?.header, FRESH_START_FULL_HOURS);
+  const phaseAccumulating = isFreshStartAccumulating(data?.header, FRESH_START_PHASE_HOURS);
+  const shortAccumulating = isFreshStartAccumulating(data?.header, FRESH_START_SHORT_HOURS);
+  const tradingDisabled = Boolean(
+    data?.header.trading_disabled_reason?.trim()
+    || liveAutoQuery.data?.trading_disabled
+    || liveAutoQuery.data?.venue === 'binance',
+  );
 
   return <div className={`desk-page desk-neon${reducedMotion ? ' is-reduced-motion' : ''}`}>
     <DeskHeader data={data} nowMs={nowMs} />
@@ -877,10 +891,10 @@ export default function Desk() {
       <div className="dn-venue-bar" data-desk-venue={data?.header.venue ?? 'binance'} role="note">
         <span className="dn-venue-badge">币安</span>
         <span className="dn-venue-text">{freshNotice}</span>
-        {accumulating && <span className="dn-venue-pill">积累中</span>}
+        {venueAccumulating && <span className="dn-venue-pill">积累中</span>}
       </div>
     )}
-    <LiveTicker feed={data?.feed ?? []} reducedMotion={reducedMotion} accumulating={accumulating} />
+    <LiveTicker feed={data?.feed ?? []} reducedMotion={reducedMotion} accumulating={shortAccumulating} />
     {isError && <div className="dn-alert" role="alert">交易台数据加载失败</div>}
     <div ref={gridRef} className="dn-grid">
       <LiveHeroPanel
@@ -888,7 +902,7 @@ export default function Desk() {
         liveError={liveAutoQuery.isError}
       />
       <DeskChartPanel symbol={symbol} bar={bar} setBar={setBar} query={chartQuery} deskStatus={status} />
-      <PhasePortraitPanel symbol={symbol} query={chartQuery} deskStatus={status} accumulating={accumulating} />
+      <PhasePortraitPanel symbol={symbol} query={chartQuery} deskStatus={status} accumulating={phaseAccumulating} />
       <StarMapTorus
         data={data}
         slotsData={slotsQuery.data}
@@ -919,7 +933,8 @@ export default function Desk() {
         pick={setSelection}
         nowMs={nowMs}
         maxPositions={maxPositions}
-        accumulating={accumulating}
+        accumulating={shortAccumulating}
+        tradingDisabled={tradingDisabled}
       />
       <DeskOrderPulses
         gridRef={gridRef}
@@ -930,7 +945,7 @@ export default function Desk() {
         ordersKey={ordersKey}
       />
       <HeatPanel heat={data?.heat ?? []} mode={data?.heat_mode} heatEnd={data?.heat_end} symbol={symbol} pick={setSelection} status={status} />
-      <FeedPanel feed={data?.feed ?? []} symbol={symbol} pick={setSelection} nowMs={nowMs} status={status} accumulating={accumulating} />
+      <FeedPanel feed={data?.feed ?? []} symbol={symbol} pick={setSelection} nowMs={nowMs} status={status} accumulating={shortAccumulating} />
     </div>
   </div>;
 }

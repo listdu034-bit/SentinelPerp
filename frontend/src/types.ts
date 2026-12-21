@@ -195,6 +195,8 @@ export interface PickSlotItem {
 export interface PickSlotsResponse {
   generated_at: string;
   updated_at: string | null;
+  venue?: 'okx' | 'binance';
+  trading_disabled?: boolean;
   max_slots: number | null;
   max_short?: number | null;
   jev_pool_cap?: number;
