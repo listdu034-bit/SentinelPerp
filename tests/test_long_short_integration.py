@@ -41,7 +41,8 @@ async def test_migration_all_metrics_conflict_and_restart_recovery():
         assert (
             await db.pool.fetchval(
                 "SELECT count(*) FROM timescaledb_information.hypertables "
-                "WHERE hypertable_name='long_short_ratios'"
+                "WHERE hypertable_schema='public' "
+                "AND hypertable_name='long_short_ratios'"
             )
             == 1
         )

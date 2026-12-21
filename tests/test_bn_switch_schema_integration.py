@@ -258,8 +258,9 @@ async def test_bn_switch_migration_guard_parity_fks_sequences_and_rollback():
         )
         assert cagg_row is not None
         assert cagg_row["user_view_schema"] == "bn"
-        wm = await conn.fetchval(WATERMARK_QUERY)
-        assert wm is not None
+        # Empty caggs return -infinity/4714 BC; cast to text to avoid asyncpg overflow.
+        wm_text = await conn.fetchval(f"SELECT wm::text FROM ({WATERMARK_QUERY}) w")
+        assert wm_text is not None and len(wm_text) > 0
 
         # 4. Every user table/view/mview in public is explicitly accounted for
         public_rels = {
@@ -305,16 +306,46 @@ async def test_bn_switch_migration_guard_parity_fks_sequences_and_rollback():
             }
             assert set(bn_mf_cols).issubset(snap_cols), snap_tbl
 
-        # 7. Zero public sequences referenced by any column default in bn
-        pub_seq_defaults = await conn.fetch(
-            "SELECT table_name, column_name, column_default "
-            "FROM information_schema.columns "
-            "WHERE table_schema = 'bn' "
-            "AND column_default LIKE '%nextval%' "
-            "AND column_default NOT LIKE '%bn.%'"
+        # 7. Every sequence referenced by any bn table default/identity lives in bn
+        bn_seq_rows = await conn.fetch(
+            "WITH bn_seqs AS ("
+            "  SELECT tbl.relname AS table_name, att.attname AS column_name, "
+            "         seq_ns.nspname AS seq_schema, seq.relname AS seq_name "
+            "  FROM pg_attrdef ad "
+            "  JOIN pg_class tbl ON tbl.oid = ad.adrelid "
+            "  JOIN pg_namespace tbl_ns ON tbl_ns.oid = tbl.relnamespace "
+            "  JOIN pg_attribute att "
+            "    ON att.attrelid = ad.adrelid AND att.attnum = ad.adnum "
+            "  JOIN pg_depend dep "
+            "    ON dep.classid = 'pg_attrdef'::regclass "
+            "   AND dep.objid = ad.oid "
+            "   AND dep.refclassid = 'pg_class'::regclass "
+            "  JOIN pg_class seq "
+            "    ON seq.oid = dep.refobjid AND seq.relkind = 'S' "
+            "  JOIN pg_namespace seq_ns ON seq_ns.oid = seq.relnamespace "
+            "  WHERE tbl_ns.nspname = 'bn' "
+            "  UNION ALL "
+            "  SELECT tbl.relname AS table_name, att.attname AS column_name, "
+            "         seq_ns.nspname AS seq_schema, seq.relname AS seq_name "
+            "  FROM pg_class tbl "
+            "  JOIN pg_namespace tbl_ns ON tbl_ns.oid = tbl.relnamespace "
+            "  JOIN pg_attribute att "
+            "    ON att.attrelid = tbl.oid AND att.attidentity <> '' "
+            "  JOIN pg_depend dep "
+            "    ON dep.refclassid = 'pg_class'::regclass "
+            "   AND dep.refobjid = tbl.oid "
+            "   AND dep.refobjsubid = att.attnum "
+            "   AND dep.classid = 'pg_class'::regclass "
+            "  JOIN pg_class seq "
+            "    ON seq.oid = dep.objid AND seq.relkind = 'S' "
+            "  JOIN pg_namespace seq_ns ON seq_ns.oid = seq.relnamespace "
+            "  WHERE tbl_ns.nspname = 'bn'"
+            ") SELECT * FROM bn_seqs"
         )
-        assert not pub_seq_defaults, (
-            f"bn defaults referencing public: {pub_seq_defaults}"
+        assert len(bn_seq_rows) > 0
+        non_bn_seqs = [dict(r) for r in bn_seq_rows if r["seq_schema"] != "bn"]
+        assert not non_bn_seqs, (
+            f"bn defaults referencing non-bn sequences: {non_bn_seqs}"
         )
 
         # Verify inserting into bn BIGSERIAL & GENERATED tables never touches public
@@ -607,11 +638,21 @@ async def test_bn_switch_views_data_and_chunk_exclusion():
         w_start = day2 + timedelta(hours=10)
         w_end = day2 + timedelta(hours=11)
 
+        async def _chunk_ranges(raw_tbl: str) -> dict[str, tuple[datetime, datetime]]:
+            chunk_rows = await conn.fetch(
+                "SELECT chunk_name, range_start, range_end "
+                "FROM timescaledb_information.chunks "
+                "WHERE hypertable_schema = 'public' AND hypertable_name = $1",
+                raw_tbl,
+            )
+            return {
+                str(r["chunk_name"]): (r["range_start"], r["range_end"])
+                for r in chunk_rows
+            }
+
         # 1. bn.candles 1m + candles.py 5m/1h/1d chunk exclusion & result parity
-        kline_total = await conn.fetchval(
-            "SELECT count(*) FROM timescaledb_information.chunks "
-            "WHERE hypertable_schema = 'public' AND hypertable_name = 'bn_kline_1m'"
-        )
+        kline_chunks = await _chunk_ranges("bn_kline_1m")
+        kline_total = len(kline_chunks)
         for interval in ("1m", "5m", "1h", "1d"):
             bounds = TimeRange(
                 start_time=day2 if interval == "1d" else w_start,
@@ -619,11 +660,14 @@ async def test_bn_switch_views_data_and_chunk_exclusion():
             )
             sql, args = build_candles_query(sym, interval, bounds, venue="binance")
             chunks, _ = await _explain_chunks(conn, sql, *args)
-            assert len(chunks) == 1 and len(chunks) < kline_total, (
-                interval,
-                chunks,
-                kline_total,
-            )
+            assert 1 <= len(chunks) < kline_total, (interval, chunks, kline_total)
+            out_of_window = [
+                c
+                for c in chunks
+                if kline_chunks[c][1] <= bounds.start
+                or kline_chunks[c][0] >= bounds.end
+            ]
+            assert not out_of_window, (interval, out_of_window, kline_chunks)
             rows = await conn.fetch(sql, *args)
             assert len(rows) >= 1
             assert all(r["exchange"] == "BINANCE" for r in rows)
@@ -641,7 +685,7 @@ async def test_bn_switch_views_data_and_chunk_exclusion():
                 )
                 assert [dict(r) for r in rows] == [dict(r) for r in view_rows]
 
-        # 2. status.py:137-141 market_snapshot query chunk exclusion (Day 3 only)
+        # 2. status.py:137-141 market_snapshot chunk exclusion (open-ended >= day3)
         status_sql = (
             "WITH changes AS (SELECT symbol, "
             "100 * (last(close,time) / NULLIF(first(open,time),0) - 1) "
@@ -652,12 +696,11 @@ async def test_bn_switch_views_data_and_chunk_exclusion():
             "SELECT * FROM changes"
         )
         status_chunks, _ = await _explain_chunks(conn, status_sql, day3)
-        assert len(status_chunks) == 1 and len(status_chunks) < kline_total, (
-            status_chunks,
-            kline_total,
-        )
+        assert 1 <= len(status_chunks) < kline_total, (status_chunks, kline_total)
+        before_day3 = [c for c in status_chunks if kline_chunks[c][1] <= day3]
+        assert not before_day3, (before_day3, kline_chunks)
 
-        # 3. Remaining raw views chunk exclusion (Day 2 only -> 1 unique chunk)
+        # 3. Remaining raw views chunk exclusion (bounded inside Day 2)
         for view_name, raw_tbl in (
             ("open_interest", "bn_open_interest"),
             ("funding_rates", "bn_mark_1m"),
@@ -667,11 +710,8 @@ async def test_bn_switch_views_data_and_chunk_exclusion():
             ("mark_index_prices", "bn_mark_1m"),
             ("mark_index_candles", "bn_mark_1m"),
         ):
-            total_c = await conn.fetchval(
-                "SELECT count(*) FROM timescaledb_information.chunks "
-                "WHERE hypertable_schema = 'public' AND hypertable_name = $1",
-                raw_tbl,
-            )
+            raw_chunks = await _chunk_ranges(raw_tbl)
+            total_c = len(raw_chunks)
             chunks, _ = await _explain_chunks(
                 conn,
                 f"SELECT * FROM {view_name} "
@@ -680,11 +720,13 @@ async def test_bn_switch_views_data_and_chunk_exclusion():
                 w_start,
                 w_end,
             )
-            assert len(chunks) == 1 and len(chunks) < total_c, (
-                view_name,
-                chunks,
-                total_c,
-            )
+            assert 1 <= len(chunks) < total_c, (view_name, chunks, total_c)
+            out_of_window = [
+                c
+                for c in chunks
+                if raw_chunks[c][1] <= w_start or raw_chunks[c][0] >= w_end
+            ]
+            assert not out_of_window, (view_name, out_of_window, raw_chunks)
     finally:
         await conn.execute("SET search_path TO public")
         for raw_tbl in (

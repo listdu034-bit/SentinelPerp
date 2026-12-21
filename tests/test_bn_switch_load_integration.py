@@ -227,6 +227,7 @@ async def test_bn_switch_512_coins_72h_load_timings():
         server_settings={"search_path": "bn,public"},
     )
     had_existing = False
+    body_ok = False
     try:
         await conn.execute(mig)
         had_existing = bool(
@@ -377,36 +378,43 @@ async def test_bn_switch_512_coins_72h_load_timings():
         summary = ", ".join(f"{k}={v * 1000:.1f}ms" for k, v in timings.items())
         log.info("512-coin x 72h load test (populate=%.2fs): %s", pop_elapsed, summary)
         print(f"512-coin x 72h load test (populate={pop_elapsed:.2f}s): {summary}")
+        body_ok = True
     finally:
-        cleanup_start = start_time - timedelta(days=2)
-        cleanup_end = end_time + timedelta(days=2)
-        if not had_existing:
+        try:
+            cleanup_start = start_time - timedelta(days=2)
+            cleanup_end = end_time + timedelta(days=2)
+            if not had_existing:
+                await conn.execute(
+                    "SELECT public.drop_chunks("
+                    "'bn.market_features_1m', "
+                    "older_than => $1::timestamptz, "
+                    "newer_than => $2::timestamptz)",
+                    cleanup_end,
+                    cleanup_start,
+                )
+                await conn.execute(
+                    "CALL public.refresh_continuous_aggregate("
+                    "'bn.market_features_status_1h', $1::timestamptz, $2::timestamptz)",
+                    cleanup_start,
+                    cleanup_end,
+                )
+            else:
+                await conn.execute(
+                    "DELETE FROM bn.market_features_1m "
+                    "WHERE symbol LIKE 'LD%-USDT-SWAP'"
+                )
             await conn.execute(
-                "SELECT public.drop_chunks("
-                "'bn.market_features_1m', "
-                "older_than => $1::timestamptz, "
-                "newer_than => $2::timestamptz, "
-                "cascade_to_materializations => false)",
-                cleanup_end,
-                cleanup_start,
+                "DELETE FROM bn.feature_hourly WHERE symbol LIKE 'LD%-USDT-SWAP'"
             )
             await conn.execute(
-                "CALL public.refresh_continuous_aggregate("
-                "'bn.market_features_status_1h', $1::timestamptz, $2::timestamptz)",
-                cleanup_start,
-                cleanup_end,
+                "DELETE FROM bn.cycle_type_events WHERE symbol LIKE 'LD%-USDT-SWAP'"
             )
-        else:
             await conn.execute(
-                "DELETE FROM bn.market_features_1m WHERE symbol LIKE 'LD%-USDT-SWAP'"
+                "DELETE FROM bn.library_cycles WHERE symbol LIKE 'LD%-USDT-SWAP'"
             )
-        await conn.execute(
-            "DELETE FROM bn.feature_hourly WHERE symbol LIKE 'LD%-USDT-SWAP'"
-        )
-        await conn.execute(
-            "DELETE FROM bn.cycle_type_events WHERE symbol LIKE 'LD%-USDT-SWAP'"
-        )
-        await conn.execute(
-            "DELETE FROM bn.library_cycles WHERE symbol LIKE 'LD%-USDT-SWAP'"
-        )
-        await conn.close()
+        except Exception:
+            if body_ok:
+                raise
+            log.exception("Load test cleanup failed after test error")
+        finally:
+            await conn.close()

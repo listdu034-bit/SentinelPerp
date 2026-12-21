@@ -82,6 +82,7 @@ async def test_online_migration_revision_and_no_invalidation():
         assert (
             await db.pool.fetchval(
                 "SELECT count(*) FROM timescaledb_information.jobs WHERE"
+                " hypertable_schema='public' AND"
                 " hypertable_name='mark_index_candles' AND proc_name='policy_retention'"
             )
             == 1
