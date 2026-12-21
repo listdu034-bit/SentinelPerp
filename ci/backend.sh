@@ -44,6 +44,12 @@ merge_base() {
 
 bootstrap() {
   local database=$1 omit=${2:-} script reached_omit=0
+  # Stop TimescaleDB's per-DB background worker scheduler in disposable CI test
+  # databases (ci_test, ci_m2, ci_roundtrip_*) so policy jobs cannot deadlock
+  # with migration/test teardown (e.g. delete_job vs policy_retention). Cluster
+  # workers stay enabled for private DBs created by tests that explicitly test
+  # scheduler races (test_drop_feature_aggregates_integration).
+  psql_db "$database" -c "CREATE EXTENSION IF NOT EXISTS timescaledb; SELECT _timescaledb_functions.stop_background_workers();"
   psql_db "$database" -f /task-scripts/init_db.sql
   # init_db alone intentionally precedes M2 on a fresh installation.
   # Match the documented dependencies before adding branch-specific migrations.
