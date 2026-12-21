@@ -1,0 +1,120 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Aggregate",
+      "Strategy": "Hashed",
+      "Partial Mode": "Finalize",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 21.99,
+      "Total Cost": 23.67,
+      "Plan Rows": 24,
+      "Plan Width": 128,
+      "Group Key": ["_hyper_23_17_chunk.symbol"],
+      "Filter": "(first(_hyper_23_17_chunk.open, _hyper_23_17_chunk.\"time\") > '0'::numeric)",
+      "Planned Partitions": 0,
+      "Plans": [
+        {
+          "Node Type": "Append",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 0.01,
+          "Total Cost": 18.21,
+          "Plan Rows": 216,
+          "Plan Width": 128,
+          "Subplans Removed": 0,
+          "Plans": [
+            {
+              "Node Type": "Aggregate",
+              "Strategy": "Hashed",
+              "Partial Mode": "Partial",
+              "Parent Relationship": "Member",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 0.01,
+              "Total Cost": 1.27,
+              "Plan Rows": 72,
+              "Plan Width": 128,
+              "Group Key": ["_hyper_23_17_chunk.symbol"],
+              "Planned Partitions": 0,
+              "Plans": [
+                {
+                  "Node Type": "Seq Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Relation Name": "_hyper_23_17_chunk",
+                  "Alias": "_hyper_23_17_chunk",
+                  "Startup Cost": 0.00,
+                  "Total Cost": 0.00,
+                  "Plan Rows": 1,
+                  "Plan Width": 136,
+                  "Filter": "(\"time\" >= '2026-12-20 00:00:00+00'::timestamp with time zone)"
+                }
+              ]
+            },
+            {
+              "Node Type": "Aggregate",
+              "Strategy": "Hashed",
+              "Partial Mode": "Partial",
+              "Parent Relationship": "Member",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 0.01,
+              "Total Cost": 1.27,
+              "Plan Rows": 72,
+              "Plan Width": 128,
+              "Group Key": ["_hyper_23_18_chunk.symbol"],
+              "Planned Partitions": 0,
+              "Plans": [
+                {
+                  "Node Type": "Seq Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Relation Name": "_hyper_23_18_chunk",
+                  "Alias": "_hyper_23_18_chunk",
+                  "Startup Cost": 0.00,
+                  "Total Cost": 0.00,
+                  "Plan Rows": 1,
+                  "Plan Width": 136,
+                  "Filter": "(\"time\" >= '2026-12-20 00:00:00+00'::timestamp with time zone)"
+                }
+              ]
+            },
+            {
+              "Node Type": "Aggregate",
+              "Strategy": "Hashed",
+              "Partial Mode": "Partial",
+              "Parent Relationship": "Member",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 13.33,
+              "Total Cost": 14.59,
+              "Plan Rows": 72,
+              "Plan Width": 128,
+              "Group Key": ["_hyper_23_54_chunk.symbol"],
+              "Planned Partitions": 0,
+              "Plans": [
+                {
+                  "Node Type": "Seq Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Relation Name": "_hyper_23_54_chunk",
+                  "Alias": "_hyper_23_54_chunk",
+                  "Startup Cost": 0.00,
+                  "Total Cost": 12.62,
+                  "Plan Rows": 70,
+                  "Plan Width": 136,
+                  "Filter": "(\"time\" >= '2026-12-20 00:00:00+00'::timestamp with time zone)"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+]
