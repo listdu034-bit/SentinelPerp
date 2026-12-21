@@ -1890,3 +1890,374 @@ async def test_incremental_funding_early_stop_preserves_complete_cache_and_resum
     assert res_final["fetched_to"] == end2.isoformat()
     assert res_final["rows"] == len(rows_data)
     assert hist.load_funding_rest_file(tmp_path, required_until=end2)
+
+
+# ---------------------------------------------------------------------------
+# S6 fix9: chunk-lock retries, graceful skip, cancel-responsive pause, leftover sweep
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "exc_cls",
+    [
+        pytest.importorskip("asyncpg").exceptions.LockNotAvailableError,
+        pytest.importorskip("asyncpg").exceptions.QueryCanceledError,
+        pytest.importorskip("asyncpg").exceptions.DeadlockDetectedError,
+    ],
+)
+@pytest.mark.parametrize("op", ["compress", "decompress"])
+async def test_chunk_lock_retry_once_and_exhausted_delays(
+    monkeypatch: pytest.MonkeyPatch,
+    exc_cls: type[Exception],
+    op: str,
+) -> None:
+    assert hist.CHUNK_LOCK_RETRY_DELAYS_SECONDS == (5.0, 10.0, 20.0, 30.0)
+    fn = compress_day_chunks if op == "compress" else decompress_day_chunks
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr(hist.asyncio, "sleep", fake_sleep)
+
+    # 1) Fails once -> retries after 5.0 s -> succeeds; lock_timeout set each attempt
+    class _RetryOnceConn(_FakeConn):
+        def __init__(self) -> None:
+            super().__init__()
+            self.attempts = 0
+
+        async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+            if "show_chunks(" in sql:
+                self.attempts += 1
+                if self.attempts == 1:
+                    raise exc_cls("chunk locked")
+            return await super().fetch(sql, *args)
+
+    conn_once = _RetryOnceConn()
+    assert await fn(_FakePool(conn_once), date(2026, 12, 10)) == 1
+    assert conn_once.attempts == 2
+    assert sleeps == [5.0]
+    lock_sets = [s for s, _ in conn_once.executed if "lock_timeout" in s]
+    assert len(lock_sets) == 2
+
+    # 2) Fails all 5 attempts -> exact 5/10/20/30 s pauses -> raises after 5th attempt
+    sleeps.clear()
+
+    class _AlwaysFailConn(_FakeConn):
+        def __init__(self) -> None:
+            super().__init__()
+            self.attempts = 0
+
+        async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+            if "show_chunks(" in sql:
+                self.attempts += 1
+                raise exc_cls("chunk still locked")
+            return await super().fetch(sql, *args)
+
+    conn_fail = _AlwaysFailConn()
+    with pytest.raises(exc_cls):
+        await fn(_FakePool(conn_fail), date(2026, 12, 10))
+    assert conn_fail.attempts == 5
+    assert sleeps == [5.0, 10.0, 20.0, 30.0]
+
+
+async def test_run_history_compress_always_locked_logs_continues_and_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncpg
+
+    monkeypatch.setattr(hist, "CHUNK_LOCK_RETRY_DELAYS_SECONDS", (0.0, 0.0, 0.0, 0.0))
+    warnings: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        hist.log,
+        "warning",
+        lambda event, **kw: warnings.append((event, kw)),
+    )
+
+    day_locked = date(2026, 12, 10)
+    day_ok = date(2026, 12, 9)
+
+    class _LockCompressConn(_FakeConn):
+        def __init__(self) -> None:
+            super().__init__(
+                active_symbols=[
+                    {
+                        "symbol": "BTC-USDT-SWAP",
+                        "binance_symbol": "BTCUSDT",
+                        "onboard_at": datetime(2020, 1, 1, tzinfo=timezone.utc),
+                    }
+                ]
+            )
+            self.compress_calls: list[date] = []
+
+        async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+            if "compress_chunk(" in sql and "decompress_chunk(" not in sql:
+                # args[1] is start - 1us, so (args[1] + 1us).date() is the day
+                target_day = (args[1] + timedelta(microseconds=1)).date()
+                self.compress_calls.append(target_day)
+                if target_day == day_locked:
+                    raise asyncpg.exceptions.LockNotAvailableError("busy reader")
+            return await super().fetch(sql, *args)
+
+    conn = _LockCompressConn()
+    processed: list[date] = []
+
+    async def fake_process(meta: dict[str, Any], day: date):
+        processed.append(day)
+        return 1440, {"day": day.isoformat()}
+
+    res = await run_history(
+        _FakePool(conn),
+        phase="minutes",
+        since=day_ok,
+        until=day_locked,
+        work_dir=tmp_path,
+        workers=1,
+        redis=_FakeRedis([{"last_tick_seconds": 1.0}]),
+        process_coin_day=fake_process,
+    )
+    assert processed == [day_locked, day_ok]
+    assert res["days_processed"] == ["2026-12-10", "2026-12-09"]
+    assert res["rows_written"] == 2880
+    assert res["uncompressed_days"] == ["2026-12-10"]
+    assert res["skipped_days"] == []
+    assert conn.comp_job is not None and conn.comp_job["scheduled"] is True
+    assert any(
+        ev == "bn_history_chunk_compress_skipped" and kw.get("day") == "2026-12-10"
+        for ev, kw in warnings
+    )
+
+
+async def test_run_history_decompress_locked_skips_day_keeps_pending_and_continues(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncpg
+
+    monkeypatch.setattr(hist, "CHUNK_LOCK_RETRY_DELAYS_SECONDS", (0.0, 0.0, 0.0, 0.0))
+    warnings: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        hist.log,
+        "warning",
+        lambda event, **kw: warnings.append((event, kw)),
+    )
+
+    day_locked = date(2026, 12, 10)
+    day_ok = date(2026, 12, 9)
+
+    class _LockDecompressConn(_FakeConn):
+        def __init__(self) -> None:
+            super().__init__(
+                active_symbols=[
+                    {
+                        "symbol": "BTC-USDT-SWAP",
+                        "binance_symbol": "BTCUSDT",
+                        "onboard_at": datetime(2020, 1, 1, tzinfo=timezone.utc),
+                    }
+                ]
+            )
+
+        async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+            if "decompress_chunk(" in sql:
+                target_day = (args[1] + timedelta(microseconds=1)).date()
+                if target_day == day_locked:
+                    raise asyncpg.exceptions.LockNotAvailableError("busy reader")
+            return await super().fetch(sql, *args)
+
+    conn = _LockDecompressConn()
+    processed: list[date] = []
+
+    async def fake_process(meta: dict[str, Any], day: date):
+        processed.append(day)
+        return 1440, {"day": day.isoformat()}
+
+    res = await run_history(
+        _FakePool(conn),
+        phase="minutes",
+        since=day_ok,
+        until=day_locked,
+        work_dir=tmp_path,
+        workers=1,
+        redis=_FakeRedis([{"last_tick_seconds": 1.0}]),
+        process_coin_day=fake_process,
+    )
+    assert processed == [day_ok]
+    assert res["days_processed"] == ["2026-12-09"]
+    assert res["skipped_days"] == ["2026-12-10"]
+    assert res["uncompressed_days"] == []
+    # Locked day was never marked done in bn.history_progress (stays pending)
+    recorded_days = {row[1] for row in conn.progress}
+    assert day_ok in recorded_days
+    assert day_locked not in recorded_days
+    assert any(
+        ev == "bn_history_chunk_decompress_skipped" and kw.get("day") == "2026-12-10"
+        for ev, kw in warnings
+    )
+
+
+async def test_chunk_retry_pause_reacts_to_cancel_and_resumes_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncpg
+
+    # Long retry pause so cancelling must interrupt immediately instead of sleeping 60s.
+    monkeypatch.setattr(hist, "CHUNK_LOCK_RETRY_DELAYS_SECONDS", (60.0, 60.0))
+    entered_sleep = asyncio.Event()
+    real_sleep = asyncio.sleep
+
+    async def tracked_sleep(delay: float) -> None:
+        if delay >= 60.0:
+            entered_sleep.set()
+        await real_sleep(delay)
+
+    monkeypatch.setattr(hist.asyncio, "sleep", tracked_sleep)
+
+    class _LockOnceConn(_FakeConn):
+        def __init__(self) -> None:
+            super().__init__(
+                active_symbols=[
+                    {
+                        "symbol": "BTC-USDT-SWAP",
+                        "binance_symbol": "BTCUSDT",
+                        "onboard_at": datetime(2020, 1, 1, tzinfo=timezone.utc),
+                    }
+                ]
+            )
+
+        async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+            if "compress_chunk(" in sql and "decompress_chunk(" not in sql:
+                raise asyncpg.exceptions.LockNotAvailableError("busy")
+            return await super().fetch(sql, *args)
+
+    conn = _LockOnceConn()
+
+    async def fake_process(meta: dict[str, Any], day: date):
+        return 1440, {"day": day.isoformat()}
+
+    task = asyncio.create_task(
+        run_history(
+            _FakePool(conn),
+            phase="minutes",
+            since=date(2026, 12, 10),
+            until=date(2026, 12, 10),
+            work_dir=tmp_path,
+            workers=1,
+            redis=_FakeRedis([{"last_tick_seconds": 1.0}]),
+            process_coin_day=fake_process,
+        )
+    )
+    await asyncio.wait_for(entered_sleep.wait(), timeout=2.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=2.0)
+    assert conn.comp_job is not None and conn.comp_job["scheduled"] is True
+
+
+async def test_leftover_uncompressed_days_compressed_at_end_and_next_run_never_live(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncpg
+
+    monkeypatch.setattr(hist, "CHUNK_LOCK_RETRY_DELAYS_SECONDS", (0.0, 0.0, 0.0, 0.0))
+    live_day = hist.LIVE_MINUTE_START.date()
+    day_prev = live_day - timedelta(days=1)
+    day_older = live_day - timedelta(days=2)
+
+    class _ChunkTrackingConn(_FakeConn):
+        def __init__(
+            self,
+            *,
+            done_pairs: list[dict[str, Any]],
+            uncompressed: set[date],
+            fail_compress_first_n: dict[date, int] | None = None,
+        ) -> None:
+            super().__init__(
+                active_symbols=[
+                    {
+                        "symbol": "BTC-USDT-SWAP",
+                        "binance_symbol": "BTCUSDT",
+                        "onboard_at": datetime(2020, 1, 1, tzinfo=timezone.utc),
+                    }
+                ],
+                done_pairs=done_pairs,
+            )
+            self.uncompressed = set(uncompressed)
+            self.fail_left = dict(fail_compress_first_n or {})
+            self.compressed_days: list[date] = []
+
+        async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+            if "timescaledb_information.chunks" in sql:
+                start_ts, end_ts = args[0], args[1]
+                return [
+                    {"day": d}
+                    for d in sorted(self.uncompressed, reverse=True)
+                    if start_ts <= hist._day_utc(d)
+                    and hist._day_utc(d + timedelta(days=1)) <= end_ts
+                ]
+            if "compress_chunk(" in sql and "decompress_chunk(" not in sql:
+                target_day = (args[1] + timedelta(microseconds=1)).date()
+                if self.fail_left.get(target_day, 0) > 0:
+                    self.fail_left[target_day] -= 1
+                    raise asyncpg.exceptions.LockNotAvailableError("temp lock")
+                self.compressed_days.append(target_day)
+                self.uncompressed.discard(target_day)
+                return [{"chunk": "_hyper_1_0"}]
+            return await super().fetch(sql, *args)
+
+    # 1) End-of-run sweep: day_prev fails 5 tries in loop, day_older runs next,
+    #    then end-of-run sweep compresses day_prev (never live_day!).
+    conn1 = _ChunkTrackingConn(
+        done_pairs=[],
+        uncompressed={live_day, day_prev, day_older},
+        fail_compress_first_n={day_prev: 5},
+    )
+
+    async def fake_process(meta: dict[str, Any], day: date):
+        return 1440, {"day": day.isoformat()}
+
+    res1 = await run_history(
+        _FakePool(conn1),
+        phase="minutes",
+        since=day_older,
+        until=live_day,
+        work_dir=tmp_path,
+        workers=1,
+        redis=_FakeRedis([{"last_tick_seconds": 1.0}]),
+        process_coin_day=fake_process,
+    )
+    assert day_prev in conn1.compressed_days
+    assert day_older in conn1.compressed_days
+    assert live_day not in conn1.compressed_days
+    assert res1["uncompressed_days"] == []
+    assert conn1.uncompressed == {live_day}
+
+    # 2) Start-of-next-run sweep: day_prev was already finished in a prior run with a
+    #    leftover uncompressed chunk; day_older is still pending; live_day is live.
+    #    Start sweep compresses day_prev before day_older and never touches live_day.
+    conn2 = _ChunkTrackingConn(
+        done_pairs=[{"symbol": "BTC-USDT-SWAP", "day": day_prev}],
+        uncompressed={live_day, day_prev, day_older},
+    )
+    processed2: list[date] = []
+
+    async def fake_process2(meta: dict[str, Any], day: date):
+        # By the time day_older starts, day_prev's leftover chunk is already compressed!
+        assert day_prev in conn2.compressed_days
+        assert day_older not in conn2.compressed_days
+        processed2.append(day)
+        return 1440, {"day": day.isoformat()}
+
+    res2 = await run_history(
+        _FakePool(conn2),
+        phase="minutes",
+        since=day_older,
+        until=live_day,
+        work_dir=tmp_path,
+        workers=1,
+        redis=_FakeRedis([{"last_tick_seconds": 1.0}]),
+        process_coin_day=fake_process2,
+    )
+    assert processed2 == [live_day, day_older]
+    assert conn2.compressed_days == [day_prev, day_older]
+    assert live_day not in conn2.compressed_days
+    assert res2["uncompressed_days"] == []
+    assert conn2.uncompressed == {live_day}
