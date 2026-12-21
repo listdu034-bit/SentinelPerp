@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-import aiohttp
+import ccxt.async_support as ccxt
 import structlog
 
-from backend.binance.http import BinanceHttpClient, BinanceHttpError, RateLimited
+from backend.binance.rest import BinanceRestClient, BinanceRestError, RateLimited
 from backend.binance.symbols import (
     OkxMatch,
     OkxPriceFailure,
@@ -48,21 +47,30 @@ class PartialCatalogError(RuntimeError):
 
 
 class OkxPublicSource:
-    """Thin public OKX reader for cross-venue symbol mapping only."""
+    """Thin ccxt.async_support.okx reader for cross-venue symbol mapping only."""
 
     def __init__(
         self,
         base_url: str = "https://www.okx.com",
         *,
         timeout: float = DEFAULT_OKX_TIMEOUT_SECONDS,
-        session: aiohttp.ClientSession | None = None,
-        transport: Callable[..., Awaitable[Any]] | None = None,
+        exchange: Any = None,
+        fetch_transport: Callable[..., Awaitable[Any]] | None = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.timeout = float(timeout)
-        self._session = session
-        self._owns_session = session is None and transport is None
-        self._transport = transport
+        self._owns_exchange = exchange is None
+        if exchange is None:
+            exchange = ccxt.okx(
+                {
+                    "enableRateLimit": False,
+                    "timeout": int(self.timeout * 1000),
+                }
+            )
+            exchange.urls["api"]["rest"] = self.base_url
+        self.exchange = exchange
+        if fetch_transport is not None:
+            self.exchange.fetch = fetch_transport
 
     async def __aenter__(self) -> OkxPublicSource:
         return self
@@ -71,48 +79,29 @@ class OkxPublicSource:
         await self.close()
 
     async def close(self) -> None:
-        if self._owns_session and self._session is not None:
-            await self._session.close()
-            self._session = None
+        if self._owns_exchange and self.exchange is not None:
+            close_fn = getattr(self.exchange, "close", None)
+            if callable(close_fn):
+                await close_fn()
 
-    async def _get_data(self, path: str, params: Mapping[str, str]) -> list[dict]:
-        url = f"{self.base_url}/{path.lstrip('/')}"
-        if self._transport is not None:
-            response = await self._transport(url, params=params, timeout=self.timeout)
-            if isinstance(response, AbstractAsyncContextManager):
-                async with response as managed:
-                    status = int(managed.status)
-                    payload = await managed.json(content_type=None)
-            else:
-                status = int(response.status)
-                payload = response.json()
-                if isinstance(payload, Awaitable):
-                    payload = await payload
-        else:
-            if self._session is None:
-                self._session = aiohttp.ClientSession()
-            timeout = aiohttp.ClientTimeout(total=self.timeout)
-            async with self._session.get(
-                url, params=params, timeout=timeout
-            ) as response:
-                status = int(response.status)
-                payload = await response.json(content_type=None)
-
-        if status >= 400:
-            raise RuntimeError(f"OKX HTTP {status} on {path}")
+    @staticmethod
+    def _unwrap_data(payload: Any, endpoint: str) -> list[dict]:
         if not isinstance(payload, Mapping) or str(payload.get("code")) != "0":
             code = payload.get("code") if isinstance(payload, Mapping) else None
-            raise RuntimeError(f"OKX error code {code}")
+            raise RuntimeError(f"OKX error code {code} on {endpoint}")
         data = payload.get("data")
         if not isinstance(data, list):
-            raise RuntimeError(f"OKX invalid data payload on {path}")
+            raise RuntimeError(f"OKX invalid data payload on {endpoint}")
         return data
 
     async def fetch(self) -> tuple[list[dict], list[dict]]:
         params = {"instType": "SWAP"}
-        instruments = await self._get_data("/api/v5/public/instruments", params)
-        tickers = await self._get_data("/api/v5/market/tickers", params)
-        return instruments, tickers
+        inst_payload = await self.exchange.publicGetPublicInstruments(params)
+        tick_payload = await self.exchange.publicGetMarketTickers(params)
+        return (
+            self._unwrap_data(inst_payload, "publicGetPublicInstruments"),
+            self._unwrap_data(tick_payload, "publicGetMarketTickers"),
+        )
 
 
 @dataclass
@@ -351,7 +340,7 @@ def _parse_okx_positive_tickers(rows: Any) -> dict[str, Decimal]:
 
 async def refresh(
     db_pool: Any,
-    client: BinanceHttpClient,
+    client: BinanceRestClient,
     okx_source: Any,
     now: datetime | None = None,
     *,
@@ -371,14 +360,14 @@ async def refresh(
     now = now.astimezone(timezone.utc)
 
     # Sequential GETs respect the client's 429/418/403 latch immediately.
-    exchange_info = await client.get("/fapi/v1/exchangeInfo")
-    funding_info_raw = await client.get("/fapi/v1/fundingInfo")
-    ticker_24h_raw = await client.get("/fapi/v1/ticker/24hr")
+    exchange_info = await client.exchange_info()
+    funding_info_raw = await client.funding_info()
+    ticker_24h_raw = await client.ticker_24hr()
     try:
-        premium_index_raw = await client.get("/fapi/v1/premiumIndex")
+        premium_index_raw = await client.premium_index()
     except RateLimited:
         raise
-    except (BinanceHttpError, TimeoutError, OSError, aiohttp.ClientError) as exc:
+    except (BinanceRestError, TimeoutError, OSError, ccxt.BaseError) as exc:
         log.warning(
             "binance_discovery_premium_index_failed",
             error_type=type(exc).__name__,

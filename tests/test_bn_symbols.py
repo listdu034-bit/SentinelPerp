@@ -2,23 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
-import json
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
-import aiohttp
 import asyncpg
+import ccxt.async_support as ccxt
 import pytest
 from pydantic import ValidationError
-from yarl import URL
 
 from backend.binance import symbols_cli
 from backend.binance.discovery import BN_SYMBOLS_LOCK, PartialCatalogError, refresh
-from backend.binance.http import BinanceHttpClient, BinanceHttpError, RateLimited
+from backend.binance.rest import (
+    BinanceRestClient,
+    BinanceRestError,
+    BudgetExceeded,
+    RateLimited,
+    WeightBudget,
+    kline_request_weight,
+)
 from backend.binance.symbols import (
     REVIEWED_NON_ASCII_BASES,
     REVIEWED_OKX_ALIASES,
@@ -464,149 +468,197 @@ def test_assign_tiers_daily_promotion_hard_cap_and_ties():
     assert assign_tiers(rev, intraday, daily=False, limit=3, hard_cap=4) == expected_det
 
 
-async def test_http_client_weight_429_418_latch_no_retry_and_chinese_param():
+async def test_rest_client_ccxt_weight_latch_budget_retry_and_chinese_param():
     now = [1000.0]
-    calls: list[tuple[str, dict | None, float]] = []
-    responses: list[SimpleNamespace] = []
+    calls: list[str] = []
+    outcomes: list[tuple[object, dict[str, str]]] = []
+    sleeps: list[float] = []
 
-    async def transport(url, params=None, timeout=15.0):
-        calls.append((url, params, timeout))
-        return responses.pop(0)
+    exchange = ccxt.binanceusdm({"enableRateLimit": False})
 
-    def _resp(status: int, body=None, headers=None):
-        return SimpleNamespace(
-            status=status,
-            headers=headers or {},
-            json=AsyncMock(return_value=body),
-        )
+    async def fake_fetch(url, method="GET", headers=None, body=None):
+        calls.append(str(url))
+        result, resp_headers = outcomes.pop(0)
+        exchange.last_response_headers = resp_headers
+        if isinstance(result, Exception):
+            raise result
+        return result
 
-    client = BinanceHttpClient(
+    async def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    budget = WeightBudget(
+        max_weight_per_minute=10, pause_used_weight=1800, clock=lambda: now[0]
+    )
+    client = BinanceRestClient(
         "https://fapi.binance.com",
-        transport=transport,
+        exchange=exchange,
+        fetch_transport=fake_fetch,
+        budget=budget,
+        network_retries=2,
+        retry_backoff_seconds=0.5,
         clock=lambda: now[0],
+        sleep=fake_sleep,
     )
 
-    # 1) Normal 200 reads X-MBX-USED-WEIGHT-1M and keeps params separate from URL
-    responses.append(_resp(200, {"ok": True}, headers={"x-mbx-used-weight-1m": "42"}))
-    data = await client.get("/fapi/v1/ticker/24hr", params={"symbol": "币安人生USDT"})
-    assert data == {"ok": True}
-    assert client.used_weight_1m == 42
-    assert calls[-1][0] == "https://fapi.binance.com/fapi/v1/ticker/24hr"
-    assert calls[-1][1] == {"symbol": "币安人生USDT"}
+    try:
+        # 1) Normal 200 reads X-MBX-USED-WEIGHT-1M & encodes Chinese param via ccxt
+        outcomes.append(({"symbol": "币安人生USDT"}, {"x-mbx-used-weight-1m": "42"}))
+        data = await client.ticker_24hr("币安人生USDT")
+        assert data == {"symbol": "币安人生USDT"}
+        assert client.used_weight_1m == 42
+        assert "%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT" in calls[-1]
 
-    # 2) HTTP 429 with Retry-After latches and short-circuits later calls
-    responses.append(
-        _resp(
-            429,
-            {"code": -1003, "msg": "Too many requests"},
-            headers={"Retry-After": "30", "X-MBX-USED-WEIGHT-1M": "2401"},
+        # 2) RateLimitExceeded (429) with Retry-After latches & short-circuits
+        outcomes.append(
+            (
+                ccxt.RateLimitExceeded("429 Too Many Requests"),
+                {"Retry-After": "30", "X-MBX-USED-WEIGHT-1M": "2401"},
+            )
         )
-    )
-    with pytest.raises(RateLimited) as exc429:
-        await client.get("/fapi/v1/exchangeInfo")
-    assert exc429.value.status == 429
-    assert exc429.value.retry_after == 30.0
-    assert exc429.value.latched is False
-    assert client.used_weight_1m == 2401
+        with pytest.raises(RateLimited) as exc429:
+            await client.exchange_info()
+        assert exc429.value.status == 429
+        assert exc429.value.retry_after == 30.0
+        assert exc429.value.latched is False
+        assert client.used_weight_1m == 2401
 
-    call_count_before = len(calls)
-    now[0] += 10.0
-    with pytest.raises(RateLimited) as latched:
-        await client.get("/fapi/v1/fundingInfo")
-    assert latched.value.latched is True
-    assert latched.value.retry_after == pytest.approx(20.0)
-    assert len(calls) == call_count_before  # transport NOT invoked
+        call_count_before = len(calls)
+        now[0] += 10.0
+        with pytest.raises(RateLimited) as latched:
+            await client.funding_info()
+        assert latched.value.latched is True
+        assert latched.value.retry_after == pytest.approx(20.0)
+        assert len(calls) == call_count_before  # transport NOT invoked
 
-    # After latch expires, calls resume
-    now[0] += 25.0
-    responses.append(_resp(200, []))
-    assert await client.get("/fapi/v1/fundingInfo") == []
+        # After latch expires, calls resume
+        now[0] += 25.0
+        outcomes.append(([], {"X-MBX-USED-WEIGHT-1M": "50"}))
+        assert await client.funding_info() == []
 
-    # 3) HTTP 418 without Retry-After latches for at least 120s
-    responses.append(_resp(418, {"code": -1003, "msg": "IP banned"}))
-    with pytest.raises(RateLimited) as exc418:
-        await client.get("/fapi/v1/premiumIndex")
-    assert exc418.value.status == 418
-    assert exc418.value.retry_after >= 120.0
-    assert exc418.value.latched is False
+        # 3) DDoSProtection (418) without Retry-After latches for >= 120s
+        outcomes.append((ccxt.DDoSProtection("418 IP banned"), {}))
+        with pytest.raises(RateLimited) as exc418:
+            await client.premium_index()
+        assert exc418.value.status == 418
+        assert exc418.value.retry_after >= 120.0
+        assert exc418.value.latched is False
 
-    now[0] += 119.0
-    with pytest.raises(RateLimited) as still_latched:
-        await client.get("/fapi/v1/exchangeInfo")
-    assert still_latched.value.latched is True
+        now[0] += 119.0
+        with pytest.raises(RateLimited) as still_latched:
+            await client.exchange_info()
+        assert still_latched.value.latched is True
 
-    # 4) HTTP 403 (firewall limit) latches like 429 with default 60s
-    now[0] += 5.0
-    responses.append(_resp(403, {"code": 0, "msg": "WAF limit"}))
-    with pytest.raises(RateLimited) as exc403:
-        await client.get("/fapi/v1/exchangeInfo")
-    assert exc403.value.status == 403
-    assert exc403.value.retry_after == 60.0
-    assert exc403.value.latched is False
+        # 4) HTTP 403 (firewall limit) latches like 429 with default 60s
+        now[0] += 5.0
+        outcomes.append((ccxt.DDoSProtection("403 WAF limit"), {}))
+        with pytest.raises(RateLimited) as exc403:
+            await client.exchange_info()
+        assert exc403.value.status == 403
+        assert exc403.value.retry_after == 60.0
+        assert exc403.value.latched is False
 
-    before_403_latched = len(calls)
-    now[0] += 20.0
-    with pytest.raises(RateLimited) as latched403:
-        await client.get("/fapi/v1/fundingInfo")
-    assert latched403.value.status == 403
-    assert latched403.value.latched is True
-    assert latched403.value.retry_after == pytest.approx(40.0)
-    assert len(calls) == before_403_latched
+        before_403_latched = len(calls)
+        now[0] += 20.0
+        with pytest.raises(RateLimited) as latched403:
+            await client.funding_info()
+        assert latched403.value.status == 403
+        assert latched403.value.latched is True
+        assert latched403.value.retry_after == pytest.approx(40.0)
+        assert len(calls) == before_403_latched
 
-    # 5) Invalid JSON from response.json() becomes BinanceHttpError, not raw error
-    now[0] += 45.0
-    bad_json_resp = SimpleNamespace(
-        status=200,
-        headers={},
-        json=AsyncMock(side_effect=json.JSONDecodeError("bad", "<html>", 0)),
-    )
-    responses.append(bad_json_resp)
-    with pytest.raises(BinanceHttpError, match="invalid JSON"):
-        await client.get("/fapi/v1/exchangeInfo")
+        # 5) Invalid JSON (ccxt.BadResponse) becomes BinanceRestError, no retry
+        now[0] += 45.0
+        before_bad = len(calls)
+        outcomes.append((ccxt.BadResponse("<html>bad</html>"), {}))
+        with pytest.raises(BinanceRestError, match="invalid JSON"):
+            await client.exchange_info()
+        assert len(calls) == before_bad + 1
 
-    # 5b) Non-finite Retry-After (inf, -inf, nan) falls back to default, never inf
-    for bad_ra in ("inf", "-inf", "nan"):
-        now[0] += 130.0
-        responses.append(_resp(429, {"code": -1003}, headers={"Retry-After": bad_ra}))
-        with pytest.raises(RateLimited) as exc_bad_ra:
-            await client.get("/fapi/v1/exchangeInfo")
-        assert exc_bad_ra.value.retry_after == 60.0
+        # 5b) Non-finite Retry-After (inf, -inf, nan) falls back to default, never inf
+        for bad_ra in ("inf", "-inf", "nan"):
+            now[0] += 130.0
+            outcomes.append((ccxt.RateLimitExceeded("429"), {"Retry-After": bad_ra}))
+            with pytest.raises(RateLimited) as exc_bad_ra:
+                await client.exchange_info()
+            assert exc_bad_ra.value.retry_after == 60.0
 
-    # 6) HTTP 451 / 400 raises BinanceHttpError immediately with zero retries
-    now[0] += 65.0
-    responses.append(_resp(451, {"code": 0, "msg": "Service unavailable from US"}))
-    before_451 = len(calls)
-    with pytest.raises(BinanceHttpError) as exc451:
-        await client.get("/fapi/v1/exchangeInfo")
-    assert exc451.value.status == 451
-    assert len(calls) == before_451 + 1
-
-    # 7) Real aiohttp.ClientSession encodes non-ASCII params into percent-encoded UTF-8
-    captured_urls: list[str] = []
-
-    class _FakeRespCM:
-        async def __aenter__(self):
-            return _resp(200, {"symbol": "币安人生USDT"})
-
-        async def __aexit__(self, *args):
-            return None
-
-    async with aiohttp.ClientSession() as real_session:
-
-        def _capture_get(url, *, params=None, **kwargs):
-            captured_urls.append(str(URL(url).update_query(params)))
-            return _FakeRespCM()
-
-        real_session.get = _capture_get
-        session_client = BinanceHttpClient(
-            "https://fapi.binance.com", session=real_session
+        # 6) HTTP 451 raises BinanceRestError immediately with zero retries
+        now[0] += 65.0
+        outcomes.append(
+            (ccxt.ExchangeNotAvailable("451 Service unavailable from US"), {})
         )
-        res = await session_client.get(
-            "/fapi/v1/ticker/24hr", params={"symbol": "币安人生USDT"}
+        before_451 = len(calls)
+        with pytest.raises(BinanceRestError) as exc451:
+            await client.exchange_info()
+        assert exc451.value.status == 451
+        assert len(calls) == before_451 + 1
+
+        # 7) Pure network errors retry up to network_retries times
+        outcomes.append((ccxt.RequestTimeout("timed out"), {}))
+        outcomes.append(([], {"X-MBX-USED-WEIGHT-1M": "60"}))
+        res_retry = await client.funding_info()
+        assert res_retry == []
+        assert sleeps == [0.5]
+
+        # 8) Tiered kline weights and WeightBudget enforcement
+        assert kline_request_weight(1) == 1
+        assert kline_request_weight(99) == 1
+        assert kline_request_weight(100) == 2
+        assert kline_request_weight(499) == 2
+        assert kline_request_weight(500) == 5
+        assert kline_request_weight(1000) == 5
+        assert kline_request_weight(1500) == 10
+
+        outcomes.append(([], {"X-MBX-USED-WEIGHT-1M": "65"}))
+        outcomes.append(([], {"X-MBX-USED-WEIGHT-1M": "70"}))
+        await client.klines("BTCUSDT", limit=500, enforce_budget=True)  # weight 5
+        await client.klines("ETHUSDT", limit=500, enforce_budget=True)  # weight 5
+        with pytest.raises(BudgetExceeded):
+            await client.klines("SOLUSDT", limit=1, enforce_budget=True)
+
+        # Used weight > 1800 also pauses budgeted calls
+        now[0] += 61.0
+        client.used_weight_1m = 1801
+        with pytest.raises(BudgetExceeded):
+            await client.klines("SOLUSDT", limit=1, enforce_budget=True)
+
+        # 9) Concurrent requests read their own last_response_headers via wrapped fetch
+        client.used_weight_1m = 0
+        gate = asyncio.Event()
+        seen_weights: list[int | None] = []
+        c_exchange = ccxt.binanceusdm({"enableRateLimit": False})
+
+        async def concurrent_fetch(url, method="GET", headers=None, body=None):
+            if "fundingInfo" in str(url):
+                await gate.wait()
+                c_exchange.last_response_headers = {"X-MBX-USED-WEIGHT-1M": "777"}
+                return []
+            c_exchange.last_response_headers = {"X-MBX-USED-WEIGHT-1M": "123"}
+            gate.set()
+            return {"symbols": []}
+
+        c_client = BinanceRestClient(
+            exchange=c_exchange,
+            fetch_transport=concurrent_fetch,
+            clock=lambda: now[0],
         )
-        assert res["symbol"] == "币安人生USDT"
-    assert len(captured_urls) == 1
-    assert "%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT" in captured_urls[0]
+        try:
+
+            async def _first():
+                res = await c_client.funding_info()
+                seen_weights.append(c_client.used_weight_1m)
+                return res
+
+            await asyncio.gather(_first(), c_client.exchange_info())
+            assert c_client.used_weight_1m == 777
+            assert 777 in seen_weights
+        finally:
+            await c_client.close()
+            await c_exchange.close()
+    finally:
+        await client.close()
+        await exchange.close()
 
 
 def _make_mock_client(
@@ -615,7 +667,7 @@ def _make_mock_client(
     funding: object = None,
     tickers: object = None,
     marks: object = None,
-) -> BinanceHttpClient:
+) -> BinanceRestClient:
     default_funding = [
         {
             "symbol": s["symbol"],
@@ -631,21 +683,20 @@ def _make_mock_client(
     ]
     default_marks = [{"symbol": s["symbol"], "markPrice": "10.0"} for s in symbols]
     payloads = {
-        "/fapi/v1/exchangeInfo": {"symbols": symbols},
-        "/fapi/v1/fundingInfo": default_funding if funding is None else funding,
-        "/fapi/v1/ticker/24hr": default_tickers if tickers is None else tickers,
-        "/fapi/v1/premiumIndex": default_marks if marks is None else marks,
+        "/exchangeInfo": {"symbols": symbols},
+        "/fundingInfo": default_funding if funding is None else funding,
+        "/ticker/24hr": default_tickers if tickers is None else tickers,
+        "/premiumIndex": default_marks if marks is None else marks,
     }
 
-    async def transport(url, params=None, timeout=15.0):
-        for path, body in payloads.items():
-            if url.endswith(path):
-                return SimpleNamespace(
-                    status=200, headers={}, json=AsyncMock(return_value=body)
-                )
+    async def transport(url, method="GET", headers=None, body=None):
+        text = str(url)
+        for path, body_val in payloads.items():
+            if text.endswith(path):
+                return body_val
         raise AssertionError(f"Unexpected URL {url}")
 
-    return BinanceHttpClient("https://fapi.binance.com", transport=transport)
+    return BinanceRestClient("https://fapi.binance.com", fetch_transport=transport)
 
 
 async def test_discovery_partial_response_guard_and_okx_failure():

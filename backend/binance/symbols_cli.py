@@ -12,7 +12,7 @@ from typing import Any, TextIO
 import asyncpg
 
 from backend.binance.discovery import OkxPublicSource, RefreshReport, refresh
-from backend.binance.http import BinanceHttpClient
+from backend.binance.rest import BinanceRestClient
 from backend.config.settings import get_settings
 
 
@@ -81,7 +81,7 @@ async def run_cli(
     argv: list[str] | None = None,
     *,
     pool: Any = None,
-    client: BinanceHttpClient | None = None,
+    client: BinanceRestClient | None = None,
     okx_source: Any = None,
     now: datetime | None = None,
     stdout: TextIO | None = None,
@@ -117,7 +117,7 @@ async def run_cli(
                 db_pool = None
 
     owns_client = client is None
-    bn_client = client or BinanceHttpClient(settings.binance_rest_url)
+    bn_client = client or BinanceRestClient(settings.binance_rest_url)
 
     owns_okx = okx_source is None
     okx = okx_source
