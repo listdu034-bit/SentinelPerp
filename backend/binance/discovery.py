@@ -601,8 +601,7 @@ async def refresh(
             hard_cap=hard_cap,
         )
         ranks = {
-            sym: idx
-            for idx, sym in enumerate(rank_by_volume(volumes_by_id), start=1)
+            sym: idx for idx, sym in enumerate(rank_by_volume(volumes_by_id), start=1)
         }
 
         report = RefreshReport(

@@ -403,9 +403,7 @@ def okx_match(
         candidate: tuple[str, int, int] | None = None
         if base in okx_by_base:
             candidate = (str(okx_by_base[base]["instId"]), 1, 0)
-        elif (
-            base in REVIEWED_OKX_ALIASES and REVIEWED_OKX_ALIASES[base] in okx_by_base
-        ):
+        elif base in REVIEWED_OKX_ALIASES and REVIEWED_OKX_ALIASES[base] in okx_by_base:
             okx_base = REVIEWED_OKX_ALIASES[base]
             candidate = (str(okx_by_base[okx_base]["instId"]), 1, 1)
         else:
