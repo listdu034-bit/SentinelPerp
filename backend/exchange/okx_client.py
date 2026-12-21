@@ -13,8 +13,11 @@ from urllib.parse import urlencode
 
 import httpx
 
+from backend.config.settings import get_settings
 from backend.exchange.contracts import ExchangeError, ExchangeUnavailable
 from backend.exchange.okx_keys import OkxEnv, OkxKeys
+
+BINANCE_TRADING_DISABLED_MSG = "当前数据源为币安，OKX 下单已停用"
 
 _signed_request = ContextVar("okx_signed_request", default=False)
 _AMBIGUOUS_POST_CODES = {"50001", "50004", "50013", "50026"}
@@ -94,6 +97,7 @@ class OkxClient:
         *,
         transport=None,
         allow_live_writes=False,
+        venue: str | None = None,
     ):
         if env != "live":
             raise ValueError("Invalid OKX environment")
@@ -101,9 +105,15 @@ class OkxClient:
         self._keys = keys
         self._env = env
         self._transport = transport
+        self._venue = venue
         self._write_endpoints = (
             WRITE_ENDPOINTS if allow_live_writes is True else frozenset()
         )
+
+    def _assert_writes_allowed(self) -> None:
+        venue = self._venue if self._venue is not None else get_settings().venue
+        if venue == "binance":
+            raise RuntimeError(BINANCE_TRADING_DISABLED_MSG)
 
     def _headers(
         self, path: str, timestamp: str, method="GET", body=""
@@ -175,6 +185,8 @@ class OkxClient:
         raise OkxUnavailable("无法读取 OKX 响应")
 
     async def _request(self, method: str, path: str, body="") -> list[dict]:
+        if method != "GET" or path in WRITE_ENDPOINTS:
+            self._assert_writes_allowed()
         if method != "GET" and (method != "POST" or path not in self._write_endpoints):
             raise ValueError(
                 "OKX write is restricted to approved endpoints for this client"
@@ -333,6 +345,7 @@ class OkxClient:
         return await self._get("/api/v5/trade/orders-algo-history?" + urlencode(params))
 
     async def set_leverage(self, inst_id, pos_side=None, lever: int = 1):
+        self._assert_writes_allowed()
         if isinstance(lever, bool) or not isinstance(lever, int) or lever < 1:
             raise ValueError("Invalid leverage")
         body = {"instId": inst_id, "lever": str(lever), "mgnMode": "isolated"}
@@ -341,6 +354,7 @@ class OkxClient:
         return await self._post("/api/v5/account/set-leverage", body)
 
     async def place_order(self, inst_id, side, pos_side, size, cl_ord_id, tp, sl):
+        self._assert_writes_allowed()
         if sl is None:
             raise ValueError("SL trigger price is required")
         algo: dict[str, str] = {}
@@ -369,6 +383,7 @@ class OkxClient:
         return rows[0]
 
     async def close_position(self, inst_id, pos_side=None):
+        self._assert_writes_allowed()
         body = {"instId": inst_id, "mgnMode": "isolated", "autoCxl": True}
         if pos_side is not None:
             body["posSide"] = pos_side

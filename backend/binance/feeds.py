@@ -73,12 +73,14 @@ class BinanceFeedManager:
         on_liquidation: Callable[[Any, float], Awaitable[None]],
         *,
         per_connection_limit: int = 180,
+        candle_closed_only: bool = True,
         liquidation_silence_warn_seconds: float = 1800.0,
         replace_timeout_seconds: float = REPLACE_TIMEOUT_SECONDS,
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], datetime] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
+        self.candle_closed_only = bool(candle_closed_only)
         self._callbacks = (
             (
                 "klines",
@@ -86,7 +88,7 @@ class BinanceFeedManager:
                 on_kline,
                 {
                     "candle_interval": "1m",
-                    "candle_closed_only": True,
+                    "candle_closed_only": self.candle_closed_only,
                     "timeout": 15,
                     "timeout_interval": 5,
                 },

@@ -4,8 +4,9 @@ import { isAxiosError } from 'axios';
 import { Link, useSearchParams } from 'react-router-dom';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
-import LiveAutoCard from '../components/LiveAutoCard';
+import LiveAutoCard, { LIVE_AUTO_ENDPOINT, LIVE_AUTO_QUERY_KEY } from '../components/LiveAutoCard';
 import AccountRows, { type Column } from '../components/AccountRows';
+import type { LiveAutoStatusResponse } from '../types';
 import { useContainerWidth } from '../signal/layout';
 import {
   exchangeAccountQuery, exchangePath, useExchangeContracts, useExchanges,
@@ -101,6 +102,19 @@ export default function Account() {
   const missingAccount = isAxiosError(error) && error.response?.status === 404;
   const notConfigured = (exchanges.data && !selected) || missingAccount;
   const account = selected && !missingAccount ? data : undefined;
+  const liveAuto = useQuery<LiveAutoStatusResponse>({
+    queryKey: LIVE_AUTO_QUERY_KEY,
+    queryFn: async () => (await authHttp.get<LiveAutoStatusResponse>(LIVE_AUTO_ENDPOINT)).data,
+    enabled: selectedId === 'okx',
+    refetchInterval: 30_000,
+    staleTime: 10_000,
+    retry: false,
+  });
+  const tradingDisabled = selectedId === 'okx' && Boolean(
+    liveAuto.data?.trading_disabled || liveAuto.data?.venue === 'binance',
+  );
+  const tradingDisabledReason =
+    liveAuto.data?.trading_disabled_reason?.trim() || '当前数据源为币安，OKX 下单已停用';
 
   return <div className="sg sg-page account-page" ref={containerRef}>
     <header className="sg-title-row">
@@ -116,11 +130,15 @@ export default function Account() {
             }} />
             <span>{exchange.name}</span>
           </label>)}
-        </div> : selected && <span className="sg-tag">{selected.name}</span>}
-        {selected && <span className="sg-tag sg-tag-danger">实盘</span>}
+        </div> : selected && <span className="sg-tag">{tradingDisabled ? 'OKX 账户' : selected.name}</span>}
+        {selected && <span className="sg-tag sg-tag-danger">{tradingDisabled ? '交易已停用' : '实盘'}</span>}
       </div>
       {account && <time className="sg-muted sg-number" dateTime={account.fetched_at}>更新于 {clock.format(new Date(account.fetched_at))}</time>}
     </header>
+    {tradingDisabled && <div className="sg-panel account-disabled-banner" role="note">
+      <strong>OKX 账户 · 交易已停用</strong>
+      <span>{tradingDisabledReason}</span>
+    </div>}
     {error && !notConfigured && <div className="sg-panel sg-inline-error account-error" role="alert">{selected?.name} 暂时读不到：{errorMessage(error)}</div>}
     {exchanges.error && !exchanges.data && <div className="sg-panel sg-inline-error account-error" role="alert">
       <p>交易所列表暂时读不到：{errorMessage(exchanges.error)}</p>

@@ -383,3 +383,52 @@ it('falls back to availUsdt and respects backend overrides for safe_leverage and
     '做空超过 3x：价格到止损前可能先被强平，亏掉该仓保证金',
   ]);
 });
+
+it('shows OKX account disabled banner and locks arming controls when trading_disabled is true', async () => {
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(
+    200,
+    makeStatus({
+      venue: 'binance',
+      trading_disabled: true,
+      trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
+      armed: false,
+      allow_long: true,
+      allow_short: false,
+    }),
+  );
+  renderCard({ totalEq: 12000 });
+  const card = screen.getByRole('region', { name: '实盘自动下单' });
+  expect(await within(card).findByText('OKX 账户 · 交易已停用：当前数据源为币安，OKX 下单已停用')).toBeTruthy();
+  expect(within(card).getByText('OKX 账户')).toBeTruthy();
+  expect(within(card).getByText('交易已停用')).toBeTruthy();
+
+  const armBtn = within(card).getByRole('button', { name: '开启实盘自动交易' }) as HTMLButtonElement;
+  const stopBtn = within(card).getByRole('button', { name: '停止自动交易' }) as HTMLButtonElement;
+  const longSwitch = within(card).getByRole('switch', { name: '允许做多' }) as HTMLButtonElement;
+  const shortSwitch = within(card).getByRole('switch', { name: '允许做空' }) as HTMLButtonElement;
+  const longSlider = within(card).getByRole('slider', { name: '做多杠杆' }) as HTMLInputElement;
+  expect(armBtn.disabled).toBe(true);
+  expect(stopBtn.disabled).toBe(true);
+  expect(longSwitch.disabled).toBe(true);
+  expect(shortSwitch.disabled).toBe(true);
+  expect(longSlider.disabled).toBe(true);
+
+  // If already armed, stop button remains accessible even when trading_disabled is true.
+  cleanup();
+  client.clear();
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(
+    200,
+    makeStatus({
+      venue: 'binance',
+      trading_disabled: true,
+      trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
+      armed: true,
+      allow_long: true,
+    }),
+  );
+  renderCard({ totalEq: 12000 });
+  const armedCard = screen.getByRole('region', { name: '实盘自动下单' });
+  await within(armedCard).findByText('OKX 账户');
+  const armedStop = within(armedCard).getByRole('button', { name: '停止自动交易' }) as HTMLButtonElement;
+  expect(armedStop.disabled).toBe(false);
+});

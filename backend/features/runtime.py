@@ -141,6 +141,14 @@ class M2Runtime:
         self._jev_breaker = CircuitBreaker()
         self._feature_summary_logged_at = None
 
+    @property
+    def _venue(self) -> str:
+        return getattr(self.settings, "venue", "okx")
+
+    @property
+    def _is_binance_venue(self) -> bool:
+        return bool(getattr(self.settings, "is_binance_venue", False))
+
     async def instruments(self):
         async with self.catalog_lock:
             now = datetime.now(timezone.utc)
@@ -149,6 +157,15 @@ class M2Runtime:
                 and (now - self.catalog_at).total_seconds()
                 < self.settings.instrument_refresh_seconds
             ):
+                return self.catalog
+            if self._is_binance_venue:
+                async with self.pool.acquire() as db:
+                    rows = await db.fetch(
+                        "SELECT symbol FROM public.bn_symbols "
+                        "WHERE status = 'active' ORDER BY symbol"
+                    )
+                self.catalog = {row["symbol"]: 1.0 for row in rows}
+                self.catalog_at = now
                 return self.catalog
             symbols = await self.discovery.discover_instruments()
             markets = self.discovery.exchange.markets.values()
@@ -780,7 +797,7 @@ class M2Runtime:
 
     async def top_warning_tick(self):
         async def write(db):
-            await run_top_warning(db, datetime.now(timezone.utc))
+            await run_top_warning(db, datetime.now(timezone.utc), venue=self._venue)
 
         try:
             await self._job("top_warning", write, with_connection=True)
@@ -799,7 +816,10 @@ class M2Runtime:
     async def cycle_watch_tick(self):
         async def write(db):
             await run_cycle_watch(
-                db, datetime.now(timezone.utc), state=self._cycle_watch_state
+                db,
+                datetime.now(timezone.utc),
+                state=self._cycle_watch_state,
+                venue=self._venue,
             )
 
         try:
@@ -825,37 +845,44 @@ class M2Runtime:
                 now,
                 state=self._pick_slots_state,
             )
-            trade_rows = await db.fetch(
-                "SELECT symbol, side, status, skip_reason FROM trade_bot_trades "
-                "WHERE exchange = 'okx' AND env = 'live' "
-                "AND ("
-                "(source IN ('jev', 'rule_top2') AND status IN ('pending', 'open')) "
-                "OR (status = 'skipped' AND skip_reason = 'thin_book' "
-                "AND created_at >= $1)"
-                ")",
-                now - timedelta(minutes=THIN_BOOK_EXCLUDE_MINUTES),
-            )
-            open_auto_rows = [
-                r for r in trade_rows if dict(r).get("skip_reason") != "thin_book"
-            ]
-            open_live_count = len(open_auto_rows)
-            held_syms = {r["symbol"] for r in open_auto_rows if dict(r).get("symbol")}
-            thin_book_keys = {
-                (r["symbol"], r["side"])
-                for r in trade_rows
-                if dict(r).get("skip_reason") == "thin_book"
-                and dict(r).get("symbol")
-                and dict(r).get("side") in {"long", "short"}
-            }
-            live_row = await db.fetchrow(
-                "SELECT jev_enabled, jev_max_positions FROM trade_bot_settings "
-                "WHERE exchange = 'okx' AND env = 'live'"
-            )
-            live_map = dict(live_row) if live_row else {}
-            live_armed = bool(live_map.get("jev_enabled"))
-            raw_max = live_map.get("jev_max_positions")
-            if raw_max is not None:
-                live_max_positions = min(DEFAULT_MAX_POSITIONS, max(1, int(raw_max)))
+            open_auto_rows = []
+            if not self._is_binance_venue:
+                trade_rows = await db.fetch(
+                    "SELECT symbol, side, status, skip_reason FROM trade_bot_trades "
+                    "WHERE exchange = 'okx' AND env = 'live' "
+                    "AND ("
+                    "(source IN ('jev', 'rule_top2') "
+                    "AND status IN ('pending', 'open')) "
+                    "OR (status = 'skipped' AND skip_reason = 'thin_book' "
+                    "AND created_at >= $1)"
+                    ")",
+                    now - timedelta(minutes=THIN_BOOK_EXCLUDE_MINUTES),
+                )
+                open_auto_rows = [
+                    r for r in trade_rows if dict(r).get("skip_reason") != "thin_book"
+                ]
+                open_live_count = len(open_auto_rows)
+                held_syms = {
+                    r["symbol"] for r in open_auto_rows if dict(r).get("symbol")
+                }
+                thin_book_keys = {
+                    (r["symbol"], r["side"])
+                    for r in trade_rows
+                    if dict(r).get("skip_reason") == "thin_book"
+                    and dict(r).get("symbol")
+                    and dict(r).get("side") in {"long", "short"}
+                }
+                live_row = await db.fetchrow(
+                    "SELECT jev_enabled, jev_max_positions FROM trade_bot_settings "
+                    "WHERE exchange = 'okx' AND env = 'live'"
+                )
+                live_map = dict(live_row) if live_row else {}
+                live_armed = bool(live_map.get("jev_enabled"))
+                raw_max = live_map.get("jev_max_positions")
+                if raw_max is not None:
+                    live_max_positions = min(
+                        DEFAULT_MAX_POSITIONS, max(1, int(raw_max))
+                    )
             obs_syms = {
                 r["symbol"]
                 for r in open_auto_rows
@@ -889,16 +916,19 @@ class M2Runtime:
             return
 
         slots = tick_info["slots"]
-        filter_env: NotListedEnv | None = "live" if live_armed else None
+        filter_env: NotListedEnv | None = (
+            "live" if (live_armed and not self._is_binance_venue) else None
+        )
         tradable: set[str] | None = None
-        if filter_env is not None:
+        if filter_env is not None and not self._is_binance_venue:
             tradable_fn = getattr(self.trader, "tradable_symbols", None)
             if callable(tradable_fn):
                 tradable = await tradable_fn(None, filter_env)
 
-        known_pos_fn = getattr(self.trader, "known_open_position_symbols", None)
-        if callable(known_pos_fn):
-            held_syms |= set(known_pos_fn() or ())
+        if not self._is_binance_venue:
+            known_pos_fn = getattr(self.trader, "known_open_position_symbols", None)
+            if callable(known_pos_fn):
+                held_syms |= set(known_pos_fn() or ())
 
         # Exclude held, thin-book (30m, by (symbol, side)), and unlisted BEFORE cap-12.
         jev_candidates, visible_keys, not_listed_syms = filter_jev_candidates(
@@ -939,6 +969,7 @@ class M2Runtime:
                 not_listed_symbols=not_listed_syms,
                 held_symbols=held_syms,
                 thin_book_keys=thin_book_keys,
+                venue=self._venue,
             )
         except Exception:
             log.exception("pick_slots Redis publish failed")
@@ -985,8 +1016,10 @@ class M2Runtime:
 
         live_dec_id = decision_id if (decision_id and has_decision_picks) else None
         if (
-            live_dec_id is not None or open_live_count > 0 or now.minute % 5 == 0
-        ) and not self.stopping:
+            not self._is_binance_venue
+            and (live_dec_id is not None or open_live_count > 0 or now.minute % 5 == 0)
+            and not self.stopping
+        ):
             task = asyncio.current_task()
             self.running.add(task)
             try:
@@ -1098,14 +1131,18 @@ class M2Runtime:
         self.explanations.start()
         if self.settings.m2_scheduler_enabled:
             periodic = [
-                ("features", self.feature_tick, 1, 10),
                 ("cycle_analysis", self.cycle_analysis_tick, 1, 55),
                 ("top_warning", self.top_warning_tick, 1, 45),
                 ("top_watch", self.top_watch_tick, 1, 50),
                 ("cycle_watch", self.cycle_watch_tick, 1, 52),
                 ("pick_slots", self.pick_slots_tick, 1, 54),
-                ("integrity", self.integrity_tick, 15, 10),
             ]
+            if not self._is_binance_venue:
+                periodic = [
+                    ("features", self.feature_tick, 1, 10),
+                    *periodic,
+                    ("integrity", self.integrity_tick, 15, 10),
+                ]
             for identifier, callback, minutes, second in periodic:
                 self.scheduler.add_job(
                     callback,
@@ -1117,16 +1154,17 @@ class M2Runtime:
                     coalesce=True,
                     misfire_grace_time=30,
                 )
-            self.scheduler.add_job(
-                self.hourly_tick,
-                "cron",
-                minute=12,
-                second=10,
-                id="hourly",
-                max_instances=1,
-                coalesce=True,
-                misfire_grace_time=30,
-            )
+            if not self._is_binance_venue:
+                self.scheduler.add_job(
+                    self.hourly_tick,
+                    "cron",
+                    minute=12,
+                    second=10,
+                    id="hourly",
+                    max_instances=1,
+                    coalesce=True,
+                    misfire_grace_time=30,
+                )
             self.scheduler.add_job(
                 self.phase_tick,
                 "cron",

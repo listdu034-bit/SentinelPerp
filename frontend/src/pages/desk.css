@@ -125,6 +125,51 @@
   box-shadow: 0 0 8px rgba(255, 59, 107, .22);
 }
 
+/* Binance venue / fresh-start compact notice bar */
+.dn-venue-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 20px;
+  border-bottom: 1px solid var(--dn-line);
+  background: rgba(46, 230, 214, .05);
+  font: 400 12px/1.35 var(--dn-mono);
+  color: var(--dn-secondary);
+}
+.dn-venue-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(46, 230, 214, .45);
+  background: rgba(46, 230, 214, .1);
+  color: var(--dn-cyan);
+  font: 600 11px/1.3 var(--dn-sans);
+}
+.dn-venue-text {
+  color: var(--dn-text);
+  overflow-wrap: anywhere;
+}
+.dn-venue-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--dn-line);
+  background: var(--dn-inner);
+  color: var(--dn-secondary);
+  font: 500 11px/1.3 var(--dn-sans);
+}
+.dn-acct-chip.is-disabled {
+  border-color: rgba(255, 59, 107, .55);
+  color: var(--dn-red);
+  background: rgba(255, 59, 107, .1);
+}
+@media (max-width: 640px) {
+  .dn-venue-bar { padding: 6px 12px; font-size: 11.5px; }
+}
+
 /* Desk header system health chip & popover / mobile sheet */
 .dn-health-chip {
   appearance: none;

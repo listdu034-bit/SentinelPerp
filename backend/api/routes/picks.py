@@ -7,6 +7,8 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from backend.api.dependencies import get_db, get_redis
+from backend.api.pipeline import request_venue
+from backend.config.settings import venue_cache_key
 from backend.library.case_anchors import CaseSignalsSummary, read_case_signals_summary
 from backend.opportunities.chooser import (
     LATEST_DECISION_SQL,
@@ -58,15 +60,18 @@ class PickSlotsResponse(BaseModel):
 
 
 @router.get("/paper-short", response_model=PaperShortSummary)
-async def paper_short_summary(db=Depends(get_db), redis=Depends(get_redis)):
+async def paper_short_summary(
+    request: Request, db=Depends(get_db), redis=Depends(get_redis)
+):
+    cache_key = venue_cache_key(PAPER_SHORT_CACHE_KEY, request_venue(request))
     if redis is not None:
-        cached = await redis.get(PAPER_SHORT_CACHE_KEY)
+        cached = await redis.get(cache_key)
         if cached:
             return PaperShortSummary.model_validate_json(cached)
     result = await read_paper_short_summary(db)
     if redis is not None:
         await redis.set(
-            PAPER_SHORT_CACHE_KEY,
+            cache_key,
             result.model_dump_json(),
             ex=PAPER_SHORT_CACHE_TTL,
         )
@@ -74,15 +79,18 @@ async def paper_short_summary(db=Depends(get_db), redis=Depends(get_redis)):
 
 
 @router.get("/case-signals", response_model=CaseSignalsSummary)
-async def case_signals_summary(db=Depends(get_db), redis=Depends(get_redis)):
+async def case_signals_summary(
+    request: Request, db=Depends(get_db), redis=Depends(get_redis)
+):
+    cache_key = venue_cache_key(CASE_SIGNALS_CACHE_KEY, request_venue(request))
     if redis is not None:
-        cached = await redis.get(CASE_SIGNALS_CACHE_KEY)
+        cached = await redis.get(cache_key)
         if cached:
             return CaseSignalsSummary.model_validate_json(cached)
     result = await read_case_signals_summary(db)
     if redis is not None:
         await redis.set(
-            CASE_SIGNALS_CACHE_KEY,
+            cache_key,
             result.model_dump_json(),
             ex=CASE_SIGNALS_CACHE_TTL,
         )
@@ -91,8 +99,11 @@ async def case_signals_summary(db=Depends(get_db), redis=Depends(get_redis)):
 
 @router.get("/slots", response_model=PickSlotsResponse)
 async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_redis)):
+    venue = request_venue(request)
+    cache_key = venue_cache_key(SLOTS_CACHE_KEY, venue)
+    slots_key = venue_cache_key(PICK_SLOTS_REDIS_KEY, venue)
     if redis is not None:
-        cached = await redis.get(SLOTS_CACHE_KEY)
+        cached = await redis.get(cache_key)
         if cached:
             return PickSlotsResponse.model_validate_json(cached)
 
@@ -116,7 +127,7 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
     slot_entries: list[tuple[SlotItem, bool]] = []
     long_sample_n = 0
     short_sample_n = 0
-    raw_redis = await redis.get(PICK_SLOTS_REDIS_KEY) if redis is not None else None
+    raw_redis = await redis.get(slots_key) if redis is not None else None
     if raw_redis:
         try:
             snap = json.loads(raw_redis)
@@ -177,5 +188,5 @@ async def pick_slots(request: Request, db=Depends(get_db), redis=Depends(get_red
         ),
     )
     if redis is not None:
-        await redis.set(SLOTS_CACHE_KEY, result.model_dump_json(), ex=SLOTS_CACHE_TTL)
+        await redis.set(cache_key, result.model_dump_json(), ex=SLOTS_CACHE_TTL)
     return result

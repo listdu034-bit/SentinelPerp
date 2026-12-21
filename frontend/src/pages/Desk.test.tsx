@@ -1820,7 +1820,7 @@ it('shows observation queue count and names in desk header and opens/closes dial
   expect(within(dialog).getByText('BTC-USDT-SWAP')).toBeTruthy();
   expect(
     within(dialog).getByText(
-      '“仅 K 线”的币只保留 1 分钟 K 线，其他数据暂停采集，停采期间的数据补不回来；“参考模式”只停 OKX 逐笔成交。对 OKX 和币安同时生效。',
+      '“仅 K 线”的币只保留币安 1 分钟 K 线，其他数据暂停采集，停采期间的数据补不回来；“参考模式”仅作大盘参考，不参与信号排名。',
     ),
   ).toBeTruthy();
 
@@ -1899,4 +1899,141 @@ it('shows fallback dash and remains clickable when observation queue query fails
   const dialog = await screen.findByRole('dialog', { name: '观察队列' });
   expect(await within(dialog).findByRole('alert')).toBeTruthy();
   expect(within(dialog).getByRole('button', { name: '重试' })).toBeTruthy();
+});
+
+it('renders Binance fresh-start notice and clean empty states on 0-24h history', async () => {
+  const freshDesk: DeskData = {
+    generated_at: '2026-12-21T13:12:00Z',
+    market_minute_at: '2026-12-21T13:11:00Z',
+    header: {
+      venue: 'binance',
+      data_since: '2026-12-21T08:42:00Z',
+      history_hours: 4.5,
+      trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
+      contracts: 512,
+      latest_final_minute: '2026-12-21T13:05:00Z',
+      open_up_cycles: 0,
+      squeeze_count: 0,
+      fall_squeeze_count: 0,
+      avoid_count: 0,
+      lit_count: 0,
+      top_watch_24h_count: 0,
+      bot_enabled: false,
+      bot_paused: true,
+      bot_state: 'paused',
+      pipeline: { time: '2026-12-21T13:12:00Z', latest_final_minute: '2026-12-21T13:05:00Z' },
+    },
+    default_symbol: '1000PEPE-USDT-SWAP',
+    stars: [
+      {
+        symbol: '1000PEPE-USDT-SWAP', live_phase: 'range', color_band: 'other', vol_x: null, rank: null,
+        price: 0.00001182, change_24h: null, cycle_rise: null, oi_coins_multiple: null,
+        ls: 1.02, tp: 0.98, funding: 0.0001, oi: 2_500_000, oi_coins: 211_505_922_165,
+        squeeze_funding_bps: null, top_watch_at: null, is_lit: false, has_open_cycle: false,
+      },
+    ],
+    feed: [],
+    heat_mode: 'top_liq',
+    heat_end: '2026-12-21T13:10:00Z',
+    heat: [],
+    paper: {
+      top_watch: { window_days: 30, n: 0, settled: 0, win: 0, lose: 0, neither: 0, mean_short_return_24h: null },
+      rocket: {
+        window_days: 60, n: 0, settled: 0, blocked_n: 0,
+        mean_x1: null, mean_x2: null, mean_rand_x1: null, mean_rand_x2: null, win_share_x1: null,
+      },
+    },
+  };
+  mock.resetHandlers();
+  mock.onGet('/api/desk').reply(200, freshDesk);
+  mock.onGet(/\/api\/desk\/chart\/.+/).reply(200, {
+    symbol: '1000PEPE-USDT-SWAP',
+    bar: '1H',
+    watch_line: null,
+    buckets: [],
+    phase_portrait: null,
+  });
+  mock.onGet('/api/picks/slots').reply(200, {
+    ...makeSlotsFixture(),
+    total_candidates: 0,
+    slots: [],
+  });
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    venue: 'binance',
+    trading_disabled: true,
+    trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
+    positions: [],
+    closed_trades: [],
+  }));
+
+  renderDesk();
+  const venueBar = await screen.findByRole('note');
+  expect(within(venueBar).getByText('币安')).toBeTruthy();
+  expect(within(venueBar).getByText('数据自 12-21 起重新积累 · 4.5 小时')).toBeTruthy();
+  expect(within(venueBar).getByText('积累中')).toBeTruthy();
+  expect(await screen.findByText('积累中 · 暂无符合规则的币')).toBeTruthy();
+  expect(await screen.findByText('数据积累中，暂无上涨周期相位数据')).toBeTruthy();
+  expect(await screen.findByText('交易已停用 · OKX 下单已停用')).toBeTruthy();
+});
+
+it('shows green normal health for Binance pipeline without OKX trade_shards and with tls NOT_COLLECTED', async () => {
+  const realNow = Date.now;
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(nowIso));
+  try {
+    const bnPipeline = makePipelineFixture({
+      venue: 'binance',
+      expected_symbols: 512,
+      window_rows: 512 * 60,
+      window_final_rows: 512 * 60,
+      sources: {
+        trade: { VALID: 512 * 60 },
+        book: { VALID: 512 * 60 },
+        obi: { VALID: 512 * 60 },
+        oi: { VALID: 512 * 60 },
+        funding: { VALID: 512 * 60 },
+        basis: { VALID: 512 * 60 },
+        liq: { NONE_OBSERVED: 512 * 60 },
+        als: { VALID: 512 * 60 },
+        tls: { NOT_COLLECTED: 512 * 60 },
+        tps: { VALID: 512 * 60 },
+      },
+      collector: {
+        heartbeat_age_seconds: 4,
+        instruments: 512,
+        streams: { kline: Date.parse(nowIso) / 1000 - 5, mark: Date.parse(nowIso) / 1000 - 5 },
+        write: null,
+        loop: null,
+        book_rest: null,
+        mark_index: null,
+        long_short: null,
+        completeness: null,
+      },
+    });
+    const emptyQuality: QualityOverview = {
+      time: nowIso,
+      integrity: { runs: [], latest: null },
+      queue: null,
+      events: { start: '2026-12-14T14:35:00Z', end: nowIso, groups: [] },
+      degraded: false,
+    };
+
+    expect(combineHealthVerdicts(bnPipeline, emptyQuality, Date.parse(nowIso)).level).toBe('ok');
+
+    apiMock.onGet('/status/pipeline').reply(200, bnPipeline);
+    apiMock.onGet('/quality/overview').reply(200, emptyQuality);
+
+    renderDesk();
+    const banner = screen.getByRole('region', { name: '交易台概览' });
+    const chip = await within(banner).findByRole('button', { name: '系统 正常' });
+    expect(chip.getAttribute('data-health-level')).toBe('ok');
+
+    fireEvent.click(chip);
+    const popover = await screen.findByLabelText('系统健康');
+    expect(within(popover).getByText('币安模式未启用')).toBeTruthy();
+    expect(within(popover).getByText('币安模式直算')).toBeTruthy();
+    const sourcesGroup = within(popover).getByLabelText('10 个数据源状态');
+    expect(within(sourcesGroup).getByLabelText('大户多空比（人数） 正常')).toBeTruthy();
+  } finally {
+    Date.now = realNow;
+  }
 });

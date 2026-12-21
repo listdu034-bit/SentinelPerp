@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from math import isfinite
 from typing import Any
 
 import asyncpg
@@ -320,6 +321,54 @@ def _build_kline_row(
         source=source,
         receipt_timestamp=receipt,
     )
+
+
+def parse_kline_quote(
+    obj_or_raw: Any,
+    symbol_map: Mapping[str, str],
+) -> tuple[str, float, datetime] | None:
+    """Extract (symbol, close_price, event_time) from any valid 1m kline."""
+    raw = getattr(obj_or_raw, "raw", obj_or_raw)
+    if not isinstance(raw, Mapping):
+        return None
+    if isinstance(raw.get("data"), Mapping) and "k" not in raw:
+        raw = raw["data"]
+    k = raw["k"] if "k" in raw else raw
+    if not isinstance(k, Mapping):
+        return None
+    interval = k.get("i")
+    if interval is not None and interval != "1m":
+        return None
+
+    bn_symbol = k.get("s") or raw.get("s")
+    if not isinstance(bn_symbol, str) or not bn_symbol:
+        return None
+    symbol = symbol_map.get(bn_symbol)
+    if symbol is None:
+        return None
+
+    close_d = _to_decimal(k.get("c"))
+    if close_d is None or close_d <= 0:
+        return None
+    price = float(close_d)
+    if not isfinite(price) or price <= 0:
+        return None
+
+    event_time = _ms_to_utc(raw.get("E"))
+    if event_time is None:
+        ts = getattr(obj_or_raw, "timestamp", None)
+        if ts is not None and not isinstance(ts, bool):
+            try:
+                ts_f = float(ts)
+            except (TypeError, ValueError):
+                ts_f = 0.0
+            if ts_f > 0 and isfinite(ts_f):
+                event_time = datetime.fromtimestamp(ts_f, tz=timezone.utc)
+    if event_time is None:
+        event_time = _ms_to_utc(k.get("t"))
+    if event_time is None:
+        return None
+    return symbol, price, event_time
 
 
 def parse_kline_event(

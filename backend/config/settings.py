@@ -6,6 +6,18 @@ from typing import Literal
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+VENUE_EXCHANGES: dict[str, str] = {"okx": "OKX", "binance": "BINANCE"}
+
+
+def venue_exchange(venue: str = "okx") -> str:
+    """Return the canonical uppercase exchange name for the active venue."""
+    return VENUE_EXCHANGES[venue]
+
+
+def venue_cache_key(key: str, venue: str = "okx") -> str:
+    """Namespace Redis cache keys on non-OKX venues while keeping OKX unchanged."""
+    return key if venue == "okx" else f"{venue}:{key}"
+
 
 class Settings(BaseSettings):
     """All runtime tuning knobs; names map directly to environment variables."""
@@ -64,6 +76,7 @@ class Settings(BaseSettings):
     jev_base_url: str = "https://api.typesafe.ai"
     jev_model: str = "jev-latest"
     log_level: str = "INFO"
+    venue: Literal["okx", "binance"] = "okx"
     okx_market_filter: str = "*-USDT-SWAP"
     okx_rest_url: str = "https://www.okx.com"
     binance_rest_url: str = "https://fapi.binance.com"
@@ -135,6 +148,17 @@ class Settings(BaseSettings):
     feed_handler_slow_seconds: float = Field(1.0, gt=0)
     feed_lag_threshold_seconds: float = Field(5.0, gt=0)
     feed_lag_clear_seconds: float = Field(1.0, gt=0)
+
+    @property
+    def is_binance_venue(self) -> bool:
+        return self.venue == "binance"
+
+    @property
+    def exchange_name(self) -> str:
+        return venue_exchange(self.venue)
+
+    def cache_key(self, key: str) -> str:
+        return venue_cache_key(key, self.venue)
 
     def ai_store(self):
         from backend.config.key_store import KeyStore

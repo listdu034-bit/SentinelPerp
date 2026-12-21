@@ -64,6 +64,10 @@ export type DeskBotState = 'running' | 'paused' | 'disarmed';
 export type DeskBotDirections = '多空' | '只做多' | '只做空';
 
 export interface DeskHeaderData {
+  venue?: 'okx' | 'binance';
+  data_since?: string | null;
+  history_hours?: number | null;
+  trading_disabled_reason?: string | null;
   contracts: number;
   latest_final_minute: string | null;
   open_up_cycles: number;
@@ -840,6 +844,38 @@ export interface BotChipDisplay {
   active: boolean;
 }
 
+export function formatFreshStartNotice(
+  header: DeskHeaderData | undefined,
+  nowMs: number,
+): string | null {
+  if (!header) return null;
+  if (header.venue !== 'binance' && !header.data_since) return null;
+  const since = header.data_since ?? '2026-12-21T08:42:00Z';
+  const mdMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(since);
+  const md = mdMatch ? `${mdMatch[2]}-${mdMatch[3]}` : '12-21';
+  const parsedSince = Date.parse(since);
+  const hours =
+    typeof header.history_hours === 'number' && Number.isFinite(header.history_hours)
+      ? Math.max(0, header.history_hours)
+      : Number.isFinite(parsedSince)
+        ? Math.max(0, (nowMs - parsedSince) / 3_600_000)
+        : null;
+  if (hours == null) return `数据自 ${md} 起重新积累`;
+  if (hours < 1) return `数据自 ${md} 起重新积累 · < 1 小时`;
+  const formatted = hours >= 24 ? `${Math.round(hours)}` : `${Number(hours.toFixed(1))}`;
+  return `数据自 ${md} 起重新积累 · ${formatted} 小时`;
+}
+
+export function isFreshStartAccumulating(header: DeskHeaderData | undefined): boolean {
+  if (!header) return false;
+  if (header.venue !== 'binance' && !header.data_since) return false;
+  return (
+    typeof header.history_hours === 'number'
+    && Number.isFinite(header.history_hours)
+    && header.history_hours < 24
+  );
+}
+
 export function botChipState(header: DeskHeaderData | undefined): BotChipDisplay {
   if (!header) return { label: '自动交易 —', tone: 'paused', active: false };
   const state: DeskBotState =
@@ -852,6 +888,9 @@ export function botChipState(header: DeskHeaderData | undefined): BotChipDisplay
       tone: 'running',
       active: true,
     };
+  }
+  if (header.trading_disabled_reason?.trim()) {
+    return { label: '交易已停用', tone: 'paused', active: false };
   }
   if (state === 'disarmed') {
     const raw = header.bot_disarm_reason?.trim() ?? '';

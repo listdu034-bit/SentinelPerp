@@ -264,10 +264,15 @@ function RuleForwardPanel({
 }
 
 function RulesView({ data }: { data: LibraryRulesResponse }) {
+  const showBinanceThresholdNote =
+    data.venue !== 'okx' && !data.banner.includes('规则沿用原阈值，尚未用币安数据验证');
   return (
     <div className="cycle-rules-view">
       <div className="sg-panel cycle-rules-banner" role="status">
         <strong>{data.banner}</strong>
+        {showBinanceThresholdNote && (
+          <p className="cycle-rules-venue-note">规则沿用原阈值，尚未用币安数据验证</p>
+        )}
         <span>
           口径：已完成非 BTC/ETH 周期 · 涨法/见顶完整样本 {number(data.denominators.st_full, 0)} 个
           （数据不足排除 {number(data.denominators.st_insufficient, 0)} 个）· 下跌已归类 {number(data.denominators.fall_labeled, 0)} 个
@@ -492,7 +497,13 @@ export default function DirectionalCycles() {
     {tab === 'complete' && <>
       {query.isPending && <p role="status">读取周期…</p>}
       {query.isError && <p role="alert">周期暂时无法读取。</p>}
-      {query.isSuccess && !rows.length && <p>没有符合条件的周期。</p>}
+      {query.isSuccess && !rows.length && (
+        <p>
+          {stats.data?.total === 0 && !symbol && !type && !riseType && !topType && !fallType
+            ? '数据积累中，暂无已完成周期。'
+            : '没有符合条件的周期。'}
+        </p>
+      )}
       {!!rows.length && <>
         <div className="sg-panel lib-table cycle-table-wrap">
           <table aria-label="已完成周期">

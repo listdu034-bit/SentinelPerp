@@ -276,6 +276,9 @@ export interface LiveAutoPerformance {
 }
 
 export interface LiveAutoStatusResponse {
+  venue?: "okx" | "binance" | string | null;
+  trading_disabled?: boolean;
+  trading_disabled_reason?: string | null;
   armed: boolean;
   allow_long: boolean;
   allow_short: boolean;

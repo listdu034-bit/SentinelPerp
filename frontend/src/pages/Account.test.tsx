@@ -215,3 +215,42 @@ it('renders cards at phone width for positions without manual close controls', a
   expect(screen.queryByRole('region', { name: '操作记录' })).toBeNull();
   expect(view.container.querySelectorAll('.account-card')).toHaveLength(1);
 });
+
+it('labels OKX account as trading disabled when venue is binance while keeping account data visible', async () => {
+  mock.onGet(endpoint).reply(200, account);
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, {
+    venue: 'binance',
+    trading_disabled: true,
+    trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
+    armed: false,
+    allow_long: true,
+    allow_short: false,
+    order_source: 'jev',
+    auto_leverage: 1,
+    pct: 0.05,
+    max_notional_usdt: 100,
+    max_positions: 5,
+    daily_loss_pct: 0.03,
+    consecutive_errors: 0,
+    disarm_reason: null,
+    armed_at: null,
+    disarmed_at: null,
+    last_run: null,
+    key_configured: true,
+    jev_key_configured: true,
+    open_count: 0,
+    today_realized: 0,
+    unrealized_pnl: 0,
+    positions: [],
+    closed_trades: [],
+  });
+  show();
+  expect(await screen.findByText('12,000.00')).toBeTruthy();
+  expect(await screen.findByText('OKX 账户 · 交易已停用')).toBeTruthy();
+  expect(screen.getAllByText('当前数据源为币安，OKX 下单已停用').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('OKX 账户').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('交易已停用').length).toBeGreaterThan(0);
+  const liveAuto = screen.getByRole('region', { name: '实盘自动下单' });
+  expect((within(liveAuto).getByRole('button', { name: '开启实盘自动交易' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((within(liveAuto).getByRole('switch', { name: '允许做多' }) as HTMLButtonElement).disabled).toBe(true);
+});

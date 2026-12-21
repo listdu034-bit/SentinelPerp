@@ -113,3 +113,9 @@ it('shows a dated 60-day phase strip and a text legend on the phone', async () =
   expect(region.getAllByRole('listitem')).toHaveLength(60);
   expect(region.getByText('数据不足', { exact: true })).toBeTruthy();
 });
+
+it('shows accumulating empty state when no phase rows exist on fresh start', async () => {
+  page('BTC-USDT-SWAP');
+  const region = within(screen.getByRole('region', { name: '60 天阶段' }));
+  expect(await region.findByText('数据积累中，暂无阶段历史')).toBeTruthy();
+});

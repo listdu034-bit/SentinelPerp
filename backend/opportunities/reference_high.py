@@ -15,6 +15,7 @@ from backend.opportunities.top_warning import LOW_DAYS
 RULE_VERSION = "v2.1"
 HOURLY_PUBLISH_DELAY = HOUR + timedelta(minutes=13)
 CYCLE_HOURLY_MAX_LOOKBACK = timedelta(days=90)
+LOW30_FULL_HOURS = LOW_DAYS * 24
 HighSource = Literal["cycle", "low30"]
 
 # Exact open-cycle filter shared across all consumers (rule v2.1, 2026-12-16):
@@ -92,6 +93,39 @@ FROM lows l
 LEFT JOIN highs h ON h.symbol = l.symbol
 """
 
+LOW30_BINANCE_HOURLY_HIGHS_SQL = """
+WITH base AS MATERIALIZED (
+    SELECT symbol, hour, low, coalesce(high, close) AS high_val
+    FROM feature_hourly
+    WHERE hour >= $1 AND hour < $2
+      AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))
+), counts AS (
+    SELECT symbol,
+           count(*) FILTER (WHERE low > 0 AND low < 'Infinity') AS low_hours
+    FROM base
+    GROUP BY symbol
+), lows AS (
+    SELECT DISTINCT ON (symbol)
+           symbol, low AS low30, hour AS low30_at
+    FROM base
+    WHERE low > 0 AND low < 'Infinity'
+    ORDER BY symbol, low ASC, hour DESC
+), highs AS (
+    SELECT DISTINCT ON (b.symbol)
+           b.symbol, b.high_val AS high_since_low, b.hour AS high_at
+    FROM base b
+    JOIN lows l ON l.symbol = b.symbol AND b.hour >= l.low30_at
+    WHERE b.high_val > 0 AND b.high_val < 'Infinity'
+    ORDER BY b.symbol, b.high_val DESC, b.hour ASC
+)
+SELECT l.symbol, l.low30, l.low30_at, h.high_since_low, h.high_at,
+       c.low_hours, bs.onboard_at
+FROM lows l
+JOIN counts c ON c.symbol = l.symbol
+LEFT JOIN highs h ON h.symbol = l.symbol
+LEFT JOIN public.bn_symbols bs ON bs.symbol = l.symbol
+"""
+
 LOW30_MINUTE_HIGHS_SQL = """
 WITH win AS MATERIALIZED (
     SELECT symbol, time, price_low,
@@ -150,6 +184,33 @@ def usable(value) -> float | None:
 def latest_published_hour(now: datetime) -> datetime:
     """Latest feature_hourly bar h where h + 1h + 13m <= now."""
     return floor_hour(now - HOURLY_PUBLISH_DELAY)
+
+
+def _ceil_hour(stamp: datetime) -> datetime:
+    floored = floor_hour(stamp)
+    return floored if floored == stamp else floored + HOUR
+
+
+def has_sufficient_low30_history(
+    *,
+    low_hours: int,
+    onboard_at: datetime | None,
+    as_of: datetime,
+) -> bool:
+    """Binance fresh-start guard: need >= 720h OR complete hours since onboard_at."""
+    end = floor_hour(as_of)
+    if low_hours >= LOW30_FULL_HOURS:
+        return True
+    if onboard_at is None:
+        return False
+    window_start = end - LOW30_FULL_HOURS * HOUR
+    if onboard_at <= window_start:
+        return False
+    first_complete_hour = _ceil_hour(onboard_at)
+    if end <= first_complete_hour:
+        return False
+    expected_hours = int((end - first_complete_hour) // HOUR)
+    return low_hours >= expected_hours
 
 
 def pick_higher(
@@ -287,7 +348,12 @@ async def read_open_cycle_highs(
 
 
 async def read_low30_highs(
-    db, now: datetime, symbols=None, *, timeout: float | None = 4
+    db,
+    now: datetime,
+    symbols=None,
+    *,
+    timeout: float | None = 4,
+    venue: str = "okx",
 ) -> dict[str, ReferenceHigh]:
     """Read 30d low30_at -> high fallback for symbols (bounded hourly + 2h minutes)."""
     sym_arg = None
@@ -299,18 +365,30 @@ async def read_low30_highs(
     start_30d = end - LOW_DAYS * 24 * HOUR
     min_start = end - 2 * HOUR
     kwargs = {"timeout": timeout} if timeout is not None else {}
-    hourly_rows = await db.fetch(
-        LOW30_HOURLY_HIGHS_SQL, start_30d, end, sym_arg, **kwargs
+    hourly_sql = (
+        LOW30_BINANCE_HOURLY_HIGHS_SQL if venue == "binance" else LOW30_HOURLY_HIGHS_SQL
     )
+    hourly_rows = await db.fetch(hourly_sql, start_30d, end, sym_arg, **kwargs)
     minute_rows = await db.fetch(
         LOW30_MINUTE_HIGHS_SQL, min_start, now, sym_arg, **kwargs
     )
     hourly_by_sym = {row["symbol"]: dict(row) for row in hourly_rows}
     minute_by_sym = {row["symbol"]: dict(row) for row in minute_rows}
     result: dict[str, ReferenceHigh] = {}
-    for sym in sorted(hourly_by_sym.keys() | minute_by_sym.keys()):
+    if venue == "binance":
+        candidate_syms = sorted(hourly_by_sym.keys())
+    else:
+        candidate_syms = sorted(hourly_by_sym.keys() | minute_by_sym.keys())
+    for sym in candidate_syms:
+        history = hourly_by_sym.get(sym, {})
+        if venue == "binance" and not has_sufficient_low30_history(
+            low_hours=int(history.get("low_hours") or 0),
+            onboard_at=history.get("onboard_at"),
+            as_of=now,
+        ):
+            continue
         low30, low30_at, high, high_at = resolve_low30_high(
-            hourly_by_sym.get(sym, {}), minute_by_sym.get(sym, {})
+            history, minute_by_sym.get(sym, {})
         )
         if high is None:
             continue
@@ -327,7 +405,12 @@ async def read_low30_highs(
 
 
 async def read_reference_highs(
-    db, now: datetime, symbols=None, *, timeout: float | None = 4
+    db,
+    now: datetime,
+    symbols=None,
+    *,
+    timeout: float | None = 4,
+    venue: str = "okx",
 ) -> dict[str, ReferenceHigh]:
     """Return rule v2.1 ReferenceHigh per symbol: open cycle first, else 30d low30."""
     if symbols is not None:
@@ -341,9 +424,11 @@ async def read_reference_highs(
         missing = [sym for sym in sym_list if sym not in cycle_highs]
         if not missing:
             return cycle_highs
-        fallback = await read_low30_highs(db, now, missing, timeout=timeout)
+        fallback = await read_low30_highs(
+            db, now, missing, timeout=timeout, venue=venue
+        )
     else:
-        fallback = await read_low30_highs(db, now, None, timeout=timeout)
+        fallback = await read_low30_highs(db, now, None, timeout=timeout, venue=venue)
     merged = dict(fallback)
     merged.update(cycle_highs)
     return merged

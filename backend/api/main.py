@@ -70,7 +70,12 @@ async def lifespan(app):
     publisher = None
     runtime = None
     try:
-        await database.connect()
+        is_binance = bool(getattr(settings, "is_binance_venue", False))
+        await database.connect(search_path="bn,public" if is_binance else None)
+        if is_binance:
+            from backend.storage.venue_guard import verify_binance_venue_schema
+
+            await verify_binance_venue_schema(database.pool)
         await redis.connect()
         runtime = M2Runtime(
             database.pool, discovery, settings, redis=redis.connection()

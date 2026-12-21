@@ -40,7 +40,7 @@ const meanings:Record<string,[string,string,'info'|'warn']>={
   'trade/latency/':['延迟 > 5 秒','成交推送延迟超过 5 秒','warn'],
   'trade/gap/':['ID 不连续','成交 ID 跳号，不等于丢成交；按 K 线量对账修复','warn'],
   'trade/trade_gap_unrepaired/':['缺口修复失败','与 K 线对账后补拉成交失败','warn'],
-  'liquidation/latency/':['延迟 > 5 秒','清算推送延迟（OKX 批量推送）','warn'],
+  'liquidation/latency/':['延迟 > 5 秒','清算推送延迟（币安推送）','warn'],
   'liquidation/out_of_order/':['乱序','清算事件时间早于上一条','warn'],
   'liquidation/staleness/':['迟到 > 15 秒','清算事件到达明显晚于发生时间','warn'],
   'mark_index/large_basis/':['基差过大','标记价与指数价偏离超过阈值；只提示，不改数据','warn'],

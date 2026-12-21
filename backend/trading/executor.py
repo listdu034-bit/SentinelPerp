@@ -11,7 +11,12 @@ from time import monotonic
 
 from backend.exchange.key_store import ExchangeKeyStore
 from backend.exchange.okx_adapter import OkxAdapter
-from backend.exchange.okx_client import WRITE_ENDPOINTS, OkxError, OkxUnavailable
+from backend.exchange.okx_client import (
+    BINANCE_TRADING_DISABLED_MSG,
+    WRITE_ENDPOINTS,
+    OkxError,
+    OkxUnavailable,
+)
 from backend.exchange.okx_keys import OkxKeys
 from backend.library.bracket import HOLD
 from backend.opportunities.exit_signals import (
@@ -337,6 +342,7 @@ def create_live_executor_client(settings, keys) -> OkxAdapter:
         OkxKeys(**keys),
         "live",
         allow_live_writes=True,
+        venue=getattr(settings, "venue", "okx"),
     )
     client._write_endpoints = WRITE_ENDPOINTS
     return client
@@ -465,6 +471,13 @@ class AutoTrader:
         self.last_open_positions_until: float = 0.0
         self.credentials = None
 
+    def _is_binance_venue(self) -> bool:
+        return bool(getattr(self.settings, "is_binance_venue", False))
+
+    def _assert_trading_allowed(self) -> None:
+        if self._is_binance_venue():
+            raise RuntimeError(BINANCE_TRADING_DISABLED_MSG)
+
     def known_open_position_symbols(self) -> set[str]:
         """Return cached live OKX open position symbols without extra API calls."""
         if monotonic() < self.last_open_positions_until:
@@ -496,6 +509,8 @@ class AutoTrader:
 
     async def tradable_symbols(self, db, env: str = "live") -> set[str] | None:
         """Return state=='live' instIds for live OKX via 1h cache (fail-open)."""
+        if self._is_binance_venue():
+            return None
         if env != "live":
             return None
         now_mono = monotonic()
@@ -609,6 +624,7 @@ class AutoTrader:
         await _update(db, trade_id, status="open", entry_px=entry, opened_at=opened)
 
     async def reconcile(self, db, client, active, positions, now, *, exit_signals=None):
+        self._assert_trading_allowed()
         for trade in active:
             trade_id = trade["id"]
             opened = trade["opened_at"]
@@ -724,6 +740,7 @@ class AutoTrader:
         error_state: dict | None = None,
         retry_cl_ord_id: str | None = None,
     ):
+        self._assert_trading_allowed()
         try:
             catalog = await self._ensure_catalog(client)
             inst = catalog.get(symbol)
@@ -988,6 +1005,9 @@ class AutoTrader:
 
     async def tick_jev(self, pool, *, decision_id=None):
         """Execute auto-selected picks on OKX live under LIVE_LOCK."""
+        if self._is_binance_venue():
+            log.info("live_trade_bot_jev skipped: %s", BINANCE_TRADING_DISABLED_MSG)
+            return
         try:
             async with pool.acquire() as db:
                 if decision_id is not None:
@@ -1008,6 +1028,7 @@ class AutoTrader:
             log.exception("live_trade_bot_jev failed")
 
     async def _tick_jev_locked(self, db, decision_id):
+        self._assert_trading_allowed()
         now = datetime.now(UTC)
         settings = await db.fetchrow(SETTINGS_ENV, "live")
         active = await db.fetch(ACTIVE_AUTO_ENV, "live")
@@ -1084,6 +1105,7 @@ class AutoTrader:
         saved=None,
     ):
         """Open up to 5 live picks (rule_top2 or jev) with SL-only X2/E1a exits."""
+        self._assert_trading_allowed()
         settings_map = dict(settings)
         order_source = settings_map.get("order_source") or DEFAULT_ORDER_SOURCE
         if order_source not in AUTO_SOURCES:

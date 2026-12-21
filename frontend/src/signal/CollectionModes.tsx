@@ -124,7 +124,7 @@ export function CollectionModes({ embedded = false }: { embedded?: boolean }) {
     >
       {!embedded && <h2>采集范围</h2>}
       <p className="sg-muted">
-        “仅 K 线”的币只保留 1 分钟 K 线，其他数据暂停采集，停采期间的数据补不回来；“参考模式”只停 OKX 逐笔成交。对 OKX 和币安同时生效。
+        “仅 K 线”的币只保留币安 1 分钟 K 线，其他数据暂停采集，停采期间的数据补不回来；“参考模式”仅作大盘参考，不参与信号排名。
       </p>
       {query.isPending ? (
         <p role="status">加载采集范围…</p>

@@ -134,3 +134,8 @@ it('keeps impact unknown when any hourly count is unavailable',()=>{
   pipeline.hours![0].non_valid=null;
   expect(finalImpact(fresh().events!.groups[0],pipeline)).toBeNull();
 });
+
+it('describes liquidation latency with Binance push copy',()=>{
+  const liqGroup={...fresh().events!.groups[0],data_type:'liquidation',issue_type:'latency',kind:null} as EventGroup;
+  expect(eventMeaning(liqGroup)).toEqual({label:'延迟 > 5 秒',meaning:'清算推送延迟（币安推送）',level:'warn'});
+});

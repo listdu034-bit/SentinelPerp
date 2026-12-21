@@ -71,6 +71,7 @@ bootstrap() {
     migrate_live_auto_leverage migrate_candidate_pool migrate_live_auto_20x
     migrate_live_risk_settings migrate_live_book_gate migrate_bn_symbols
     migrate_bn_streams migrate_bn_oi_ratios migrate_bn_book migrate_bn_features
+    migrate_bn_switch
   )
   local -A applied=()
   for script in "${ordered[@]}"; do
@@ -149,6 +150,7 @@ suite() {
     selectors=()
     for item in tests/test_bn_*.py; do
       [[ $item == tests/test_bn_features_*.py ]] && continue
+      [[ $item == tests/test_bn_switch_*.py && $item != tests/test_bn_switch_quotes.py ]] && continue
       selectors+=("$item")
     done
     shopt -u nullglob
@@ -181,6 +183,7 @@ suite() {
       "--ignore=tests/test_bn_streams_integration.py"
       "--ignore=tests/test_bn_oi_ratios_integration.py"
       "--ignore=tests/test_bn_book_integration.py"
+      "--ignore=tests/test_bn_switch_quotes.py"
     )
   else
     echo "Unknown suite phase: $phase (expected full, heavy, or binance)" >&2
