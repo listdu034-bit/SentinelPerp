@@ -1101,6 +1101,65 @@ async def test_integrity_skips_when_backlog_from_catchup_or_late_klines(monkeypa
     assert should_run_integrity(
         t_sched.replace(second=0), 0, last_minute=None, running=False
     )
+    assert not should_run_integrity(
+        t_sched.replace(second=0),
+        0,
+        last_minute=None,
+        running=False,
+        tick_failed=True,
+    )
+
+
+async def test_integrity_skips_when_tick_failed_even_with_zero_backlog(monkeypatch):
+    calls: list[datetime] = []
+    should_fail = [True]
+
+    async def flaky_compute(pool, minute, *, now, symbols=None):
+        if should_fail[0]:
+            raise RuntimeError("db blip")
+        return [_fake_row("BTC-USDT-SWAP")], {"BTC-USDT-SWAP": _fake_src(minute)}
+
+    async def fake_catchup(pool, now_dt):
+        return []
+
+    async def fake_scan(self, now_utc, max_minute):
+        return None
+
+    async def fake_hourly(pool, now_dt):
+        return None
+
+    async def fake_integrity(pool, redis, *, now=None):
+        calls.append(now)
+
+    monkeypatch.setattr(main_mod, "compute_and_store_minute", flaky_compute)
+    monkeypatch.setattr(main_mod, "find_catchup_minutes", fake_catchup)
+    monkeypatch.setattr(BinanceFeaturesRunner, "_scan_late_klines", fake_scan)
+    monkeypatch.setattr(main_mod, "run_hourly", fake_hourly)
+
+    runner = BinanceFeaturesRunner(
+        "pool", _FakeRedis(), integrity_runner=fake_integrity
+    )
+
+    # Scheduled minute where tick_once fails with backlog_minutes == 0: MUST NOT launch
+    t_fail = datetime(2026, 12, 21, 10, 17, 12, tzinfo=timezone.utc)
+    st_fail = await runner.tick_once(now=t_fail)
+    assert st_fail["backlog_minutes"] == 0
+    assert "RuntimeError: db blip" in (st_fail["last_error"] or "")
+    await asyncio.sleep(0)
+    assert calls == []
+    assert runner._integrity_task is None
+    assert runner._last_integrity_minute is None
+
+    # Subsequent healthy scheduled minute MUST still launch even though historical
+    # runner.last_error remains populated from the earlier failed tick.
+    should_fail[0] = False
+    t_ok = datetime(2026, 12, 21, 10, 32, 12, tzinfo=timezone.utc)
+    st_ok = await runner.tick_once(now=t_ok)
+    assert st_ok["backlog_minutes"] == 0
+    assert st_ok["last_error"] is not None
+    assert runner._integrity_task is not None
+    await runner._integrity_task
+    assert calls == [t_ok]
 
 
 async def test_integrity_overlap_guard_does_not_delay_tick_and_cancels_on_shutdown(

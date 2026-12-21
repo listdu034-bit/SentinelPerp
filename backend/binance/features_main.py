@@ -213,6 +213,7 @@ def should_run_integrity(
     *,
     last_minute: datetime | None,
     running: bool,
+    tick_failed: bool = False,
 ) -> bool:
     """Return True when the background Binance integrity check may launch."""
     return (
@@ -220,6 +221,7 @@ def should_run_integrity(
         and last_minute != minute
         and backlog_minutes == 0
         and not running
+        and not tick_failed
     )
 
 
@@ -309,6 +311,7 @@ class BinanceFeaturesRunner:
         live_min, final_min = cur_min - MINUTE, cur_min - timedelta(minutes=7)
         coins, rem_catchup, oi_stale_events = 0, 0, 0
         status_counts: dict[str, dict[str, int]] = {}
+        tick_failed = False
         try:
             # 1) Live minute M-1 ALWAYS FIRST.
             live_rows, live_src = await compute_and_store_minute(
@@ -359,6 +362,7 @@ class BinanceFeaturesRunner:
             ):
                 self._last_hourly_hour = hour_start
         except Exception as exc:
+            tick_failed = True
             self.last_error = f"{type(exc).__name__}: {str(exc)[:160]}"
             self.last_error_at = now_utc
             log.warning("binance_features_tick_failed", exc_info=True)
@@ -392,6 +396,7 @@ class BinanceFeaturesRunner:
             status["backlog_minutes"],
             last_minute=self._last_integrity_minute,
             running=running,
+            tick_failed=tick_failed,
         ):
             self._last_integrity_minute = cur_min
             self._integrity_task = asyncio.create_task(

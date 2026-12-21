@@ -44,9 +44,14 @@ BINANCE_INTEGRITY_CHECKS = (
     "missing_ratio",
     "recompute",
 )
-LS_STATUS_COLUMNS = frozenset(
-    {"account_ls_status", "top_position_ls_status", "top_account_ls_status"}
-)
+LS_RATIO_TO_STATUS: Mapping[str, str] = {
+    "account_ls_ratio": "account_ls_status",
+    "top_position_ls_ratio": "top_position_ls_status",
+    "top_account_ls_ratio": "top_account_ls_status",
+}
+LS_STATUS_COLUMNS = frozenset(LS_RATIO_TO_STATUS.values())
+_TIER_FLIP_STATUSES = frozenset({"VALID", "STALE"})
+_RECOMPUTE_YIELD_EVERY = 25
 TIER_CHANGE_TOLERANCE = timedelta(minutes=20)
 NEW_ACTIVE_GRACE = timedelta(minutes=10)
 MAX_SYMBOLS = 20
@@ -690,16 +695,37 @@ def _had_recent_tier_change(
     return False
 
 
+def _is_valid_stale_flip(diff: Any) -> bool:
+    if not isinstance(diff, Mapping):
+        return False
+    return {diff.get("stored"), diff.get("recomputed")} == _TIER_FLIP_STATUSES
+
+
 def _should_ignore_recompute_diff(
     diffs: Mapping[str, Any],
     *,
     had_recent_tier_change: bool,
 ) -> bool:
-    return (
-        bool(diffs)
-        and had_recent_tier_change
-        and set(diffs).issubset(LS_STATUS_COLUMNS)
-    )
+    if not diffs or not had_recent_tier_change:
+        return False
+    for col, diff in diffs.items():
+        if col in LS_STATUS_COLUMNS:
+            if not _is_valid_stale_flip(diff):
+                return False
+            continue
+        status_col = LS_RATIO_TO_STATUS.get(col)
+        if status_col is None or status_col not in diffs:
+            return False
+        status_diff = diffs[status_col]
+        if not _is_valid_stale_flip(status_diff) or not isinstance(diff, Mapping):
+            return False
+        stored_ratio, fresh_ratio = diff.get("stored"), diff.get("recomputed")
+        if status_diff["stored"] == "STALE":
+            if stored_ratio is not None or fresh_ratio is None:
+                return False
+        elif fresh_ratio is not None or stored_ratio is None:
+            return False
+    return True
 
 
 async def _check_recompute(
@@ -742,7 +768,9 @@ async def _check_recompute(
         tier_change_symbols = {str(r["symbol"]) for r in tier_rows}
 
     diff_symbols: list[str] = []
-    for sym, st in stored.items():
+    for idx, (sym, st) in enumerate(stored.items(), start=1):
+        if idx % _RECOMPUTE_YIELD_EVERY == 0:
+            await asyncio.sleep(0)
         src = sources.get(sym)
         if src is None:
             diff_symbols.append(sym)

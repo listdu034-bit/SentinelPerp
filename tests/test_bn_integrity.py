@@ -7,6 +7,7 @@ import json
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -19,8 +20,10 @@ from backend.binance import integrity as bn_integrity
 from backend.binance.features import (
     EXTRA_COLUMNS,
     LIVE_MINUTE_START,
+    build_feature_row,
     compute_and_store_minute,
 )
+from backend.binance.features_proof import compare_feature_rows
 from backend.binance.integrity import (
     BINANCE_INTEGRITY_CHECKS,
     INTEGRITY_MAX_RUNS,
@@ -422,19 +425,130 @@ async def test_run_and_record_persists_redis_lpush_ltrim_and_validates_schema(
     )
 
 
+def _real_sources(
+    minute: datetime,
+    *,
+    ratio_tier: str,
+    tier_since: datetime | None,
+    ratio_age_seconds: int | None = 660,
+    account_ratio: float = 1.25,
+    top_position_ratio: float = 1.35,
+    close_price: float = 100.0,
+) -> dict[str, Any]:
+    end = minute + timedelta(minutes=1)
+    candles = [
+        {
+            "time": minute - timedelta(minutes=offset),
+            "open": Decimal("100"),
+            "high": Decimal(str(max(101.0, close_price))),
+            "low": Decimal(str(min(99.0, close_price))),
+            "close": Decimal(str(close_price if offset == 0 else 100.0)),
+            "volume": Decimal("10"),
+        }
+        for offset in range(4, -1, -1)
+    ]
+    long_short: dict[str, Any] = {}
+    if ratio_age_seconds is not None:
+        ls_time = end - timedelta(seconds=ratio_age_seconds)
+        long_short = {
+            "all_accounts": {"time": ls_time, "ratio": Decimal(str(account_ratio))},
+            "top_positions": {
+                "time": ls_time,
+                "ratio": Decimal(str(top_position_ratio)),
+            },
+        }
+    return {
+        "candles": candles,
+        "trades": {
+            "time": end,
+            "trade_count": 20,
+            "quantity": Decimal("10"),
+            "buy_notional": Decimal("600"),
+            "sell_notional": Decimal("400"),
+        },
+        "cvd": Decimal("200"),
+        "incomplete_cvd_day": False,
+        "oi": {
+            "time": end - timedelta(seconds=15),
+            "open_interest": Decimal("1000"),
+        },
+        "previous_oi": {"open_interest": Decimal("990")},
+        "oi_event_time": end - timedelta(seconds=20),
+        "funding": {
+            "time": end - timedelta(seconds=10),
+            "funding_rate": Decimal("0.0001"),
+        },
+        "previous_funding": {
+            "time": minute - timedelta(seconds=10),
+            "funding_rate": Decimal("0.0001"),
+        },
+        "basis": {
+            "mark": {"close": Decimal("100.1"), "revised": False},
+            "index": {"close": Decimal("100.0"), "revised": False},
+        },
+        "book": {
+            "time": minute,
+            "book_timestamp": end - timedelta(seconds=5),
+            "mid": Decimal("100"),
+            "bid_qty_px_10bps": Decimal("40000"),
+            "ask_qty_px_10bps": Decimal("30000"),
+            "depth_source": "rest_depth",
+            "bids": [["99.95", "10"]],
+            "asks": [["100.05", "10"]],
+        },
+        "liquidations": {
+            "time": None,
+            "liq_count": 0,
+            "long_notional": 0,
+            "short_notional": 0,
+        },
+        "long_short": long_short,
+        "candles_only": False,
+        "reference": False,
+        "has_anomalies": False,
+        "ratio_tier": ratio_tier,
+        "tier_since": tier_since,
+        "funding_interval_hours": 8,
+    }
+
+
 async def test_tier_change_ls_status_tolerance_rules(monkeypatch):
     minute = datetime(2026, 12, 22, 11, 30, tzinfo=timezone.utc)
     scope = _build_scope(NOW, [], [])
+    old_tier_since = minute - timedelta(days=2)
 
-    async def _run_case(
+    # Confirm the REAL build_feature_row / calculator.py flips both status and ratio
+    # (coverage, quality, source_flags, age_seconds, and *_ls_time stay equal).
+    stored_fast_stale = build_feature_row(
+        "BTC-USDT-SWAP",
+        minute,
+        _real_sources(minute, ratio_tier="fast", tier_since=old_tier_since),
+        is_final=True,
+    )
+    fresh_slow_valid_src = _real_sources(
+        minute, ratio_tier="slow", tier_since=old_tier_since
+    )
+    fresh_slow_valid = build_feature_row(
+        "BTC-USDT-SWAP", minute, fresh_slow_valid_src, is_final=True
+    )
+    real_diffs = compare_feature_rows(stored_fast_stale, fresh_slow_valid)
+    assert set(real_diffs) == {
+        "account_ls_status",
+        "account_ls_ratio",
+        "top_position_ls_status",
+        "top_position_ls_ratio",
+    }
+    assert stored_fast_stale["account_ls_status"] == "STALE"
+    assert stored_fast_stale["account_ls_ratio"] is None
+    assert fresh_slow_valid["account_ls_status"] == "VALID"
+    assert fresh_slow_valid["account_ls_ratio"] == pytest.approx(1.25)
+
+    async def _run_real_case(
         *,
-        stored_overrides: dict[str, Any],
-        fresh_overrides: dict[str, Any],
+        stored_row: dict[str, Any],
+        fresh_sources: dict[str, Any],
         tier_change_symbols: list[str],
-        tier_since: datetime | None,
     ) -> dict[str, Any] | None:
-        stored_row = _sample_feature_row("BTC-USDT-SWAP", minute, **stored_overrides)
-
         def fetch_handler(sql: str, args: tuple[Any, ...]):
             if "SELECT DISTINCT time FROM bn.market_features_1m" in sql:
                 return [{"time": minute}]
@@ -451,72 +565,183 @@ async def test_tier_change_ls_status_tolerance_rules(monkeypatch):
             assert db is conn
             assert conn.is_in_transaction()
             assert conn.transactions == [("repeatable_read", True)]
-            return {"BTC-USDT-SWAP": {"tier_since": tier_since}}
-
-        def fake_build(sym, m, src, *, is_final):
-            assert is_final is True
-            return _sample_feature_row(sym, m, **fresh_overrides)
+            return {"BTC-USDT-SWAP": fresh_sources}
 
         monkeypatch.setattr(bn_integrity, "load_minute", fake_load_minute)
-        monkeypatch.setattr(bn_integrity, "build_feature_row", fake_build)
         return await _check_recompute(pool, scope, timeout_seconds=5.0, seed=0)
 
-    # 1) Only LS status differs + tier change within 20m -> ignored
+    expected_fail = {
+        "count": 1,
+        "minute_count": 1,
+        "symbols": ["BTC-USDT-SWAP"],
+        "minutes": [minute.isoformat()],
+    }
+
+    # (a1) Real STALE/NULL -> VALID/ratio flip + tier change within ±20m -> ignored
     assert (
-        await _run_case(
-            stored_overrides={"account_ls_status": "VALID"},
-            fresh_overrides={"account_ls_status": "STALE"},
+        await _run_real_case(
+            stored_row=stored_fast_stale,
+            fresh_sources=fresh_slow_valid_src,
             tier_change_symbols=["BTC-USDT-SWAP"],
-            tier_since=minute - timedelta(days=2),
         )
         is None
     )
 
-    # 2) Only LS status differs + bn_symbols.tier_since within ±20m -> ignored
+    # (a2) Real VALID/ratio -> STALE/NULL flip + tier_since at ±20m boundary -> ignored.
+    # tier_since = minute - 20m satisfies FAST_TIER_GRACE (15m) & tolerance (20m).
+    boundary_fast_src = _real_sources(
+        minute, ratio_tier="fast", tier_since=minute - timedelta(minutes=20)
+    )
     assert (
-        await _run_case(
-            stored_overrides={"top_position_ls_status": "VALID"},
-            fresh_overrides={"top_position_ls_status": "STALE"},
+        await _run_real_case(
+            stored_row=fresh_slow_valid,
+            fresh_sources=boundary_fast_src,
             tier_change_symbols=[],
-            tier_since=minute + timedelta(minutes=20),
         )
         is None
     )
 
-    # 3) Only LS status differs, but tier change > 20m away -> NOT ignored
-    far_fail = await _run_case(
-        stored_overrides={"account_ls_status": "VALID"},
-        fresh_overrides={"account_ls_status": "STALE"},
-        tier_change_symbols=[],
-        tier_since=minute - timedelta(minutes=21),
+    # (b1) Two different non-NULL ratios (both VALID) within ±20m -> FAILURE
+    diff_ratio_src = _real_sources(
+        minute,
+        ratio_tier="slow",
+        tier_since=old_tier_since,
+        account_ratio=1.90,
     )
-    assert far_fail == {
-        "count": 1,
-        "minute_count": 1,
-        "symbols": ["BTC-USDT-SWAP"],
-        "minutes": [minute.isoformat()],
-    }
-
-    # 4) LS status AND non-LS column differ within 20m -> NOT ignored
-    mixed_fail = await _run_case(
-        stored_overrides={"account_ls_status": "VALID", "price_close": 100.5},
-        fresh_overrides={"account_ls_status": "STALE", "price_close": 102.0},
-        tier_change_symbols=["BTC-USDT-SWAP"],
-        tier_since=minute - timedelta(minutes=5),
+    assert (
+        await _run_real_case(
+            stored_row=fresh_slow_valid,
+            fresh_sources=diff_ratio_src,
+            tier_change_symbols=["BTC-USDT-SWAP"],
+        )
+        == expected_fail
     )
-    assert mixed_fail == {
-        "count": 1,
-        "minute_count": 1,
-        "symbols": ["BTC-USDT-SWAP"],
-        "minutes": [minute.isoformat()],
-    }
 
-    # 5) No candidate minutes -> passes cleanly
+    # (b2) Two different non-NULL ratios even with VALID <-> STALE flip -> FAILURE
+    corrupt_non_null_stale = {**stored_fast_stale, "account_ls_ratio": 1.10}
+    assert (
+        await _run_real_case(
+            stored_row=corrupt_non_null_stale,
+            fresh_sources=fresh_slow_valid_src,
+            tier_change_symbols=["BTC-USDT-SWAP"],
+        )
+        == expected_fail
+    )
+
+    # (b3) Unpaired ratio diff (NULL vs non-NULL while only the OTHER status flipped)
+    unpaired_ratio_row = {
+        **fresh_slow_valid,
+        "account_ls_status": "STALE",
+        "account_ls_ratio": None,
+        "top_position_ls_ratio": None,  # top_position_ls_status is still VALID!
+    }
+    assert (
+        await _run_real_case(
+            stored_row=unpaired_ratio_row,
+            fresh_sources=fresh_slow_valid_src,
+            tier_change_symbols=["BTC-USDT-SWAP"],
+        )
+        == expected_fail
+    )
+
+    # (b4) Status flip is MISSING <-> VALID (not VALID <-> STALE) within ±20m -> FAILURE
+    missing_ls_row = build_feature_row(
+        "BTC-USDT-SWAP",
+        minute,
+        _real_sources(
+            minute,
+            ratio_tier="slow",
+            tier_since=old_tier_since,
+            ratio_age_seconds=None,
+        ),
+        is_final=True,
+    )
+    assert (
+        await _run_real_case(
+            stored_row=missing_ls_row,
+            fresh_sources=fresh_slow_valid_src,
+            tier_change_symbols=["BTC-USDT-SWAP"],
+        )
+        == expected_fail
+    )
+
+    # (c) Real VALID <-> STALE flip, but tier change > 20m away -> FAILURE
+    far_fast_src = _real_sources(
+        minute, ratio_tier="fast", tier_since=minute - timedelta(minutes=21)
+    )
+    assert (
+        await _run_real_case(
+            stored_row=fresh_slow_valid,
+            fresh_sources=far_fast_src,
+            tier_change_symbols=[],
+        )
+        == expected_fail
+    )
+
+    # (d) Real VALID <-> STALE flip within ±20m PLUS unrelated column diff -> FAILURE
+    mixed_src = _real_sources(
+        minute,
+        ratio_tier="slow",
+        tier_since=old_tier_since,
+        close_price=102.0,
+    )
+    assert (
+        await _run_real_case(
+            stored_row=stored_fast_stale,
+            fresh_sources=mixed_src,
+            tier_change_symbols=["BTC-USDT-SWAP"],
+        )
+        == expected_fail
+    )
+
+    # (e) No candidate minutes -> passes cleanly
     empty_conn = _FakeConn(fetch_handler=lambda sql, args: [])
     assert (
         await _check_recompute(_FakePool(empty_conn), scope, timeout_seconds=5.0)
         is None
     )
+
+
+async def test_recompute_yields_event_loop_every_25_coins(monkeypatch):
+    minute = datetime(2026, 12, 22, 11, 30, tzinfo=timezone.utc)
+    scope = _build_scope(NOW, [], [])
+    symbols = [f"COIN{i:03d}-USDT-SWAP" for i in range(60)]
+    stored_rows = [_sample_feature_row(sym, minute) for sym in symbols]
+
+    def fetch_handler(sql: str, args: tuple[Any, ...]):
+        if "SELECT DISTINCT time FROM bn.market_features_1m" in sql:
+            return [{"time": minute}]
+        if "SELECT * FROM bn.market_features_1m" in sql:
+            return list(stored_rows)
+        if "FROM public.bn_symbol_tier_changes" in sql:
+            return []
+        raise AssertionError(f"Unexpected SQL: {sql}")
+
+    conn = _FakeConn(fetch_handler=fetch_handler)
+    pool = _FakePool(conn)
+
+    async def fake_load_minute(db, m, *, symbols=None):
+        return {sym: {"tier_since": None} for sym in (symbols or [])}
+
+    monkeypatch.setattr(bn_integrity, "load_minute", fake_load_minute)
+    monkeypatch.setattr(
+        bn_integrity,
+        "build_feature_row",
+        lambda sym, m, src, *, is_final: _sample_feature_row(sym, m),
+    )
+
+    sleep_calls: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def spy_sleep(delay: float, *args: Any, **kwargs: Any):
+        sleep_calls.append(delay)
+        return await real_sleep(delay, *args, **kwargs)
+
+    monkeypatch.setattr(bn_integrity.asyncio, "sleep", spy_sleep)
+
+    assert await _check_recompute(pool, scope, timeout_seconds=5.0, seed=0) is None
+    assert len(sleep_calls) >= 2
+    assert all(d == 0 for d in sleep_calls)
 
 
 async def test_recompute_logs_and_records_minute_and_rows_proof(monkeypatch):
@@ -754,7 +979,10 @@ async def _seeded_binance_integrity_db():
                     "symbol, binance_symbol, display_name, status, exchange_status, "
                     "onboard_at, first_seen_at, last_seen_at, funding_interval_hours, "
                     "ratio_tier, tier_since, updated_at"
-                    ") VALUES ($1,$2,$3,'active','TRADING',$4,$5,$5,8,'fast',$6,$5)",
+                    ") VALUES ("
+                    "$1, $2, $3, 'active', 'TRADING', $4::timestamptz, "
+                    "$5::timestamptz, $5::timestamptz, 8, 'fast', $6::timestamptz, "
+                    "$5::timestamptz)",
                     sym,
                     sym.replace("-USDT-SWAP", "USDT"),
                     sym.split("-")[0],
@@ -766,7 +994,8 @@ async def _seeded_binance_integrity_db():
             await conn.execute(
                 "INSERT INTO public.collection_modes "
                 "(symbol, mode, valid_from, valid_to, note) "
-                "VALUES ($1, 'candles_only', $2, NULL, 'integrity-test-co')",
+                "VALUES ($1, 'candles_only', $2::timestamptz, NULL, "
+                "'integrity-test-co')",
                 s_co,
                 start - timedelta(hours=1),
             )
@@ -823,10 +1052,12 @@ async def _seeded_binance_integrity_db():
                 "time, symbol, mark_price, index_price, funding_rate_est, "
                 "next_funding_time, event_time, receipt_timestamp"
                 ") VALUES "
-                "($1, $2, 100.1, 100.0, 0.0001, $3, $1 + interval '50 seconds', "
-                "$1 + interval '51 seconds'), "
-                "($4, $2, 100.0, 100.0, 0.0001, $3, $4 + interval '50 seconds', "
-                "$4 + interval '51 seconds')",
+                "($1::timestamptz, $2, 100.1, 100.0, 0.0001, $3::timestamptz, "
+                "$1::timestamptz + interval '50 seconds', "
+                "$1::timestamptz + interval '51 seconds'), "
+                "($4::timestamptz, $2, 100.0, 100.0, 0.0001, $3::timestamptz, "
+                "$4::timestamptz + interval '50 seconds', "
+                "$4::timestamptz + interval '51 seconds')",
                 recompute_min,
                 s_main,
                 today + timedelta(hours=16),
@@ -941,13 +1172,15 @@ async def test_db_integration_all_eight_checks_clean_and_violating(check: str):
             expected_min = target_min
             if check == "missing_candles":
                 await pool.execute(
-                    "DELETE FROM public.bn_kline_1m WHERE symbol = $1 AND time = $2",
+                    "DELETE FROM public.bn_kline_1m "
+                    "WHERE symbol = $1 AND time = $2::timestamptz",
                     s_main,
                     target_min,
                 )
             elif check == "missing_features":
                 await pool.execute(
-                    "DELETE FROM bn.market_features_1m WHERE symbol = $1 AND time = $2",
+                    "DELETE FROM bn.market_features_1m "
+                    "WHERE symbol = $1 AND time = $2::timestamptz",
                     s_main,
                     target_min,
                 )
@@ -958,8 +1191,10 @@ async def test_db_integration_all_eight_checks_clean_and_violating(check: str):
                         "FROM pg_constraint "
                         "WHERE conrelid = 'public.bn_kline_1m'::regclass "
                         "AND contype = 'c' "
-                        "AND pg_get_constraintdef(oid) LIKE '%high >= open%'"
+                        "AND pg_get_constraintdef(oid) LIKE '%high%' "
+                        "AND pg_get_constraintdef(oid) LIKE '%open%'"
                     )
+                    assert rows, "expected OHLC check constraint on public.bn_kline_1m"
                     for row in rows:
                         conname = str(row["conname"])
                         condef = str(row["condef"])
@@ -970,27 +1205,28 @@ async def test_db_integration_all_eight_checks_clean_and_violating(check: str):
                         dropped_constraints.append((conname, condef))
                     await conn.execute(
                         "UPDATE public.bn_kline_1m SET high = low - 1 "
-                        "WHERE symbol = $1 AND time = $2",
+                        "WHERE symbol = $1 AND time = $2::timestamptz",
                         s_main,
                         target_min,
                     )
             elif check == "late_final":
                 await pool.execute(
                     "UPDATE bn.market_features_1m SET is_final = FALSE "
-                    "WHERE symbol = $1 AND time = $2",
+                    "WHERE symbol = $1 AND time = $2::timestamptz",
                     s_main,
                     target_min,
                 )
             elif check == "missing_book":
                 await pool.execute(
-                    "DELETE FROM public.bn_book_1m WHERE symbol = $1 AND time = $2",
+                    "DELETE FROM public.bn_book_1m "
+                    "WHERE symbol = $1 AND time = $2::timestamptz",
                     s_main,
                     target_min,
                 )
             elif check == "missing_oi":
                 await pool.execute(
                     "DELETE FROM public.bn_open_interest "
-                    "WHERE symbol = $1 AND time = $2",
+                    "WHERE symbol = $1 AND time = $2::timestamptz",
                     s_main,
                     target_min,
                 )
@@ -998,7 +1234,8 @@ async def test_db_integration_all_eight_checks_clean_and_violating(check: str):
                 expected_min = ratio_target
                 await pool.execute(
                     "DELETE FROM public.bn_ratios_5m "
-                    "WHERE symbol = $1 AND time = $2 AND metric = 'top_position'",
+                    "WHERE symbol = $1 AND time = $2::timestamptz "
+                    "AND metric = 'top_position'",
                     s_main,
                     ratio_target,
                 )
@@ -1006,7 +1243,7 @@ async def test_db_integration_all_eight_checks_clean_and_violating(check: str):
                 expected_min = recompute_min
                 await pool.execute(
                     "UPDATE bn.market_features_1m SET price_close = price_close + 5 "
-                    "WHERE symbol = $1 AND time = $2",
+                    "WHERE symbol = $1 AND time = $2::timestamptz",
                     s_main,
                     recompute_min,
                 )
@@ -1029,7 +1266,7 @@ async def test_db_integration_all_eight_checks_clean_and_violating(check: str):
                         await conn.execute("ROLLBACK")
                     await conn.execute(
                         "UPDATE public.bn_kline_1m SET high = 101 "
-                        "WHERE symbol = $1 AND time = $2",
+                        "WHERE symbol = $1 AND time = $2::timestamptz",
                         s_main,
                         target_min,
                     )
@@ -1050,18 +1287,46 @@ async def test_db_integration_recompute_tier_change_tolerance():
         recompute_min = env["recompute_min"]
         s_main = env["s_main"]
 
-        # Mutate only account_ls_status on stored final live row
+        # Delay receipt_timestamp on 11:25 and 11:30 ratios past end (11:31) so all
+        # 5m slots stay present (missing_ratio clean) while the latest visible ratio
+        # at 11:30 is 11:20 (660s old: STALE under fast 600s, VALID under slow 1020s).
         await pool.execute(
-            "UPDATE bn.market_features_1m SET account_ls_status = 'STALE' "
-            "WHERE symbol = $1 AND time = $2",
+            "UPDATE public.bn_ratios_5m "
+            "SET receipt_timestamp = $2::timestamptz + interval '2 minutes' "
+            "WHERE symbol = $1 AND time IN ("
+            "$2::timestamptz - interval '5 minutes', $2::timestamptz)",
             s_main,
             recompute_min,
         )
+        # Recompute stored final row under 'fast' tier via the real calculator:
+        # stores STALE + NULL ratio for both account_ls and top_position_ls.
+        await compute_and_store_minute(
+            pool, recompute_min, final=True, symbols=[s_main]
+        )
+        stored_row = await pool.fetchrow(
+            "SELECT account_ls_status, account_ls_ratio, "
+            "top_position_ls_status, top_position_ls_ratio "
+            "FROM bn.market_features_1m "
+            "WHERE symbol = $1 AND time = $2::timestamptz",
+            s_main,
+            recompute_min,
+        )
+        assert stored_row is not None
+        assert stored_row["account_ls_status"] == "STALE"
+        assert stored_row["account_ls_ratio"] is None
+        assert stored_row["top_position_ls_status"] == "STALE"
+        assert stored_row["top_position_ls_ratio"] is None
 
-        # Tier change within ±20m -> LS-status-only diff ignored
+        # Switch symbol to 'slow' tier so live recompute produces VALID + 1.2 ratio.
+        await pool.execute(
+            "UPDATE public.bn_symbols SET ratio_tier = 'slow' WHERE symbol = $1",
+            s_main,
+        )
+
+        # 1) Tier change within ±20m -> real STALE/NULL <-> VALID/1.2 diff ignored
         await pool.execute(
             "INSERT INTO public.bn_symbol_tier_changes (symbol, changed_at, tier) "
-            "VALUES ($1, $2, 'fast')",
+            "VALUES ($1, $2::timestamptz, 'slow')",
             s_main,
             recompute_min + timedelta(minutes=10),
         )
@@ -1069,9 +1334,9 @@ async def test_db_integration_recompute_tier_change_tolerance():
         assert within["errors"] == {}
         assert within["failures"] == {}
 
-        # Tier change > 20m away -> NOT ignored
+        # 2) Tier change > 20m away -> NOT ignored
         await pool.execute(
-            "UPDATE public.bn_symbol_tier_changes SET changed_at = $2 "
+            "UPDATE public.bn_symbol_tier_changes SET changed_at = $2::timestamptz "
             "WHERE symbol = $1",
             s_main,
             recompute_min + timedelta(minutes=25),
@@ -1087,16 +1352,35 @@ async def test_db_integration_recompute_tier_change_tolerance():
             }
         }
 
-        # Tier change back within ±20m, but non-LS column also differs -> NOT ignored
+        # 3) Back within ±20m, but stored has a different non-NULL ratio -> NOT ignored
         await pool.execute(
-            "UPDATE public.bn_symbol_tier_changes SET changed_at = $2 "
+            "UPDATE public.bn_symbol_tier_changes SET changed_at = $2::timestamptz "
             "WHERE symbol = $1",
             s_main,
             recompute_min + timedelta(minutes=10),
         )
         await pool.execute(
-            "UPDATE bn.market_features_1m SET price_close = price_close + 2 "
-            "WHERE symbol = $1 AND time = $2",
+            "UPDATE bn.market_features_1m SET account_ls_ratio = 9.9 "
+            "WHERE symbol = $1 AND time = $2::timestamptz",
+            s_main,
+            recompute_min,
+        )
+        non_null_diff = await run_binance_integrity(pool, now=now, seed=1)
+        assert non_null_diff["errors"] == {}
+        assert non_null_diff["failures"] == {
+            "recompute": {
+                "count": 1,
+                "minute_count": 1,
+                "symbols": [s_main],
+                "minutes": [recompute_min.isoformat()],
+            }
+        }
+
+        # 4) Restore NULL ratio, but unrelated column differs within ±20m -> NOT ignored
+        await pool.execute(
+            "UPDATE bn.market_features_1m "
+            "SET account_ls_ratio = NULL, price_close = price_close + 2 "
+            "WHERE symbol = $1 AND time = $2::timestamptz",
             s_main,
             recompute_min,
         )
