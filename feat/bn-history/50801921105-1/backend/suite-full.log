@@ -1,0 +1,44 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/SentinelPerp/SentinelPerp
+configfile: pyproject.toml
+plugins: langsmith-0.18.1, asyncio-1.5.0, anyio-4.16.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 1832 items / 9 deselected / 1823 selected
+
+tests/test_analysis_explain_view.py ....                                 [  0%]
+tests/test_analysis_explanations.py ..............................       [  1%]
+tests/test_analysis_rules.py ....................................        [  3%]
+tests/test_analysis_rules_api.py ........                                [  4%]
+tests/test_analysis_snapshot.py .......                                  [  4%]
+tests/test_api.py .................................                      [  6%]
+tests/test_api_integration.py ..                                         [  6%]
+tests/test_api_logging.py .                                              [  6%]
+tests/test_api_slow_request.py ...                                       [  6%]
+tests/test_auth.py ..........................................            [  9%]
+tests/test_auth_startup.py .                                             [  9%]
+tests/test_backfill_basis_obi.py ......                                  [  9%]
+tests/test_backfill_basis_obi_integration.py .....                       [  9%]
+tests/test_backfill_feature_hourly.py .....                              [ 10%]
+tests/test_basis_feature.py ...........                                  [ 10%]
+tests/test_basis_feature_integration.py ......                           [ 10%]
+tests/test_basis_migration.py .                                          [ 11%]
+tests/test_bn_features_loader.py .......                                 [ 11%]
+tests/test_bn_features_loader_integration.py .                           [ 11%]
+tests/test_bn_features_main.py ...............                           [ 12%]
+tests/test_bn_features_proof.py ...............                          [ 13%]
+tests/test_bn_features_schema_integration.py .                           [ 13%]
+tests/test_bn_history_calc.py .....                                      [ 13%]
+tests/test_bn_history_integration.py F.                                  [ 13%]
+tests/test_bn_history_proof.py ........                                  [ 13%]
+tests/test_bn_history_publish.py F....                                   [ 14%]
+tests/test_bn_history_publish_guards.py .........                        [ 14%]
+tests/test_bn_history_runner.py F...............                         [ 15%]
+tests/test_bn_history_schema_integration.py F                            [ 15%]
+tests/test_bn_history_sources.py F...........                            [ 16%]
+tests/test_bn_switch_load_integration.py F                               [ 16%]
+tests/test_bn_switch_runtime.py ...................                      [ 17%]
+tests/test_bn_switch_schema_integration.py ...FF                         [ 17%]
+tests/test_bn_switch_status_desk.py ........                             [ 18%]
+tests/test_bn_switch_trading_lock.py ....                                [ 18%]
+tests/test_bn_symbols.py ......
