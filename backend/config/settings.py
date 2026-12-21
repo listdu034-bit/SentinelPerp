@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     okx_market_filter: str = "*-USDT-SWAP"
     okx_rest_url: str = "https://www.okx.com"
+    binance_rest_url: str = "https://fapi.binance.com"
+    binance_ratio_fast_limit: int = Field(350, ge=1)
+    binance_ratio_fast_hard_cap: int = Field(400, ge=1)
     instrument_refresh_seconds: float = Field(300, gt=0)
     instrument_refresh_timeout_seconds: float = Field(60, gt=0)
     redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
@@ -208,6 +211,14 @@ class Settings(BaseSettings):
         if self.book_sampler_process == "separate" and not self.orderbook_rest_enabled:
             raise ValueError(
                 "BOOK_SAMPLER_PROCESS=separate requires ORDERBOOK_REST_ENABLED=true"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_binance_tiers(self) -> "Settings":
+        if self.binance_ratio_fast_hard_cap < self.binance_ratio_fast_limit:
+            raise ValueError(
+                "binance_ratio_fast_hard_cap must be >= binance_ratio_fast_limit"
             )
         return self
 
