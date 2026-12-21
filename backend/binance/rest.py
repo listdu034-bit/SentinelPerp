@@ -330,17 +330,40 @@ class BinanceRestClient:
             },
         )
 
+    async def open_interest(self, symbol: str) -> Any:
+        return await self.call(
+            "fapiPublicGetOpenInterest",
+            {"symbol": symbol, "maxRetriesOnFailure": 0},
+        )
+
+    async def global_long_short_account_ratio(
+        self, symbol: str, *, period: str = "5m", limit: int = 12
+    ) -> Any:
+        return await self.call(
+            "fapiDataGetGlobalLongShortAccountRatio",
+            {"symbol": symbol, "period": period, "limit": limit},
+        )
+
+    async def top_long_short_position_ratio(
+        self, symbol: str, *, period: str = "5m", limit: int = 12
+    ) -> Any:
+        return await self.call(
+            "fapiDataGetTopLongShortPositionRatio",
+            {"symbol": symbol, "period": period, "limit": limit},
+        )
+
 
 def make_rest_clients(
     base_url: str = DEFAULT_BASE_URL,
     *,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     backfill_rate_limit_ms: int = 250,
+    data_rate_limit_ms: int = 100,
     session: Any = None,
     clock: Callable[[], float] = monotonic,
     wall_clock: Callable[[], datetime] | None = None,
-) -> tuple[BinanceRestClient, BinanceRestClient]:
-    """Create (live, backfill) BinanceRestClient pair sharing one RateLimitLatch."""
+) -> tuple[BinanceRestClient, BinanceRestClient, BinanceRestClient]:
+    """Create (live, backfill, data) clients sharing one RateLimitLatch."""
     latch = RateLimitLatch(clock=clock, wall_clock=wall_clock)
     live = BinanceRestClient(base_url, timeout=timeout, latch=latch, session=session)
     backfill = BinanceRestClient(
@@ -350,4 +373,12 @@ def make_rest_clients(
         latch=latch,
         session=session,
     )
-    return live, backfill
+    data = BinanceRestClient(
+        base_url,
+        rate_limit_ms=data_rate_limit_ms,
+        timeout=timeout,
+        latch=latch,
+        session=session,
+        max_retries_on_failure=0,
+    )
+    return live, backfill, data

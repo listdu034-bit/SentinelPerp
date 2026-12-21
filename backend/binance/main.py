@@ -23,10 +23,19 @@ from backend.binance.ingest import (
     BnKlineWriter,
     BnLiquidationWriter,
     BnMarkWriter,
+    BnOpenInterestWriter,
+    BnRatio5mWriter,
     MarkMinuteAggregator,
     parse_kline_event,
     parse_liquidation_event,
     parse_mark_event,
+)
+from backend.binance.oi_ratios import (
+    OI_OFFSET_SECONDS,
+    RATIO_OFFSET_SECONDS,
+    OpenInterestCollector,
+    Ratio5mCollector,
+    seconds_until_5m_offset,
 )
 from backend.binance.refill import (
     KlineRefiller,
@@ -166,11 +175,14 @@ class BinanceCollector:
         backfill_client: BinanceRestClient,
         okx_source: Any,
         *,
+        data_client: BinanceRestClient | None = None,
         lease: BinanceOwner | None = None,
         writers: dict[str, Any] | None = None,
         feed_manager: BinanceFeedManager | None = None,
         refiller: KlineRefiller | None = None,
         funding_collector: SettledFundingCollector | None = None,
+        oi_collector: OpenInterestCollector | None = None,
+        ratio_collector: Ratio5mCollector | None = None,
         discovery_fn: Callable[..., Awaitable[Any]] = refresh,
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], datetime] | None = None,
@@ -182,6 +194,7 @@ class BinanceCollector:
             backfill_client,
             okx_source,
         )
+        self.data_client = data_client or live_client
         self._discovery_fn, self._clock, self._sleep = discovery_fn, clock, sleep
         self._wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
         self.lease = lease or BinanceOwner(redis, clock=clock, sleep=sleep)
@@ -193,6 +206,8 @@ class BinanceCollector:
             "mark_1m": BnMarkWriter(pool, max_depth=qmax),
             "liquidations": BnLiquidationWriter(pool, max_depth=qmax),
             "funding": BnFundingWriter(pool, max_depth=qmax),
+            "open_interest": BnOpenInterestWriter(pool, max_depth=qmax),
+            "ratios": BnRatio5mWriter(pool, max_depth=qmax),
         }
         self._symbol_map: dict[str, str] = {}
         self._symbol_windows: list[SymbolWindow] = []
@@ -221,6 +236,22 @@ class BinanceCollector:
             live_client,
             self.writers["funding"],
             lambda: self._symbol_map,
+            clock=clock,
+            wall_clock=self._wall_clock,
+            sleep=sleep,
+        )
+        self.oi_collector = oi_collector or OpenInterestCollector(
+            live_client,
+            self.writers["open_interest"],
+            lambda: self._symbol_windows,
+            clock=clock,
+            wall_clock=self._wall_clock,
+        )
+        self.ratio_collector = ratio_collector or Ratio5mCollector(
+            pool,
+            self.data_client,
+            self.writers["ratios"],
+            lambda: self._symbol_windows,
             clock=clock,
             wall_clock=self._wall_clock,
             sleep=sleep,
@@ -254,7 +285,7 @@ class BinanceCollector:
     async def _load_active_symbols(self) -> list[SymbolWindow]:
         async with self.pool.acquire() as conn:
             rows = await conn.fetch(
-                "SELECT symbol, binance_symbol, onboard_at, first_seen_at "
+                "SELECT symbol, binance_symbol, onboard_at, first_seen_at, ratio_tier "
                 "FROM bn_symbols WHERE status = 'active' ORDER BY symbol"
             )
         return [
@@ -263,6 +294,11 @@ class BinanceCollector:
                 str(r["binance_symbol"]),
                 r["onboard_at"],
                 r["first_seen_at"],
+                str(
+                    r.get("ratio_tier", "slow")
+                    if isinstance(r, dict)
+                    else r["ratio_tier"]
+                ),
             )
             for r in rows
         ]
@@ -340,6 +376,14 @@ class BinanceCollector:
                     self.funding_collector.last_error,
                     getattr(self.funding_collector, "last_error_at", None),
                 ),
+                (
+                    self.oi_collector.last_error,
+                    getattr(self.oi_collector, "last_error_at", None),
+                ),
+                (
+                    self.ratio_collector.last_error,
+                    getattr(self.ratio_collector, "last_error_at", None),
+                ),
                 (feed_status.get("last_error"), feed_status.get("last_error_at")),
             )
             if err
@@ -407,6 +451,20 @@ class BinanceCollector:
                 "funding": _ds(
                     "funding", refill_requests=self.funding_collector.stats["requests"]
                 ),
+                "open_interest": _ds(
+                    "open_interest",
+                    missing_last_round=self.oi_collector.missing_last_round,
+                    skipped_rounds=self.oi_collector.stats["skipped_rounds"],
+                    value_age_seconds=self.oi_collector.value_age_seconds,
+                ),
+                "ratios": _ds(
+                    "ratios",
+                    requests_last_round=self.ratio_collector.requests_last_round,
+                    failed_last_round=self.ratio_collector.failed_last_round,
+                    skipped_rounds=self.ratio_collector.stats["skipped_rounds"],
+                    left_out=self.ratio_collector.left_out_last_round,
+                    missing_current_mark=self.ratio_collector.missing_current_mark_last_round,
+                ),
             },
             "ignored_unknown": (
                 self.parse_stats["ignored_unknown"]
@@ -432,10 +490,24 @@ class BinanceCollector:
             }
             if "missing_last_minute" in ds:
                 entry["missing"] = ds["missing_last_minute"]
+            if "missing_last_round" in ds:
+                entry["missing"] = ds["missing_last_round"]
             if "refill_requests" in ds:
                 entry["refill_requests"] = ds["refill_requests"]
             if "refill_rows" in ds:
                 entry["refill_rows"] = ds["refill_rows"]
+            if "requests_last_round" in ds:
+                entry["requests"] = ds["requests_last_round"]
+            if "failed_last_round" in ds:
+                entry["failed"] = ds["failed_last_round"]
+            if "skipped_rounds" in ds:
+                entry["skipped"] = ds["skipped_rounds"]
+            if "left_out" in ds:
+                entry["left_out"] = ds["left_out"]
+            if "missing_current_mark" in ds:
+                entry["missing_mark"] = ds["missing_current_mark"]
+            if "value_age_seconds" in ds:
+                entry["age_p95"] = (ds["value_age_seconds"] or {}).get("p95")
             datasets_out[name] = entry
         return {
             "connections": f"{open_conns}/{len(conns)}",
@@ -502,6 +574,28 @@ class BinanceCollector:
                 self._record_error(f"funding: {type(exc).__name__}")
                 log.warning("binance_funding_sync_failed", exc_info=True)
             await self._sleep(seconds_until_hour_offset(self._wall_clock(), 2))
+
+    async def _oi_loop(self) -> None:
+        while True:
+            await self._sleep(
+                seconds_until_minute_offset(self._wall_clock(), OI_OFFSET_SECONDS)
+            )
+            try:
+                await self.oi_collector.poll_round()
+            except Exception as exc:
+                self._record_error(f"open_interest: {type(exc).__name__}")
+                log.warning("binance_oi_round_failed", exc_info=True)
+
+    async def _ratio_loop(self) -> None:
+        while True:
+            await self._sleep(
+                seconds_until_5m_offset(self._wall_clock(), RATIO_OFFSET_SECONDS)
+            )
+            try:
+                await self.ratio_collector.poll_round()
+            except Exception as exc:
+                self._record_error(f"ratios: {type(exc).__name__}")
+                log.warning("binance_ratio_round_failed", exc_info=True)
 
     async def _heartbeat_loop(self) -> None:
         while True:
@@ -580,6 +674,8 @@ class BinanceCollector:
                         asyncio.create_task(
                             self._funding_loop(), name="binance-funding"
                         ),
+                        asyncio.create_task(self._oi_loop(), name="binance-oi"),
+                        asyncio.create_task(self._ratio_loop(), name="binance-ratios"),
                         asyncio.create_task(
                             self._heartbeat_loop(), name="binance-heartbeat"
                         ),
@@ -630,16 +726,23 @@ async def run() -> None:
             redis = RedisClient(settings)
             stack.push_async_callback(redis.close)
             await redis.connect()
-            live_client, backfill_client = make_rest_clients(
+            live_client, backfill_client, data_client = make_rest_clients(
                 settings.binance_rest_url,
                 backfill_rate_limit_ms=settings.binance_backfill_rate_limit_ms,
             )
             stack.push_async_callback(live_client.close)
             stack.push_async_callback(backfill_client.close)
+            stack.push_async_callback(data_client.close)
             okx_source = OkxPublicSource(settings.okx_rest_url)
             stack.push_async_callback(okx_source.close)
             collector = BinanceCollector(
-                settings, pool, redis, live_client, backfill_client, okx_source
+                settings,
+                pool,
+                redis,
+                live_client,
+                backfill_client,
+                okx_source,
+                data_client=data_client,
             )
             stack.push_async_callback(collector.lease.close)
             await collector.run(stop)

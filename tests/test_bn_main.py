@@ -160,6 +160,8 @@ def _fake_writers(**overrides) -> dict[str, _FakeWriter]:
         "mark_1m": _FakeWriter(),
         "liquidations": _FakeWriter(),
         "funding": _FakeWriter(),
+        "open_interest": _FakeWriter(),
+        "ratios": _FakeWriter(),
     }
     out.update(overrides)
     return out
@@ -379,7 +381,14 @@ async def test_collector_daily_failure_status_dropped_failed_and_db_hiccup():
     assert stored["active_symbols"] == 3
     assert stored["used_weight_1m"] == 125
     assert stored["last_error_at"] == now_wall[0].isoformat()
-    assert set(stored["datasets"]) == {"kline_1m", "mark_1m", "liquidations", "funding"}
+    assert set(stored["datasets"]) == {
+        "kline_1m",
+        "mark_1m",
+        "liquidations",
+        "funding",
+        "open_interest",
+        "ratios",
+    }
 
     # dropped_failed > 0 surfaces as an error in status
     writers["liquidations"]._dropped_failed = 4
@@ -693,6 +702,8 @@ async def test_status_logs_short_summary_once_per_minute_while_redis_updates_eve
         "mark_1m",
         "liquidations",
         "funding",
+        "open_interest",
+        "ratios",
     }
     assert set(summary["datasets"]["kline_1m"]) == {
         "last_minute",
