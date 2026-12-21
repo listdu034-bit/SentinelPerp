@@ -902,7 +902,7 @@ export function deskLiveState(
     open_count: 0,
     today_realized: 0,
     unrealized_pnl: null,
-    performance: null,
+    performance: undefined,
     positions: [],
     closed_trades: [],
   };

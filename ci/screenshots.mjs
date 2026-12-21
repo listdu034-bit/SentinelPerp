@@ -1751,7 +1751,7 @@ try {
         await freshHero.getByText('总收益', { exact: true }).waitFor();
         await freshHero.getByText('—', { exact: true }).waitFor();
         await freshHero.getByText(freshTradingDisabledReason, { exact: true }).waitFor();
-        if (await freshHero.evaluate(el => /胜率|今日|浮盈|已平|实盘 ·|412\.5/.test(el.textContent || ''))) {
+        if (await freshHero.evaluate(el => el.querySelector('.dn-hero-settings') !== null || /胜率|今日|浮盈|已平|每仓 =|412\.5/.test(el.textContent || ''))) {
           throw new Error(`Fresh-start Desk LiveHeroPanel must hide OKX performance/sizing at ${width}px`);
         }
         const freshStarmap = freshDesk.getByRole('region', { name: '全市场星图', exact: true });

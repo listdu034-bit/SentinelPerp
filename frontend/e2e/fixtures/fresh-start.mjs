@@ -347,6 +347,9 @@ export const freshLiveAutoFixture = {
       pnl_usdt: 31.2,
       return_pct: 0.0228,
       source: 'jev',
+      exit_status: 'none',
+      exit_signal: null,
+      exit_signal_label: null,
     },
     {
       id: 702,
@@ -361,6 +364,9 @@ export const freshLiveAutoFixture = {
       pnl_usdt: 24.6,
       return_pct: 0.0356,
       source: 'jev',
+      exit_status: 'none',
+      exit_signal: null,
+      exit_signal_label: null,
     },
     {
       id: 703,
@@ -375,6 +381,9 @@ export const freshLiveAutoFixture = {
       pnl_usdt: 17.6,
       return_pct: 0.0261,
       source: 'jev',
+      exit_status: 'none',
+      exit_signal: null,
+      exit_signal_label: null,
     },
   ],
   closed_trades: [

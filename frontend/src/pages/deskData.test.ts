@@ -12,6 +12,7 @@ import {
   type DeskData, type FeedItem, type LiveCoinData, type StarCoin,
 } from './deskData';
 import { linePath } from './DeskChart';
+import type { LiveAutoStatusResponse } from '../types';
 
 const makeCoin = (overrides: Partial<StarCoin> = {}): StarCoin => ({
   symbol: 'MEME-USDT-SWAP',
@@ -414,16 +415,16 @@ describe('desk neon data helpers', () => {
       trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
     })).toEqual({ label: '交易已停用', tone: 'paused', active: false });
 
-    const sampleLive = {
+    const sampleLive: LiveAutoStatusResponse = {
       venue: 'binance',
       trading_disabled: true,
       armed: false,
       allow_long: true,
       allow_short: true,
-      order_source: 'jev' as const,
-      auto_leverage: 1 as const,
+      order_source: 'jev',
+      auto_leverage: 1,
       max_leverage: 20,
-      sizing_mode: 'equal_split' as const,
+      sizing_mode: 'equal_split',
       pct: 0.05,
       max_positions: 5,
       daily_loss_pct: 0.03,
@@ -444,25 +445,31 @@ describe('desk neon data helpers', () => {
         since: '2026-12-18T00:00:00Z', equity: 12345.67, total_pct: 0.034,
       },
       positions: [{
-        id: 1, symbol: 'SOL-USDT-SWAP', side: 'long' as const, status: 'open' as const,
+        id: 1, symbol: 'SOL-USDT-SWAP', side: 'long', status: 'open',
         entry_time: '2026-12-21T08:00:00Z', entry_px: 184, current_px: 188,
-        size: 5, sl_px: 165, pnl_usdt: 20, return_pct: 0.02, source: 'jev' as const,
+        size: 5, sl_px: 165, pnl_usdt: 20, return_pct: 0.02, source: 'jev',
+        exit_status: 'none', exit_signal: null, exit_signal_label: null,
       }],
       closed_trades: [{
-        id: 2, symbol: 'DOGE-USDT-SWAP', side: 'long' as const,
+        id: 2, symbol: 'DOGE-USDT-SWAP', side: 'long',
         entry_time: '2026-12-20T08:00:00Z', closed_at: '2026-12-21T02:00:00Z',
         entry_px: 0.3, exit_px: 0.32, sl_px: 0.27, exit_reason: 'signal',
-        pnl_usdt: 40, return_pct: 0.06, source: 'jev' as const,
+        exit_signal: null, exit_signal_label: null,
+        pnl_usdt: 40, return_pct: 0.06, source: 'jev',
       }],
     };
     expect(deskLivePositions(sampleLive)).toEqual([]);
     const cleared = deskLiveState(sampleLive)!;
     expect(cleared.positions).toEqual([]);
     expect(cleared.closed_trades).toEqual([]);
-    expect(cleared.performance).toBeNull();
+    expect(cleared.performance).toBeUndefined();
     expect(cleared.open_count).toBe(0);
 
-    const okxLive = { ...sampleLive, venue: 'okx', trading_disabled: false };
+    const okxLive: LiveAutoStatusResponse = {
+      ...sampleLive,
+      venue: 'okx',
+      trading_disabled: false,
+    };
     expect(deskLivePositions(okxLive)).toHaveLength(1);
     expect(deskLiveState(okxLive)).toBe(okxLive);
   });

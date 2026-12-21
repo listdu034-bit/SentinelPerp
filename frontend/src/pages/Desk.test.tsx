@@ -7,6 +7,9 @@ import MockAdapter from 'axios-mock-adapter';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type {
+  LiveAutoClosedTrade,
+  LiveAutoPerformance,
+  LiveAutoPosition,
   LiveAutoStatusResponse,
   PickSlotsResponse,
 } from '../types';
@@ -2064,45 +2067,48 @@ it('keeps venue pill until 720h and phase text until 600h while short panels end
 
 it('clears OKX positions, closed trades, star map held count, and left hero performance on Binance but keeps them on OKX', async () => {
   const now = Date.now();
-  const okxPositions = [
+  const okxPositions: LiveAutoPosition[] = [
     {
-      id: 701, symbol: 'SOL-USDT-SWAP', side: 'long' as const, status: 'open' as const,
+      id: 701, symbol: 'SOL-USDT-SWAP', side: 'long', status: 'open',
       entry_time: new Date(now - 3 * 3_600_000).toISOString(),
       entry_px: 184.2, current_px: 188.4, size: 5, sl_px: 165.8,
-      pnl_usdt: 31.2, return_pct: 0.0228, source: 'jev' as const,
+      pnl_usdt: 31.2, return_pct: 0.0228, source: 'jev',
+      exit_status: 'none', exit_signal: null, exit_signal_label: null,
     },
     {
-      id: 702, symbol: 'WIF-USDT-SWAP', side: 'short' as const, status: 'open' as const,
+      id: 702, symbol: 'WIF-USDT-SWAP', side: 'short', status: 'open',
       entry_time: new Date(now - 2 * 3_600_000).toISOString(),
       entry_px: 1.91, current_px: 1.842, size: 200, sl_px: 2.1,
-      pnl_usdt: 24.6, return_pct: 0.0356, source: 'jev' as const,
+      pnl_usdt: 24.6, return_pct: 0.0356, source: 'jev',
+      exit_status: 'none', exit_signal: null, exit_signal_label: null,
     },
     {
-      id: 703, symbol: 'SUI-USDT-SWAP', side: 'long' as const, status: 'open' as const,
+      id: 703, symbol: 'SUI-USDT-SWAP', side: 'long', status: 'open',
       entry_time: new Date(now - 1 * 3_600_000).toISOString(),
       entry_px: 4.02, current_px: 4.125, size: 100, sl_px: 3.62,
-      pnl_usdt: 17.6, return_pct: 0.0261, source: 'jev' as const,
+      pnl_usdt: 17.6, return_pct: 0.0261, source: 'jev',
+      exit_status: 'none', exit_signal: null, exit_signal_label: null,
     },
   ];
-  const okxClosed = [
+  const okxClosed: LiveAutoClosedTrade[] = [
     {
-      id: 690, symbol: 'DOGE-USDT-SWAP', side: 'long' as const,
+      id: 690, symbol: 'DOGE-USDT-SWAP', side: 'long',
       entry_time: new Date(now - 18 * 3_600_000).toISOString(),
       closed_at: new Date(now - 10 * 3_600_000).toISOString(),
       entry_px: 0.301, exit_px: 0.3185, sl_px: 0.271,
       exit_reason: 'signal', exit_signal: 't1_blowoff', exit_signal_label: 'T1 爆空尖顶',
-      pnl_usdt: 42.8, return_pct: 0.058, source: 'jev' as const,
+      pnl_usdt: 42.8, return_pct: 0.058, source: 'jev',
     },
     {
-      id: 689, symbol: 'LINK-USDT-SWAP', side: 'short' as const,
+      id: 689, symbol: 'LINK-USDT-SWAP', side: 'short',
       entry_time: new Date(now - 26 * 3_600_000).toISOString(),
       closed_at: new Date(now - 16 * 3_600_000).toISOString(),
       entry_px: 23.9, exit_px: 23.18, sl_px: 26.3,
       exit_reason: 'signal', exit_signal: 't4_long_crowd', exit_signal_label: 'T4 多头拥挤',
-      pnl_usdt: 15.4, return_pct: 0.03, source: 'jev' as const,
+      pnl_usdt: 15.4, return_pct: 0.03, source: 'jev',
     },
   ];
-  const okxPerf = {
+  const okxPerf: LiveAutoPerformance = {
     total_realized: 339.1,
     closed_count: 8,
     wins: 5,
@@ -2206,7 +2212,8 @@ it('clears OKX positions, closed trades, star map held count, and left hero perf
   expect(within(heroBn).queryByText('胜率')).toBeNull();
   expect(within(heroBn).queryByText('今日')).toBeNull();
   expect(within(heroBn).queryByText('浮盈')).toBeNull();
-  expect(heroBn.textContent).not.toContain('实盘 ·');
+  expect(heroBn.querySelector('.dn-hero-settings')).toBeNull();
+  expect(heroBn.textContent).not.toContain('每仓 =');
   expect(heroBn.textContent).not.toContain('已平');
   expect(heroBn.textContent).not.toContain('412.5');
   expect(heroBn.textContent).not.toContain('+3.4%');
@@ -2257,8 +2264,9 @@ it('clears OKX positions, closed trades, star map held count, and left hero perf
   expect(within(heroOkx).getByText('胜率')).toBeTruthy();
   expect(within(heroOkx).getByText('今日')).toBeTruthy();
   expect(within(heroOkx).getByText('浮盈')).toBeTruthy();
+  expect(heroOkx.querySelector('.dn-hero-settings')).not.toBeNull();
+  expect(heroOkx.textContent).toContain('每仓 =');
   expect(heroOkx.textContent).toContain('412.5');
-  expect(heroOkx.textContent).toContain('实盘 ·');
 });
 
 it('shows green normal health for Binance pipeline without OKX trade_shards and with tls NOT_COLLECTED', async () => {
