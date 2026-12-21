@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
-  botChipState, bpsPercent, buildTickerItems, compactCoins, evaluateHintAvoid, feedTime,
+  botChipState, bpsPercent, buildTickerItems, compactCoins,
+  deskLivePositions, deskLiveState, evaluateHintAvoid, feedTime,
   formatAge, formatFreshStartNotice,
   FRESH_START_FULL_HOURS, FRESH_START_PHASE_HOURS, FRESH_START_SHORT_HOURS,
   fundingPercent, heatCellColor, isFreshStartAccumulating,
@@ -412,5 +413,57 @@ describe('desk neon data helpers', () => {
       bot_directions: '多空',
       trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
     })).toEqual({ label: '交易已停用', tone: 'paused', active: false });
+
+    const sampleLive = {
+      venue: 'binance',
+      trading_disabled: true,
+      armed: false,
+      allow_long: true,
+      allow_short: true,
+      order_source: 'jev' as const,
+      auto_leverage: 1 as const,
+      max_leverage: 20,
+      sizing_mode: 'equal_split' as const,
+      pct: 0.05,
+      max_positions: 5,
+      daily_loss_pct: 0.03,
+      cooldown_hours: 24,
+      consecutive_errors: 0,
+      disarm_reason: null,
+      armed_at: null,
+      disarmed_at: null,
+      last_run: null,
+      key_configured: true,
+      jev_key_configured: true,
+      open_count: 1,
+      today_realized: 58.2,
+      unrealized_pnl: 73.4,
+      performance: {
+        total_realized: 339.1, closed_count: 8, wins: 5, losses: 3, win_rate: 0.625,
+        unrealized: 73.4, total: 412.5, today_realized: 58.2, fees_funding: -6.4,
+        since: '2026-12-18T00:00:00Z', equity: 12345.67, total_pct: 0.034,
+      },
+      positions: [{
+        id: 1, symbol: 'SOL-USDT-SWAP', side: 'long' as const, status: 'open' as const,
+        entry_time: '2026-12-21T08:00:00Z', entry_px: 184, current_px: 188,
+        size: 5, sl_px: 165, pnl_usdt: 20, return_pct: 0.02, source: 'jev' as const,
+      }],
+      closed_trades: [{
+        id: 2, symbol: 'DOGE-USDT-SWAP', side: 'long' as const,
+        entry_time: '2026-12-20T08:00:00Z', closed_at: '2026-12-21T02:00:00Z',
+        entry_px: 0.3, exit_px: 0.32, sl_px: 0.27, exit_reason: 'signal',
+        pnl_usdt: 40, return_pct: 0.06, source: 'jev' as const,
+      }],
+    };
+    expect(deskLivePositions(sampleLive)).toEqual([]);
+    const cleared = deskLiveState(sampleLive)!;
+    expect(cleared.positions).toEqual([]);
+    expect(cleared.closed_trades).toEqual([]);
+    expect(cleared.performance).toBeNull();
+    expect(cleared.open_count).toBe(0);
+
+    const okxLive = { ...sampleLive, venue: 'okx', trading_disabled: false };
+    expect(deskLivePositions(okxLive)).toHaveLength(1);
+    expect(deskLiveState(okxLive)).toBe(okxLive);
   });
 });

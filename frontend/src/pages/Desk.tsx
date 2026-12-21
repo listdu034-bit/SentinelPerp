@@ -16,10 +16,11 @@ import StarMapTorus, { type TorusAnchorTelemetry } from './StarMapTorus';
 import DeskOrderPulses from './DeskOrderPulses';
 import DeskSystemHealth from './DeskSystemHealth';
 import {
-  beijing, beijingClock, botChipState, buildTickerItems, coin, feedKindMeta,
+  beijing, beijingClock, botChipState, buildTickerItems, coin,
+  deskLivePositions, deskLiveState, feedKindMeta,
   feedTime, formatAge, formatFreshStartNotice,
   FRESH_START_FULL_HOURS, FRESH_START_PHASE_HOURS, FRESH_START_SHORT_HOURS,
-  heatCellColor, isFreshStartAccumulating,
+  heatCellColor, isDeskTradingDisabled, isFreshStartAccumulating,
   lagClock, lagSource, lagTone, price, resolveCoin, signedPercent, utcClock,
   type Bar, type DeskData, type FeedItem, type HeatRow,
 } from './deskData';
@@ -513,8 +514,9 @@ function LiveHeroPanel({
   liveError: boolean;
 }) {
   const maxSlots = resolveMaxPositions(live);
-  const tradingDisabled = Boolean(live?.trading_disabled || live?.venue === 'binance');
+  const tradingDisabled = isDeskTradingDisabled(live);
   const disabledReason = live?.trading_disabled_reason?.trim() || '当前数据源为币安，OKX 下单已停用';
+  const perf = tradingDisabled ? null : (live?.performance ?? null);
   return <section className="dn-panel dn-hero" aria-label="实盘绩效">
     <div className="dn-panel-head">
       <h2>◆ 实盘 <span className="dn-panel-head-sub">· Jev {maxSlots} 仓</span></h2>
@@ -527,8 +529,8 @@ function LiveHeroPanel({
         <p className="dn-empty" role="status">实盘绩效加载失败</p>
       ) : !live ? (
         <p className="dn-empty" role="status">加载实盘绩效…</p>
-      ) : live.performance ? (
-        <LiveHeroPerfBody perf={live.performance} live={live} />
+      ) : perf ? (
+        <LiveHeroPerfBody perf={perf} live={live} />
       ) : (
         <div className="dn-hero-perf dn-hero-no-perf">
           <div className="dn-hero-top">
@@ -538,7 +540,7 @@ function LiveHeroPanel({
             </div>
           </div>
           <div className="dn-hero-foot">
-            <p className="dn-hero-settings">{liveSubLabel(live)}</p>
+            {!tradingDisabled && <p className="dn-hero-settings">{liveSubLabel(live)}</p>}
             <p className="dn-perf-meta">
               {tradingDisabled
                 ? disabledReason
@@ -577,10 +579,10 @@ function OrdersPanel({
   onHoverOrder?: (sym: string | null) => void;
 }) {
   const maxSlots = resolveMaxPositions(live);
-  const tradingDisabled = Boolean(live?.trading_disabled || live?.venue === 'binance');
+  const tradingDisabled = isDeskTradingDisabled(live);
   const disabledReason = live?.trading_disabled_reason?.trim() || '当前数据源为币安，OKX 下单已停用';
-  const positions = (live?.positions ?? []).map(pos => normalizeLivePosition(pos, nowMs));
-  const closed = (live?.closed_trades ?? []).map(normalizeLiveClosed);
+  const positions = deskLivePositions(live).map(pos => normalizeLivePosition(pos, nowMs));
+  const closed = (tradingDisabled ? [] : (live?.closed_trades ?? [])).map(normalizeLiveClosed);
   const slotCount = Math.max(maxSlots, positions.length);
 
   const cycleBySymbol = useMemo(() => {
@@ -860,30 +862,34 @@ export default function Desk() {
   });
   const slotsQuery = usePickSlots();
   const liveAutoQuery = useLiveAutoBotStatus();
-  const maxPositions = resolveMaxPositions(liveAutoQuery.data);
-  const hasOpenOrderPositions = (liveAutoQuery.data?.positions.length ?? 0) > 0;
+  const deskLive = useMemo(
+    () => deskLiveState(liveAutoQuery.data),
+    [liveAutoQuery.data],
+  );
+  const deskPositions = deskLivePositions(deskLive);
+  const maxPositions = resolveMaxPositions(deskLive);
+  const hasOpenOrderPositions = deskPositions.length > 0;
   const openCyclesQuery = useOpenCyclesForPositions(hasOpenOrderPositions);
 
   const selected = resolveCoin(data, selection);
   const symbol = selected?.symbol;
   const chartQuery = useDeskChart(symbol, bar);
   const status = isError ? '交易台数据加载失败' : !data ? '加载交易台数据…' : undefined;
+  const tradingDisabled = Boolean(
+    data?.header.trading_disabled_reason?.trim()
+    || isDeskTradingDisabled(deskLive),
+  );
   const ordersKey = [
     data?.stars.length ? 's1' : 's0',
-    liveAutoQuery.data?.armed ? '1' : '0',
+    !tradingDisabled && deskLive?.armed ? '1' : '0',
     maxPositions,
-    ...(liveAutoQuery.data?.positions ?? []).map(p => `${p.id}:${p.symbol}:${p.side}:${p.status}`),
+    ...deskPositions.map(p => `${p.id}:${p.symbol}:${p.side}:${p.status}`),
   ].join('|');
 
   const freshNotice = formatFreshStartNotice(data?.header, nowMs);
   const venueAccumulating = isFreshStartAccumulating(data?.header, FRESH_START_FULL_HOURS);
   const phaseAccumulating = isFreshStartAccumulating(data?.header, FRESH_START_PHASE_HOURS);
   const shortAccumulating = isFreshStartAccumulating(data?.header, FRESH_START_SHORT_HOURS);
-  const tradingDisabled = Boolean(
-    data?.header.trading_disabled_reason?.trim()
-    || liveAutoQuery.data?.trading_disabled
-    || liveAutoQuery.data?.venue === 'binance',
-  );
 
   return <div className={`desk-page desk-neon${reducedMotion ? ' is-reduced-motion' : ''}`}>
     <DeskHeader data={data} nowMs={nowMs} />
@@ -898,7 +904,7 @@ export default function Desk() {
     {isError && <div className="dn-alert" role="alert">交易台数据加载失败</div>}
     <div ref={gridRef} className="dn-grid">
       <LiveHeroPanel
-        live={liveAutoQuery.data}
+        live={deskLive}
         liveError={liveAutoQuery.isError}
       />
       <DeskChartPanel symbol={symbol} bar={bar} setBar={setBar} query={chartQuery} deskStatus={status} />
@@ -906,7 +912,7 @@ export default function Desk() {
       <StarMapTorus
         data={data}
         slotsData={slotsQuery.data}
-        positions={liveAutoQuery.data?.positions}
+        positions={deskPositions}
         symbol={symbol}
         pick={setSelection}
         status={status}
@@ -915,7 +921,7 @@ export default function Desk() {
         hoveredOrderSymbol={hoveredOrderSymbol}
       />
       <OrdersPanel
-        live={liveAutoQuery.data}
+        live={deskLive}
         liveError={liveAutoQuery.isError}
         slots={slotsQuery.data?.slots}
         openCycles={openCyclesQuery.data?.cycles}
