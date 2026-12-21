@@ -228,6 +228,7 @@ async def test_find_catchup_minutes_queries_24h_oldest_first():
     sql, args = captured[0]
     assert "public.bn_kline_1m" in sql
     assert "bn.market_features_1m" in sql
+    assert "f.time >= $1 AND f.time <= $2" in sql
     assert "ORDER BY k.time ASC" in sql
     assert args == (
         datetime(2026, 12, 21, 12, 15, tzinfo=timezone.utc),
@@ -342,6 +343,7 @@ async def test_late_kline_watermark_overlap_dedup_drain_and_error_recovery(monke
     }
     saved_watermarks: list[datetime] = []
     scan_queries: list[tuple[str, tuple[Any, ...]]] = []
+    final_queries: list[tuple[str, tuple[Any, ...]]] = []
 
     late_rt = datetime(2026, 12, 21, 10, 14, 30, tzinfo=timezone.utc)
     # 20 minutes before live_min - 1m (10:13) => 09:54..10:13; mark 09:54..10:12 final
@@ -367,7 +369,13 @@ async def test_late_kline_watermark_overlap_dedup_drain_and_error_recovery(monke
 
         async def fetch(self, sql: str, *args: Any):
             if "bn.market_features_1m" in sql:
-                return [{"time": m} for m in args[0] if m in final_minutes]
+                final_queries.append((sql, args))
+                plan_times, lo, hi = args
+                return [
+                    {"time": m}
+                    for m in plan_times
+                    if lo <= m <= hi and m in final_minutes
+                ]
             scan_queries.append((sql, args))
             scan_from, upper, min_delay, lookback = args
             return [
@@ -427,6 +435,16 @@ async def test_late_kline_watermark_overlap_dedup_drain_and_error_recovery(monke
         t1,
         timedelta(minutes=1) + FEATURE_FINAL_DELAY,
         t1 - LATE_SCAN_LOOKBACK,
+    )
+    # Verify final-minute filter query passes scalar time bounds (min, max)
+    assert len(final_queries) == 1
+    fq_sql, fq_args = final_queries[0]
+    assert "AND time >= $2 AND time <= $3" in fq_sql
+    expected_plan_times = [late_min + timedelta(minutes=i) for i in range(20)]
+    assert fq_args == (
+        expected_plan_times,
+        expected_plan_times[0],
+        expected_plan_times[-1],
     )
 
     # Tick 2 at 10:16:12: inject transient failure on 3rd remaining minute (index 17)

@@ -2038,3 +2038,120 @@ async def test_paper_short_db_pre_deploy_due_time_limit_and_rollback(db):
     await db.execute((SCRIPTS / "rollback_paper_short.sql").read_text())
     await db.execute((SCRIPTS / "migrate_paper_short.sql").read_text())
     await db.execute((SCRIPTS / "migrate_paper_short.sql").read_text())
+
+
+async def test_vol_p0_and_type_event_entry_time_bounds():
+    for sql in (cw.VOL_P0_BATCH_SQL, cw.VOL_P0_BINANCE_BATCH_SQL):
+        assert "AND f.hour >= $4" in sql
+        assert "AND f.hour < $5" in sql
+    assert "AND time >= $3 AND time <= $4" in cw.TYPE_EVENT_ENTRY_SQL
+
+    t0 = T0
+    t1 = T0 + 12 * HOUR
+
+    class FakeVolDB:
+        def __init__(self):
+            self.calls: list[tuple[str, tuple]] = []
+
+        async def fetch(self, sql, *args):
+            self.calls.append((sql, args))
+            return [{"cycle_id": cid, "vol_p0": 500.0} for cid in args[0]]
+
+    open_cycles = [
+        {"id": 1, "symbol": "AAA-USDT-SWAP", "start_at": t1},
+        {"id": 2, "symbol": "BBB-USDT-SWAP", "start_at": t0},
+    ]
+    for venue, expected_sql in (
+        ("okx", cw.VOL_P0_BATCH_SQL),
+        ("binance", cw.VOL_P0_BINANCE_BATCH_SQL),
+    ):
+        vdb = FakeVolDB()
+        res = await cw._load_vol_p0(vdb, open_cycles, state={}, venue=venue)
+        assert res == {1: 500.0, 2: 500.0}
+        sql, args = vdb.calls[0]
+        assert sql == expected_sql
+        assert args[3] == t0 - timedelta(days=7)
+        assert args[4] == t1
+
+    e0 = T0 + HOUR
+    e1 = T0 + 5 * HOUR
+
+    class FakeOutcomeDB:
+        def __init__(self):
+            self.executed: list[str] = []
+            self.entry_calls: list[tuple] = []
+
+        async def execute(self, sql, *args):
+            self.executed.append(sql)
+
+        async def fetch(self, sql, *args):
+            if sql == cw.UNFILLED_TYPE_EVENTS_SQL:
+                return [
+                    {
+                        "id": 10,
+                        "symbol": "AAA-USDT-SWAP",
+                        "ref_high": 2.0,
+                        "entry_bar_time": e1,
+                        "entry_price": None,
+                        "ret_24h": None,
+                        "ret_72h": None,
+                        "max_drop_24h": None,
+                        "max_drop_72h": None,
+                        "new_high_72h": None,
+                        "censored": False,
+                    },
+                    {
+                        "id": 11,
+                        "symbol": "BBB-USDT-SWAP",
+                        "ref_high": 3.0,
+                        "entry_bar_time": e0,
+                        "entry_price": None,
+                        "ret_24h": None,
+                        "ret_72h": None,
+                        "max_drop_24h": None,
+                        "max_drop_72h": None,
+                        "new_high_72h": None,
+                        "censored": False,
+                    },
+                ]
+            if sql == cw.UNFILLED_PAPER_SHORT_SQL:
+                return [
+                    {
+                        "id": 20,
+                        "symbol": "AAA-USDT-SWAP",
+                        "type": "t4_long_crowd",
+                        "ref_high": 2.0,
+                        "entry_bar_time": e1,
+                        "entry_price": None,
+                    },
+                    {
+                        "id": 21,
+                        "symbol": "BBB-USDT-SWAP",
+                        "type": "t2_post_short",
+                        "ref_high": 3.0,
+                        "entry_bar_time": e0,
+                        "entry_price": None,
+                    },
+                ]
+            if sql == cw.TYPE_EVENT_ENTRY_SQL:
+                self.entry_calls.append(args)
+                return []
+            return []
+
+    odb = FakeOutcomeDB()
+    await cw._fill_cycle_type_outcomes(odb, e1 + 20 * MINUTE)
+    assert cw.FORCE_CUSTOM_PLAN_SQL in odb.executed
+    assert odb.entry_calls[-1] == (
+        ["AAA-USDT-SWAP", "BBB-USDT-SWAP"],
+        [e0, e1],
+        e0,
+        e1,
+    )
+
+    await cw._fill_paper_short_outcomes(odb, e1 + 50 * HOUR)
+    assert odb.entry_calls[-1] == (
+        ["AAA-USDT-SWAP", "BBB-USDT-SWAP"],
+        [e0, e1],
+        e0,
+        e1,
+    )

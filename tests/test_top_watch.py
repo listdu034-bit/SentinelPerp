@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from backend.opportunities import top_watch
 from backend.opportunities.top_watch import DAY, MINUTE, Episode, evaluate
 
 AT = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
@@ -130,3 +131,55 @@ def test_sparse_flow_window(missing, obi_missing, expected):
     assert (signal is not None) is expected
     if signal is not None:
         assert signal[10] == pytest.approx(-0.2)
+
+
+async def test_score_sql_bounds_and_run_skips_when_no_due_signals():
+    assert "min(signal_at)" in top_watch.SCORE_BOUNDS_SQL
+    assert "max(signal_at)" in top_watch.SCORE_BOUNDS_SQL
+    assert (
+        "resolved_at IS NULL AND signal_at <= $1::timestamptz - interval '24 hours'"
+        in top_watch.SCORE_BOUNDS_SQL
+    )
+    assert (
+        "time >= $2::timestamptz + interval '23 hours 55 minutes'"
+        in top_watch.SCORE_SQL
+    )
+    assert "time <= $3::timestamptz + interval '24 hours'" in top_watch.SCORE_SQL
+    assert "time > $2::timestamptz" in top_watch.SCORE_SQL
+
+    class FakeDB:
+        def __init__(self, bounds):
+            self.bounds = bounds
+            self.executed: list[tuple[str, tuple]] = []
+            self.fetchrow_calls: list[tuple[str, tuple]] = []
+
+        async def execute(self, sql, *args):
+            self.executed.append((sql, args))
+
+        async def executemany(self, sql, rows):
+            return None
+
+        async def fetch(self, sql, *args):
+            return []
+
+        async def fetchrow(self, sql, *args):
+            self.fetchrow_calls.append((sql, args))
+            return self.bounds
+
+    # No due signals -> SCORE_SQL is skipped entirely.
+    db_empty = FakeDB({"min_sig": None, "max_sig": None})
+    await top_watch.run(db_empty, AT)
+    assert len(db_empty.fetchrow_calls) == 1
+    assert db_empty.fetchrow_calls[0] == (top_watch.SCORE_BOUNDS_SQL, (AT,))
+    assert not any(sql == top_watch.SCORE_SQL for sql, _ in db_empty.executed)
+    assert any(
+        "plan_cache_mode = force_custom_plan" in sql for sql, _ in db_empty.executed
+    )
+
+    # Due signals present -> SCORE_SQL runs with (now, min_sig, max_sig).
+    min_sig = AT - 2 * DAY
+    max_sig = AT - DAY
+    db_due = FakeDB({"min_sig": min_sig, "max_sig": max_sig})
+    await top_watch.run(db_due, AT)
+    score_calls = [args for sql, args in db_due.executed if sql == top_watch.SCORE_SQL]
+    assert score_calls == [(AT, min_sig, max_sig)]

@@ -17,7 +17,11 @@ from backend.binance.features import (
     load_minute,
     verify_bn_schema,
 )
-from backend.binance.features_main import find_catchup_minutes, run_hourly
+from backend.binance.features_main import (
+    _CATCHUP_MINUTES_SQL,
+    find_catchup_minutes,
+    run_hourly,
+)
 from backend.binance.features_proof import audit_final_minutes
 
 pytestmark = pytest.mark.skipif(
@@ -417,4 +421,78 @@ async def test_loader_all_sources_edges_and_upsert_revision_idempotence():
                     f"DELETE FROM {tbl} WHERE symbol = ANY($1::text[])",
                     all_syms,
                 )
+        await pool.close()
+
+
+async def test_find_catchup_minutes_prunes_old_archive_chunks_and_filters_final():
+    dsn = os.environ["TEST_DATABASE_URL"]
+    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=4)
+    sym = _sym("CATCHUP")
+    old_minute = datetime(2026, 11, 15, 0, 0, tzinfo=timezone.utc)
+    m_missing = datetime(2026, 12, 22, 10, 0, tzinfo=timezone.utc)
+    m_final = datetime(2026, 12, 22, 10, 1, tzinfo=timezone.utc)
+    m_nonfinal = datetime(2026, 12, 22, 10, 2, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 22, 10, 15, 12, tzinfo=timezone.utc)
+    start = datetime(2026, 12, 21, 10, 15, tzinfo=timezone.utc)
+    cutoff = datetime(2026, 12, 22, 10, 8, tzinfo=timezone.utc)
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute((SCRIPTS / "migrate_bn_features.sql").read_text())
+
+            # Seed an old archive chunk row far outside the 24h catch-up window
+            await conn.execute(
+                "INSERT INTO bn.market_features_1m ("
+                "time, symbol, coverage, quality, age_seconds, source_flags, "
+                "is_final, data_source"
+                ") VALUES ($1::timestamptz, $2, 1.0, 1.0, 0, 31, TRUE, 'archive')",
+                old_minute,
+                sym,
+            )
+            # Seed 3 live minutes of klines: missing, final, and non-final
+            for m in (m_missing, m_final, m_nonfinal):
+                await conn.execute(
+                    "INSERT INTO public.bn_kline_1m ("
+                    "time, symbol, open, high, low, close, volume, quote_volume, "
+                    "trade_count, taker_buy_volume, taker_buy_quote_volume, source, "
+                    "receipt_timestamp"
+                    ") VALUES ($1::timestamptz, $2, 100, 101, 99, 100, 10, 1000, "
+                    "5, 5, 500, 'ws', $1::timestamptz + interval '61 seconds')",
+                    m,
+                    sym,
+                )
+            await conn.execute(
+                "INSERT INTO bn.market_features_1m ("
+                "time, symbol, coverage, quality, age_seconds, source_flags, "
+                "is_final, data_source"
+                ") VALUES "
+                "($1::timestamptz, $3, 1.0, 1.0, 0, 31, TRUE, 'live'), "
+                "($2::timestamptz, $3, 1.0, 1.0, 0, 31, FALSE, 'live')",
+                m_final,
+                m_nonfinal,
+                sym,
+            )
+
+            old_chunk = await conn.fetchval(
+                "SELECT chunk_name FROM timescaledb_information.chunks "
+                "WHERE hypertable_schema = 'bn' "
+                "AND hypertable_name = 'market_features_1m' "
+                "AND range_start <= $1::timestamptz "
+                "AND range_end > $1::timestamptz LIMIT 1",
+                old_minute,
+            )
+            assert old_chunk is not None
+            plan_rows = await conn.fetch(
+                f"EXPLAIN {_CATCHUP_MINUTES_SQL}", start, cutoff
+            )
+            plan = "\n".join(str(r[0]) for r in plan_rows)
+            assert old_chunk not in plan, f"Archive chunk was scanned:\n{plan}"
+
+        found = await find_catchup_minutes(pool, now)
+        assert m_missing in found
+        assert m_nonfinal in found
+        assert m_final not in found
+    finally:
+        async with pool.acquire() as conn:
+            for tbl in ("bn.market_features_1m", "public.bn_kline_1m"):
+                await conn.execute(f"DELETE FROM {tbl} WHERE symbol = $1", sym)
         await pool.close()

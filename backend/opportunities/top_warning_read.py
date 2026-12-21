@@ -30,12 +30,15 @@ SELECT e.symbol, e.lit_at, e.cleared_at, e.price AS price,
 FROM top_warning_events e
 LEFT JOIN market_features_1m day1
     ON day1.symbol = e.symbol AND day1.time = e.lit_at + INTERVAL '24 hours'
+    AND day1.time >= $1::timestamptz + INTERVAL '24 hours'
     AND day1.time < $2
 LEFT JOIN market_features_1m day3
     ON day3.symbol = e.symbol AND day3.time = e.lit_at + INTERVAL '72 hours'
+    AND day3.time >= $1::timestamptz + INTERVAL '72 hours'
     AND day3.time < $2
 LEFT JOIN market_features_1m day7
     ON day7.symbol = e.symbol AND day7.time = e.lit_at + INTERVAL '168 hours'
+    AND day7.time >= $1::timestamptz + INTERVAL '168 hours'
     AND day7.time < $2
 WHERE e.lit_at BETWEEN $1 AND $2
 ORDER BY e.lit_at DESC, e.symbol

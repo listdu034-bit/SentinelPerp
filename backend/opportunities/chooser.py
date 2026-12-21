@@ -1450,7 +1450,13 @@ async def fill_jev_decision_outcomes(
     if all_syms and all_times:
         syms_sorted = sorted(all_syms)
         times_sorted = sorted(all_times)
-        for er in await db.fetch(ENTRY_PRICES_SQL, syms_sorted, times_sorted):
+        for er in await db.fetch(
+            ENTRY_PRICES_SQL,
+            syms_sorted,
+            times_sorted,
+            times_sorted[0],
+            times_sorted[-1],
+        ):
             entry_map[(er["symbol"], er["time"])] = float(er["price_close"])
         min_start = min(times_sorted)
         max_end = min(now, max(t + H48 for t in times_sorted))

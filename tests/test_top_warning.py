@@ -298,3 +298,11 @@ def test_reference_high_pure_meme_and_eden():
     )
     assert eden_ref is not None and eden_ref.source == "cycle"
     assert evaluate(0.0824, 1.08, 0.86, 0.0353, 0.23, 1.55, eden_ref.high) == "past_top"
+
+
+def test_top_warning_read_history_sql_has_lower_bounds():
+    from backend.opportunities import top_warning_read as twr
+
+    assert "AND day1.time >= $1::timestamptz + INTERVAL '24 hours'" in twr.HISTORY_SQL
+    assert "AND day3.time >= $1::timestamptz + INTERVAL '72 hours'" in twr.HISTORY_SQL
+    assert "AND day7.time >= $1::timestamptz + INTERVAL '168 hours'" in twr.HISTORY_SQL

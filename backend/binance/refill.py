@@ -34,13 +34,15 @@ _DEFAULT_RETRY = SimpleNamespace(write_retry_attempts=3, retry_max_seconds=2.0)
 _COUNTS_SQL = (
     "SELECT k.symbol, count(*)::int AS n FROM bn_kline_1m k "
     "JOIN unnest($1::text[], $2::timestamptz[]) f(symbol, floor_at) "
-    "ON k.symbol = f.symbol WHERE k.time >= f.floor_at AND k.time < $3 "
+    "ON k.symbol = f.symbol "
+    "WHERE k.time >= $4 AND k.time >= f.floor_at AND k.time < $3 "
     "GROUP BY k.symbol"
 )
 _TIMES_SQL = (
     "SELECT k.symbol, k.time FROM bn_kline_1m k "
     "JOIN unnest($1::text[], $2::timestamptz[]) f(symbol, floor_at) "
-    "ON k.symbol = f.symbol WHERE k.time >= f.floor_at AND k.time < $3"
+    "ON k.symbol = f.symbol "
+    "WHERE k.time >= $4 AND k.time >= f.floor_at AND k.time < $3"
 )
 
 
@@ -265,13 +267,23 @@ class KlineRefiller:
 
         async def _query(conn: Any) -> tuple[list[str], list[Any]]:
             counts = await conn.fetch(
-                _COUNTS_SQL, symbols, [floors[s] for s in symbols], end
+                _COUNTS_SQL,
+                symbols,
+                [floors[s] for s in symbols],
+                end,
+                min(floors[s] for s in symbols),
             )
             have_n = {str(r["symbol"]): int(r["n"]) for r in counts}
             short = [s for s in symbols if have_n.get(s, 0) < expected[s]]
             if not short:
                 return [], []
-            rows = await conn.fetch(_TIMES_SQL, short, [floors[s] for s in short], end)
+            rows = await conn.fetch(
+                _TIMES_SQL,
+                short,
+                [floors[s] for s in short],
+                end,
+                min(floors[s] for s in short),
+            )
             return short, rows
 
         short_syms, present_rows = await _with_conn(

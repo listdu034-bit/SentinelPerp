@@ -385,6 +385,45 @@ def test_features_api_and_openapi(api):
     assert "AnalysisResult" in schema["components"]["schemas"]
 
 
+def test_features_api_builds_dynamic_time_bounds(api):
+    client, db, _ = api
+    # Unbounded: no IS NULL time predicates.
+    assert client.get(f"/api/features/{SYMBOL}").status_code == 200
+    sql, *args = db.fetch.call_args.args
+    assert "IS NULL" not in sql
+    assert "time >=" not in sql and "time <" not in sql
+    assert "is_final" not in sql
+    assert args == [SYMBOL, 0, 1000]
+
+    # Start bound only: direct time >= $2 without OR IS NULL.
+    start = "2026-11-01T00:00:00Z"
+    assert client.get(f"/api/features/{SYMBOL}?start_time={start}").status_code == 200
+    sql, *args = db.fetch.call_args.args
+    assert "IS NULL" not in sql
+    assert "time >= $2" in sql and "time <" not in sql
+    assert args == [SYMBOL, datetime(2026, 11, 1, 0, 0, tzinfo=timezone.utc), 0, 1000]
+
+    # Both bounds + only_final: direct time >= $2 AND time < $3 AND is_final.
+    end = "2026-11-02T00:00:00Z"
+    assert (
+        client.get(
+            f"/api/features/{SYMBOL}?start_time={start}&end_time={end}&only_final=true"
+        ).status_code
+        == 200
+    )
+    sql, *args = db.fetch.call_args.args
+    assert "IS NULL" not in sql
+    assert "time >= $2" in sql and "time < $3" in sql
+    assert "quality >= $4" in sql and "AND is_final" in sql and "LIMIT $5" in sql
+    assert args == [
+        SYMBOL,
+        datetime(2026, 11, 1, 0, 0, tzinfo=timezone.utc),
+        datetime(2026, 11, 2, 0, 0, tzinfo=timezone.utc),
+        0,
+        1000,
+    ]
+
+
 def test_task_case_search_and_container_api_errors(api):
     client, _, _ = api
     assert (

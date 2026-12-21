@@ -331,7 +331,15 @@ def test_opportunity_model_uses_venue_exchange_and_cache_prefix(monkeypatch):
     assert len(seen_queries) == 1
     sql, args = seen_queries[0]
     assert "exchange=$2" in sql
-    assert args == ("BTC-USDT-SWAP", "BINANCE")
+    assert "AND time >= $3" in sql
+    assert "SELECT 1 FROM feature_hourly WHERE symbol = $1" in sql
+    assert args[:2] == ("BTC-USDT-SWAP", "BINANCE")
+    assert len(args) == 3 and isinstance(args[2], datetime)
+    assert (
+        timedelta(days=6, hours=23)
+        <= datetime.now(timezone.utc) - args[2]
+        <= timedelta(days=7, minutes=1)
+    )
     assert any(k.startswith("binance:api:opportunity-model:") for k in redis_store)
 
 

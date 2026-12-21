@@ -62,6 +62,7 @@ class _FakePool:
         self.funding: dict[tuple[datetime, str, str], dict[str, Any]] = {}
         self.state: dict[str, Any] = {}
         self.events: list[tuple[Any, ...]] = []
+        self.fetch_queries: list[tuple[str, tuple[Any, ...]]] = []
         self.state_fail_once: Exception | None = None
 
     def seed_kline(self, minute: datetime, symbol: str, *, source: str = "ws") -> None:
@@ -117,23 +118,28 @@ class _FakePool:
                 raise AssertionError(f"Unexpected execute SQL: {sql}")
 
             async def fetch(self, sql: str, *args):
+                pool.fetch_queries.append((sql, args))
                 if "count(*)::int AS n" in sql and "FROM bn_kline_1m" in sql:
-                    symbols, floors, end = args
+                    symbols, floors, end, min_floor = args
                     out = []
                     for sym, fl in zip(symbols, floors, strict=True):
                         n = sum(
-                            1 for (ts, s) in pool.klines if s == sym and fl <= ts < end
+                            1
+                            for (ts, s) in pool.klines
+                            if s == sym and ts >= min_floor and fl <= ts < end
                         )
                         if n > 0:
                             out.append({"symbol": sym, "n": n})
                     return out
                 if "SELECT k.symbol, k.time" in sql and "FROM bn_kline_1m" in sql:
-                    symbols, floors, end = args
+                    symbols, floors, end, min_floor = args
                     floor_map = dict(zip(symbols, floors, strict=True))
                     return [
                         {"symbol": s, "time": ts}
                         for (ts, s) in sorted(pool.klines)
-                        if s in floor_map and floor_map[s] <= ts < end
+                        if s in floor_map
+                        and ts >= min_floor
+                        and floor_map[s] <= ts < end
                     ]
                 raise AssertionError(f"Unexpected fetch SQL: {sql}")
 
@@ -1233,6 +1239,76 @@ async def test_refill_minute_missing_count_preserved_on_total_outage_and_rest_fa
         assert refiller.last_minute_checked == target
         assert refiller.last_minute_missing == 4
         assert refiller.stats["failures"] == 4
+    finally:
+        await live.close()
+        await backfill.close()
+
+
+async def test_find_missing_ranges_passes_scalar_min_floor_bound():
+    pool = _FakePool()
+    writer = _FakeWriter(pool, "kline")
+    window_start = END_MIN - timedelta(minutes=10)
+    new_floor = END_MIN - timedelta(minutes=3)
+
+    # OLD-USDT-SWAP has complete 10m coverage; NEW-USDT-SWAP only has its first minute
+    for i in range(10):
+        pool.seed_kline(window_start + i * MINUTE, "OLD-USDT-SWAP")
+    pool.seed_kline(new_floor, "NEW-USDT-SWAP")
+
+    windows = [
+        SymbolWindow(
+            "OLD-USDT-SWAP",
+            "OLDUSDT",
+            END_MIN - timedelta(days=5),
+            END_MIN - timedelta(days=5),
+        ),
+        SymbolWindow("NEW-USDT-SWAP", "NEWUSDT", new_floor, new_floor),
+    ]
+
+    async def unused(method: str, url: str, kwargs: dict[str, Any]):
+        raise AssertionError("REST should not be called")
+
+    clock = [100.0]
+    sleeps: list[float] = []
+    live, backfill = _make_test_clients(unused, unused, clock=clock, wall=T0)
+    refiller = KlineRefiller(
+        pool,
+        live,
+        backfill,
+        writer,
+        lambda: windows,
+        clock=lambda: clock[0],
+        wall_clock=lambda: T0,
+        sleep=_make_fake_sleep(clock, sleeps),
+    )
+    try:
+        ranges, present = await refiller._find_missing_ranges(window_start, END_MIN)
+        assert len(pool.fetch_queries) == 2
+
+        counts_sql, counts_args = pool.fetch_queries[0]
+        assert (
+            "WHERE k.time >= $4 AND k.time >= f.floor_at AND k.time < $3" in counts_sql
+        )
+        assert counts_args == (
+            ["NEW-USDT-SWAP", "OLD-USDT-SWAP"],
+            [new_floor, window_start],
+            END_MIN,
+            window_start,
+        )
+
+        times_sql, times_args = pool.fetch_queries[1]
+        assert (
+            "WHERE k.time >= $4 AND k.time >= f.floor_at AND k.time < $3" in times_sql
+        )
+        assert times_args == (
+            ["NEW-USDT-SWAP"],
+            [new_floor],
+            END_MIN,
+            new_floor,
+        )
+
+        assert present == {"NEW-USDT-SWAP": {new_floor}}
+        assert ranges == [(new_floor + MINUTE, END_MIN, 2, windows[1])]
     finally:
         await live.close()
         await backfill.close()

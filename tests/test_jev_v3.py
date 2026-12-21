@@ -22,7 +22,7 @@ from backend.api.dependencies import get_db
 from backend.api.routes import exchange as exchange_route
 from backend.exchange.okx_client import OkxClient, OkxKeys
 from backend.features import runtime as rt
-from backend.opportunities import chooser, exit_signals, slots
+from backend.opportunities import chooser, common, exit_signals, slots
 from backend.trading import executor, sizing
 
 UTC = timezone.utc
@@ -267,9 +267,11 @@ async def test_v3_shadow_uses_x2_and_e1a_and_scoreboard_excludes_v2():
     assert "49 hours 15 minutes" in chooser.UNFILLED_DECISIONS_SQL
     assert "funding_rate" in chooser.V3_FINAL_PATHS_SQL
     assert "$2::timestamptz" in chooser.V3_FINAL_PATHS_SQL
+    assert "AND time >= $3 AND time <= $4" in common.ENTRY_PRICES_SQL
     ebt = datetime(2026, 12, 15, 0, 0, tzinfo=UTC)
     now = ebt + timedelta(hours=50)
     v3_updates: list[tuple] = []
+    entry_price_args: list[tuple] = []
 
     class FakeDB:
         async def execute(self, sql, *args):
@@ -338,6 +340,7 @@ async def test_v3_shadow_uses_x2_and_e1a_and_scoreboard_excludes_v2():
                     }
                 ]
             if "price_close" in sql and "ANY($2::timestamptz[])" in sql:
+                entry_price_args.append(args)
                 return [
                     {"symbol": "LONG1-USDT-SWAP", "time": ebt, "price_close": 1.0},
                     {"symbol": "SHORT1-USDT-SWAP", "time": ebt, "price_close": 1.0},
@@ -385,6 +388,9 @@ async def test_v3_shadow_uses_x2_and_e1a_and_scoreboard_excludes_v2():
 
     filled = await chooser.fill_jev_decision_outcomes(FakeDB(), now, limit=5)
     assert filled == 1
+    assert entry_price_args == [
+        (["LONG1-USDT-SWAP", "SHORT1-USDT-SWAP"], [ebt], ebt, ebt)
+    ]
     assert len(v3_updates) == 1
     saved = json.loads(v3_updates[0][1])
     assert saved["jev"][0]["exit_reason"] == "sl"

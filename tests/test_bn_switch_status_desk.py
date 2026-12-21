@@ -294,6 +294,8 @@ async def test_read_live_coin_binance_quotes_candles_only_and_fallbacks():
 
 async def test_known_symbol_parameterizes_exchange_and_prefixes_instruments_cache():
     assert "exchange = $4" in desk.KNOWN_SYMBOL_SQL
+    assert "exchange = $4 AND time >= $2" in desk.KNOWN_SYMBOL_SQL
+    assert "SELECT 1 FROM feature_hourly WHERE symbol = $1" in desk.KNOWN_SYMBOL_SQL
     assert "'OKX'" not in desk.KNOWN_SYMBOL_SQL
 
     seen_args: list[tuple] = []
@@ -323,6 +325,7 @@ async def test_known_symbol_parameterizes_exchange_and_prefixes_instruments_cach
         ok = await desk._is_known_symbol(req, _DB(), redis, "BTC-USDT-SWAP", NOW)
         assert ok is True
         assert redis.get_calls == [expected_key]
+        assert len(seen_args[-1]) == 4
         assert seen_args[-1][3] == expected_exch
 
 
