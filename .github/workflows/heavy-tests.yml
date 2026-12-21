@@ -136,6 +136,75 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  binance:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      steps_json: ${{ toJSON(steps) }}
+    env:
+      CI_DB_CONTAINER: heavy-db-bn-${{ github.run_id }}-${{ github.run_attempt }}
+      CI_REDIS_CONTAINER: heavy-redis-bn-${{ github.run_id }}-${{ github.run_attempt }}
+      CI_DB_IMAGE: heavy-db-bn:${{ github.run_id }}-${{ github.run_attempt }}
+      CI_ARTIFACTS: ${{ github.workspace }}/ci-artifacts/binance
+      TEST_DATABASE_URL: postgresql://ci_test:ci_disposable@127.0.0.1:55432/ci_test
+      TEST_M2_DATABASE_URL: postgresql://ci_test:ci_disposable@127.0.0.1:55432/ci_m2
+      TEST_REDIS_URL: redis://127.0.0.1:56379/15
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements-binance.txt
+      - name: Prepare artifacts and audit test environment
+        id: prepare
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.python.outcome == 'success' }}
+        run: |
+          mkdir -p "$CI_ARTIFACTS"
+          python ci/environment.py
+      - name: Install Binance requirements and test tools
+        id: dependencies
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          python -m pip install -r requirements-binance.txt pytest pytest-asyncio 2>&1 | tee "$CI_ARTIFACTS/pip.log"
+      - name: Build and start disposable TimescaleDB and Redis
+        id: start
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: bash ci/backend.sh start
+      - name: Initialize dedicated test databases
+        id: initialize
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: bash ci/backend.sh initialize
+      - name: Binance test suite (Python 3.13 + cryptofeed 3)
+        id: suite
+        if: ${{ !cancelled() && steps.initialize.outcome == 'success' && steps.dependencies.outcome == 'success' }}
+        run: bash ci/backend.sh suite binance
+      - name: Collect logs and remove disposable services
+        id: cleanup
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        run: bash ci/backend.sh cleanup
+      - name: Binance counts and every skip reason
+        id: summary
+        if: ${{ always() && steps.checkout.outcome == 'success' && steps.python.outcome == 'success' }}
+        run: python ci/junit_summary.py --label binance --no-skips 'ci-artifacts/binance/*/junit.xml'
+      - name: Upload Binance evidence even on failure
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: binance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ci-artifacts/binance/
+            !.ci-tmp/**
+          if-no-files-found: warn
+          retention-days: 14
+
   frontend:
     if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -219,7 +288,7 @@ jobs:
           retention-days: 14
 
   publish-results:
-    needs: [backend, frontend]
+    needs: [backend, binance, frontend]
     if: ${{ always() && github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -246,6 +315,13 @@ jobs:
         with:
           name: backend-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.CI_RESULTS_INCOMING }}/backend
+      - name: Download binance artifact
+        id: binance_artifact
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: binance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.CI_RESULTS_INCOMING }}/binance
       - name: Download frontend artifact
         id: frontend_artifact
         if: ${{ always() && steps.checkout.outcome == 'success' }}

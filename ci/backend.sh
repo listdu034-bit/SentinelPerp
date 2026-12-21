@@ -70,6 +70,7 @@ bootstrap() {
     migrate_fall_labels migrate_st_labels migrate_case_anchors migrate_live_auto
     migrate_live_auto_leverage migrate_candidate_pool migrate_live_auto_20x
     migrate_live_risk_settings migrate_live_book_gate migrate_bn_symbols
+    migrate_bn_streams
   )
   local -A applied=()
   for script in "${ordered[@]}"; do
@@ -125,7 +126,11 @@ initialize() {
 }
 
 suite() {
-  local phase=$1 directory="$CI_ARTIFACTS/$1" status=0
+  local phase=$1 subdir=$1 status=0
+  # Keep the binance suite subdir distinct from the job name so collect_results.py
+  # artifact_root() resolves incoming/binance rather than incoming/binance/binance.
+  if [[ $phase == binance ]]; then subdir=tests; fi
+  local directory="$CI_ARTIFACTS/$subdir"
   mkdir -p "$directory/reports"
   export CI_PYTEST_ARTIFACTS="$directory/reports"
   export CROSS_SECTION_REPORT="$directory/reports/cross-section.json"
@@ -139,8 +144,16 @@ suite() {
   # Each test supplies its own old/new probe mode and private probe DSN.
   unset PROBE_MODE PROBE_DSN
   local selectors=(tests) deselections=() heavy=() item
-  mapfile -t heavy < "$CI_ARTIFACTS/heavy-selectors.txt"
-  if [[ $phase == heavy ]]; then
+  if [[ $phase == binance ]]; then
+    shopt -s nullglob
+    selectors=(tests/test_bn_*.py)
+    shopt -u nullglob
+    if (( ${#selectors[@]} == 0 )); then
+      echo 'No Binance tests found (tests/test_bn_*.py).' >&2
+      return 1
+    fi
+  elif [[ $phase == heavy ]]; then
+    mapfile -t heavy < "$CI_ARTIFACTS/heavy-selectors.txt"
     selectors=("${heavy[@]}")
     if (( ${#selectors[@]} == 0 )); then
       echo 'No optional heavy tests apply to this checkout.'
@@ -148,8 +161,22 @@ suite() {
       echo 'Not applicable: no selected cases' > "$directory/not-applicable.txt"
       return 0
     fi
-  else
+  elif [[ $phase == full ]]; then
+    mapfile -t heavy < "$CI_ARTIFACTS/heavy-selectors.txt"
     for item in "${heavy[@]}"; do deselections+=("--deselect=$item"); done
+    # Exclude Binance test files that import cryptofeed 3 (directly or via
+    # backend/binance/ingest.py -> cryptofeed.backends.postgres; requires
+    # Python 3.13 and is covered by the dedicated `binance` CI job).
+    deselections+=(
+      "--ignore=tests/test_bn_feeds.py"
+      "--ignore=tests/test_bn_ingest.py"
+      "--ignore=tests/test_bn_refill.py"
+      "--ignore=tests/test_bn_main.py"
+      "--ignore=tests/test_bn_streams_integration.py"
+    )
+  else
+    echo "Unknown suite phase: $phase (expected full, heavy, or binance)" >&2
+    return 2
   fi
   if python -m pytest -p ci.pytest_artifacts -rA \
     --junitxml="$directory/junit.xml" "${deselections[@]}" "${selectors[@]}"; then status=0; else status=$?; fi
@@ -270,8 +297,8 @@ case ${1:-} in
   diff) logged diff git diff --check "$(merge_base)" HEAD ;;
   start) logged start start_services ;;
   initialize) logged initialize initialize ;;
-  suite) logged "suite-${2:?full or heavy}" suite "$2" ;;
+  suite) logged "suite-${2:?full, heavy, or binance}" suite "$2" ;;
   roundtrip) logged roundtrip roundtrip ;;
   cleanup) logged cleanup cleanup ;;
-  *) echo 'Expected select/diff/start/initialize/suite full|heavy/roundtrip/cleanup' >&2; exit 2 ;;
+  *) echo 'Expected select/diff/start/initialize/suite full|heavy|binance/roundtrip/cleanup' >&2; exit 2 ;;
 esac
