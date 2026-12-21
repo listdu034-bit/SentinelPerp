@@ -1,0 +1,21 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_case_anchors.sql:28: NOTICE:  relation "case_anchors" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_case_anchors.sql:32: NOTICE:  relation "idx_case_anchors_long_uniq" already exists, skipping
+psql:/task-scripts/migrate_case_anchors.sql:36: NOTICE:  relation "idx_case_anchors_short_uniq" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_case_anchors.sql:40: NOTICE:  relation "idx_case_anchors_side_matured" already exists, skipping
+CREATE INDEX
+psql:CREATE INDEX
+/task-scripts/migrate_case_anchors.sql:44: NOTICE:  relation "idx_case_anchors_unlabeled" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_case_anchors.sql:47: NOTICE:  relation "idx_case_anchors_cycle_id" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_case_anchors.sql:68: NOTICE:  relation "case_signals" already exists, skipping
+psql:/task-scripts/migrate_case_anchors.sql:71: NOTICE:  relation "idx_case_signals_side_scored" already exists, skipping
+CREATE INDEX
+CREATE INDEX
+psql:/task-scripts/migrate_case_anchors.sql:75: NOTICE:  relation "idx_case_signals_cycle_id" already exists, skipping
+COMMIT
