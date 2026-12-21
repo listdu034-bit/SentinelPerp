@@ -342,15 +342,21 @@ async def test_collector_state_round_trip_and_transient_io_retry():
 
 
 async def test_make_rest_clients_wiring():
-    live, backfill = make_rest_clients(backfill_rate_limit_ms=250)
+    live, backfill, data = make_rest_clients(
+        backfill_rate_limit_ms=250, data_rate_limit_ms=100
+    )
     try:
-        assert live.latch is backfill.latch
+        assert live.latch is backfill.latch is data.latch
         assert live.exchange.enableRateLimit is True
         assert backfill.exchange.enableRateLimit is True
         assert backfill.exchange.rateLimit == 250
+        assert data.exchange.enableRateLimit is True
+        assert data.exchange.rateLimit == 100
+        assert data.exchange.options["maxRetriesOnFailure"] == 0
     finally:
         await live.close()
         await backfill.close()
+        await data.close()
 
 
 async def test_kline_refiller_refill_minute_last_10m_live_client_onboarding_open_bar():

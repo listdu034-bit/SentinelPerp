@@ -269,12 +269,10 @@ class BinanceFeedManager:
         self.handler, self.feeds, self.task = cand_handler, cand_feeds, cand_task
         self._symbols = set(ordered)
         self._pending = old_pair
-        try:
-            if old_pair is not None:
-                await self._stop_handler(*old_pair)
-        finally:
-            if self._pending is old_pair:
-                self._pending = None
+        if old_pair is not None:
+            await self._stop_handler(*old_pair)
+        if self._pending is old_pair:
+            self._pending = None
         log.info("binance_universe_replaced", symbols=len(ordered))
         return True
 

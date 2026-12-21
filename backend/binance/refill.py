@@ -45,12 +45,13 @@ _TIMES_SQL = (
 
 @dataclass(frozen=True)
 class SymbolWindow:
-    """Active symbol metadata needed for gap floors and REST calls."""
+    """Active symbol metadata needed for gap floors, ratio tiers, and REST calls."""
 
     symbol: str
     binance_symbol: str
     onboard_at: datetime | None
     first_seen_at: datetime
+    ratio_tier: str = "slow"
 
 
 def ceil_minute(ts: datetime) -> datetime:
@@ -182,6 +183,33 @@ async def _wait_latch(
         await sleep(max(0.0, client.latched_until - clock()))
 
 
+async def wait_writer_headroom(
+    writer: Any,
+    sleep: Callable[[float], Awaitable[None]],
+    stats: Counter[str],
+    *,
+    poll_seconds: float = QUEUE_BACKPRESSURE_POLL_SECONDS,
+    deadline: float | None = None,
+    clock: Callable[[], float] = monotonic,
+) -> bool:
+    """Wait while writer queue exceeds half max_depth; return False if deadline hit."""
+    max_depth = getattr(writer, "max_depth", 0)
+    if max_depth <= 0:
+        return deadline is None or clock() < deadline
+    half = max_depth // 2
+    while writer.stats.qsize > half:
+        if deadline is not None:
+            remaining = deadline - clock()
+            if remaining <= 0:
+                return False
+            wait = min(poll_seconds, remaining)
+        else:
+            wait = poll_seconds
+        stats["queue_waits"] += 1
+        await sleep(wait)
+    return deadline is None or clock() < deadline
+
+
 class KlineRefiller:
     """Last-10m minute refill (live client) and 24h gap scanner (backfill client)."""
 
@@ -283,12 +311,7 @@ class KlineRefiller:
         backpressure: bool = False,
     ) -> int:
         if backpressure:
-            max_depth = getattr(self.kline_writer, "max_depth", 0)
-            if max_depth > 0:
-                half = max_depth // 2
-                while self.kline_writer.stats.qsize > half:
-                    self.stats["queue_waits"] += 1
-                    await self._sleep(QUEUE_BACKPRESSURE_POLL_SECONDS)
+            await wait_writer_headroom(self.kline_writer, self._sleep, self.stats)
         rows = await client.klines(
             window.binance_symbol,
             interval="1m",

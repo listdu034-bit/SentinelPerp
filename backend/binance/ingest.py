@@ -75,7 +75,31 @@ class FundingRow:
     receipt_timestamp: datetime
 
 
-StreamRow = Kline1mRow | Mark1mRow | LiquidationRow | FundingRow
+@dataclass(frozen=True)
+class OpenInterestRow:
+    time: datetime
+    symbol: str
+    open_interest: Decimal
+    event_time: datetime
+    receipt_timestamp: datetime
+
+
+@dataclass(frozen=True)
+class Ratio5mRow:
+    time: datetime
+    symbol: str
+    metric: str
+    ratio: Decimal
+    long_share: Decimal
+    short_share: Decimal
+    receipt_timestamp: datetime
+
+
+RATIO_METRICS: tuple[str, ...] = ("global_account", "top_position")
+
+StreamRow = (
+    Kline1mRow | Mark1mRow | LiquidationRow | FundingRow | OpenInterestRow | Ratio5mRow
+)
 
 
 def _to_decimal(value: Any) -> Decimal | None:
@@ -565,6 +589,96 @@ def parse_funding_rate(
     )
 
 
+def parse_open_interest(
+    item: Any,
+    symbol: str,
+    row_time: datetime,
+    receipt: datetime,
+    *,
+    stats: Counter[str] | None = None,
+) -> OpenInterestRow | None:
+    """Parse one /fapi/v1/openInterest payload; drop look-ahead event_time."""
+    if not isinstance(item, Mapping):
+        if stats is not None:
+            stats["parse_errors"] += 1
+        return None
+    oi = _to_decimal(item.get("openInterest"))
+    event_time = _ms_to_utc(item.get("time"))
+    if oi is None or oi < 0 or event_time is None:
+        if stats is not None:
+            stats["parse_errors"] += 1
+        return None
+    if event_time >= row_time + MINUTE:
+        if stats is not None:
+            stats["future_dropped"] += 1
+        return None
+    return OpenInterestRow(
+        time=row_time,
+        symbol=symbol,
+        open_interest=oi,
+        event_time=event_time,
+        receipt_timestamp=receipt,
+    )
+
+
+def parse_ratio_5m(
+    item: Any,
+    symbol: str,
+    metric: str,
+    receipt: datetime,
+    *,
+    stats: Counter[str] | None = None,
+) -> Ratio5mRow | None:
+    """Parse one 5m long/short ratio row; reject CHECK violations without clamping."""
+    if not isinstance(item, Mapping) or metric not in RATIO_METRICS:
+        if stats is not None:
+            stats["parse_errors"] += 1
+        return None
+    raw_ts = item.get("timestamp")
+    if isinstance(raw_ts, bool):
+        if stats is not None:
+            stats["parse_errors"] += 1
+        return None
+    try:
+        raw_ms = int(raw_ts)
+    except (TypeError, ValueError):
+        if stats is not None:
+            stats["parse_errors"] += 1
+        return None
+    if raw_ms <= 0 or raw_ms % 300_000 != 0:
+        if stats is not None:
+            stats["parse_errors"] += 1
+        return None
+    ts = _ms_to_utc(raw_ms)
+    ratio = _to_decimal(item.get("longShortRatio"))
+    long_share = _to_decimal(item.get("longAccount"))
+    short_share = _to_decimal(item.get("shortAccount"))
+    if (
+        ts is None
+        or ts > receipt
+        or ratio is None
+        or ratio <= 0
+        or long_share is None
+        or short_share is None
+        or long_share < 0
+        or long_share > 1
+        or short_share < 0
+        or short_share > 1
+    ):
+        if stats is not None:
+            stats["parse_errors"] += 1
+        return None
+    return Ratio5mRow(
+        time=ts,
+        symbol=symbol,
+        metric=metric,
+        ratio=ratio,
+        long_share=long_share,
+        short_share=short_share,
+        receipt_timestamp=receipt,
+    )
+
+
 class MarkMinuteAggregator:
     """Hold per-symbol last mark sample before minute close; flush 3s after close."""
 
@@ -771,5 +885,39 @@ class BnFundingWriter(BinancePostgresWriter):
             row.funding_rate,
             row.mark_price,
             row.rate_type,
+            row.receipt_timestamp,
+        )
+
+
+class BnOpenInterestWriter(BinancePostgresWriter):
+    default_table = "bn_open_interest"
+
+    def _pk_key(self, row: OpenInterestRow) -> tuple[datetime, str]:
+        return (row.time, row.symbol)
+
+    def _row(self, row: OpenInterestRow) -> tuple[Any, ...]:
+        return (
+            row.time,
+            row.symbol,
+            row.open_interest,
+            row.event_time,
+            row.receipt_timestamp,
+        )
+
+
+class BnRatio5mWriter(BinancePostgresWriter):
+    default_table = "bn_ratios_5m"
+
+    def _pk_key(self, row: Ratio5mRow) -> tuple[datetime, str, str]:
+        return (row.time, row.symbol, row.metric)
+
+    def _row(self, row: Ratio5mRow) -> tuple[Any, ...]:
+        return (
+            row.time,
+            row.symbol,
+            row.metric,
+            row.ratio,
+            row.long_share,
+            row.short_share,
             row.receipt_timestamp,
         )

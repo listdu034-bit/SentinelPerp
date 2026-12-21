@@ -522,7 +522,48 @@ async def test_replace_universe_overlap_open_wait_failure_and_concurrent_stop(
         with pytest.raises(asyncio.CancelledError):
             await rep_task
 
-        # 5) FeedHandler returning normally during start() raises loudly
+        # 5) Cancel while stopping old handler preserves _pending so stop() stops both
+        class _SlowStopHandler(_FakeFeedHandler):
+            def __init__(self, *, config: Any = None):
+                super().__init__(config=config, auto_open=True)
+                self.stop_entered = asyncio.Event()
+                self.release_stop = asyncio.Event()
+
+            async def run_async(self, install_signal_handlers: bool = True) -> None:
+                for feed in self.feeds:
+                    if not feed.connection_handlers:
+                        feed.connection_handlers = [
+                            _FakeConnHandler(_FakeConn(is_open=True))
+                        ]
+                await self._stop_event.wait()
+                self.stop_entered.set()
+                await self.release_stop.wait()
+                self.stopped = True
+
+        slow_handlers: list[_SlowStopHandler] = []
+
+        def _make_slow(config: Any = None) -> _SlowStopHandler:
+            h = _SlowStopHandler(config=config)
+            slow_handlers.append(h)
+            return h
+
+        monkeypatch.setattr(feeds_mod, "FeedHandler", _make_slow)
+        mgr._sleep = asyncio.sleep
+        await mgr.start(["BTCUSDT"])
+        rep_slow = asyncio.create_task(mgr.replace_universe(["BTCUSDT", "ETHUSDT"]))
+        await slow_handlers[0].stop_entered.wait()
+        rep_slow.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await rep_slow
+        # _pending must still track old handler until _stop_handler actually finishes
+        assert mgr._pending is not None
+        slow_handlers[0].release_stop.set()
+        slow_handlers[1].release_stop.set()
+        await mgr.stop()
+        assert slow_handlers[0].stopped is True
+        assert slow_handlers[1].stopped is True
+
+        # 6) FeedHandler returning normally during start() raises loudly
         class _EarlyExitHandler(_FakeFeedHandler):
             async def run_async(self, install_signal_handlers: bool = True) -> None:
                 return None
