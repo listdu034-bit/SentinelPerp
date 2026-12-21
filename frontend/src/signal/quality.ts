@@ -31,6 +31,13 @@ export const binanceChecks = [
 ] as const;
 
 export const BINANCE_INTEGRITY_STALE_MS = 35 * 60_000;
+export const BINANCE_SOFT_GAP_CHECKS: ReadonlySet<string> = new Set([
+  'missing_book',
+  'missing_oi',
+  'missing_ratio',
+]);
+export const BINANCE_SOFT_GAP_MAX_MINUTES = 2;
+export const BINANCE_SOFT_GAP_MAX_ROWS = 20;
 
 export const checksForVenue = (venue?: string | null): readonly CheckSpec[] =>
   venue === 'binance' ? binanceChecks : checks;
@@ -44,9 +51,128 @@ export interface RecomputeQueue {
   basis:{rows:number;oldest:string|null};cvd:{rows:number;oldest_day:string|null};
   liquidation?:{rows:number;oldest_pending_since:string|null};
 }
+export interface IntegrityFailure {
+  count: number;
+  minute_count?: number;
+  symbols: string[];
+  minutes?: string[];
+  [key: string]: unknown;
+}
 export interface IntegrityRun {
-  time:string;finished:string;failures:Record<string,{count:number;symbols:string[];[key:string]:unknown}>;
+  time:string;finished:string;failures:Record<string,IntegrityFailure>;
   errors:Record<string,string>;durations_ms:Record<string,number>;checks:string[];queue:RecomputeQueue|null;
+  recompute_minute?:string|null;recompute_rows?:number|null;
+}
+export type BinanceIntegrityRowLevel = HealthLevel | 'unknown';
+export interface BinanceIntegritySummary {
+  chipLevel: HealthLevel;
+  rowLevel: BinanceIntegrityRowLevel;
+  value: string;
+  sub?: string;
+  chipReason: string | null;
+}
+
+function localHm(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const full = clockTime(iso);
+  return full === '—' ? '—' : full.slice(0, 5);
+}
+
+export function failureMinuteCount(failure: IntegrityFailure | undefined): number | null {
+  if (!failure) return null;
+  if (typeof failure.minute_count === 'number' && Number.isFinite(failure.minute_count)) {
+    return failure.minute_count;
+  }
+  if (Array.isArray(failure.minutes)) {
+    return failure.minutes.length;
+  }
+  return null;
+}
+
+export function binanceFailureSeverity(
+  key: string,
+  failure: IntegrityFailure | undefined,
+): 'warn' | 'bad' {
+  if (!BINANCE_SOFT_GAP_CHECKS.has(key) || !failure) return 'bad';
+  const minutes = failureMinuteCount(failure);
+  if (minutes !== null && minutes <= BINANCE_SOFT_GAP_MAX_MINUTES) return 'warn';
+  if (Number.isFinite(failure.count) && failure.count <= BINANCE_SOFT_GAP_MAX_ROWS) return 'warn';
+  return 'bad';
+}
+
+function formatSoftGapItem(key: string, failure: IntegrityFailure | undefined): string {
+  const title = checkTitle(key, 'binance');
+  const minutes = failureMinuteCount(failure);
+  if (minutes !== null && minutes > 0) return `${title} ${minutes} 分钟`;
+  if (failure && Number.isFinite(failure.count)) return `${title} ${failure.count} 行`;
+  return title;
+}
+
+export function summarizeBinanceIntegrity(
+  latest: IntegrityRun | null | undefined,
+  nowMs: number,
+): BinanceIntegritySummary {
+  if (!latest) {
+    return {
+      chipLevel: 'ok',
+      rowLevel: 'unknown',
+      value: '等待首次检查',
+      chipReason: null,
+    };
+  }
+  const hm = localHm(latest.time);
+  if (nowMs - Date.parse(latest.time) > BINANCE_INTEGRITY_STALE_MS) {
+    return {
+      chipLevel: 'bad',
+      rowLevel: 'bad',
+      value: '体检已停',
+      sub: `最近一次 ${hm}`,
+      chipReason: '体检已停',
+    };
+  }
+  const failKeys = Object.keys(latest.failures);
+  const errKeys = Object.keys(latest.errors);
+  if (failKeys.length > 0) {
+    const hasRed = failKeys.some(k => binanceFailureSeverity(k, latest.failures[k]) === 'bad');
+    if (hasRed) {
+      const names = failKeys.map(k => checkTitle(k, 'binance')).join('、');
+      return {
+        chipLevel: 'bad',
+        rowLevel: 'bad',
+        value: `${hm} · ${failKeys.length} 项异常`,
+        sub: names,
+        chipReason: names,
+      };
+    }
+    const gapText = failKeys.map(k => formatSoftGapItem(k, latest.failures[k])).join('、');
+    const errText = errKeys.length > 0
+      ? `${errKeys.map(k => checkTitle(k, 'binance')).join('、')}检查超时`
+      : '';
+    const sub = errText ? `${gapText}；${errText}` : gapText;
+    return {
+      chipLevel: 'warn',
+      rowLevel: 'warn',
+      value: `${hm} · 小缺口`,
+      sub,
+      chipReason: sub,
+    };
+  }
+  if (errKeys.length > 0) {
+    const names = errKeys.map(k => checkTitle(k, 'binance')).join('、');
+    return {
+      chipLevel: 'warn',
+      rowLevel: 'warn',
+      value: `${hm} · ${errKeys.length} 项超时`,
+      sub: names,
+      chipReason: `${names}检查超时`,
+    };
+  }
+  return {
+    chipLevel: 'ok',
+    rowLevel: 'ok',
+    value: `${hm} · 通过`,
+    chipReason: null,
+  };
 }
 export interface EventGroup {
   data_type:string;issue_type:string;kind:'silence'|'late'|null;severity:string;

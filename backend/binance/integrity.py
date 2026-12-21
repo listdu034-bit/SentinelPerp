@@ -93,6 +93,7 @@ WITH violations AS (
 )
 SELECT
     count(*)::int AS count,
+    count(DISTINCT minute)::int AS minute_count,
     ARRAY(
         SELECT DISTINCT symbol FROM violations ORDER BY symbol LIMIT {MAX_SYMBOLS}
     ) AS symbols,
@@ -118,6 +119,7 @@ WITH violations AS (
 )
 SELECT
     count(*)::int AS count,
+    count(DISTINCT minute)::int AS minute_count,
     ARRAY(
         SELECT DISTINCT symbol FROM violations ORDER BY symbol LIMIT {MAX_SYMBOLS}
     ) AS symbols,
@@ -150,6 +152,7 @@ WITH violations AS (
 )
 SELECT
     count(*)::int AS count,
+    count(DISTINCT minute)::int AS minute_count,
     ARRAY(
         SELECT DISTINCT symbol FROM violations ORDER BY symbol LIMIT {MAX_SYMBOLS}
     ) AS symbols,
@@ -170,6 +173,7 @@ WITH violations AS (
 )
 SELECT
     count(*)::int AS count,
+    count(DISTINCT minute)::int AS minute_count,
     ARRAY(
         SELECT DISTINCT symbol FROM violations ORDER BY symbol LIMIT {MAX_SYMBOLS}
     ) AS symbols,
@@ -212,6 +216,7 @@ WITH violations AS (
 )
 SELECT
     count(*)::int AS count,
+    count(DISTINCT minute)::int AS minute_count,
     ARRAY(
         SELECT DISTINCT symbol FROM violations ORDER BY symbol LIMIT {MAX_SYMBOLS}
     ) AS symbols,
@@ -254,6 +259,7 @@ WITH violations AS (
 )
 SELECT
     count(*)::int AS count,
+    count(DISTINCT minute)::int AS minute_count,
     ARRAY(
         SELECT DISTINCT symbol FROM violations ORDER BY symbol LIMIT {MAX_SYMBOLS}
     ) AS symbols,
@@ -304,6 +310,7 @@ WITH violations AS (
 )
 SELECT
     count(*)::int AS count,
+    count(DISTINCT minute)::int AS minute_count,
     ARRAY(
         SELECT DISTINCT symbol FROM violations ORDER BY symbol LIMIT {MAX_SYMBOLS}
     ) AS symbols,
@@ -363,13 +370,20 @@ def _format_failure(
     count: int,
     symbols: list[str] | tuple[str, ...],
     minutes: list[datetime] | tuple[datetime, ...],
+    *,
+    minute_count: int | None = None,
 ) -> dict[str, Any] | None:
     if count <= 0:
         return None
     unique_symbols = sorted({str(s) for s in symbols})[:MAX_SYMBOLS]
-    unique_minutes = sorted({_as_utc(m) for m in minutes})[:MAX_MINUTES]
+    all_unique_minutes = sorted({_as_utc(m) for m in minutes})
+    unique_minutes = all_unique_minutes[:MAX_MINUTES]
+    resolved_minute_count = (
+        int(minute_count) if minute_count is not None else len(all_unique_minutes)
+    )
     return {
         "count": int(count),
+        "minute_count": resolved_minute_count,
         "symbols": unique_symbols,
         "minutes": [m.isoformat() for m in unique_minutes],
     }
@@ -378,10 +392,14 @@ def _format_failure(
 def _failure_from_row(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if row is None or not row["count"]:
         return None
+    raw_mc = row.get("minute_count") if hasattr(row, "get") else None
+    if raw_mc is None and "minute_count" in row:
+        raw_mc = row["minute_count"]
     return _format_failure(
         int(row["count"]),
         list(row["symbols"] or ()),
         list(row["minutes"] or ()),
+        minute_count=int(raw_mc) if raw_mc is not None else None,
     )
 
 
@@ -690,6 +708,7 @@ async def _check_recompute(
     *,
     timeout_seconds: float,
     seed: int | None = None,
+    meta: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     recompute_start = max(LIVE_MINUTE_START, scope.now_min - _RECOMPUTE_MAX_AGE)
     recompute_end = scope.now_min - _RECOMPUTE_MIN_AGE
@@ -708,6 +727,9 @@ async def _check_recompute(
         stored_rows = await conn.fetch(_RECOMPUTE_STORED_SQL, minute)
         if not stored_rows:
             return None
+        if meta is not None:
+            meta["recompute_minute"] = minute.isoformat()
+            meta["recompute_rows"] = len(stored_rows)
         stored = {str(r["symbol"]): dict(r) for r in stored_rows}
         symbols = list(stored)
         sources = await load_minute(conn, minute, symbols=symbols)
@@ -740,7 +762,7 @@ async def _check_recompute(
 
     if not diff_symbols:
         return None
-    return _format_failure(len(diff_symbols), diff_symbols, [minute])
+    return _format_failure(len(diff_symbols), diff_symbols, [minute], minute_count=1)
 
 
 async def _run_single_check(
@@ -750,6 +772,7 @@ async def _run_single_check(
     *,
     timeout_seconds: float,
     seed: int | None,
+    meta: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     if name == "missing_candles":
         return await _check_missing_candles(
@@ -771,7 +794,7 @@ async def _run_single_check(
         return await _check_missing_ratio(pool, scope, timeout_seconds=timeout_seconds)
     if name == "recompute":
         return await _check_recompute(
-            pool, scope, timeout_seconds=timeout_seconds, seed=seed
+            pool, scope, timeout_seconds=timeout_seconds, seed=seed, meta=meta
         )
     raise ValueError(f"Unknown Binance integrity check: {name}")
 
@@ -814,6 +837,10 @@ async def run_binance_integrity(
     failures: dict[str, dict[str, Any]] = {}
     errors: dict[str, str] = {}
     durations_ms: dict[str, float] = {}
+    recompute_meta: dict[str, Any] = {
+        "recompute_minute": None,
+        "recompute_rows": None,
+    }
 
     remaining = deadline - clock()
     if remaining <= 0:
@@ -824,6 +851,8 @@ async def run_binance_integrity(
             "failures": failures,
             "errors": errors,
             "durations_ms": durations_ms,
+            "recompute_minute": None,
+            "recompute_rows": None,
         }
 
     try:
@@ -838,6 +867,8 @@ async def run_binance_integrity(
             "failures": failures,
             "errors": errors,
             "durations_ms": durations_ms,
+            "recompute_minute": None,
+            "recompute_rows": None,
         }
     except Exception as exc:
         err_name = type(exc).__name__
@@ -849,6 +880,8 @@ async def run_binance_integrity(
             "failures": failures,
             "errors": errors,
             "durations_ms": durations_ms,
+            "recompute_minute": None,
+            "recompute_rows": None,
         }
 
     for name in BINANCE_INTEGRITY_CHECKS:
@@ -860,12 +893,17 @@ async def run_binance_integrity(
         check_t0 = clock()
         try:
             async with asyncio.timeout(remaining):
+                check_kwargs: dict[str, Any] = {
+                    "timeout_seconds": remaining,
+                    "seed": seed,
+                }
+                if name == "recompute":
+                    check_kwargs["meta"] = recompute_meta
                 failure = await _run_single_check(
                     name,
                     pool,
                     scope,
-                    timeout_seconds=remaining,
-                    seed=seed,
+                    **check_kwargs,
                 )
             if failure is not None:
                 failures[name] = failure
@@ -888,11 +926,15 @@ async def run_binance_integrity(
         failures={k: v["count"] for k, v in failures.items()},
         errors=errors,
         durations_ms=durations_ms,
+        recompute_minute=recompute_meta["recompute_minute"],
+        recompute_rows=recompute_meta["recompute_rows"],
     )
     return {
         "failures": failures,
         "errors": errors,
         "durations_ms": durations_ms,
+        "recompute_minute": recompute_meta["recompute_minute"],
+        "recompute_rows": recompute_meta["recompute_rows"],
     }
 
 
@@ -929,6 +971,8 @@ async def run_and_record_binance_integrity(
         "durations_ms": result["durations_ms"],
         "checks": list(BINANCE_INTEGRITY_CHECKS),
         "queue": None,
+        "recompute_minute": result["recompute_minute"],
+        "recompute_rows": result["recompute_rows"],
     }
     await _persist_integrity_run(redis, record)
     return record

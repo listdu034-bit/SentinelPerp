@@ -22,11 +22,13 @@ import type { PipelineStatus } from '../signal/pipeline';
 import {
   BINANCE_INTEGRITY_STALE_MS,
   binanceChecks,
+  binanceFailureSeverity,
   checks,
   checksForVenue,
   checkTitle,
   detail,
   logIssueName,
+  summarizeBinanceIntegrity,
   type IntegrityRun,
   type QualityOverview,
 } from '../signal/quality';
@@ -2408,19 +2410,16 @@ it('shows green pass state for Binance when recent integrity run has no failures
   }
 });
 
-it('elevates Binance system chip to warn and shows Binance check titles on integrity failure or timeout', async () => {
+it('marks Binance red on non-soft-gap failures (both chip and row) and warn on check timeouts', async () => {
   const realNow = Date.now;
   const now = Date.parse(nowIso);
   vi.spyOn(Date, 'now').mockReturnValue(now);
   try {
     const bnPipeline = makeBinancePipelineFixture();
-    const badBnPipeline = makeBinancePipelineFixture({
-      collector: { ...bnPipeline.collector!, heartbeat_age_seconds: 180 },
-    });
     const failRun = makeBinanceIntegrityRun({
       failures: {
-        missing_book: { count: 4, symbols: ['BTC-USDT-SWAP'] },
-        recompute: { count: 1, symbols: ['ETH-USDT-SWAP'] },
+        missing_book: { count: 4, minute_count: 1, symbols: ['BTC-USDT-SWAP'] },
+        recompute: { count: 1, minute_count: 1, symbols: ['ETH-USDT-SWAP'] },
       },
     });
     const failQuality: QualityOverview = {
@@ -2432,9 +2431,8 @@ it('elevates Binance system chip to warn and shows Binance check titles on integ
     };
 
     const failVerdict = combineHealthVerdicts(bnPipeline, failQuality, now);
-    expect(failVerdict.level).toBe('warn');
+    expect(failVerdict.level).toBe('bad');
     expect(failVerdict.firstReason).toBe('缺盘口、重算不一致');
-    expect(combineHealthVerdicts(badBnPipeline, failQuality, now).level).toBe('bad');
 
     const timeoutRun = makeBinanceIntegrityRun({
       errors: { missing_oi: 'TimeoutError' },
@@ -2455,8 +2453,8 @@ it('elevates Binance system chip to warn and shows Binance check titles on integ
 
     renderDesk();
     const banner = screen.getByRole('region', { name: '交易台概览' });
-    const chip = await within(banner).findByRole('button', { name: '系统 注意' });
-    expect(chip.getAttribute('data-health-level')).toBe('warn');
+    const chip = await within(banner).findByRole('button', { name: '系统 异常' });
+    expect(chip.getAttribute('data-health-level')).toBe('bad');
     expect(within(chip).getByText('缺盘口、重算不一致')).toBeTruthy();
 
     fireEvent.click(chip);
@@ -2467,6 +2465,108 @@ it('elevates Binance system chip to warn and shows Binance check titles on integ
     const dot = integrityRow.querySelector('.dn-health-dot');
     expect(dot?.className).toContain('is-bad');
     expect(dot?.getAttribute('aria-label')).toBe('异常');
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+it('classifies Binance soft-gap failures as yellow (小缺口) and escalates past thresholds to red on chip and row', async () => {
+  const realNow = Date.now;
+  const now = Date.parse(nowIso);
+  vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    const bnPipeline = makeBinancePipelineFixture();
+
+    // Production restart case: missing_book 508 + missing_oi 508 on 1 minute -> YELLOW 小缺口
+    const restartRun = makeBinanceIntegrityRun({
+      failures: {
+        missing_book: {
+          count: 508,
+          minute_count: 1,
+          symbols: ['BTC-USDT-SWAP'],
+          minutes: ['2026-12-15T11:52:00+00:00'],
+        },
+        missing_oi: {
+          count: 508,
+          minute_count: 1,
+          symbols: ['BTC-USDT-SWAP'],
+          minutes: ['2026-12-15T11:52:00+00:00'],
+        },
+      },
+    });
+    const restartQuality: QualityOverview = {
+      time: nowIso,
+      integrity: { runs: [restartRun], latest: restartRun },
+      queue: null,
+      events: { start: '2026-12-14T14:35:00Z', end: nowIso, groups: [] },
+      degraded: false,
+    };
+
+    const restartSummary = summarizeBinanceIntegrity(restartRun, now);
+    expect(restartSummary.chipLevel).toBe('warn');
+    expect(restartSummary.rowLevel).toBe('warn');
+    expect(restartSummary.value).toMatch(/· 小缺口$/);
+    expect(restartSummary.sub).toBe('缺盘口 1 分钟、缺持仓量 1 分钟');
+    const restartVerdict = combineHealthVerdicts(bnPipeline, restartQuality, now);
+    expect(restartVerdict.level).toBe('warn');
+    expect(restartVerdict.firstReason).toBe('缺盘口 1 分钟、缺持仓量 1 分钟');
+
+    apiMock.onGet('/status/pipeline').reply(200, bnPipeline);
+    apiMock.onGet('/quality/overview').reply(200, restartQuality);
+
+    renderDesk();
+    const banner = screen.getByRole('region', { name: '交易台概览' });
+    const chip = await within(banner).findByRole('button', { name: '系统 注意' });
+    expect(chip.getAttribute('data-health-level')).toBe('warn');
+    expect(within(chip).getByText('缺盘口 1 分钟、缺持仓量 1 分钟')).toBeTruthy();
+
+    fireEvent.click(chip);
+    const popover = await screen.findByLabelText('系统健康');
+    const integrityRow = within(popover).getByText('最近完整性检查').closest('.dn-health-row') as HTMLElement;
+    expect(within(integrityRow).getByText(/· 小缺口$/)).toBeTruthy();
+    expect(within(integrityRow).getByText('缺盘口 1 分钟、缺持仓量 1 分钟')).toBeTruthy();
+    const dot = integrityRow.querySelector('.dn-health-dot');
+    expect(dot?.className).toContain('is-warn');
+    expect(dot?.getAttribute('aria-label')).toBe('注意');
+
+    // Threshold boundaries:
+    // - missing_book / missing_oi / missing_ratio: minute_count <= 2 OR count <= 20 => warn; else bad
+    expect(binanceFailureSeverity('missing_book', { count: 1016, minute_count: 2, symbols: [] })).toBe('warn');
+    expect(binanceFailureSeverity('missing_ratio', { count: 1, minute_count: 1, symbols: [] })).toBe('warn');
+    expect(binanceFailureSeverity('missing_ratio', { count: 20, minute_count: 5, symbols: [] })).toBe('warn');
+    expect(binanceFailureSeverity('missing_book', { count: 21, minute_count: 3, symbols: [] })).toBe('bad');
+    expect(binanceFailureSeverity('missing_oi', { count: 500, minute_count: 3, symbols: [] })).toBe('bad');
+    expect(binanceFailureSeverity('missing_ratio', { count: 21, minute_count: 3, symbols: [] })).toBe('bad');
+
+    // All non-soft-gap checks stay RED even with count=1, minute_count=1
+    for (const redKey of ['missing_candles', 'missing_features', 'bad_ohlc', 'late_final', 'recompute']) {
+      expect(binanceFailureSeverity(redKey, { count: 1, minute_count: 1, symbols: [] })).toBe('bad');
+    }
+
+    // Beyond soft-gap threshold -> RED on both chip and row with "N 项异常"
+    const heavyGapRun = makeBinanceIntegrityRun({
+      failures: {
+        missing_book: { count: 21, minute_count: 3, symbols: ['BTC-USDT-SWAP'] },
+      },
+    });
+    const heavySummary = summarizeBinanceIntegrity(heavyGapRun, now);
+    expect(heavySummary.chipLevel).toBe('bad');
+    expect(heavySummary.rowLevel).toBe('bad');
+    expect(heavySummary.value).toMatch(/· 1 项异常$/);
+    expect(heavySummary.sub).toBe('缺盘口');
+    expect(
+      combineHealthVerdicts(
+        bnPipeline,
+        {
+          time: nowIso,
+          integrity: { runs: [heavyGapRun], latest: heavyGapRun },
+          queue: null,
+          events: { start: '2026-12-14T14:35:00Z', end: nowIso, groups: [] },
+          degraded: false,
+        },
+        now,
+      ).level,
+    ).toBe('bad');
   } finally {
     Date.now = realNow;
   }

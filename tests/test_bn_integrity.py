@@ -38,6 +38,7 @@ from backend.binance.integrity import (
     _check_missing_oi,
     _check_missing_ratio,
     _check_recompute,
+    _failure_from_row,
     _format_failure,
     run_and_record_binance_integrity,
     run_binance_integrity,
@@ -235,6 +236,7 @@ def test_format_failure_sorts_deduplicates_and_caps_symbols_and_minutes():
     formatted = _format_failure(99, list(reversed(syms)), list(reversed(mins)))
     assert formatted is not None
     assert formatted["count"] == 99
+    assert formatted["minute_count"] == 15
     assert len(formatted["symbols"]) == MAX_SYMBOLS
     assert formatted["symbols"][0] == "SYM00-USDT-SWAP"
     assert formatted["symbols"][-1] == "SYM19-USDT-SWAP"
@@ -242,6 +244,26 @@ def test_format_failure_sorts_deduplicates_and_caps_symbols_and_minutes():
     assert formatted["minutes"][0] == WINDOW_START.isoformat()
     assert formatted["minutes"][-1] == (WINDOW_START + timedelta(minutes=9)).isoformat()
     assert _format_failure(0, syms, mins) is None
+
+    # SQL row with > MAX_MINUTES distinct minutes preserves exact uncapped minute_count
+    from_row = _failure_from_row(
+        {
+            "count": 5080,
+            "minute_count": 23,
+            "symbols": syms[:MAX_SYMBOLS],
+            "minutes": mins[:MAX_MINUTES],
+        }
+    )
+    assert from_row is not None
+    assert from_row["count"] == 5080
+    assert from_row["minute_count"] == 23
+    assert len(from_row["minutes"]) == MAX_MINUTES
+
+
+def test_ci_backend_sh_runs_integrity_tests_in_backend_not_binance():
+    ci_script = (Path(__file__).resolve().parents[1] / "ci" / "backend.sh").read_text()
+    assert "[[ $item == tests/test_bn_integrity.py ]] && continue" in ci_script
+    assert "--ignore=tests/test_bn_integrity.py" not in ci_script
 
 
 async def test_timeout_recorded_as_timeout_error_and_skips_remaining(monkeypatch):
@@ -257,7 +279,7 @@ async def test_timeout_recorded_as_timeout_error_and_skips_remaining(monkeypatch
     pool = _FakePool(conn)
     ran: list[str] = []
 
-    async def fake_run_single(name, p, scope, *, timeout_seconds, seed):
+    async def fake_run_single(name, p, scope, *, timeout_seconds, seed, meta=None):
         ran.append(name)
         if name == "missing_features":
             await asyncio.sleep(0.5)
@@ -298,12 +320,13 @@ async def test_exception_recorded_without_crashing_other_checks(monkeypatch):
     )
     pool = _FakePool(conn)
 
-    async def fake_run_single(name, p, scope, *, timeout_seconds, seed):
+    async def fake_run_single(name, p, scope, *, timeout_seconds, seed, meta=None):
         if name == "bad_ohlc":
             raise RuntimeError("synthetic boom")
         if name == "missing_oi":
             return {
                 "count": 2,
+                "minute_count": 1,
                 "symbols": ["BTC-USDT-SWAP"],
                 "minutes": [WINDOW_START.isoformat()],
             }
@@ -316,6 +339,7 @@ async def test_exception_recorded_without_crashing_other_checks(monkeypatch):
     assert result["failures"] == {
         "missing_oi": {
             "count": 2,
+            "minute_count": 1,
             "symbols": ["BTC-USDT-SWAP"],
             "minutes": [WINDOW_START.isoformat()],
         }
@@ -329,13 +353,19 @@ async def test_run_and_record_persists_redis_lpush_ltrim_and_validates_schema(
     conn = _FakeConn()
     pool = _FakePool(conn)
 
-    async def fake_run_single(name, p, scope, *, timeout_seconds, seed):
+    checked_min = datetime(2026, 12, 22, 11, 30, tzinfo=timezone.utc)
+
+    async def fake_run_single(name, p, scope, *, timeout_seconds, seed, meta=None):
         if name == "missing_book":
             return {
                 "count": 1,
+                "minute_count": 1,
                 "symbols": ["ETH-USDT-SWAP"],
                 "minutes": [WINDOW_START.isoformat()],
             }
+        if name == "recompute" and meta is not None:
+            meta["recompute_minute"] = checked_min.isoformat()
+            meta["recompute_rows"] = 512
         return None
 
     monkeypatch.setattr(bn_integrity, "_run_single_check", fake_run_single)
@@ -360,14 +390,19 @@ async def test_run_and_record_persists_redis_lpush_ltrim_and_validates_schema(
     assert parsed.checks == list(BINANCE_INTEGRITY_CHECKS)
     assert parsed.queue is None
     assert parsed.errors == {}
+    assert parsed.recompute_minute == checked_min
+    assert parsed.recompute_rows == 512
     assert parsed.failures == {
         "missing_book": {
             "count": 1,
+            "minute_count": 1,
             "symbols": ["ETH-USDT-SWAP"],
             "minutes": [WINDOW_START.isoformat()],
         }
     }
     assert record["queue"] is None
+    assert record["recompute_minute"] == checked_min.isoformat()
+    assert record["recompute_rows"] == 512
     assert record["checks"] == list(BINANCE_INTEGRITY_CHECKS)
     assert json.loads(raw_redis.lists[key][0])["time"] == record["time"]
 
@@ -457,6 +492,7 @@ async def test_tier_change_ls_status_tolerance_rules(monkeypatch):
     )
     assert far_fail == {
         "count": 1,
+        "minute_count": 1,
         "symbols": ["BTC-USDT-SWAP"],
         "minutes": [minute.isoformat()],
     }
@@ -470,6 +506,7 @@ async def test_tier_change_ls_status_tolerance_rules(monkeypatch):
     )
     assert mixed_fail == {
         "count": 1,
+        "minute_count": 1,
         "symbols": ["BTC-USDT-SWAP"],
         "minutes": [minute.isoformat()],
     }
@@ -480,6 +517,63 @@ async def test_tier_change_ls_status_tolerance_rules(monkeypatch):
         await _check_recompute(_FakePool(empty_conn), scope, timeout_seconds=5.0)
         is None
     )
+
+
+async def test_recompute_logs_and_records_minute_and_rows_proof(monkeypatch):
+    minute = datetime(2026, 12, 22, 11, 30, tzinfo=timezone.utc)
+    rows = [
+        _sample_feature_row("BTC-USDT-SWAP", minute),
+        _sample_feature_row("ETH-USDT-SWAP", minute),
+    ]
+
+    def fetch_handler(sql: str, args: tuple[Any, ...]):
+        if "SELECT DISTINCT time FROM bn.market_features_1m" in sql:
+            return [{"time": minute}]
+        if "SELECT * FROM bn.market_features_1m" in sql:
+            return list(rows)
+        if "FROM public.bn_symbol_tier_changes" in sql:
+            return []
+        return []
+
+    conn = _FakeConn(fetch_handler=fetch_handler)
+    pool = _FakePool(conn)
+
+    async def fake_load_minute(db, m, *, symbols=None):
+        return {s: {"tier_since": None} for s in (symbols or [])}
+
+    monkeypatch.setattr(bn_integrity, "load_minute", fake_load_minute)
+    monkeypatch.setattr(
+        bn_integrity,
+        "build_feature_row",
+        lambda sym, m, src, *, is_final: _sample_feature_row(sym, m),
+    )
+
+    logged: list[tuple[str, dict[str, Any]]] = []
+
+    class _FakeLog:
+        def info(self, event: str, **kwargs: Any) -> None:
+            logged.append((event, kwargs))
+
+        def warning(self, event: str, **kwargs: Any) -> None:
+            logged.append((event, kwargs))
+
+    monkeypatch.setattr(bn_integrity, "log", _FakeLog())
+
+    redis = _FakeRedis()
+    record = await run_and_record_binance_integrity(pool, redis, now=NOW, seed=0)
+
+    assert record["failures"] == {}
+    assert record["errors"] == {}
+    assert record["recompute_minute"] == minute.isoformat()
+    assert record["recompute_rows"] == 2
+    summary_events = [kw for ev, kw in logged if ev == "binance_integrity_summary"]
+    assert len(summary_events) == 1
+    assert summary_events[0]["recompute_minute"] == minute.isoformat()
+    assert summary_events[0]["recompute_rows"] == 2
+
+    parsed = IntegrityRun.model_validate_json(redis.lists["binance:integrity:runs"][0])
+    assert parsed.recompute_minute == minute
+    assert parsed.recompute_rows == 2
 
 
 def test_scope_ignores_recently_active_and_clamps_to_live_start():
@@ -834,8 +928,13 @@ async def test_db_integration_all_eight_checks_clean_and_violating(check: str):
         )
         assert clean_record["errors"] == {}
         assert clean_record["failures"] == {}
+        assert clean_record["recompute_minute"] == recompute_min.isoformat()
+        assert clean_record["recompute_rows"] == 2
         assert set(clean_record["durations_ms"]) == set(BINANCE_INTEGRITY_CHECKS)
-        assert IntegrityRun.model_validate(clean_record).queue is None
+        parsed_clean = IntegrityRun.model_validate(clean_record)
+        assert parsed_clean.queue is None
+        assert parsed_clean.recompute_minute == recompute_min
+        assert parsed_clean.recompute_rows == 2
 
         dropped_constraints: list[tuple[str, str]] = []
         try:
@@ -919,6 +1018,7 @@ async def test_db_integration_all_eight_checks_clean_and_violating(check: str):
             assert set(bad["failures"]) == {check}, bad
             assert bad["failures"][check] == {
                 "count": 1,
+                "minute_count": 1,
                 "symbols": [s_main],
                 "minutes": [expected_min.isoformat()],
             }
@@ -981,6 +1081,7 @@ async def test_db_integration_recompute_tier_change_tolerance():
         assert outside["failures"] == {
             "recompute": {
                 "count": 1,
+                "minute_count": 1,
                 "symbols": [s_main],
                 "minutes": [recompute_min.isoformat()],
             }
@@ -1004,6 +1105,7 @@ async def test_db_integration_recompute_tier_change_tolerance():
         assert mixed["failures"] == {
             "recompute": {
                 "count": 1,
+                "minute_count": 1,
                 "symbols": [s_main],
                 "minutes": [recompute_min.isoformat()],
             }
