@@ -844,6 +844,8 @@ export interface BotChipDisplay {
   active: boolean;
 }
 
+const LIVE_DATA_CUTOFF_MS = Date.parse('2026-12-21T00:00:00Z');
+
 export function formatFreshStartNotice(
   header: DeskHeaderData | undefined,
   nowMs: number,
@@ -854,6 +856,9 @@ export function formatFreshStartNotice(
   const mdMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(since);
   const md = mdMatch ? `${mdMatch[2]}-${mdMatch[3]}` : '12-21';
   const parsedSince = Date.parse(since);
+  if (Number.isFinite(parsedSince) && parsedSince < LIVE_DATA_CUTOFF_MS) {
+    return `数据自 ${md} 起 · 12-21 前无爆仓和盘口数据`;
+  }
   const hours =
     typeof header.history_hours === 'number' && Number.isFinite(header.history_hours)
       ? Math.max(0, header.history_hours)

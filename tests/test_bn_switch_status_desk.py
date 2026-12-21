@@ -19,7 +19,7 @@ from backend.api import pipeline, quality_overview
 from backend.api.dependencies import get_db, get_redis
 from backend.api.routes import desk, library_cycles, picks, quality, status
 from backend.api.schemas import PipelineStatusResponse
-from backend.binance.features import LIVE_MINUTE_START
+from backend.binance.features import LIVE_HOURLY_START, LIVE_MINUTE_START
 from backend.features.quality_state import QUEUE_QUERIES
 from backend.opportunities.cycle_watch_read import RocketTally
 from backend.opportunities.slots import PICK_SLOTS_REDIS_KEY
@@ -518,8 +518,10 @@ async def test_read_desk_binance_metadata_and_fresh_start_empty_data(monkeypatch
     monkeypatch.setattr(desk, "read_open_cycle_highs", _fake_empty_dict)
 
     class _EmptyDB:
-        def __init__(self, bot_row=None):
+        def __init__(self, bot_row=None, first_hour=None):
             self._bot_row = bot_row
+            self._first_hour = first_hour
+            self.fetchval_calls = 0
 
         @asynccontextmanager
         async def transaction(self, **kwargs):
@@ -533,6 +535,10 @@ async def test_read_desk_binance_metadata_and_fresh_start_empty_data(monkeypatch
 
         async def fetchrow(self, sql, *args, **kwargs):
             return self._bot_row
+
+        async def fetchval(self, sql, *args, **kwargs):
+            self.fetchval_calls += 1
+            return self._first_hour
 
     armed_bot = {
         "jev_enabled": True,
@@ -571,6 +577,34 @@ async def test_read_desk_binance_metadata_and_fresh_start_empty_data(monkeypatch
     assert res_okx.header.bot_paused is False
     assert res_okx.header.bot_directions == "多空"
     assert "api:desk:slow:v2" in redis_okx.values
+
+    # Pre-publish first_hour == LIVE_HOURLY_START still reports LIVE_MINUTE_START
+    redis_live_only = FakeRedis()
+    res_live = await desk.read_desk(
+        _EmptyDB(armed_bot, first_hour=LIVE_HOURLY_START),
+        redis_live_only,
+        NOW,
+        venue="binance",
+    )
+    assert res_live.header.data_since == "2026-12-21T08:42:00Z"
+    assert res_live.header.history_hours == round(
+        (NOW - LIVE_MINUTE_START).total_seconds() / 3600.0, 1
+    )
+
+    # Published archive history: data_since/history_hours come from min(hour) & cache!
+    archive_start = datetime(2026, 11, 5, 0, 0, tzinfo=timezone.utc)
+    redis_pub = FakeRedis()
+    db_pub = _EmptyDB(armed_bot, first_hour=archive_start)
+    res_pub1 = await desk.read_desk(db_pub, redis_pub, NOW, venue="binance")
+    assert res_pub1.header.data_since == "2026-11-05T00:00:00Z"
+    assert res_pub1.header.history_hours == round(
+        (NOW - archive_start).total_seconds() / 3600.0, 1
+    )
+    assert db_pub.fetchval_calls == 1
+    # Second call uses cached SlowSnapshot without re-querying min(hour)
+    res_pub2 = await desk.read_desk(db_pub, redis_pub, NOW, venue="binance")
+    assert res_pub2.header.data_since == "2026-11-05T00:00:00Z"
+    assert db_pub.fetchval_calls == 1
 
 
 async def test_quality_overview_binance_skips_okx_integrity_and_prefixes_keys():

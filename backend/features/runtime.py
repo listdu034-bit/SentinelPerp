@@ -1046,7 +1046,9 @@ class M2Runtime:
 
     async def cycle_library_tick(self):
         async def write(db):
-            summary = await run_cycle_library(db, datetime.now(timezone.utc))
+            summary = await run_cycle_library(
+                db, datetime.now(timezone.utc), venue=self._venue
+            )
             log.info(
                 "cycle_library symbols=%(symbols)d cycles=%(cycles)d "
                 "open_profiles=%(open_profiles)d match_seconds=%(match_seconds).3f "

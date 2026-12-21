@@ -12,7 +12,13 @@ import asyncpg
 import pytest
 
 from backend.binance import history as hist
-from backend.binance.features import ALL_COLUMNS, LIVE_MINUTE_START, upsert_minute
+from backend.binance.features import (
+    ALL_COLUMNS,
+    LIVE_HOURLY_START,
+    LIVE_MINUTE_START,
+    upsert_minute,
+)
+from backend.binance.features_main import run_hourly
 from backend.binance.history import (
     compress_day_chunks,
     copy_archive_rows,
@@ -25,6 +31,8 @@ from backend.binance.history import (
     run_history,
     upsert_archive_day_hours,
 )
+from backend.binance.history_publish import publish_history, verify_publish_readiness
+from backend.features.hourly import upsert_hours
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="Requires disposable TimescaleDB"
@@ -358,4 +366,274 @@ async def test_copy_archive_rows_guards_live_and_split_hour_and_compression_and_
                 "public.bn_symbols",
             ):
                 await conn.execute(f"DELETE FROM {tbl} WHERE symbol = $1", sym)
+        await pool.close()
+
+
+async def test_publish_history_and_bn_hourly_null_uncollected_liq():
+    dsn = os.environ["TEST_DATABASE_URL"]
+    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=3)
+    sym = _sym("PUB")
+    sym_new = _sym("NEW")
+    sym_co = _sym("CO")
+    sym_live = _sym("LV")
+    sym_zero = _sym("ZR")
+    sym_mix = _sym("MX")
+    all_syms = [sym, sym_new, sym_co, sym_live, sym_zero, sym_mix]
+    day1 = date(2026, 11, 18)
+    day2 = date(2026, 11, 19)
+
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute((SCRIPTS / "migrate_bn_features.sql").read_text())
+            await conn.execute((SCRIPTS / "migrate_bn_history.sql").read_text())
+            # Ensure bn.market_features_status_1h continuous aggregate exists
+            if (
+                await conn.fetchval(
+                    "SELECT to_regclass('bn.market_features_status_1h')"
+                )
+                is None
+            ):
+                switch_sql = (SCRIPTS / "migrate_bn_switch.sql").read_text()
+                cagg_hdr = (
+                    "CREATE MATERIALIZED VIEW IF NOT EXISTS "
+                    "bn.market_features_status_1h"
+                )
+                cagg_sql = switch_sql.split(cagg_hdr, 1)[1]
+                cagg_stmt = (
+                    cagg_hdr + cagg_sql.split("WITH NO DATA;", 1)[0] + "WITH NO DATA;"
+                )
+                await conn.execute(cagg_stmt)
+
+            now_ts = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+            for s, onboard in (
+                (sym, datetime(2026, 1, 1, tzinfo=timezone.utc)),
+                (sym_new, LIVE_HOURLY_START),
+            ):
+                await conn.execute(
+                    "INSERT INTO public.bn_symbols ("
+                    "symbol, binance_symbol, display_name, status, exchange_status, "
+                    "onboard_at, first_seen_at, last_seen_at, funding_interval_hours, "
+                    "ratio_tier, tier_since, updated_at"
+                    ") VALUES ($1,$2,$3,'active','TRADING',$4,$5,$5,8,'fast',$5,$5)",
+                    s,
+                    s.replace("-USDT-SWAP", "USDT"),
+                    s.split("-")[0],
+                    onboard,
+                    now_ts,
+                )
+
+        # 1) Seed archive minutes for sym across day1 and day2
+        t1 = datetime(2026, 11, 18, 5, 0, tzinfo=timezone.utc)
+        t2 = datetime(2026, 11, 19, 6, 0, tzinfo=timezone.utc)
+        assert (
+            await copy_archive_rows(
+                pool,
+                [
+                    _make_row(sym, t1, close=120.0, data_source="archive"),
+                    _make_row(sym, t2, close=130.0, data_source="archive"),
+                ],
+            )
+            == 2
+        )
+
+        # Only day1 is done (with an explained missing Binance file); day2 is missing
+        await record_progress(
+            pool,
+            sym,
+            day1,
+            "done",
+            rows=1,
+            source_files={"klines": "k.zip", "metrics": None},
+        )
+        readiness = await verify_publish_readiness(
+            pool, since=day1, until=day2, symbols=[sym, sym_new]
+        )
+        assert readiness["ready"] is False
+        assert readiness["unready_count"] == 1
+        assert readiness["unready"][0]["symbol"] == sym
+        assert readiness["unready"][0]["day"] == day2.isoformat()
+        assert readiness["unready"][0]["state"] == "missing"
+        assert readiness["not_listed_yet_count"] == 2
+        assert readiness["missing_binance_files_count"] == 1
+        assert readiness["missing_binance_files"][0]["dataset"] == "metrics"
+
+        # Refuse publish on missing day2 -> RuntimeError, 0 hourly rows written
+        with pytest.raises(RuntimeError, match="1 unready coin-days"):
+            await publish_history(
+                pool, since=day1, until=day2, symbols=[sym, sym_new], dry_run=False
+            )
+        assert (
+            await pool.fetchval(
+                "SELECT count(*) FROM bn.feature_hourly WHERE symbol = $1", sym
+            )
+            == 0
+        )
+
+        # Still refuses on error state
+        await record_progress(pool, sym, day2, "error", error="bad zip")
+        with pytest.raises(RuntimeError, match="error"):
+            await publish_history(
+                pool, since=day1, until=day2, symbols=[sym, sym_new], dry_run=False
+            )
+
+        # Mark day2 done -> full atomic publish + cagg refresh + ANALYZE succeeds!
+        await record_progress(
+            pool, sym, day2, "done", rows=1, source_files={"klines": "k2.zip"}
+        )
+        pub1 = await publish_history(
+            pool, since=day1, until=day2, symbols=[sym, sym_new], dry_run=False
+        )
+        assert pub1["phase"] == "publish"
+        assert pub1["ready"] is True
+        assert pub1["hours"] == 48
+        assert pub1["rows_written"] >= 2
+        assert pub1["errors"] == 0
+        assert pub1["hours_txn_seconds"] >= 0.0
+        assert pub1["cagg_refresh_seconds"] >= 0.0
+        assert pub1["analyze_seconds"] >= 0.0
+
+        # Hourly rows exist with NULL liquidations
+        h_rows = await pool.fetch(
+            "SELECT hour, close, long_liq_usd, short_liq_usd, liq_count "
+            "FROM bn.feature_hourly WHERE symbol = $1 ORDER BY hour",
+            sym,
+        )
+        assert len(h_rows) == 2
+        for hr in h_rows:
+            assert hr["long_liq_usd"] is None
+            assert hr["short_liq_usd"] is None
+            assert hr["liq_count"] is None
+
+        # Continuous aggregate bn.market_features_status_1h refreshed for [day1, day2]
+        cagg_cnt = await pool.fetchval(
+            "SELECT count(*) FROM bn.market_features_status_1h "
+            "WHERE symbol = $1 AND bucket >= $2 AND bucket < $3",
+            sym,
+            datetime(2026, 11, 18, 0, 0, tzinfo=timezone.utc),
+            datetime(2026, 11, 20, 0, 0, tzinfo=timezone.utc),
+        )
+        assert cagg_cnt == 2
+
+        # ANALYZE updated stats on bn.feature_hourly
+        last_analyze = await pool.fetchval(
+            "SELECT last_analyze FROM pg_stat_user_tables "
+            "WHERE schemaname = 'bn' AND relname = 'feature_hourly'"
+        )
+        assert last_analyze is not None
+
+        # Idempotent rerun writes 0 rows
+        pub2 = await publish_history(
+            pool, since=day1, until=day2, symbols=[sym, sym_new], dry_run=False
+        )
+        assert pub2["rows_written"] == 0
+        assert pub2["rows_unchanged"] == pub2["rows"]
+
+        # 2) Point 3(b): bn hourly rollup emits NULL liq on NOT_COLLECTED,
+        #    and keeps real values/zeros on live OBSERVED / NONE_OBSERVED hours.
+        h_start = datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
+        h_end = datetime(2026, 12, 21, 11, 0, tzinfo=timezone.utc)
+        m0 = datetime(2026, 12, 21, 10, 5, tzinfo=timezone.utc)
+        m1 = datetime(2026, 12, 21, 10, 6, tzinfo=timezone.utc)
+
+        co_row = _make_row(sym_co, m0, close=200.0, data_source="live")
+        co_row["liq_status"] = "NOT_COLLECTED"
+        co_row["long_liq_usd"] = None
+        co_row["short_liq_usd"] = None
+        co_row["liq_count"] = None
+
+        live_row = _make_row(
+            sym_live,
+            m0,
+            close=300.0,
+            data_source="live",
+            long_liq=120.0,
+            short_liq=30.0,
+            liq_count=2,
+        )
+
+        zero_row = _make_row(
+            sym_zero,
+            m0,
+            close=400.0,
+            data_source="live",
+            long_liq=0.0,
+            short_liq=0.0,
+            liq_count=0,
+        )
+        zero_row["liq_status"] = "NONE_OBSERVED"
+
+        mix_nc = _make_row(sym_mix, m0, close=500.0, data_source="live")
+        mix_nc["liq_status"] = "NOT_COLLECTED"
+        mix_nc["long_liq_usd"] = None
+        mix_nc["short_liq_usd"] = None
+        mix_nc["liq_count"] = None
+        mix_obs = _make_row(
+            sym_mix,
+            m1,
+            close=505.0,
+            data_source="live",
+            long_liq=50.0,
+            short_liq=10.0,
+            liq_count=1,
+        )
+
+        await upsert_minute(pool, [co_row, live_row, zero_row, mix_nc, mix_obs])
+
+        # Exercise via features_main.run_hourly (live bn -> null_uncollected_liq=True)
+        res_h = await run_hourly(
+            pool, datetime(2026, 12, 21, 11, 15, tzinfo=timezone.utc), hours=2
+        )
+        assert res_h is not None
+        assert res_h["rows_written"] >= 4
+
+        got = {
+            r["symbol"]: r
+            for r in await pool.fetch(
+                "SELECT symbol, long_liq_usd, short_liq_usd, liq_count "
+                "FROM bn.feature_hourly WHERE hour = $1 AND symbol = ANY($2::text[])",
+                h_start,
+                [sym_co, sym_live, sym_zero, sym_mix],
+            )
+        }
+        assert got[sym_co]["long_liq_usd"] is None
+        assert got[sym_co]["short_liq_usd"] is None
+        assert got[sym_co]["liq_count"] is None
+
+        assert got[sym_mix]["long_liq_usd"] is None
+        assert got[sym_mix]["short_liq_usd"] is None
+        assert got[sym_mix]["liq_count"] is None
+
+        assert got[sym_live]["long_liq_usd"] == pytest.approx(120.0)
+        assert got[sym_live]["short_liq_usd"] == pytest.approx(30.0)
+        assert got[sym_live]["liq_count"] == 2
+
+        assert got[sym_zero]["long_liq_usd"] == pytest.approx(0.0)
+        assert got[sym_zero]["short_liq_usd"] == pytest.approx(0.0)
+        assert got[sym_zero]["liq_count"] == 0
+
+        # Direct upsert_hours(..., null_uncollected_liq=True) rerun writes 0 rows
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                await conn.execute("SET LOCAL search_path TO bn, public")
+                rerun = await upsert_hours(
+                    conn, h_start, h_end, null_uncollected_liq=True
+                )
+        assert rerun["rows_written"] == 0
+    finally:
+        async with pool.acquire() as conn:
+            for d in (day1, day2):
+                try:
+                    await decompress_day_chunks(conn, d)
+                except Exception:
+                    pass
+            await ensure_compression_enabled(conn)
+            for tbl in (
+                "bn.history_progress",
+                "bn.feature_hourly",
+                "bn.market_features_1m",
+                "public.bn_symbols",
+            ):
+                await conn.execute(
+                    f"DELETE FROM {tbl} WHERE symbol = ANY($1::text[])", all_syms
+                )
         await pool.close()

@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from backend.api.dependencies import Symbol, get_db, get_redis
 from backend.api.pipeline import pipeline_status, request_venue
 from backend.api.schemas import PipelineStatusResponse
-from backend.binance.features import LIVE_MINUTE_START
+from backend.binance.features import LIVE_HOURLY_START, LIVE_MINUTE_START
 from backend.config.settings import venue_cache_key, venue_exchange
 from backend.features.hourly import floor_hour
 from backend.opportunities.cycle_watch import latest_published_hour
@@ -85,6 +85,8 @@ BINANCE_QUOTES_KEY = "collector:binance:quotes"
 BINANCE_QUOTE_MAX_AGE = timedelta(minutes=15)
 BINANCE_DATA_SINCE = LIVE_MINUTE_START.strftime("%Y-%m-%dT%H:%M:%SZ")
 BINANCE_TRADING_DISABLED_REASON = "当前数据源为币安，OKX 下单已停用"
+FIRST_HOUR_SQL = "SELECT min(hour) FROM feature_hourly"
+
 BOT_STATUS_SQL = (
     "SELECT jev_enabled, allow_long, allow_short, disarm_reason "
     "FROM trade_bot_settings WHERE exchange = 'okx' AND env = 'live'"
@@ -389,6 +391,7 @@ class SlowSnapshot(BaseModel):
     rocket_blocked_tally: RocketTally
     ranks: list[RankItem] = []
     phase_base: list[PhaseRow]
+    first_hour: datetime | None = None
 
 
 BotState = Literal["running", "paused", "disarmed"]
@@ -1086,6 +1089,10 @@ async def _read_slow_snapshot(
             HOURLY_CONTEXT_SQL, end_hour - timedelta(days=7), end_hour, timeout=4
         )
         open_cycle_rows = await db.fetch(OPEN_CYCLES_SQL, latest_pub, now, timeout=4)
+        fetchval = getattr(db, "fetchval", None)
+        first_hour = (
+            await fetchval(FIRST_HOUR_SQL, timeout=4) if fetchval is not None else None
+        )
 
     snapshot = SlowSnapshot(
         cached_at=now,
@@ -1103,6 +1110,7 @@ async def _read_slow_snapshot(
         rocket_blocked_tally=rocket_blocked_tally,
         ranks=[],
         phase_base=phase_base,
+        first_hour=first_hour,
     )
     if redis is not None:
         await redis.set(slow_key, snapshot.model_dump_json(), ex=DESK_SLOW_CACHE_TTL)
@@ -1258,12 +1266,29 @@ async def read_desk(db, redis, now, *, venue: Literal["okx", "binance"] = "okx")
     else:
         bot_state, bot_directions, bot_disarm_reason = derive_bot_header_status(bot_row)
         bot_running = bot_state == "running"
-    data_since = BINANCE_DATA_SINCE if venue == "binance" else None
-    history_hours = (
-        round(max(0.0, (now - LIVE_MINUTE_START).total_seconds() / 3600.0), 1)
-        if venue == "binance"
-        else None
-    )
+    if venue == "binance":
+        first_hour = slow.first_hour
+        if first_hour is not None:
+            first_utc = (
+                first_hour.replace(tzinfo=timezone.utc)
+                if first_hour.tzinfo is None
+                else first_hour.astimezone(timezone.utc)
+            )
+        else:
+            first_utc = None
+        if first_utc is not None and first_utc < LIVE_HOURLY_START:
+            data_since = first_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+            history_hours = round(
+                max(0.0, (now - first_utc).total_seconds() / 3600.0), 1
+            )
+        else:
+            data_since = BINANCE_DATA_SINCE
+            history_hours = round(
+                max(0.0, (now - LIVE_MINUTE_START).total_seconds() / 3600.0), 1
+            )
+    else:
+        data_since = None
+        history_hours = None
     trading_disabled_reason = (
         BINANCE_TRADING_DISABLED_REASON if venue == "binance" else None
     )

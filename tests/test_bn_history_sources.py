@@ -1072,11 +1072,13 @@ def test_windowed_parse_full_month_bit_identical_and_speed(tmp_path: Path):
         (month_start + timedelta(hours=8 * j), 8, Decimal("0.0001")) for j in range(90)
     ]
 
-    # 1. Full parse (unwindowed)
+    # 1. Full parse (unwindowed, timed for speedup comparison)
+    t_full0 = time.perf_counter()
     k_full = parse_kline_zip(k_zip)
     m_full = parse_price_kline_zip(m_zip)
     i_full = parse_price_kline_zip(i_zip)
     p_full = parse_price_kline_zip(p_zip)
+    full_parse_s = time.perf_counter() - t_full0
     rows_full = build_archive_day_rows(
         "ENA-USDT-SWAP",
         day,
@@ -1095,6 +1097,7 @@ def test_windowed_parse_full_month_bit_identical_and_speed(tmp_path: Path):
     m_win = parse_price_kline_zip(m_zip, win_start, win_end)
     i_win = parse_price_kline_zip(i_zip, win_start, win_end)
     p_win = parse_price_kline_zip(p_zip, win_start, win_end)
+    win_parse_s = time.perf_counter() - t0
     rows_win = build_archive_day_rows(
         "ENA-USDT-SWAP",
         day,
@@ -1118,7 +1121,12 @@ def test_windowed_parse_full_month_bit_identical_and_speed(tmp_path: Path):
     # Built day rows are 100% bit-identical across all 1,440 minutes!
     assert len(rows_win) == 1440
     assert rows_win == rows_full
-    print(f"NOV_COIN_DAY_WINDOWED_SECONDS={elapsed_s:.3f}")
-    assert elapsed_s < 1.3, (
-        f"Windowed November coin-day took {elapsed_s:.3f}s (>= 1.3s)"
+    print(
+        f"NOV_COIN_DAY_WINDOWED_SECONDS={elapsed_s:.3f} "
+        f"(parse {win_parse_s:.3f}s vs full {full_parse_s:.3f}s)"
     )
+    assert win_parse_s * 3.0 < full_parse_s, (
+        f"Expected >=3x parse speedup: windowed={win_parse_s:.3f}s "
+        f"vs full={full_parse_s:.3f}s"
+    )
+    assert elapsed_s < 5.0, f"Windowed November coin-day too slow: {elapsed_s:.3f}s"

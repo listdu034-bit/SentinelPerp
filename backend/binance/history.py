@@ -19,6 +19,7 @@ from typing import Any
 import structlog
 
 from backend.binance import history_proof as proof
+from backend.binance import history_publish as pub
 from backend.binance import history_sources as src
 from backend.binance.features import (
     _CO_MODES_SQL,
@@ -569,7 +570,15 @@ async def run_history(
     ]
     | None = None,
 ) -> dict[str, Any]:
-    """Run resumable newest-day-first minutes backfill (no hours in minutes phase)."""
+    """Run resumable minutes backfill or atomic publish (hours + cagg + ANALYZE)."""
+    if phase == "publish":
+        return await pub.publish_history(
+            pool,
+            since=since,
+            until=until or LIVE_MINUTE_START.date(),
+            symbols=symbols,
+            dry_run=dry_run,
+        )
     if phase != "minutes":
         raise ValueError(f"Unsupported phase for run_history: {phase!r}")
     until_day = until or (LIVE_MINUTE_START.date() - timedelta(days=1))
@@ -751,11 +760,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="minutes: bn.market_features_1m only; publish: hours + cagg + ANALYZE",
     )
     p.add_argument("--since", type=date.fromisoformat, default=src.ARCHIVE_START)
-    p.add_argument(
-        "--until",
-        type=date.fromisoformat,
-        default=LIVE_MINUTE_START.date() - timedelta(days=1),
-    )
+    p.add_argument("--until", type=date.fromisoformat, default=None)
     p.add_argument("--symbols", type=str, default=None)
     p.add_argument("--work-dir", type=Path, default=DEFAULT_WORK_DIR)
     p.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
@@ -775,11 +780,21 @@ async def _run_cli(args: argparse.Namespace) -> int:
         if args.symbols
         else None
     )
+    until_day = args.until or (
+        LIVE_MINUTE_START.date()
+        if args.phase == "publish"
+        else LIVE_MINUTE_START.date() - timedelta(days=1)
+    )
     async with AsyncExitStack() as stack:
-        pool = await _make_pool(settings)
+        cmd_timeout = (
+            max(settings.db_command_timeout, pub.PUBLISH_COMMAND_TIMEOUT_SECONDS)
+            if args.phase == "publish"
+            else None
+        )
+        pool = await _make_pool(settings, command_timeout=cmd_timeout)
         stack.push_async_callback(pool.close)
         if args.coverage:
-            rep = await proof.coverage_report(pool, args.since, args.until)
+            rep = await proof.coverage_report(pool, args.since, until_day)
             print(json.dumps(rep, indent=2))
             return 0
         if args.spot_audit is not None or args.overlap:
@@ -801,7 +816,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
                         "WHERE data_source = 'live' AND time >= $1 AND time < $2 "
                         "AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))",
                         _day_utc(args.since),
-                        _day_utc(args.until) + timedelta(days=1),
+                        _day_utc(until_day) + timedelta(days=1),
                         syms,
                     )
                 ]
@@ -813,30 +828,39 @@ async def _run_cli(args: argparse.Namespace) -> int:
             print(json.dumps(proof.compare_overlap_rows(live, arch), indent=2))
             return 0
         redis = None
-        if not args.dry_run:
+        if not args.dry_run and args.phase == "minutes":
             with suppress(OSError):
                 os.nice(10)
             redis = RedisClient(settings)
             stack.push_async_callback(redis.close)
             await redis.connect()
-        summary = await run_history(
-            pool,
-            phase=args.phase,
-            since=args.since,
-            until=args.until,
-            work_dir=args.work_dir,
-            symbols=syms,
-            workers=args.workers,
-            dry_run=args.dry_run,
-            redis=redis,
-        )
+        try:
+            summary = await run_history(
+                pool,
+                phase=args.phase,
+                since=args.since,
+                until=until_day,
+                work_dir=args.work_dir,
+                symbols=syms,
+                workers=args.workers,
+                dry_run=args.dry_run,
+                redis=redis,
+            )
+        except RuntimeError as exc:
+            print(json.dumps({"phase": args.phase, "error": str(exc)}, indent=2))
+            return 1
         print(json.dumps(summary, indent=2))
+        if args.phase == "publish" and args.dry_run and not summary.get("ready", True):
+            return 1
         return 0 if summary.get("errors", 0) == 0 else 1
 
 
 def main(argv: list[str] | None = None) -> None:
     sys.exit(asyncio.run(_run_cli(build_parser().parse_args(argv))))
 
+
+publish_history = pub.publish_history
+verify_publish_readiness = pub.verify_publish_readiness
 
 __all__ = [
     "build_parser",
@@ -850,10 +874,12 @@ __all__ = [
     "load_done_pairs",
     "main",
     "pause_compression_job",
+    "publish_history",
     "record_progress",
     "resume_compression_job",
     "run_history",
     "upsert_archive_day_hours",
+    "verify_publish_readiness",
 ]
 
 if __name__ == "__main__":
