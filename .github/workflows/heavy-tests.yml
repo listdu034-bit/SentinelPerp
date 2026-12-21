@@ -104,6 +104,10 @@ jobs:
         id: heavy
         if: ${{ !cancelled() && matrix.part == 'heavy' && steps.initialize.outcome == 'success' && steps.dependencies.outcome == 'success' && steps.select.outcome == 'success' }}
         run: bash ci/backend.sh suite heavy
+      - name: Collect authoritative backend test node IDs
+        id: collect_ids
+        if: ${{ !cancelled() && matrix.part == 'heavy' && steps.dependencies.outcome == 'success' }}
+        run: bash ci/backend.sh collect-ids "$CI_ARTIFACTS/collected-nodeids.txt"
       - name: New migration round trips
         id: migrations
         if: ${{ !cancelled() && matrix.part == 'roundtrip' && steps.initialize.outcome == 'success' }}
@@ -146,7 +150,7 @@ jobs:
               "suite-1": ["checkout", "python", "prepare", "select", "dependencies", "start", "initialize", "old_api_check", "suite"],
               "suite-2": ["checkout", "python", "prepare", "select", "dependencies", "start", "initialize", "old_api_check", "suite"],
               "suite-3": ["checkout", "python", "prepare", "select", "dependencies", "start", "initialize", "old_api_check", "suite"],
-              "heavy": ["checkout", "python", "prepare", "select", "dependencies", "start", "initialize", "trade_ingest_benchmark", "heavy"],
+              "heavy": ["checkout", "python", "prepare", "select", "dependencies", "start", "initialize", "trade_ingest_benchmark", "heavy", "collect_ids"],
               "roundtrip": ["checkout", "python", "prepare", "dependencies", "start", "initialize", "migrations", "ruff_check", "ruff_format", "diff"],
           }.get(part, [])
           ignored = {"cleanup", "record_part_result", "upload"}
@@ -198,23 +202,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         id: checkout
-        with:
-          fetch-depth: 0
       - uses: actions/setup-python@v5
         id: python
         with:
           python-version: '3.12'
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
-      - name: Install backend requirements for test collection
-        id: dependencies
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.python.outcome == 'success' }}
-        run: |
-          mkdir -p "$CI_ARTIFACTS"
-          set -o pipefail
-          python -m pip install -r requirements-dev.txt 2>&1 | tee "$CI_ARTIFACTS/pip.log"
       - name: Download suite-1 part artifact
         id: download_suite_1
         if: ${{ always() && steps.checkout.outcome == 'success' }}
@@ -255,21 +246,16 @@ jobs:
         with:
           name: backend-part-roundtrip-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-artifacts/backend/roundtrip
-      - name: Collect authoritative backend test node IDs
-        id: collect_ids
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: |
-          mkdir -p "$CI_ARTIFACTS"
-          bash ci/backend.sh collect-ids "$CI_ARTIFACTS/collected-nodeids.txt"
       - name: Verify part completeness, merge JUnit XML, and check counts
         id: verify_and_merge
-        if: ${{ !cancelled() && steps.collect_ids.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.python.outcome == 'success' }}
         run: |
+          mkdir -p "$CI_ARTIFACTS"
           python ci/junit_summary.py \
             --label backend \
             --no-skips \
             --merge-junit "$CI_ARTIFACTS/junit-merged.xml" \
-            --verify-collected "$CI_ARTIFACTS/collected-nodeids.txt" \
+            --verify-collected "$CI_ARTIFACTS/heavy/collected-nodeids.txt" \
             --part-status-dir "$CI_ARTIFACTS" \
             --expect-parts suite-1,suite-2,suite-3,heavy,roundtrip \
             'ci-artifacts/backend/suite-*/suite-*/junit.xml' \

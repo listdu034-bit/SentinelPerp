@@ -82,7 +82,11 @@ def test_unknown_shape_counted(payload):
     assert parse_rows(payload, BTC, "all_accounts", STAMP)[1] == {"shape": 1}
 
 
-@pytest.mark.parametrize("stamp", ["0", "-1", "not-ts", str(int(TS) + 1), "9" * 400])
+@pytest.mark.parametrize(
+    "stamp",
+    ["0", "-1", "not-ts", str(int(TS) + 1), "9" * 400],
+    ids=["zero", "negative", "not-ts", "unaligned-ms", "overflow"],
+)
 def test_timestamp_boundaries(stamp):
     assert parse_rows([[stamp, "1"]], BTC, "all_accounts", STAMP)[1] == {"timestamp": 1}
 

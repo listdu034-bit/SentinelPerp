@@ -602,3 +602,80 @@ def test_junit_summary_backward_compatible_binance_mode():
         )
         assert res_check.returncode == 0
         assert not (artifacts_check / "summary.md").exists()
+
+
+def test_nodeid_to_junit_id_preserves_backslashes_unicode_and_slashes_in_params():
+    # Only the file path before the first "::" has backslashes normalized to "/".
+    assert junit_summary.nodeid_to_junit_id(
+        r"tests/test_analysis_rules.py::test_flow_or_of_ands[-3-5-\u4e0b\u8dcc]"
+    ) == (
+        "tests.test_analysis_rules",
+        r"test_flow_or_of_ands[-3-5-\u4e0b\u8dcc]",
+    )
+    assert junit_summary.nodeid_to_junit_id(
+        r"tests/test_key_settings.py::test_invalid_key[sk-secret\nkey]"
+    ) == (
+        "tests.test_key_settings",
+        r"test_invalid_key[sk-secret\nkey]",
+    )
+    assert junit_summary.nodeid_to_junit_id(
+        r"tests\sub\test_paths.py::TestApi::test_route[/api/v1/items-中文-a\b]"
+    ) == (
+        "tests.sub.test_paths.TestApi",
+        r"test_route[/api/v1/items-中文-a\b]",
+    )
+
+    # End-to-end verification with backslashes, unicode, and "/" in parameter IDs.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        xml_path = _write_junit(
+            root / "suite-1" / "junit.xml",
+            [
+                (
+                    "tests.test_analysis_rules",
+                    r"test_flow_or_of_ands[-3-5-\u4e0b\u8dcc]",
+                    None,
+                ),
+                ("tests.test_key_settings", r"test_invalid_key[sk-secret\nkey]", None),
+                ("tests.test_api", "test_route[/api/v1/items-中文]", None),
+            ],
+        )
+        collected_file = root / "collected-nodeids.txt"
+        collected_file.write_text(
+            "\n".join(
+                [
+                    r"tests/test_analysis_rules.py::test_flow_or_of_ands[-3-5-\u4e0b\u8dcc]",
+                    r"tests/test_key_settings.py::test_invalid_key[sk-secret\nkey]",
+                    "tests/test_api.py::test_route[/api/v1/items-中文]",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        res = _run_cli(
+            "ci/junit_summary.py",
+            [
+                "--label",
+                "backend",
+                "--no-skips",
+                "--verify-collected",
+                str(collected_file),
+                str(xml_path),
+            ],
+        )
+        assert res.returncode == 0, res.stdout + res.stderr
+
+        # Missing collected nodeid list must fail red.
+        res_missing = _run_cli(
+            "ci/junit_summary.py",
+            [
+                "--label",
+                "backend",
+                "--no-skips",
+                "--verify-collected",
+                str(root / "does-not-exist.txt"),
+                str(xml_path),
+            ],
+        )
+        assert res_missing.returncode == 1
+        assert "FAIL: collected nodeid file not found" in res_missing.stdout

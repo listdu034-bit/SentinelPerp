@@ -28,29 +28,31 @@ def nodeid_to_junit_id(nodeid: str) -> tuple[str, str]:
     """Convert a pytest nodeid to JUnit `(classname, name)` format.
 
     Handles subdirectories, class methods, nested classes, and parameters
-    containing `::` (e.g. `tests/test_a.py::TestCls::test_m[1.5-a::b]`).
+    containing `::`, backslashes, unicode, or `/`. Only the file path before
+    the first `::` has `\\` normalized to `/`.
     """
-    cleaned = nodeid.strip().replace("\\", "/")
-    while cleaned.startswith("./"):
-        cleaned = cleaned[2:]
-
-    bracket_idx = cleaned.find("[")
-    if bracket_idx >= 0:
-        head = cleaned[:bracket_idx]
-        params = cleaned[bracket_idx:]
-    else:
-        head = cleaned
-        params = ""
-
-    parts = head.split("::")
-    if len(parts) < 2 or not parts[0]:
+    cleaned = nodeid.strip()
+    sep_idx = cleaned.find("::")
+    if sep_idx <= 0:
         raise ValueError(f"Invalid pytest nodeid: {nodeid!r}")
 
-    file_part = parts[0]
+    file_part = cleaned[:sep_idx].replace("\\", "/")
+    while file_part.startswith("./"):
+        file_part = file_part[2:]
     if file_part.endswith(".py"):
         file_part = file_part[:-3]
     module_parts = [seg for seg in file_part.split("/") if seg]
-    member_parts = [seg for seg in parts[1:] if seg and seg != "()"]
+
+    rest = cleaned[sep_idx + 2 :]
+    bracket_idx = rest.find("[")
+    if bracket_idx >= 0:
+        member_head = rest[:bracket_idx]
+        params = rest[bracket_idx:]
+    else:
+        member_head = rest
+        params = ""
+
+    member_parts = [seg for seg in member_head.split("::") if seg and seg != "()"]
     if not member_parts:
         raise ValueError(f"Missing test item in pytest nodeid: {nodeid!r}")
 
