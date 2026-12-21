@@ -1,0 +1,25 @@
+BEGIN
+SET
+CREATE SCHEMA
+CREATE TABLE
+ALTER TABLE
+      create_hypertable       
+------------------------------
+ (31,bn,market_features_1m,t)
+(1 row)
+
+ALTER TABLE
+ add_compression_policy 
+------------------------
+                   1039
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1040
+(1 row)
+
+CREATE TABLE
+psql:/task-scripts/migrate_bn_features.sql:52: NOTICE:  relation "idx_bn_kline_1m_rest_receipt" already exists, skipping
+CREATE INDEX
+COMMIT

@@ -1,0 +1,38 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_pick_slots.sql:33: NOTICE:  relation "pick_slot_events" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_pick_slots.sql:36: NOTICE:  relation "idx_pick_slot_events_active_sym_dir" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_pick_slots.sql:38: NOTICE:  relation "idx_pick_slot_events_entered" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_pick_slots.sql:40: NOTICE:  relation "idx_pick_slot_events_unfilled" already exists, skipping
+CREATE INDEX
+CREATE TABLE
+psql:/task-scripts/migrate_pick_slots.sql:48: NOTICE:  relation "jev_exit_observations" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:51: NOTICE:  relation "idx_jev_exit_observations_sym_time" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_pick_slots.sql:97: NOTICE:  relation "jev_decisions" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_pick_slots.sql:100: NOTICE:  relation "idx_jev_decisions_decided" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:102: NOTICE:  relation "idx_jev_decisions_unfilled" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_pick_slots.sql:106: NOTICE:  column "jev_enabled" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:106: NOTICE:  column "jev_max_positions" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/migrate_pick_slots.sql:117: NOTICE:  column "source" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:117: NOTICE:  column "decision_id" of relation "trade_bot_trades" already exists, skipping
+ALTER TABLE
+psql:/task-scripts/migrate_pick_slots.sql:117: NOTICE:  column "exit_signal" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:117: NOTICE:  column "exit_signal_at" of relation "trade_bot_trades" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_pick_slots.sql:135: NOTICE:  relation "idx_trade_bot_trades_jev_cooldown" already exists, skipping
+COMMIT
