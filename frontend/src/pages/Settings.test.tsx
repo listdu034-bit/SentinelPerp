@@ -231,5 +231,5 @@ it('renders CollectionModes control section on the Settings page', async () => {
     expect(await section.findByText('BTC-USDT-SWAP')).toBeTruthy();
     expect(section.getByText('参考模式')).toBeTruthy();
     expect(section.getByRole('button', { name: '恢复采集成交 BTC-USDT-SWAP' })).toBeTruthy();
-    expect(section.getByLabelText('新增参考币')).toBeTruthy();
+    expect(section.getByLabelText('加入观察队列')).toBeTruthy();
 });

@@ -4,11 +4,14 @@
     "BTC-USDT-SWAP",
     "ETH-USDT-SWAP"
   ],
-  "history": [
+  "candles_only_symbols": [
+    "BTC-USDT-SWAP"
+  ],
+  "current": [
     {
       "symbol": "BTC-USDT-SWAP",
-      "mode": "reference",
-      "valid_from": "2026-11-13T00:00:00Z",
+      "mode": "candles_only",
+      "valid_from": "2026-01-01T00:00:00Z",
       "valid_to": null,
       "created_at": "2026-11-13T00:00:00Z",
       "note": "CI scenario only"
@@ -16,7 +19,25 @@
     {
       "symbol": "ETH-USDT-SWAP",
       "mode": "reference",
-      "valid_from": "2026-11-13T00:00:00Z",
+      "valid_from": "2026-01-01T00:00:00Z",
+      "valid_to": null,
+      "created_at": "2026-11-13T00:00:00Z",
+      "note": "CI scenario only"
+    }
+  ],
+  "history": [
+    {
+      "symbol": "BTC-USDT-SWAP",
+      "mode": "candles_only",
+      "valid_from": "2026-01-01T00:00:00Z",
+      "valid_to": null,
+      "created_at": "2026-11-13T00:00:00Z",
+      "note": "CI scenario only"
+    },
+    {
+      "symbol": "ETH-USDT-SWAP",
+      "mode": "reference",
+      "valid_from": "2026-01-01T00:00:00Z",
       "valid_to": null,
       "created_at": "2026-11-13T00:00:00Z",
       "note": "CI scenario only"

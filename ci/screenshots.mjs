@@ -1280,6 +1280,42 @@ try {
             await page.keyboard.press('Escape');
           }
           await healthSurface.waitFor({ state: 'detached' });
+
+          evidence.stage = 'desk-observation';
+          const obsTrigger = desk.locator('[data-desk-obs="trigger"]');
+          await obsTrigger.waitFor();
+          const obsLabel = (await obsTrigger.textContent())?.trim();
+          if (obsLabel !== '观察队列 2') {
+            throw new Error(`Expected Desk observation trigger "观察队列 2" at ${width}px, got "${obsLabel}"`);
+          }
+          await obsTrigger.click();
+          const obsDialog = page.locator('[data-desk-obs="dialog"]');
+          await obsDialog.waitFor();
+          await obsDialog.getByRole('heading', { name: '观察队列', exact: true }).waitFor();
+          const obsBtc = obsDialog.getByRole('listitem').filter({
+            has: page.locator('.cm-symbol').filter({ hasText: 'BTC-USDT-SWAP' }),
+          });
+          await obsBtc.getByText('仅 K 线', { exact: true }).waitFor();
+          await obsBtc.getByRole('button', { name: '恢复全部采集 BTC-USDT-SWAP', exact: true }).waitFor();
+          const obsEth = obsDialog.getByRole('listitem').filter({
+            has: page.locator('.cm-symbol').filter({ hasText: 'ETH-USDT-SWAP' }),
+          });
+          await obsEth.getByText('参考模式', { exact: true }).waitFor();
+          await obsEth.getByRole('button', { name: '恢复采集成交 ETH-USDT-SWAP', exact: true }).waitFor();
+          await obsDialog.getByText(/“仅 K 线”的币只保留 1 分钟 K 线/).waitFor();
+          await paint(page);
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+            throw new Error(`Desk observation dialog caused horizontal overflow at ${width}px`);
+          }
+          const obsOverflow = await obsDialog.evaluate(el => el.scrollWidth > el.clientWidth + 1);
+          if (obsOverflow) {
+            throw new Error(`Desk observation dialog inner content overflows horizontally at ${width}px`);
+          }
+          const obsShot = `${screenshotDir}/desk-observation-${width}.png`;
+          await page.screenshot({ path: obsShot, fullPage: false, animations: 'disabled' });
+          manifest.push({ page: 'desk', width, scenario: 'observation', screenshot: obsShot });
+          await obsDialog.getByRole('button', { name: '关闭观察队列', exact: true }).click();
+          await obsDialog.waitFor({ state: 'detached' });
           evidence.stage = 'desk';
         }
         const chartRegion = desk.getByRole('region', { name: '选中币图', exact: true });
@@ -1647,8 +1683,13 @@ try {
         const btcMode = collectionPanel.getByRole('listitem').filter({
           has: page.locator('.cm-symbol').filter({ hasText: 'BTC-USDT-SWAP' }),
         });
-        await btcMode.getByText('参考模式', { exact: true }).waitFor();
-        await btcMode.getByRole('button', { name: '恢复采集成交 BTC-USDT-SWAP', exact: true }).waitFor();
+        await btcMode.getByText('仅 K 线', { exact: true }).waitFor();
+        await btcMode.getByRole('button', { name: '恢复全部采集 BTC-USDT-SWAP', exact: true }).waitFor();
+        const ethMode = collectionPanel.getByRole('listitem').filter({
+          has: page.locator('.cm-symbol').filter({ hasText: 'ETH-USDT-SWAP' }),
+        });
+        await ethMode.getByText('参考模式', { exact: true }).waitFor();
+        await ethMode.getByRole('button', { name: '恢复采集成交 ETH-USDT-SWAP', exact: true }).waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Exchange settings horizontal overflow');
         const settingsShot = `${screenshotDir}/settings-exchanges-${width}.png`;
@@ -1679,7 +1720,10 @@ try {
       await json(`${screenshotDir}/manifest.json`, { manifest, failures, unexpected });
     }
   }
-  if (failures.length) throw new Error(`${failures.length} screenshot width(s) failed; inspect failure-*.png/html/json`);
+  if (failures.length) {
+    const details = failures.map(f => `[width=${f.width} stage=${f.stage}] ${f.error}`).join('\n');
+    throw new Error(`${failures.length} screenshot width(s) failed; inspect failure-*.png/html/json\n${details}`);
+  }
 } catch (error) {
   startupError = error.stack || String(error);
   throw error;
