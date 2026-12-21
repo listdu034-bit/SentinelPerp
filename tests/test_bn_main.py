@@ -162,6 +162,7 @@ def _fake_writers(**overrides) -> dict[str, _FakeWriter]:
         "funding": _FakeWriter(),
         "open_interest": _FakeWriter(),
         "ratios": _FakeWriter(),
+        "book": _FakeWriter(),
     }
     out.update(overrides)
     return out
@@ -388,6 +389,7 @@ async def test_collector_daily_failure_status_dropped_failed_and_db_hiccup():
         "funding",
         "open_interest",
         "ratios",
+        "book",
     }
 
     # dropped_failed > 0 surfaces as an error in status
@@ -704,6 +706,7 @@ async def test_status_logs_short_summary_once_per_minute_while_redis_updates_eve
         "funding",
         "open_interest",
         "ratios",
+        "book",
     }
     assert set(summary["datasets"]["kline_1m"]) == {
         "last_minute",

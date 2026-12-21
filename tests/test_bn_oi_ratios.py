@@ -114,18 +114,20 @@ async def test_ccxt_open_interest_no_retry_and_data_endpoints():
             raise nxt
         return nxt
 
-    live, backfill, data = make_rest_clients(
+    live, backfill, data, book = make_rest_clients(
         "https://fapi.binance.com",
         session=FakeHttpSession(handler),
         backfill_rate_limit_ms=250,
         data_rate_limit_ms=100,
+        book_rate_limit_ms=5,
     )
     live.exchange.enableRateLimit = False
     backfill.exchange.enableRateLimit = False
     data.exchange.enableRateLimit = False
+    book.exchange.enableRateLimit = False
     try:
-        # Three clients share one latch; data has rateLimit=100 and maxRetries=0
-        assert live.latch is backfill.latch is data.latch
+        # Four clients share one latch; data=100ms, book=5ms, both maxRetries=0
+        assert live.latch is backfill.latch is data.latch is book.latch
         assert backfill.exchange.rateLimit == 250
         assert data.exchange.rateLimit == 100
         assert data.exchange.options["maxRetriesOnFailure"] == 0
@@ -170,6 +172,7 @@ async def test_ccxt_open_interest_no_retry_and_data_endpoints():
         await live.close()
         await backfill.close()
         await data.close()
+        await book.close()
 
 
 def test_parse_open_interest_valid_chinese_zero_and_rejects():
@@ -809,7 +812,7 @@ async def test_skipped_and_aborted_rounds_reset_counters_and_count_unpolled():
             ],
         )
 
-    live, backfill, data = make_rest_clients(
+    live, backfill, data, book = make_rest_clients(
         "https://fapi.binance.com",
         session=FakeHttpSession(handler),
         clock=lambda: clock[0],
@@ -867,6 +870,7 @@ async def test_skipped_and_aborted_rounds_reset_counters_and_count_unpolled():
         await live.close()
         await backfill.close()
         await data.close()
+        await book.close()
 
 
 async def test_unexpected_exception_counts_failure_logs_once_and_finishes_siblings(
@@ -912,7 +916,7 @@ async def test_unexpected_exception_counts_failure_logs_once_and_finishes_siblin
 
     fake_log = MagicMock()
     monkeypatch.setattr(oi_mod, "log", fake_log)
-    live, backfill, data = make_rest_clients(
+    live, backfill, data, book = make_rest_clients(
         "https://fapi.binance.com", session=FakeHttpSession(handler)
     )
     live.exchange.enableRateLimit = False
@@ -958,3 +962,4 @@ async def test_unexpected_exception_counts_failure_logs_once_and_finishes_siblin
         await live.close()
         await backfill.close()
         await data.close()
+        await book.close()

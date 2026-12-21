@@ -70,7 +70,7 @@ bootstrap() {
     migrate_fall_labels migrate_st_labels migrate_case_anchors migrate_live_auto
     migrate_live_auto_leverage migrate_candidate_pool migrate_live_auto_20x
     migrate_live_risk_settings migrate_live_book_gate migrate_bn_symbols
-    migrate_bn_streams migrate_bn_oi_ratios
+    migrate_bn_streams migrate_bn_oi_ratios migrate_bn_book
   )
   local -A applied=()
   for script in "${ordered[@]}"; do
@@ -172,9 +172,11 @@ suite() {
       "--ignore=tests/test_bn_ingest.py"
       "--ignore=tests/test_bn_refill.py"
       "--ignore=tests/test_bn_oi_ratios.py"
+      "--ignore=tests/test_bn_book.py"
       "--ignore=tests/test_bn_main.py"
       "--ignore=tests/test_bn_streams_integration.py"
       "--ignore=tests/test_bn_oi_ratios_integration.py"
+      "--ignore=tests/test_bn_book_integration.py"
     )
   else
     echo "Unknown suite phase: $phase (expected full, heavy, or binance)" >&2

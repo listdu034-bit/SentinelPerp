@@ -98,17 +98,45 @@ class RateLimitLatch:
         self._clock = clock
         self._wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
         self.used_weight_1m: int | None = None
+        self.weight_minute: int | None = None
         self.latched_until: float = 0.0
         self.latched_status: int | None = None
+
+    def _response_minute(self, headers: Mapping[str, str] | None) -> int:
+        raw_date = _header(headers, "Date")
+        if raw_date:
+            try:
+                parsed = parsedate_to_datetime(str(raw_date).strip())
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                return int(parsed.astimezone(timezone.utc).timestamp()) // 60
+            except (TypeError, ValueError, OverflowError):
+                pass
+        return int(self._wall_clock().timestamp()) // 60
 
     def record_weight(self, headers: Mapping[str, str] | None) -> None:
         raw = _header(headers, WEIGHT_HEADER)
         if raw is None:
             return
         try:
-            self.used_weight_1m = int(str(raw).strip())
+            weight = int(str(raw).strip())
         except ValueError:
-            pass
+            return
+        resp_min = self._response_minute(headers)
+        if self.weight_minute is not None and resp_min < self.weight_minute:
+            return
+        if self.weight_minute == resp_min and self.used_weight_1m is not None:
+            self.used_weight_1m = max(self.used_weight_1m, weight)
+        else:
+            self.used_weight_1m = weight
+            self.weight_minute = resp_min
+
+    def current_minute_weight(self, now: datetime | None = None) -> int:
+        """Return used_weight_1m for the current UTC minute, or 0 if stale."""
+        cur_min = int((now or self._wall_clock()).timestamp()) // 60
+        if self.used_weight_1m is None or self.weight_minute != cur_min:
+            return 0
+        return self.used_weight_1m
 
     def check(self, endpoint: str) -> None:
         now = self._clock()
@@ -245,6 +273,9 @@ class BinanceRestClient:
     def used_weight_1m(self) -> int | None:
         return self.latch.used_weight_1m
 
+    def current_minute_weight(self, now: datetime | None = None) -> int:
+        return self.latch.current_minute_weight(now)
+
     @property
     def latched_until(self) -> float:
         return self.latch.latched_until
@@ -352,6 +383,9 @@ class BinanceRestClient:
             {"symbol": symbol, "period": period, "limit": limit},
         )
 
+    async def depth(self, symbol: str, *, limit: int = 50) -> Any:
+        return await self.call("fapiPublicGetDepth", {"symbol": symbol, "limit": limit})
+
 
 def make_rest_clients(
     base_url: str = DEFAULT_BASE_URL,
@@ -359,11 +393,12 @@ def make_rest_clients(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     backfill_rate_limit_ms: int = 250,
     data_rate_limit_ms: int = 100,
+    book_rate_limit_ms: int = 5,
     session: Any = None,
     clock: Callable[[], float] = monotonic,
     wall_clock: Callable[[], datetime] | None = None,
-) -> tuple[BinanceRestClient, BinanceRestClient, BinanceRestClient]:
-    """Create (live, backfill, data) clients sharing one RateLimitLatch."""
+) -> tuple[BinanceRestClient, BinanceRestClient, BinanceRestClient, BinanceRestClient]:
+    """Create (live, backfill, data, book) clients sharing one RateLimitLatch."""
     latch = RateLimitLatch(clock=clock, wall_clock=wall_clock)
     live = BinanceRestClient(base_url, timeout=timeout, latch=latch, session=session)
     backfill = BinanceRestClient(
@@ -381,4 +416,12 @@ def make_rest_clients(
         session=session,
         max_retries_on_failure=0,
     )
-    return live, backfill, data
+    book = BinanceRestClient(
+        base_url,
+        rate_limit_ms=book_rate_limit_ms,
+        timeout=timeout,
+        latch=latch,
+        session=session,
+        max_retries_on_failure=0,
+    )
+    return live, backfill, data, book
