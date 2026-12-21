@@ -1,0 +1,18 @@
+{
+  "api_image": "heavy-ls-old-api:50797797229-1",
+  "api_image_source_commit": "5512582842f657c92b1ff7f97b03258ee7fcd04e",
+  "before": "old API rejects six added columns",
+  "after": "old API validates SELECT * after rollback",
+  "aggregates": [
+    {
+      "view_name": "market_features_1d"
+    },
+    {
+      "view_name": "market_features_1h"
+    },
+    {
+      "view_name": "market_features_5m"
+    }
+  ],
+  "old_writes": 6
+}
