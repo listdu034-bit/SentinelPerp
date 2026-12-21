@@ -1,0 +1,18 @@
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+Error: 2 screenshot width(s) failed; inspect failure-*.png/html/json
+[width=1440 stage=settings-exchanges] locator.waitFor: Timeout 15000ms exceeded.
+Call log:
+  - waiting for getByRole('region', { name: '采集范围', exact: true }).getByRole('listitem').filter({ has: locator('.cm-symbol').filter({ hasText: 'BTC-USDT-SWAP' }) }).getByText('仅 K 线', { exact: true }) to be visible
+
+    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1686:59
+[width=390 stage=settings-exchanges] locator.waitFor: Timeout 15000ms exceeded.
+Call log:
+  - waiting for getByRole('region', { name: '采集范围', exact: true }).getByRole('listitem').filter({ has: locator('.cm-symbol').filter({ hasText: 'BTC-USDT-SWAP' }) }).getByText('仅 K 线', { exact: true }) to be visible
+
+    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1686:59
+    at file:///home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1725:11
+
+Node.js v22.23.5
