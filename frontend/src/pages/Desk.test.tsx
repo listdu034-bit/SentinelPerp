@@ -481,6 +481,12 @@ beforeEach(() => {
   mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture());
   apiMock.onGet('/status/pipeline').reply(200, makePipelineFixture());
   apiMock.onGet('/quality/overview').reply(200, makeQualityFixture());
+  apiMock.onGet('/collection/modes').reply(200, {
+    time: nowIso,
+    reference_symbols: [],
+    candles_only_symbols: [],
+    history: [],
+  });
   m2Mock.onGet('/library/cycles/open').reply(200, { cycles: [], total: 0, as_of: nowIso });
   mock.onGet(/\/api\/desk\/chart\/.+/).reply(config => {
     const sym = decodeURIComponent((config.url ?? '').split('/').pop() ?? '');
@@ -1781,4 +1787,116 @@ it('opens system health as a bottom sheet on 390px narrow viewports', async () =
   expect(within(sheet).getByRole('region', { name: '数据质量' })).toBeTruthy();
   fireEvent.click(within(sheet).getByRole('button', { name: '关闭系统健康' }));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '系统健康' })).toBeNull());
+});
+
+it('shows observation queue count and names in desk header and opens/closes dialog', async () => {
+  const syms = ['BTC-USDT-SWAP', 'ETH-USDT-SWAP', 'HYPE-USDT-SWAP', 'ZEC-USDT-SWAP'];
+  apiMock.onGet('/collection/modes').reply(200, {
+    time: nowIso,
+    reference_symbols: syms,
+    candles_only_symbols: syms,
+    current: syms.map(symbol => ({
+      symbol,
+      mode: 'candles_only',
+      valid_from: '2026-12-20T00:00:00Z',
+      valid_to: null,
+      note: null,
+    })),
+    history: syms.map(symbol => ({
+      symbol,
+      mode: 'candles_only',
+      valid_from: '2026-12-20T00:00:00Z',
+      valid_to: null,
+      note: null,
+    })),
+  });
+  renderDesk();
+  const header = screen.getByRole('region', { name: '交易台概览' });
+  const btn = await within(header).findByRole('button', { name: '观察队列 4' });
+  expect(btn.getAttribute('title')).toContain('BTC、ETH、HYPE、ZEC');
+
+  fireEvent.click(btn);
+  const dialog = await screen.findByRole('dialog', { name: '观察队列' });
+  expect(within(dialog).getByText('BTC-USDT-SWAP')).toBeTruthy();
+  expect(
+    within(dialog).getByText(
+      '观察队列里的币只保留 1 分钟 K 线，其他数据暂停采集；停采期间的数据补不回来。对 OKX 和币安同时生效。',
+    ),
+  ).toBeTruthy();
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '关闭观察队列' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '观察队列' })).toBeNull());
+});
+
+it('supports nested confirm dialog (Escape closes top only) and sends PUT from desk', async () => {
+  apiMock.onGet('/collection/modes').reply(200, {
+    time: nowIso,
+    reference_symbols: ['BTC-USDT-SWAP'],
+    candles_only_symbols: ['BTC-USDT-SWAP'],
+    current: [
+      {
+        symbol: 'BTC-USDT-SWAP',
+        mode: 'candles_only',
+        valid_from: '2026-12-20T00:00:00Z',
+        valid_to: null,
+        note: null,
+      },
+    ],
+    history: [
+      {
+        symbol: 'BTC-USDT-SWAP',
+        mode: 'candles_only',
+        valid_from: '2026-12-20T00:00:00Z',
+        valid_to: null,
+        note: null,
+      },
+    ],
+  });
+  apiMock
+    .onPut('/collection/modes/SOL-USDT-SWAP')
+    .reply(200, { effective_minute: '2026-12-15T14:38:00Z' });
+  renderDesk();
+
+  const btn = await within(screen.getByRole('region', { name: '交易台概览' })).findByRole(
+    'button',
+    { name: '观察队列 1' },
+  );
+  fireEvent.click(btn);
+  const outer = await screen.findByRole('dialog', { name: '观察队列' });
+
+  const input = within(outer).getByRole('textbox', { name: '新增参考币' });
+  fireEvent.change(input, { target: { value: 'sol' } });
+  fireEvent.submit(input.closest('form')!);
+
+  const confirm = await screen.findByRole('dialog', { name: '确认采集范围变更' });
+  expect(confirm.textContent).toContain('SOL-USDT-SWAP');
+  expect(confirm.textContent).toContain('1 分钟 K 线');
+
+  // Escape closes ONLY the top nested confirm dialog; outer observation dialog stays open
+  fireEvent.keyDown(confirm, { key: 'Escape' });
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog', { name: '确认采集范围变更' })).toBeNull(),
+  );
+  expect(screen.getByRole('dialog', { name: '观察队列' })).toBeTruthy();
+
+  // Re-open confirm via primary button and confirm switch -> sends PUT with candles_only
+  fireEvent.click(within(outer).getByRole('button', { name: '设为仅 K 线' }));
+  const confirm2 = await screen.findByRole('dialog', { name: '确认采集范围变更' });
+  fireEvent.click(within(confirm2).getByRole('button', { name: '确认切换' }));
+  await waitFor(() => expect(apiMock.history.put).toHaveLength(1));
+  expect(apiMock.history.put[0].url).toBe('/collection/modes/SOL-USDT-SWAP');
+  expect(JSON.parse(apiMock.history.put[0].data)).toEqual({ mode: 'candles_only' });
+});
+
+it('shows fallback dash and remains clickable when observation queue query fails', async () => {
+  apiMock.onGet('/collection/modes').reply(503, { detail: 'unavailable' });
+  renderDesk();
+  const header = screen.getByRole('region', { name: '交易台概览' });
+  const btn = await within(header).findByRole('button', { name: '观察队列 —' });
+  await waitFor(() => expect(btn.getAttribute('title')).toBe('观察队列暂不可用'));
+
+  fireEvent.click(btn);
+  const dialog = await screen.findByRole('dialog', { name: '观察队列' });
+  expect(await within(dialog).findByRole('alert')).toBeTruthy();
+  expect(within(dialog).getByRole('button', { name: '重试' })).toBeTruthy();
 });

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import * as Dialog from '@radix-ui/react-dialog';
 import { Link } from 'react-router-dom';
 import { authHttp } from '../auth';
 import type {
@@ -8,6 +9,7 @@ import type {
   PickSlotItem,
   PickSlotsResponse,
 } from '../types';
+import { CollectionModes, useCollectionModes } from '../signal/CollectionModes';
 import type { OpenCycle } from '../signal/directionalCycles';
 import { DeskChartPanel, PhasePortraitPanel, useDeskChart } from './DeskChart';
 import StarMapTorus, { type TorusAnchorTelemetry } from './StarMapTorus';
@@ -49,6 +51,69 @@ function useReducedMotion() {
     return () => media.removeEventListener?.('change', onChange);
   }, []);
   return reduced;
+}
+
+function DeskObservationControl() {
+  const [open, setOpen] = useState(false);
+  const modesQuery = useCollectionModes();
+  const symbols = useMemo(() => {
+    if (!modesQuery.data) return null;
+    return Array.from(
+      new Set([
+        ...(modesQuery.data.reference_symbols ?? []),
+        ...(modesQuery.data.candles_only_symbols ?? []),
+      ]),
+    );
+  }, [modesQuery.data]);
+  const failed = modesQuery.isError || !symbols;
+  const count = symbols ? symbols.length : null;
+  const names = symbols?.map(coin).join('、') ?? '';
+  const titleText = modesQuery.isError
+    ? '观察队列暂不可用'
+    : count === null
+      ? '加载观察队列…'
+      : count > 0
+        ? `观察队列：${names}`
+        : '观察队列暂无合约';
+
+  return (
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Trigger asChild>
+        <button
+          type="button"
+          className={`dn-obs-btn${count && count > 0 ? ' is-active' : ''}`}
+          data-desk-obs="trigger"
+          aria-expanded={open}
+          title={titleText}
+        >
+          观察队列 {failed ? '—' : count}
+        </button>
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dn-obs-overlay" />
+        <Dialog.Content className="sg desk-neon dn-obs-dialog" data-desk-obs="dialog">
+          <div className="dn-obs-head">
+            <Dialog.Title className="dn-obs-title">观察队列</Dialog.Title>
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                className="dn-health-close"
+                aria-label="关闭观察队列"
+              >
+                ×
+              </button>
+            </Dialog.Close>
+          </div>
+          <Dialog.Description className="dn-sr-only">
+            管理观察队列与合约采集范围
+          </Dialog.Description>
+          <div className="dn-obs-body">
+            <CollectionModes embedded />
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
 }
 
 function DeskHeader({
@@ -96,6 +161,7 @@ function DeskHeader({
         <div className="dn-counter-label">采集延迟</div>
         <div className={`dn-counter-value${lagClass ? ` ${lagClass}` : ''}`}>{lagClock(lagAt, nowMs)}</div>
       </div>
+      <DeskObservationControl />
       <DeskSystemHealth nowMs={nowMs} />
       <div className="dn-clock-box">
         <div className="dn-utc">{utcClock(nowMs)}</div>
