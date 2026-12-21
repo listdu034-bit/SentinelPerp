@@ -17,6 +17,7 @@ import pytest
 from backend.binance import book as book_mod
 from backend.binance.book import (
     BOOK_BUDGET_SKIP_WEIGHT,
+    BOOK_OFFSET_SECONDS,
     BookCollector,
     next_book_level,
 )
@@ -455,7 +456,8 @@ async def test_book_loop_cancelled_cleanly_by_stop():
 
     async def fake_sleep(sec: float) -> None:
         if asyncio.current_task().get_name() == "binance-book":
-            assert sec == pytest.approx(49.0)
+            assert BOOK_OFFSET_SECONDS == 45.0
+            assert sec == pytest.approx(45.0)
             book_entered.set()
             stop_event.set()
         await asyncio.sleep(10)
@@ -482,3 +484,184 @@ async def test_book_loop_cancelled_cleanly_by_stop():
     await asyncio.wait_for(collector.run(stop_event), timeout=2.0)
     assert book_entered.is_set()
     assert all(w.signalled for w in writers.values())
+
+
+async def test_book_round_prioritizes_deeper_then_missed_last_round_then_rest():
+    wins = [
+        _win("AAA-USDT-SWAP"),
+        _win("BBB-USDT-SWAP"),
+        _win("CCC-USDT-SWAP"),
+        _win("DDD-USDT-SWAP"),
+    ]
+    clock = [1000.0]
+    cur_wall = [T0 + timedelta(seconds=45)]
+    seen_reqs: list[tuple[str, int]] = []
+    cut_after: list[int | None] = [None]
+
+    async def handler(method: str, url: str, kwargs: dict[str, Any]):
+        qs = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+        sym, lim = qs["symbol"], int(qs["limit"])
+        seen_reqs.append((sym, lim))
+        if cut_after[0] is not None and len(seen_reqs) == cut_after[0]:
+            clock[0] += 15.0  # past :58 hard stop (13s budget from :45)
+        e_ms = int(cur_wall[0].timestamp() * 1000)
+        # DDD needs 40 levels to cover 10 bps -> stays at level 100 once promoted
+        step = Decimal("0.0025") if sym == "DDDUSDT" else Decimal("0.05")
+        return json_response(
+            200,
+            _make_depth(e_ms=e_ms, levels=lim, step=step),
+            headers={"X-MBX-USED-WEIGHT-1M": "50"},
+        )
+
+    live, backfill, data, book_client = make_rest_clients(
+        "https://fapi.binance.com",
+        session=FakeHttpSession(handler),
+        clock=lambda: clock[0],
+        wall_clock=lambda: cur_wall[0],
+    )
+    book_client.exchange.enableRateLimit = False
+    collector = BookCollector(
+        book_client,
+        _MemWriter(),
+        lambda: wins,
+        clock=lambda: clock[0],
+        wall_clock=lambda: cur_wall[0],
+        concurrency=1,
+    )
+    try:
+        # Round 1: DDD covers 10 bps at 40 levels (40*1.5=60 -> promoted to 100)
+        assert await collector.poll_round(now=cur_wall[0]) == 4
+        assert collector._levels["DDD-USDT-SWAP"] == 100
+
+        # Round 2: cut after 2 coins (DDD deep + AAA) -> BBB, CCC missed
+        seen_reqs.clear()
+        cut_after[0] = 2
+        cur_wall[0] = T0 + timedelta(minutes=1, seconds=45)
+        assert await collector.poll_round(now=cur_wall[0]) == 2
+        assert seen_reqs == [("DDDUSDT", 100), ("AAAUSDT", 50)]
+        assert collector.missing_last_round == 2
+
+        # Round 3: deeper (DDD), then missed last round (BBB, CCC), then rest (AAA)
+        seen_reqs.clear()
+        cut_after[0] = None
+        cur_wall[0] = T0 + timedelta(minutes=2, seconds=45)
+        assert await collector.poll_round(now=cur_wall[0]) == 4
+        assert seen_reqs == [
+            ("DDDUSDT", 100),
+            ("BBBUSDT", 50),
+            ("CCCUSDT", 50),
+            ("AAAUSDT", 50),
+        ]
+        assert collector.missing_last_round == 0
+
+        # Round 4: clean round clears missed set -> deeper first, then alphabetical
+        seen_reqs.clear()
+        cur_wall[0] = T0 + timedelta(minutes=3, seconds=45)
+        assert await collector.poll_round(now=cur_wall[0]) == 4
+        assert seen_reqs == [
+            ("DDDUSDT", 100),
+            ("AAAUSDT", 50),
+            ("BBBUSDT", 50),
+            ("CCCUSDT", 50),
+        ]
+    finally:
+        await live.close()
+        await backfill.close()
+        await data.close()
+        await book_client.close()
+
+
+async def test_book_round_logs_one_warning_on_early_stop_deadline_or_weight(
+    monkeypatch,
+):
+    wins = [
+        _win("AAA-USDT-SWAP"),
+        _win("BBB-USDT-SWAP"),
+        _win("CCC-USDT-SWAP"),
+        _win("DDD-USDT-SWAP"),
+    ]
+    clock = [1000.0]
+    cur_wall = [T0 + timedelta(seconds=45)]
+    mode = ["deadline"]
+    calls = [0]
+
+    async def handler(method: str, url: str, kwargs: dict[str, Any]):
+        calls[0] += 1
+        e_ms = int(cur_wall[0].timestamp() * 1000)
+        hdrs = {"X-MBX-USED-WEIGHT-1M": "100"}
+        if mode[0] == "deadline" and calls[0] == 1:
+            clock[0] += 15.0  # past :58 hard stop
+        elif mode[0] == "weight" and calls[0] == 1:
+            hdrs = {"X-MBX-USED-WEIGHT-1M": "2250"}
+        elif mode[0] == "http_error" and calls[0] == 2:
+            return json_response(500, {"code": -1000}, headers=hdrs, reason="Error")
+        return json_response(
+            200,
+            _make_depth(e_ms=e_ms, levels=50, step=Decimal("0.05")),
+            headers=hdrs,
+        )
+
+    live, backfill, data, book_client = make_rest_clients(
+        "https://fapi.binance.com",
+        session=FakeHttpSession(handler),
+        clock=lambda: clock[0],
+        wall_clock=lambda: cur_wall[0],
+    )
+    book_client.exchange.enableRateLimit = False
+    collector = BookCollector(
+        book_client,
+        _MemWriter(),
+        lambda: wins,
+        clock=lambda: clock[0],
+        wall_clock=lambda: cur_wall[0],
+        concurrency=1,
+    )
+    fake_log = MagicMock()
+    monkeypatch.setattr(book_mod, "log", fake_log)
+    try:
+        # 1) Deadline early stop: 3 coins left out -> exactly ONE warning
+        assert await collector.poll_round(now=cur_wall[0]) == 1
+        early_calls = [
+            c
+            for c in fake_log.warning.call_args_list
+            if c.args and c.args[0] == "binance_book_round_stopped_early"
+        ]
+        assert len(early_calls) == 1
+        assert early_calls[0].kwargs["reason"] == "deadline"
+        assert early_calls[0].kwargs["left_out"] == 3
+        assert early_calls[0].kwargs["total"] == 4
+        assert early_calls[0].kwargs["written"] == 1
+
+        # 2) Weight early stop: 3 coins left out -> exactly ONE warning
+        fake_log.reset_mock()
+        calls[0] = 0
+        mode[0] = "weight"
+        cur_wall[0] = T0 + timedelta(minutes=1, seconds=45)
+        assert await collector.poll_round(now=cur_wall[0]) == 1
+        early_calls = [
+            c
+            for c in fake_log.warning.call_args_list
+            if c.args and c.args[0] == "binance_book_round_stopped_early"
+        ]
+        assert len(early_calls) == 1
+        assert early_calls[0].kwargs["reason"] == "weight"
+        assert early_calls[0].kwargs["left_out"] == 3
+        assert early_calls[0].kwargs["used_weight_1m"] == 2250
+
+        # 3) Normal round (even with an HTTP error) does NOT log early-stop warning
+        fake_log.reset_mock()
+        calls[0] = 0
+        mode[0] = "http_error"
+        cur_wall[0] = T0 + timedelta(minutes=2, seconds=45)
+        assert await collector.poll_round(now=cur_wall[0]) == 3
+        early_calls = [
+            c
+            for c in fake_log.warning.call_args_list
+            if c.args and c.args[0] == "binance_book_round_stopped_early"
+        ]
+        assert early_calls == []
+    finally:
+        await live.close()
+        await backfill.close()
+        await data.close()
+        await book_client.close()

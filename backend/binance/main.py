@@ -43,6 +43,7 @@ from backend.binance.refill import (
     KlineRefiller,
     SettledFundingCollector,
     SymbolWindow,
+    _with_conn,
     floor_minute,
     load_collector_state,
     save_collector_state,
@@ -309,8 +310,12 @@ class BinanceCollector:
     async def refresh_collection_modes(self) -> bool:
         """Load collection_modes once a minute; keep last known modes on error."""
         try:
-            async with self.pool.acquire() as conn:
-                rows = await conn.fetch(MODES_QUERY)
+            rows = await _with_conn(
+                self.pool,
+                lambda c: c.fetch(MODES_QUERY),
+                settings=self.settings,
+                sleep=self._sleep,
+            )
             self._modes = index_by_symbol([dict(r) for r in rows])
             return True
         except Exception as exc:

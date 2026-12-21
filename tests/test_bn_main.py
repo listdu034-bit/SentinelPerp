@@ -77,6 +77,8 @@ class _FakePool:
         self.state: dict[str, dict] = dict(state or {})
         self.modes: list[dict] = list(modes or [])
         self.fail_modes = False
+        self.fail_modes_times = 0
+        self.modes_attempts = 0
 
     @asynccontextmanager
     async def acquire(self):
@@ -87,8 +89,12 @@ class _FakePool:
                 if "FROM bn_symbols" in sql:
                     return list(pool.active_rows)
                 if "FROM collection_modes" in sql:
+                    pool.modes_attempts += 1
                     if pool.fail_modes:
                         raise OSError("modes db unreachable")
+                    if pool.fail_modes_times > 0:
+                        pool.fail_modes_times -= 1
+                        raise OSError("modes db transient blip")
                     return list(pool.modes)
                 return []
 
@@ -914,6 +920,9 @@ async def test_collection_modes_candles_only_switch_resume_klines_and_query_fail
     for c in (live, backfill, data, book):
         c.exchange.enableRateLimit = False
 
+    async def _noop_sleep(_sec: float) -> None:
+        return None
+
     writers = _fake_writers()
     collector = BinanceCollector(
         Settings(_env_file=None),
@@ -927,9 +936,13 @@ async def test_collection_modes_candles_only_switch_resume_klines_and_query_fail
         writers=writers,
         feed_manager=_FakeFeedManager(),
         wall_clock=lambda: now_wall[0],
+        sleep=_noop_sleep,
     )
     try:
+        # Transient DB blip at startup is retried via _with_conn and succeeds
+        pool.fail_modes_times = 1
         assert await collector.refresh_collection_modes() is True
+        assert pool.modes_attempts == 2
         collector._symbol_windows = await collector._load_active_symbols()
         collector._symbol_map = {
             w.binance_symbol: w.symbol for w in collector._symbol_windows

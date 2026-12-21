@@ -20,7 +20,7 @@ from backend.storage.collection_modes import candles_only
 
 log = structlog.get_logger(__name__)
 
-BOOK_OFFSET_SECONDS = 49.0
+BOOK_OFFSET_SECONDS = 45.0
 BOOK_HARD_STOP_SECONDS = 58.0
 BOOK_CONCURRENCY = 32
 BOOK_LEVEL_STEPS: tuple[int, ...] = (50, 100, 500, 1000)
@@ -49,7 +49,7 @@ def next_book_level(current: int, band: BandDepth) -> int:
 
 
 class BookCollector:
-    """Poll 1m depth snapshots at :49, stopping at :58 or over weight budget."""
+    """Poll 1m depth snapshots at :45, stopping at :58 or over weight budget."""
 
     def __init__(
         self,
@@ -70,6 +70,7 @@ class BookCollector:
         self._wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
         self.concurrency = concurrency
         self._levels: dict[str, int] = {}
+        self._missed_last_round: set[str] = set()
         self.stats: Counter[str] = Counter()
         self.missing_last_round = 0
         self.uncovered_10bps_last_round = 0
@@ -128,6 +129,7 @@ class BookCollector:
             )
             return 0
         if not windows:
+            self._missed_last_round.clear()
             self._set_round_result(
                 missing=0, uncovered_10=0, deep=0, round_seconds=0.0, weight=0
             )
@@ -156,20 +158,28 @@ class BookCollector:
             return 0
 
         ordered = sorted(
-            windows, key=lambda w: (-self._levels.get(w.symbol, 50), w.symbol)
+            windows,
+            key=lambda w: (
+                -self._levels.get(w.symbol, 50),
+                0 if w.symbol in self._missed_last_round else 1,
+                w.symbol,
+            ),
         )
         hard_stop = row_time + timedelta(seconds=BOOK_HARD_STOP_SECONDS)
         deadline = t0 + max(0.0, (hard_stop - now_utc).total_seconds())
         sem = asyncio.Semaphore(self.concurrency)
         written = 0
+        written_symbols: set[str] = set()
         uncovered_10 = 0
         round_weight = 0
         inflight_weight = 0
+        early_stop_reason: str | None = None
+        early_stopped = 0
         unexpected_logged = False
 
         async def _one(w: SymbolWindow) -> None:
             nonlocal written, uncovered_10, round_weight, inflight_weight
-            nonlocal unexpected_logged
+            nonlocal early_stop_reason, early_stopped, unexpected_logged
             async with sem:
                 req_levels = self._levels.get(w.symbol, 50)
                 cost = BOOK_LEVEL_COSTS[req_levels]
@@ -178,14 +188,23 @@ class BookCollector:
                     if now is not None
                     else self._wall_clock().astimezone(timezone.utc)
                 )
+                now_mono = self._clock()
+                if now_mono >= deadline:
+                    if early_stop_reason is None:
+                        early_stop_reason = "deadline"
+                    early_stopped += 1
+                    return
+                if now_mono < self.book_client.latched_until:
+                    return
                 if (
-                    self._clock() >= deadline
-                    or self._clock() < self.book_client.latched_until
-                    or self.book_client.current_minute_weight(check_now)
+                    self.book_client.current_minute_weight(check_now)
                     + inflight_weight
                     + cost
                     > BOOK_BUDGET_ABORT_WEIGHT
                 ):
+                    if early_stop_reason is None:
+                        early_stop_reason = "weight"
+                    early_stopped += 1
                     return
                 inflight_weight += cost
                 try:
@@ -204,6 +223,7 @@ class BookCollector:
                     if row is not None and band is not None:
                         await self.book_writer.write(row)
                         written += 1
+                        written_symbols.add(w.symbol)
                         if row.bid_qty_px_10bps is None or row.ask_qty_px_10bps is None:
                             uncovered_10 += 1
                         self._levels[w.symbol] = next_book_level(req_levels, band)
@@ -229,12 +249,31 @@ class BookCollector:
                     inflight_weight -= cost
 
         await asyncio.gather(*(_one(w) for w in ordered))
+        self._missed_last_round = {
+            w.symbol for w in windows if w.symbol not in written_symbols
+        }
+        round_seconds = self._clock() - t0
+        if early_stopped > 0:
+            end_now = (
+                now_utc
+                if now is not None
+                else self._wall_clock().astimezone(timezone.utc)
+            )
+            log.warning(
+                "binance_book_round_stopped_early",
+                reason=early_stop_reason,
+                left_out=early_stopped,
+                total=len(windows),
+                written=written,
+                round_seconds=round(max(0.0, round_seconds), 3),
+                used_weight_1m=self.book_client.current_minute_weight(end_now),
+            )
         deep_after = sum(1 for w in windows if self._levels.get(w.symbol, 50) > 50)
         self._set_round_result(
             missing=len(windows) - written,
             uncovered_10=uncovered_10,
             deep=deep_after,
-            round_seconds=self._clock() - t0,
+            round_seconds=round_seconds,
             weight=round_weight,
         )
         return written
