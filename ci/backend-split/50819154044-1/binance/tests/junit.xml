@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="94" time="102.664" timestamp="2026-12-21T14:13:13.817008+00:00" hostname="runnervmdxvd2"><testcase classname="tests.test_bn_book" name="test_book_depth_import_pulls_no_okx_or_cryptofeed2_modules" time="0.001" /><testcase classname="tests.test_bn_book" name="test_parse_book_snapshot_fresh_E_old_T_late_dropped_and_invalid_reasons" time="0.001" /><testcase classname="tests.test_bn_book" name="test_next_book_level_steps_up_and_down" time="0.000" /><testcase classname="tests.test_bn_book" name="test_weight_max_date_header_inflight_and_ccxt_depth_by_limit" time="2.081" /><testcase classname="tests.test_bn_book" name="test_book_round_levels_budget_stale_weight_latch_hard_stop_and_fail" time="1.046" /><testcase classname="tests.test_bn_book" name="test_book_loop_cancelled_cleanly_by_stop" time="0.014" /><testcase classname="tests.test_bn_book" name="test_book_round_prioritizes_deeper_then_missed_last_round_then_rest" time="1.048" /><testcase classname="tests.test_bn_book" name="test_book_round_logs_one_warning_on_early_stop_deadline_or_weight" time="1.041" /><testcase classname="tests.test_bn_book_integration" name="test_bn_book_migration_roundtrip_and_checks" time="0.080" /><testcase classname="tests.test_bn_book_integration" name="test_bn_book_writer_roundtrip_and_conflict" time="0.087" /><testcase classname="tests.test_bn_feeds" name="test_binance_market_overrides_only_per_connection_limit" time="0.000" /><testcase classname="tests.test_bn_feeds" name="test_seed_cryptofeed_symbols_offline_and_real_market_endpoints" time="0.004" /><testcase classname="tests.test_bn_feeds" name="test_single_feed_handler_settings_and_status" time="0.002" /><testcase classname="tests.test_bn_feeds" name="test_bad_callback_payload_does_not_stop_real_market_stream" time="0.002" /><testcase classname="tests.test_bn_feeds" name="test_start_cancelled_during_yield_leaves_no_orphan" time="0.001" /><testcase classname="tests.test_bn_feeds" name="test_replace_universe_overlap_open_wait_failure_and_concurrent_stop" time="0.205" /><testcase classname="tests.test_bn_feeds" name="test_liquidation_30min_silence_warning" time="0.203" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_uses_raw_fields_1000pepe_chinese_and_decimal_types" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_zero_volume_unclosed_unknown_and_taker_clamping" time="0.001" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[None]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[not-a-dict]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[123]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload3]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload4]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload5]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload6]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload7]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload8]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload9]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload10]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload11]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload12]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload13]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_rest_kline_closed_open_clamp_and_malformed" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_mark_event_dict_array_boundary_index_and_errors" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_liquidation_sides_raw_fields_zero_skip_and_errors" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_funding_rate_rounding_signs_mark_null_rate_type_and_errors" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_mark_minute_aggregator_boundary_merge_flush_late_and_silent_coin" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_writers_taskgroup_shared_close_conflicts_and_overflow" time="0.002" /><testcase classname="tests.test_bn_ingest" name="test_writer_retries_deadlock_serialization_and_tracks_permanent_failure" time="0.002" /><testcase classname="tests.test_bn_ingest" name="test_bn_streams_migration_verbatim_in_init_db_and_rollback" time="0.000" /><testcase classname="tests.test_bn_main" name="test_should_run_daily_and_schedule_helpers" time="0.000" /><testcase classname="tests.test_bn_main" name="test_binance_owner_reuses_collector_lease" time="0.001" /><testcase classname="tests.test_bn_main" name="test_collector_daily_failure_status_dropped_failed_and_db_hiccup" time="0.308" /><testcase classname="tests.test_bn_main" name="test_collector_sigterm_startup_lease_loss_and_hourly_gap_scan" time="0.007" /><testcase classname="tests.test_bn_main" name="test_status_logs_short_summary_once_per_minute_while_redis_updates_every_5s" time="0.006" /><testcase classname="tests.test_bn_main" name="test_feed_manager_stop_error_still_runs_finish_writers" time="0.005" /><testcase classname="tests.test_bn_main" name="test_collection_modes_candles_only_switch_resume_klines_and_query_failure" time="1.078" /><testcase classname="tests.test_bn_oi_ratios" name="test_ccxt_open_interest_no_retry_and_data_endpoints" time="1.056" /><testcase classname="tests.test_bn_oi_ratios" name="test_parse_open_interest_valid_chinese_zero_and_rejects" time="0.000" /><testcase classname="tests.test_bn_oi_ratios" name="test_parse_ratio_5m_valid_chinese_and_rejects_without_clamping" time="0.000" /><testcase classname="tests.test_bn_oi_ratios" name="test_seconds_until_5m_offset_and_early_wake_guard" time="0.000" /><testcase classname="tests.test_bn_oi_ratios" name="test_oi_round_overlap_guard_single_fail_latch_skip_and_age" time="0.274" /><testcase classname="tests.test_bn_oi_ratios" name="test_ratio_round_tier_split_cap_950_late_skip_and_db_first_limit" time="0.385" /><testcase classname="tests.test_bn_oi_ratios" name="test_oi_and_ratio_loops_cancelled_cleanly_by_stop" time="0.010" /><testcase classname="tests.test_bn_oi_ratios" name="test_ratio_deadline_anchored_before_load_latest_and_rechecks" time="0.274" /><testcase classname="tests.test_bn_oi_ratios" name="test_skipped_and_aborted_rounds_reset_counters_and_count_unpolled" time="1.058" /><testcase classname="tests.test_bn_oi_ratios" name="test_unexpected_exception_counts_failure_logs_once_and_finishes_siblings" time="1.056" /><testcase classname="tests.test_bn_oi_ratios_integration" name="test_bn_oi_ratios_migration_roundtrip_and_checks" time="0.124" /><testcase classname="tests.test_bn_oi_ratios_integration" name="test_bn_oi_ratios_writers_conflicts_and_lateral_probe" time="0.366" /><testcase classname="tests.test_bn_refill" name="test_symbol_floor_onboarding_fallback_and_lookback_cap" time="0.000" /><testcase classname="tests.test_bn_refill" name="test_group_missing_minutes_contiguous_runs_max_limit_and_newest_first" time="0.003" /><testcase classname="tests.test_bn_refill" name="test_collector_state_round_trip_and_transient_io_retry" time="0.002" /><testcase classname="tests.test_bn_refill" name="test_make_rest_clients_wiring" time="1.018" /><testcase classname="tests.test_bn_refill" name="test_kline_refiller_refill_minute_last_10m_live_client_onboarding_open_bar" time="0.530" /><testcase classname="tests.test_bn_refill" name="test_scan_and_refill_24h_newest_first_onboarding_and_backfill_client" time="0.543" /><testcase classname="tests.test_bn_refill" name="test_scan_and_refill_24h_sleeps_on_rate_limited_and_shared_latch" time="0.568" /><testcase classname="tests.test_bn_refill" name="test_scan_and_refill_24h_bounded_retry_pass_on_ccxt_error_then_logs" time="0.545" /><testcase classname="tests.test_bn_refill" name="test_settled_funding_initial_cursor_precedence" time="1.584" /><testcase classname="tests.test_bn_refill" name="test_settled_funding_multipage_equal_boundary_rounding_unknown_and_order" time="0.621" /><testcase classname="tests.test_bn_refill" name="test_settled_funding_single_timestamp_full_page_steps_plus_1ms_and_logs_error" time="0.533" /><testcase classname="tests.test_bn_refill" name="test_settled_funding_waits_on_rate_limit_and_no_state_on_write_error" time="1.054" /><testcase classname="tests.test_bn_refill" name="test_scan_and_refill_24h_waits_when_kline_queue_above_half_max_depth" time="0.546" /><testcase classname="tests.test_bn_refill" name="test_refill_minute_missing_count_preserved_on_total_outage_and_rest_failure" time="0.528" /><testcase classname="tests.test_bn_streams_integration" name="test_bn_streams_migration_roundtrip_hypertables_and_constraints" time="1.252"><failure message="asyncpg.exceptions.DeadlockDetectedError: deadlock detected&#10;DETAIL:  Process 1355 waits for AccessExclusiveLock on advisory lock [16384,1061,0,29749]; blocked by process 1356.&#10;Process 1356 waits for ShareRowExclusiveLock on relation 18027 of database 16384; blocked by process 1355.&#10;HINT:  See server log for query details.">async def test_bn_streams_migration_roundtrip_hypertables_and_constraints():
+        dsn = os.environ["TEST_DATABASE_URL"]
+        conn = await asyncpg.connect(dsn)
+        schema = "bn_stmig_" + uuid4().hex
+        mig_sql = (SCRIPTS / "migrate_bn_streams.sql").read_text()
+        rb_sql = (SCRIPTS / "rollback_bn_streams.sql").read_text()
+        public_before = await _public_streams_snapshot(conn)
+        try:
+            await conn.execute(f"CREATE SCHEMA {schema}")
+            await conn.execute(f"SET search_path TO {schema}")
+            await conn.execute(mig_sql)
+            await conn.execute(mig_sql)  # idempotent migrate
+    
+            for table in STREAM_TABLES:
+                assert await _resolved_schema(conn, table) == schema
+    
+            # Verify hypertables: kline/mark/liquidations YES; bn_funding NO.
+            hypertables = {
+                r["hypertable_name"]
+                for r in await conn.fetch(
+                    "SELECT hypertable_name FROM timescaledb_information.hypertables "
+                    "WHERE hypertable_schema = $1",
+                    schema,
+                )
+            }
+            assert hypertables == {"bn_kline_1m", "bn_mark_1m", "bn_liquidations"}
+    
+            # Verify 1-day chunk interval and 7-day retention policies on the 3 hypertables.
+            intervals = {
+                r["hypertable_name"]: r["time_interval"]
+                for r in await conn.fetch(
+                    "SELECT hypertable_name, time_interval "
+                    "FROM timescaledb_information.dimensions "
+                    "WHERE hypertable_schema = $1",
+                    schema,
+                )
+            }
+            for name in ("bn_kline_1m", "bn_mark_1m", "bn_liquidations"):
+                assert intervals[name] == timedelta(days=1)
+    
+            retention_jobs = {
+                r["hypertable_name"]
+                for r in await conn.fetch(
+                    "SELECT hypertable_name FROM timescaledb_information.jobs "
+                    "WHERE hypertable_schema = $1 AND proc_name = 'policy_retention'",
+                    schema,
+                )
+            }
+            assert retention_jobs == {"bn_kline_1m", "bn_mark_1m", "bn_liquidations"}
+    
+            # Verify (symbol, time DESC) indexes exist on all 4 data tables.
+            indexes = {
+                r["indexname"]
+                for r in await conn.fetch(
+                    "SELECT indexname FROM pg_indexes WHERE schemaname = $1", schema
+                )
+            }
+            for idx in (
+                "idx_bn_kline_1m_symbol_time",
+                "idx_bn_mark_1m_symbol_time",
+                "idx_bn_liquidations_symbol_time",
+                "idx_bn_funding_symbol_time",
+            ):
+                assert idx in indexes
+    
+            # CHECK constraints on bn_kline_1m:
+            # 1) Unaligned time
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute(
+                    "INSERT INTO bn_kline_1m VALUES ($1, 'BTC-USDT-SWAP', "
+                    "100, 101, 99, 100, 1, 100, 1, 0.5, 50, 'ws', $2)",
+                    T0 + timedelta(seconds=1),
+                    RECEIPT,
+                )
+            # 2) Negative volume
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute(
+                    "INSERT INTO bn_kline_1m VALUES ($1, 'BTC-USDT-SWAP', "
+                    "100, 101, 99, 100, -1, 100, 1, 0, 0, 'ws', $2)",
+                    T0,
+                    RECEIPT,
+                )
+            # 3) Inverted OHLC (low &gt; close)
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute(
+                    "INSERT INTO bn_kline_1m VALUES ($1, 'BTC-USDT-SWAP', "
+                    "100, 101, 100.5, 100, 1, 100, 1, 0.5, 50, 'ws', $2)",
+                    T0,
+                    RECEIPT,
+                )
+            # 4) Taker &gt; total volume
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute(
+                    "INSERT INTO bn_kline_1m VALUES ($1, 'BTC-USDT-SWAP', "
+                    "100, 101, 99, 100, 1, 100, 1, 1.5, 50, 'ws', $2)",
+                    T0,
+                    RECEIPT,
+                )
+            # 5) Negative trade_count
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute(
+                    "INSERT INTO bn_kline_1m VALUES ($1, 'BTC-USDT-SWAP', "
+                    "100, 101, 99, 100, 1, 100, -1, 0.5, 50, 'ws', $2)",
+                    T0,
+                    RECEIPT,
+                )
+    
+            # CHECK constraints on bn_mark_1m: unaligned time &amp; non-finite funding_rate_est
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute(
+                    "INSERT INTO bn_mark_1m VALUES "
+                    "($1, 'BTC-USDT-SWAP', 100, 100, 0.0001, $2, $1, $2)",
+                    T0 + timedelta(seconds=30),
+                    RECEIPT,
+                )
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute(
+                    "INSERT INTO bn_mark_1m VALUES "
+                    "($1, 'BTC-USDT-SWAP', 100, 100, 'NaN'::numeric, $2, $1, $2)",
+                    T0,
+                    RECEIPT,
+                )
+    
+            # CHECK constraints on bn_liquidations: invalid side
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute(
+                    "INSERT INTO bn_liquidations VALUES "
+                    "($1, 'BTC-USDT-SWAP', 'short', 1, 100, $2)",
+                    T0,
+                    RECEIPT,
+                )
+    
+            # CHECK constraints on bn_funding: unaligned time &amp; non-finite funding
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute(
+                    "INSERT INTO bn_funding VALUES "
+                    "($1, 'BTC-USDT-SWAP', -0.0001, NULL, 'Regular', $2)",
+                    T0 + timedelta(seconds=5),
+                    RECEIPT,
+                )
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute(
+                    "INSERT INTO bn_funding VALUES "
+                    "($1, 'BTC-USDT-SWAP', '-Infinity'::numeric, NULL, 'Regular', $2)",
+                    T0,
+                    RECEIPT,
+                )
+    
+            # Idempotent rollback drops all 5 tables.
+            await conn.execute(rb_sql)
+            await conn.execute(rb_sql)
+            for table in STREAM_TABLES:
+                assert (
+                    await conn.fetchval("SELECT to_regclass($1)", f"{schema}.{table}")
+                    is None
+                )
+    
+            # Re-migrate succeeds cleanly.
+            await conn.execute(mig_sql)
+            for table in STREAM_TABLES:
+                assert await _resolved_schema(conn, table) == schema
+    
+            await conn.execute("SET search_path TO public")
+            assert await _public_streams_snapshot(conn) == public_before
+        finally:
+            await conn.execute("SET search_path TO public")
+&gt;           await drop_test_schema(conn, schema)
+
+tests/test_bn_streams_integration.py:267: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/db_cleanup.py:7: in drop_test_schema
+    await connection.execute(
+ci/pytest_artifacts.py:41: in wrapped
+    return await original(self, query, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/asyncpg/connection.py:380: in execute
+    _, status, _ = await self._execute(
+/opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/asyncpg/connection.py:1904: in _execute
+    result, _ = await self.__execute(
+/opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/asyncpg/connection.py:2003: in __execute
+    result, stmt = await self._do_execute(
+/opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/asyncpg/connection.py:2066: in _do_execute
+    result = await executor(stmt, None)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+&gt;   return await waiter
+E   asyncpg.exceptions.DeadlockDetectedError: deadlock detected
+E   DETAIL:  Process 1355 waits for AccessExclusiveLock on advisory lock [16384,1061,0,29749]; blocked by process 1356.
+E   Process 1356 waits for ShareRowExclusiveLock on relation 18027 of database 16384; blocked by process 1355.
+E   HINT:  See server log for query details.
+
+asyncpg/protocol/protocol.pyx:197: DeadlockDetectedError</failure></testcase><testcase classname="tests.test_bn_streams_integration" name="test_postgres_writers_and_collector_state_dedup_and_precision" time="0.207" /><testcase classname="tests.test_bn_switch_quotes" name="test_collector_sets_candle_closed_only_false_and_receives_running_klines" time="0.005" /><testcase classname="tests.test_bn_switch_quotes" name="test_parse_kline_quote_accepts_running_and_closed_and_rejects_bad_inputs" time="0.000" /><testcase classname="tests.test_bn_switch_quotes" name="test_on_kline_updates_quotes_for_candles_only_without_writing_open_bar" time="0.004" /><testcase classname="tests.test_bn_switch_quotes" name="test_publish_quotes_once_writes_single_key_and_counts_redis_errors" time="0.005" /><testcase classname="tests.test_bn_symbols" name="test_settings_binance_defaults_and_tier_validation" time="0.006" /><testcase classname="tests.test_bn_symbols" name="test_eligibility_filters_and_exclusions" time="0.000" /><testcase classname="tests.test_bn_symbols" name="test_canonical_ids_ascii_chinese_unknown_stability_and_collision" time="0.001" /><testcase classname="tests.test_bn_symbols" name="test_okx_match_multipliers_aliases_price_gate_and_exact_priority" time="0.001" /><testcase classname="tests.test_bn_symbols" name="test_okx_match_hysteresis_stored_vs_new_missing_price_and_no_replace" time="0.001" /><testcase classname="tests.test_bn_symbols" name="test_assign_tiers_daily_promotion_hard_cap_and_ties" time="0.000" /><testcase classname="tests.test_bn_symbols" name="test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese" time="1.600" /><testcase classname="tests.test_bn_symbols" name="test_discovery_partial_response_guard_and_okx_failure" time="31.687" /><testcase classname="tests.test_bn_symbols" name="test_cli_dry_run_env_db_read_only_and_unreachable_or_missing_table" time="5.682" /><testcase classname="tests.test_bn_symbols" name="test_bn_symbols_migration_verbatim_in_init_db_and_ci" time="0.001" /><testcase classname="tests.test_bn_symbols_integration" name="test_bn_symbols_migration_roundtrip" time="0.076" /><testcase classname="tests.test_bn_symbols_integration" name="test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail" time="28.667" /><testcase classname="tests.test_bn_symbols_integration" name="test_discovery_transaction_rollback_on_error" time="4.357" /><testcase classname="tests.test_bn_symbols_integration" name="test_cli_dry_run_writes_nothing_and_apply_writes" time="6.586" /></testsuite></testsuites>
