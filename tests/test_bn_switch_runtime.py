@@ -490,6 +490,176 @@ async def test_top_warning_live_binance_ready_at_720h_and_newly_listed_onboard_a
     top_warning_live.reset_history_cache()
 
 
+def test_has_sufficient_low30_history_real_publish_timing():
+    t_early = datetime(2026, 12, 21, 12, 0, 45, tzinfo=UTC)
+    t_after = datetime(2026, 12, 21, 12, 13, 0, tzinfo=UTC)
+    old_onboard = datetime(2025, 1, 1, 0, 0, tzinfo=UTC)
+
+    # Perfect old coin at hh:00:45 has 719 rows (newest hour not yet published) -> ready
+    assert reference_high.has_sufficient_low30_history(
+        low_hours=719, onboard_at=old_onboard, as_of=t_early
+    )
+    # Rows already published beyond `last` (720 at hh:00:45) must not hurt -> ready
+    assert reference_high.has_sufficient_low30_history(
+        low_hours=720, onboard_at=old_onboard, as_of=t_early
+    )
+    # At hh:13 with 720 rows -> ready; with 700 rows -> not ready
+    assert reference_high.has_sufficient_low30_history(
+        low_hours=720, onboard_at=old_onboard, as_of=t_after
+    )
+    assert not reference_high.has_sufficient_low30_history(
+        low_hours=700, onboard_at=old_onboard, as_of=t_early
+    )
+    assert not reference_high.has_sufficient_low30_history(
+        low_hours=700, onboard_at=old_onboard, as_of=t_after
+    )
+
+    # New coin listed 9d ago: 215 published hours at hh:00:45 -> ready; 3d -> not ready
+    listed_9d = datetime(2026, 12, 12, 12, 0, 0, tzinfo=UTC)
+    assert reference_high.has_sufficient_low30_history(
+        low_hours=215, onboard_at=listed_9d, as_of=t_early
+    )
+    assert not reference_high.has_sufficient_low30_history(
+        low_hours=72, onboard_at=listed_9d, as_of=t_early
+    )
+
+    # Old coin (or onboard_at=None), collection started 5 days ago (120h) -> not ready
+    assert not reference_high.has_sufficient_low30_history(
+        low_hours=120, onboard_at=old_onboard, as_of=t_early
+    )
+    assert not reference_high.has_sufficient_low30_history(
+        low_hours=120, onboard_at=None, as_of=t_early
+    )
+    # Brand-new coin listed inside the current hour -> expected <= 0 -> False
+    assert not reference_high.has_sufficient_low30_history(
+        low_hours=0,
+        onboard_at=datetime(2026, 12, 21, 11, 30, tzinfo=UTC),
+        as_of=t_early,
+    )
+
+
+async def test_top_warning_live_run_cached_history_hh0045_and_hh30_and_okx_unchanged():
+    top_warning_live.reset_history_cache()
+    t_early = datetime(2026, 12, 21, 12, 0, 45, tzinfo=UTC)
+    t_mid = datetime(2026, 12, 21, 12, 30, 0, tzinfo=UTC)
+    listed_9d = datetime(2026, 12, 12, 12, 0, 0, tzinfo=UTC)
+    old_onboard = datetime(2025, 1, 1, 0, 0, tzinfo=UTC)
+    hourly_fetches = 0
+    runs: list[dict[str, tuple]] = []
+
+    class FakeDB:
+        async def execute(self, sql, *args):
+            return None
+
+        async def executemany(self, sql, rows):
+            if sql == top_warning_live.UPSERT_SQL:
+                runs.append({row[0]: (row[1], row[5]) for row in rows})
+
+        async def fetch(self, sql, *args):
+            nonlocal hourly_fetches
+            if sql == top_warning_live.HISTORY_BINANCE_SQL:
+                hourly_fetches += 1
+                return [
+                    # Perfect old coin at hh:00:45 -> 719 rows
+                    {
+                        "symbol": "OLD719-USDT-SWAP",
+                        "low_hours": 719,
+                        "low30": 1.0,
+                        "low30_at": t_early - timedelta(days=10),
+                        "high_since_low": 2.6,
+                        "ls_min": 0.5,
+                        "tp_max": 1.2,
+                        "onboard_at": old_onboard,
+                    },
+                    # New coin listed 9d ago with all 215 published hours
+                    {
+                        "symbol": "NEW9D-USDT-SWAP",
+                        "low_hours": 215,
+                        "low30": 1.0,
+                        "low30_at": t_early - timedelta(days=5),
+                        "high_since_low": 2.6,
+                        "ls_min": 0.5,
+                        "tp_max": 1.2,
+                        "onboard_at": listed_9d,
+                    },
+                    # New coin listed 9d ago, only last 3d collected -> not ready
+                    {
+                        "symbol": "NEW9D3D-USDT-SWAP",
+                        "low_hours": 72,
+                        "low30": 1.0,
+                        "low30_at": t_early - timedelta(days=2),
+                        "high_since_low": 2.6,
+                        "ls_min": 0.5,
+                        "tp_max": 1.2,
+                        "onboard_at": listed_9d,
+                    },
+                    # Old coin, collection started 5d ago -> not ready
+                    {
+                        "symbol": "OLD5D-USDT-SWAP",
+                        "low_hours": 120,
+                        "low30": 1.0,
+                        "low30_at": t_early - timedelta(days=3),
+                        "high_since_low": 2.6,
+                        "ls_min": 0.5,
+                        "tp_max": 1.2,
+                        "onboard_at": old_onboard,
+                    },
+                ]
+            if sql == top_warning_live.HISTORY_SQL:
+                hourly_fetches += 1
+                return [
+                    {
+                        "symbol": "OLD5D-USDT-SWAP",
+                        "low30": 1.0,
+                        "low30_at": t_early - timedelta(days=3),
+                        "high_since_low": 2.6,
+                        "ls_min": 0.5,
+                        "tp_max": 1.2,
+                    }
+                ]
+            if sql == top_warning_live.MINUTES_SQL:
+                return [
+                    {
+                        "symbol": sym,
+                        "low": 2.2,
+                        "low_at": args[2] - timedelta(minutes=10),
+                        "high_all": 2.6,
+                        "high_since_min_low": 2.6,
+                        "time": args[2],
+                        "price_close": 2.5,
+                        "ls": 1.5,
+                        "tp": 0.6,
+                    }
+                    for sym in (
+                        "OLD719-USDT-SWAP",
+                        "NEW9D-USDT-SWAP",
+                        "NEW9D3D-USDT-SWAP",
+                        "OLD5D-USDT-SWAP",
+                    )
+                ]
+            if sql == reference_high.OPEN_CYCLE_HIGHS_SQL:
+                return []
+            raise AssertionError(f"Unexpected SQL: {sql}")
+
+    db = FakeDB()
+    # First call at hh:00:45 populates hourly cache; second at hh:30 reuses it.
+    await top_warning_live.run(db, t_early, venue="binance")
+    await top_warning_live.run(db, t_mid, venue="binance")
+    assert hourly_fetches == 1
+    assert len(runs) == 2
+    for snap in runs:
+        assert snap["OLD719-USDT-SWAP"] == ("lit", 1.0)
+        assert snap["NEW9D-USDT-SWAP"] == ("lit", 1.0)
+        assert snap["NEW9D3D-USDT-SWAP"] == ("unknown", None)
+        assert snap["OLD5D-USDT-SWAP"] == ("unknown", None)
+
+    # VENUE=okx path unchanged: uses HISTORY_SQL without the low30 count guard.
+    await top_warning_live.run(db, t_early, venue="okx")
+    assert hourly_fetches == 2
+    assert runs[2]["OLD5D-USDT-SWAP"] == ("lit", 1.0)
+    top_warning_live.reset_history_cache()
+
+
 async def test_reference_high_binance_blocks_partial_low30_fallback():
     class FakeDB:
         async def fetch(self, sql, *args, **kwargs):

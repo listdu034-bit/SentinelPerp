@@ -6,7 +6,7 @@ split), and desk (drawdown_from_high) so every surface agrees on one reference h
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from math import isfinite
+from math import floor, isfinite
 from typing import Literal
 
 from backend.features.hourly import HOUR, floor_hour
@@ -197,20 +197,22 @@ def has_sufficient_low30_history(
     onboard_at: datetime | None,
     as_of: datetime,
 ) -> bool:
-    """Binance fresh-start guard: need >= 720h OR complete hours since onboard_at."""
+    """Binance fresh-start guard allowing publish lag & small outage gaps."""
     end = floor_hour(as_of)
-    if low_hours >= LOW30_FULL_HOURS:
-        return True
-    if onboard_at is None:
-        return False
     window_start = end - LOW30_FULL_HOURS * HOUR
-    if onboard_at <= window_start:
+    start = (
+        window_start
+        if onboard_at is None
+        else max(window_start, _ceil_hour(onboard_at))
+    )
+    last = min(latest_published_hour(as_of), end - HOUR)
+    if last < start:
         return False
-    first_complete_hour = _ceil_hour(onboard_at)
-    if end <= first_complete_hour:
+    expected = int((last - start) // HOUR) + 1
+    if expected <= 0:
         return False
-    expected_hours = int((end - first_complete_hour) // HOUR)
-    return low_hours >= expected_hours
+    allowed_gap = max(1, floor(expected * 0.02))
+    return low_hours >= 1 and low_hours >= expected - allowed_gap
 
 
 def pick_higher(
