@@ -25,6 +25,7 @@ from urllib.parse import urlparse
 import numpy as np
 
 from backend.features.calculator import calculate_features
+from backend.storage.collection_modes import candles_only, incomplete_day
 
 try:
     import httpx
@@ -442,6 +443,9 @@ def build_archive_day_rows(
     metrics: Sequence[Mapping[str, Any]],
     onboard_at: datetime | None = None,
     end_exclusive: datetime | None = None,
+    collection_modes: Sequence[Mapping[str, Any]]
+    | Mapping[str, Sequence[Mapping[str, Any]]]
+    | None = None,
 ) -> list[dict[str, Any]]:
     """Build archive bn.market_features_1m rows for one symbol-day."""
     day_start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
@@ -465,6 +469,12 @@ def build_archive_day_rows(
     if not day_mins or not any(m in klines for m in day_mins):
         return []
 
+    raw_modes = (
+        collection_modes.get(symbol, ())
+        if isinstance(collection_modes, Mapping)
+        else (collection_modes or ())
+    )
+    co_modes = [r for r in raw_modes if r.get("mode") == "candles_only"]
     s_times, sorted_s = _norm_s(settlements)
     f_map = estimate_funding_series([start_min - _MIN, *day_mins], prem_ohlc, sorted_s)
     sm = sorted(metrics, key=lambda r: r["create_time"].astimezone(timezone.utc))
@@ -524,6 +534,7 @@ def build_archive_day_rows(
             basis["index"] = {"close": ix[3], "revised": False}
         fc, fp = f_map.get(m), f_map.get(m - _MIN)
         iv = fc[1] if fc is not None else _interval_at(end, s_times, sorted_s)
+        is_co = candles_only(co_modes, symbol, m)
         sources = {
             "candles": list(win),
             "trades": {
@@ -534,7 +545,7 @@ def build_archive_day_rows(
                 "sell_notional": k["quote_volume"] - k["taker_buy_quote_volume"],
             },
             "cvd": cvd,
-            "incomplete_cvd_day": bad_cvd,
+            "incomplete_cvd_day": bad_cvd or incomplete_day(co_modes, symbol, m),
             "oi": {"time": oi[0], "open_interest": oi[1]} if oi else None,
             "previous_oi": None,
             "funding": {"time": end, "funding_rate": fc[0]} if fc else None,
@@ -543,7 +554,7 @@ def build_archive_day_rows(
             "book": None,
             "liquidations": None,
             "long_short": ls,
-            "candles_only": False,
+            "candles_only": is_co,
             "reference": False,
             "has_anomalies": False,
         }

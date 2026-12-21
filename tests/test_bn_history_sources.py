@@ -675,3 +675,126 @@ def test_build_archive_day_rows_midday_gap_and_onboard_at():
     assert [r["time"] for r in rows_ob] == [t_start, t_start + MINUTE]
     assert rows_ob[0]["cvd"] == 200.0 and rows_ob[0]["cvd_status"] is None
     assert rows_ob[1]["cvd"] == 400.0 and rows_ob[1]["cvd_status"] is None
+
+
+def test_build_archive_day_rows_collection_modes_candles_only_and_incomplete_day():
+    # BTC enters candles_only at 2026-12-07 05:53 UTC: full at 05:52, CO >= 05:53
+    day = date(2026, 12, 7)
+    d0 = datetime(2026, 12, 7, 0, 0, tzinfo=UTC)
+    t_before = datetime(2026, 12, 7, 5, 52, tzinfo=UTC)
+    t_at = datetime(2026, 12, 7, 5, 53, tzinfo=UTC)
+    t_after_close = datetime(2026, 12, 7, 5, 55, tzinfo=UTC)
+
+    # Full klines from 00:00..05:55 so CVD is complete before 05:53
+    klines = {
+        d0 + timedelta(minutes=i): _kline_dict(d0 + timedelta(minutes=i))
+        for i in range(5 * 60 + 56)
+    }
+    mark_ohlc = {
+        m: (Decimal("100"), Decimal("100"), Decimal("100"), Decimal("100.1"))
+        for m in (t_before, t_at, t_after_close)
+    }
+    index_ohlc = {
+        m: (Decimal("100"), Decimal("100"), Decimal("100"), Decimal("100.0"))
+        for m in (t_before, t_at, t_after_close)
+    }
+    metrics = [
+        {
+            "create_time": datetime(2026, 12, 7, 5, 45, tzinfo=UTC),
+            "sum_open_interest": Decimal("5000"),
+            "count_long_short_ratio": Decimal("1.2"),
+            "sum_toptrader_long_short_ratio": Decimal("1.4"),
+        },
+        {
+            "create_time": datetime(2026, 12, 7, 5, 50, tzinfo=UTC),
+            "sum_open_interest": Decimal("5100"),
+            "count_long_short_ratio": Decimal("1.3"),
+            "sum_toptrader_long_short_ratio": Decimal("1.5"),
+        },
+    ]
+
+    # 1) Open-ended candles_only from 05:53 + ignored 'reference' interval
+    modes = [
+        {
+            "symbol": "BTC-USDT-SWAP",
+            "mode": "reference",
+            "valid_from": d0,
+            "valid_to": None,
+        },
+        {
+            "symbol": "BTC-USDT-SWAP",
+            "mode": "candles_only",
+            "valid_from": t_at,
+            "valid_to": None,
+        },
+    ]
+    rows = build_archive_day_rows(
+        "BTC-USDT-SWAP",
+        day,
+        klines=klines,
+        mark_ohlc=mark_ohlc,
+        index_ohlc=index_ohlc,
+        prem_ohlc={},
+        settlements=[],
+        metrics=metrics,
+        end_exclusive=t_at + MINUTE,
+        collection_modes=modes,
+    )
+    by_min = {r["time"]: r for r in rows}
+    # 05:52 is before 05:53 -> FULL (reference mode ignored on Binance!)
+    rb = by_min[t_before]
+    assert rb["trade_status"] == "VALID"
+    assert rb["oi_status"] == "VALID"
+    assert rb["basis_status"] == "VALID"
+    assert rb["account_ls_status"] == "VALID"
+    assert rb["cvd"] is not None and rb["cvd_status"] is None
+
+    # 05:53 is in candles_only -> all non-kline statuses NOT_COLLECTED & values None
+    ra = by_min[t_at]
+    assert ra["price_close"] == 100.5
+    for st in (
+        "trade_status",
+        "cvd_status",
+        "oi_status",
+        "funding_status",
+        "basis_status",
+        "book_status",
+        "obi_10bps_status",
+        "liq_status",
+        "account_ls_status",
+        "top_account_ls_status",
+        "top_position_ls_status",
+    ):
+        assert ra[st] == "NOT_COLLECTED", st
+    assert ra["cvd"] is None
+    assert ra["oi_usd"] is None
+    assert ra["basis_mark_index_bps"] is None
+    assert ra["account_ls_ratio"] is None
+
+    # 2) Closed [05:53, 05:55): 05:55 resumes FULL except CVD=INCOMPLETE_DAY
+    closed_modes = [
+        {
+            "symbol": "BTC-USDT-SWAP",
+            "mode": "candles_only",
+            "valid_from": t_at,
+            "valid_to": t_after_close,
+        }
+    ]
+    rows2 = build_archive_day_rows(
+        "BTC-USDT-SWAP",
+        day,
+        klines=klines,
+        mark_ohlc=mark_ohlc,
+        index_ohlc=index_ohlc,
+        prem_ohlc={},
+        settlements=[],
+        metrics=metrics,
+        end_exclusive=t_after_close + MINUTE,
+        collection_modes=closed_modes,
+    )
+    r_resumed = {r["time"]: r for r in rows2}[t_after_close]
+    assert r_resumed["trade_status"] == "VALID"
+    assert r_resumed["oi_status"] == "VALID"
+    assert r_resumed["basis_status"] == "VALID"
+    assert r_resumed["cvd"] is None
+    assert r_resumed["cvd_status"] == "INCOMPLETE_DAY"

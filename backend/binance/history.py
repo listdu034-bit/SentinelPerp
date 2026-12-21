@@ -20,6 +20,7 @@ import structlog
 from backend.binance import history_proof as proof
 from backend.binance import history_sources as src
 from backend.binance.features import (
+    _CO_MODES_SQL,
     ALL_COLUMNS,
     BN_HOURLY_LOCK,
     LIVE_HOURLY_START,
@@ -38,6 +39,7 @@ from backend.features.hourly import (
     _is_pool,
     _session,
 )
+from backend.storage.collection_modes import index_by_symbol
 from backend.storage.redis_client import RedisClient
 from backend.utils.logger import configure_logging
 
@@ -304,12 +306,19 @@ def check_operational_guards(
     return True, 0, None
 
 
+async def load_candles_only_modes(pool: Any) -> dict[str, list[dict[str, Any]]]:
+    async with _conn_ctx(pool) as conn:
+        rows = await conn.fetch(_CO_MODES_SQL)
+    return index_by_symbol([dict(r) for r in rows])
+
+
 def _parse_and_build_day(
     symbol: str,
     day: date,
     onboard_at: datetime | None,
     paths: Mapping[str, list[Path]],
     end_exclusive: datetime,
+    co_modes: Sequence[Mapping[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     def _merge(ds: str, fn: Callable[[Path], Mapping[Any, Any]]) -> dict[Any, Any]:
         return {k: v for p in paths[ds] for k, v in fn(p).items()}
@@ -327,6 +336,7 @@ def _parse_and_build_day(
         metrics=[m for p in paths["metrics"] for m in src.parse_metrics_zip(p)],
         onboard_at=onboard_at,
         end_exclusive=end_exclusive,
+        collection_modes=co_modes,
     )
 
 
@@ -389,6 +399,7 @@ async def _run_coin_day(
     dl: src.ArchiveDownloader,
     file_cache: dict[str, Path | None],
     pool_exec: ProcessPoolExecutor | None,
+    co_modes: Sequence[Mapping[str, Any]],
     process_coin_day: Callable[
         [Mapping[str, Any], date], Awaitable[tuple[int, dict[str, str | None]]]
     ]
@@ -406,7 +417,7 @@ async def _run_coin_day(
                 paths, sf = await _download_coin_day(
                     dl, str(meta["binance_symbol"]), day, file_cache
                 )
-                args = (sym, day, onboard, paths, end_excl)
+                args = (sym, day, onboard, paths, end_excl, list(co_modes))
                 rows = (
                     await asyncio.get_running_loop().run_in_executor(
                         pool_exec, _parse_and_build_day, *args
@@ -467,6 +478,7 @@ async def run_history(
         }
 
     work_dir.mkdir(parents=True, exist_ok=True)
+    co_modes_by_sym = await load_candles_only_modes(pool)
     await ensure_compression_enabled(pool)
     job_id = await pause_compression_job(pool)
     slow_streak, stopped_reason = 0, None
@@ -506,6 +518,7 @@ async def run_history(
                             dl=dl,
                             file_cache=file_cache,
                             pool_exec=pool_exec,
+                            co_modes=co_modes_by_sym.get(str(m["symbol"]), ()),
                             process_coin_day=process_coin_day,
                         )
                         for m in pending
@@ -547,6 +560,7 @@ async def _recompute_for_proof(
     meta_by_sym = {
         m["symbol"]: m for m in await load_active_symbols(pool, symbols=symbols)
     }
+    co_modes_by_sym = await load_candles_only_modes(pool)
     day_cache: dict[tuple[str, date], dict[datetime, dict[str, Any]]] = {}
 
     async def _recompute(symbol: str, minute: datetime) -> Mapping[str, Any] | None:
@@ -564,6 +578,7 @@ async def _recompute_for_proof(
                 meta.get("onboard_at"),
                 paths,
                 _day_utc(day) + timedelta(days=1),
+                co_modes_by_sym.get(symbol, ()),
             )
             day_cache[(symbol, day)] = {r["time"]: r for r in rows}
         return day_cache[(symbol, day)].get(minute.astimezone(timezone.utc))
