@@ -211,6 +211,18 @@ def test_extra_columns_and_upsert_sql_exclude_okx_columns():
     assert "okx_top_position_ls_ratio" not in ALL_COLUMNS
     assert "okx_account_ls_ratio" not in UPSERT_SQL
     assert "okx_top_position_ls_ratio" not in UPSERT_SQL
+    # Final row can never be downgraded to non-final
+    assert "bn.market_features_1m.is_final OR EXCLUDED.is_final" in UPSERT_SQL
+    assert (
+        "NOT coalesce(bn.market_features_1m.is_final, FALSE) OR EXCLUDED.is_final"
+        in UPSERT_SQL
+    )
+    # status = 'active' applies only when symbols is None (delisted coins auditable)
+    from backend.binance.features import _SYMBOLS_SQL
+
+    assert "($1::text[] IS NULL AND status = 'active') OR symbol = ANY($1::text[])" in (
+        _SYMBOLS_SQL
+    )
 
     row = build_feature_row(
         "BTC-USDT-SWAP",

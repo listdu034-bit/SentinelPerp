@@ -43,13 +43,20 @@ STATUS_KEY = "collector:binance:features:status"
 STATUS_TTL = 180
 WATERMARK_KEY = "features_late_kline_watermark"
 WATERMARK_OVERLAP = timedelta(minutes=2)
-LATE_SCAN_LOOKBACK = timedelta(hours=25)
+LATE_SCAN_LOOKBACK = timedelta(hours=48)
 TICK_OFFSET_SECONDS = 12.0
 TICK_BUDGET_SECONDS = 35.0
 HOURLY_OFFSET_MINUTES = 12
 HOURLY_CHUNK_HOURS = 4
 CATCHUP_PER_TICK = 5
 LATE_MINUTES_PER_TICK = 15
+_LOCK_HELD_SQL = (
+    "SELECT EXISTS("
+    "SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() "
+    "AND locktype = 'advisory' AND classid = 0 AND objid = $1 "
+    "AND objsubid = 1 AND granted"
+    ")"
+)
 
 
 def seconds_until_minute_offset(now: datetime, offset_seconds: float) -> float:
@@ -365,7 +372,9 @@ class BinanceFeaturesRunner:
                     await self._wait(stop_event, wait)
                     if stop_event.is_set():
                         break
-                    if lock_conn.is_closed():
+                    if lock_conn.is_closed() or not await lock_conn.fetchval(
+                        _LOCK_HELD_SQL, BN_FEATURES_LOCK
+                    ):
                         raise RuntimeError("Binance features advisory lock lost")
                     await self.tick_once()
             finally:

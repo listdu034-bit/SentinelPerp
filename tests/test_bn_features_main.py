@@ -394,7 +394,8 @@ async def test_late_kline_watermark_overlap_dedup_drain_and_error_recovery(monke
     assert st1["backlog_minutes"] == 4
     # Watermark MUST NOT be saved while 4 late minutes remain!
     assert saved_watermarks == []
-    # Verify scan query used 2m overlap, 7m delay, and 25h lookback
+    # Verify scan query used 2m overlap, 7m delay, and 48h lookback
+    assert LATE_SCAN_LOOKBACK == timedelta(hours=48)
     _, q_args = scan_queries[0]
     assert q_args == (
         wm_init - WATERMARK_OVERLAP,
@@ -654,6 +655,10 @@ async def test_runner_advisory_lock_wait_acquire_tick_and_clean_stop(monkeypatch
                 acquired = lock_attempts.pop(0) if lock_attempts else False
                 events.append(f"try_lock:{acquired}")
                 return acquired
+            if "pg_locks" in sql:
+                assert args == (BN_FEATURES_LOCK,)
+                events.append("check_lock:True")
+                return True
             if "pg_advisory_unlock" in sql:
                 assert args == (BN_FEATURES_LOCK,)
                 events.append("unlock")
@@ -698,6 +703,7 @@ async def test_runner_advisory_lock_wait_acquire_tick_and_clean_stop(monkeypatch
         "sleep:5.0",
         "try_lock:True",
         "sleep:7.0",
+        "check_lock:True",
         "tick",
         "unlock",
     ]
@@ -734,12 +740,13 @@ async def test_runner_stops_cleanly_while_waiting_for_lock_without_unlock():
     assert events == ["try_lock:False", "sleep"]
 
 
-async def test_runner_raises_when_lock_connection_closes_and_unlocks():
+async def test_runner_raises_when_lock_connection_closes_or_lock_lost_on_server():
     events: list[str] = []
 
     class _Conn:
-        def __init__(self):
+        def __init__(self, *, lock_held: bool = True):
             self.closed = False
+            self.lock_held = lock_held
 
         def is_closed(self):
             return self.closed
@@ -749,25 +756,44 @@ async def test_runner_raises_when_lock_connection_closes_and_unlocks():
                 return "bn.table"
             if "pg_try_advisory_lock" in sql:
                 return True
+            if "pg_locks" in sql:
+                events.append(f"check_lock:{self.lock_held}")
+                return self.lock_held
             if "pg_advisory_unlock" in sql:
                 events.append("unlock")
                 return True
             return None
 
+    # 1) Local connection closes
     conn = _Conn()
 
     class _Pool:
+        def __init__(self, c):
+            self.c = c
+
         @asynccontextmanager
         async def acquire(self):
-            yield conn
+            yield self.c
 
-    async def fake_sleep(seconds: float):
+    async def fake_sleep_close(seconds: float):
         conn.closed = True
 
-    runner = BinanceFeaturesRunner(_Pool(), _FakeRedis(), sleep=fake_sleep)
+    runner = BinanceFeaturesRunner(_Pool(conn), _FakeRedis(), sleep=fake_sleep_close)
     with pytest.raises(RuntimeError, match="advisory lock lost"):
         await runner.run(asyncio.Event())
     assert events == ["unlock"]
+
+    # 2) Server dropped advisory lock while client socket still thinks is_closed=False
+    events.clear()
+    conn2 = _Conn(lock_held=False)
+
+    async def fake_sleep_noop(seconds: float):
+        return None
+
+    runner2 = BinanceFeaturesRunner(_Pool(conn2), _FakeRedis(), sleep=fake_sleep_noop)
+    with pytest.raises(RuntimeError, match="advisory lock lost"):
+        await runner2.run(asyncio.Event())
+    assert events == ["check_lock:False", "unlock"]
 
 
 async def test_tick_survives_redis_failure(monkeypatch):

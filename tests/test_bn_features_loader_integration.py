@@ -346,10 +346,31 @@ async def test_loader_all_sources_edges_and_upsert_revision_idempotence():
         )
         assert rev2 == 2
 
-        # Audit final minutes: 0 differences
+        # A non-final write (now < end + 6m) must NEVER downgrade a final row
+        await compute_and_store_minute(
+            pool, minute, now=end + timedelta(seconds=12), symbols=[s_full]
+        )
+        still_final = await pool.fetchrow(
+            "SELECT is_final, revision_count FROM bn.market_features_1m "
+            "WHERE time=$1 AND symbol=$2",
+            minute,
+            s_full,
+        )
+        assert still_final["is_final"] is True
+        assert still_final["revision_count"] == 2
+
+        # Delisted (status='inactive') coin stays auditable when symbols are passed
+        await pool.execute(
+            "UPDATE public.bn_symbols SET status = 'inactive' WHERE symbol = $1",
+            s_full,
+        )
         audit = await audit_final_minutes(pool, 5, seed=1)
         assert audit["minutes_checked"] >= 1
         assert audit["differences"] == {}
+        await pool.execute(
+            "UPDATE public.bn_symbols SET status = 'active' WHERE symbol = $1",
+            s_full,
+        )
 
         # Hourly writes ONLY into bn.feature_hourly and NEVER into public.feature_hourly
         await pool.execute(

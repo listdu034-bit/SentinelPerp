@@ -35,16 +35,22 @@ VALUE_COLUMNS = tuple(
     c for c in ALL_COLUMNS if c not in ("time", "symbol", "revision_count")
 )
 STATUS_COLUMNS = tuple(c for c in MODEL_COLUMNS if c.endswith("_status"))
+_SET_CLAUSE = ", ".join(
+    "is_final = (bn.market_features_1m.is_final OR EXCLUDED.is_final)"
+    if c == "is_final"
+    else f"{c} = EXCLUDED.{c}"
+    for c in VALUE_COLUMNS
+)
+_DIFF_CLAUSE = " OR ".join(
+    f"bn.market_features_1m.{c} IS DISTINCT FROM EXCLUDED.{c}" for c in VALUE_COLUMNS
+)
 UPSERT_SQL = (
     f"INSERT INTO bn.market_features_1m ({', '.join(ALL_COLUMNS)}) "
     f"VALUES ({', '.join(f'${i + 1}' for i in range(len(ALL_COLUMNS)))}) "
-    f"ON CONFLICT (time, symbol) DO UPDATE SET "
-    f"{', '.join(f'{c} = EXCLUDED.{c}' for c in VALUE_COLUMNS)}, "
-    "revision_count = coalesce(bn.market_features_1m.revision_count, 0) + 1 WHERE "
-    + " OR ".join(
-        f"bn.market_features_1m.{c} IS DISTINCT FROM EXCLUDED.{c}"
-        for c in VALUE_COLUMNS
-    )
+    f"ON CONFLICT (time, symbol) DO UPDATE SET {_SET_CLAUSE}, "
+    "revision_count = coalesce(bn.market_features_1m.revision_count, 0) + 1 "
+    "WHERE (NOT coalesce(bn.market_features_1m.is_final, FALSE) "
+    f"OR EXCLUDED.is_final) AND ({_DIFF_CLAUSE})"
 )
 _CO_MODES_SQL = (
     MODES_QUERY.replace("FROM collection_modes", "FROM public.collection_modes")
@@ -55,8 +61,8 @@ _EMPTY_LIQ = {"time": None, "liq_count": 0, "long_notional": 0, "short_notional"
 
 _SYMBOLS_SQL = (
     "SELECT symbol, onboard_at, ratio_tier, funding_interval_hours "
-    "FROM public.bn_symbols WHERE status = 'active' "
-    "AND ($1::text[] IS NULL OR symbol = ANY($1::text[])) "
+    "FROM public.bn_symbols "
+    "WHERE (($1::text[] IS NULL AND status = 'active') OR symbol = ANY($1::text[])) "
     "AND (onboard_at IS NULL OR onboard_at < $2) ORDER BY symbol"
 )
 _CANDLES_SQL = (
