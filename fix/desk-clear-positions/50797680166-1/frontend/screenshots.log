@@ -1,0 +1,18 @@
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+Error: 2 screenshot width(s) failed; inspect failure-*.png/html/json
+[width=1440 stage=fresh-desk] locator.waitFor: Timeout 15000ms exceeded.
+Call log:
+  - waiting for locator('.desk-page.desk-neon').getByRole('region', { name: '全市场星图', exact: true }).getByText('24 合约 · 候选 0 · 持仓 0', { exact: true }) to be visible
+
+    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1758:78
+[width=390 stage=fresh-desk] locator.waitFor: Timeout 15000ms exceeded.
+Call log:
+  - waiting for locator('.desk-page.desk-neon').getByRole('region', { name: '全市场星图', exact: true }).getByText('24 合约 · 候选 0 · 持仓 0', { exact: true }) to be visible
+
+    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1758:78
+    at file:///home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1866:11
+
+Node.js v22.23.5
