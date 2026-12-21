@@ -2000,7 +2000,14 @@ it('keeps venue pill until 720h and phase text until 600h while short panels end
       pipeline: { time: '2026-12-24T13:12:00Z', latest_final_minute: '2026-12-24T13:05:00Z' },
     },
     default_symbol: '1000PEPE-USDT-SWAP',
-    stars: [],
+    stars: [
+      {
+        symbol: '1000PEPE-USDT-SWAP', live_phase: 'range', color_band: 'other', vol_x: null, rank: null,
+        price: 0.00001182, change_24h: null, cycle_rise: null, oi_coins_multiple: null,
+        ls: 1.02, tp: 0.98, funding: 0.0001, oi: 2_500_000, oi_coins: 211_505_922_165,
+        squeeze_funding_bps: null, top_watch_at: null, is_lit: false, has_open_cycle: false,
+      },
+    ],
     feed: [],
     heat_mode: 'top_liq',
     heat_end: '2026-12-24T13:10:00Z',
@@ -2032,6 +2039,27 @@ it('keeps venue pill until 720h and phase text until 600h while short panels end
   expect(await screen.findByText('数据积累中，暂无上涨周期相位数据')).toBeTruthy();
   expect(await screen.findByText('暂无符合规则的币')).toBeTruthy();
   expect(await screen.findByText('仅供观察 · 交易已停用')).toBeTruthy();
+
+  cleanup();
+  mock.resetHandlers();
+  mock.onGet('/api/desk').reply(200, {
+    ...midDesk,
+    header: { ...midDesk.header, history_hours: 601 },
+  });
+  mock.onGet(/\/api\/desk\/chart\/.+/).reply(200, {
+    symbol: '1000PEPE-USDT-SWAP', bar: '1H', watch_line: null, buckets: [], phase_portrait: null,
+  });
+  mock.onGet('/api/picks/slots').reply(200, {
+    ...makeSlotsFixture(), total_candidates: 0, slots: [], venue: 'binance', trading_disabled: true,
+  });
+  mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture({
+    venue: 'binance', trading_disabled: true, trading_disabled_reason: '当前数据源为币安，OKX 下单已停用',
+    positions: [], closed_trades: [],
+  }));
+  renderDesk();
+  const venueBar601 = await screen.findByRole('note');
+  expect(within(venueBar601).getByText('积累中')).toBeTruthy();
+  expect(await screen.findByText('近 7 天暂无上涨周期相位数据')).toBeTruthy();
 });
 
 it('shows green normal health for Binance pipeline without OKX trade_shards and with tls NOT_COLLECTED', async () => {
