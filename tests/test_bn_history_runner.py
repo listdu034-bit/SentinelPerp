@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
+import multiprocessing
+import os
+import signal
 import subprocess
 import sys
 import zipfile
@@ -1259,3 +1263,630 @@ def test_load_funding_rest_file_refusal_cases_and_live_cap(tmp_path):
     assert loaded["BTCUSDT"] == [
         (datetime(2026, 12, 21, 8, 0, tzinfo=timezone.utc), None, Decimal("0.0001"))
     ]
+
+
+async def test_pool_creation_failure_still_resumes_compression_job(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(
+        hist.shutil,
+        "disk_usage",
+        lambda _: _DiskUsage(200 * 1024**3, 100 * 1024**3, 100 * 1024**3),
+    )
+
+    def _boom_pool(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("cannot spawn worker processes")
+
+    monkeypatch.setattr(hist, "ProcessPoolExecutor", _boom_pool)
+    conn = _FakeConn(comp_job={"job_id": 61, "scheduled": True})
+
+    with pytest.raises(OSError, match="cannot spawn worker processes"):
+        await run_history(
+            _FakePool(conn),
+            since=date(2026, 11, 10),
+            until=date(2026, 11, 10),
+            work_dir=tmp_path,
+            workers=2,
+        )
+
+    alter_calls = [(s, a) for s, a in conn.executed if "public.alter_job(" in s]
+    assert alter_calls == [
+        ("SELECT public.alter_job($1, scheduled => false)", (61,)),
+        ("SELECT public.alter_job($1, scheduled => true)", (61,)),
+    ]
+    assert conn.comp_job["scheduled"] is True
+
+
+async def test_cleanup_step_failures_isolated_and_resume_runs_first(
+    monkeypatch, tmp_path
+):
+    from concurrent.futures import Future
+
+    monkeypatch.setattr(
+        hist.shutil,
+        "disk_usage",
+        lambda _: _DiskUsage(200 * 1024**3, 100 * 1024**3, 100 * 1024**3),
+    )
+    events: list[str] = []
+    created_pool_kwargs: list[dict[str, Any]] = []
+
+    class _BoomPoolExec:
+        def __init__(self, **kwargs: Any) -> None:
+            created_pool_kwargs.append(kwargs)
+
+        def submit(self, fn: Any, *args: Any, **kwargs: Any) -> Future[Any]:
+            fut: Future[Any] = Future()
+            fut.set_result([])
+            return fut
+
+        def shutdown(self, *, wait: bool = True, cancel_futures: bool = False) -> None:
+            assert wait is True
+            assert cancel_futures is True
+            events.append("shutdown")
+            raise RuntimeError("pool shutdown failed")
+
+    class _BoomDownloader:
+        def __init__(self, work_dir: Path) -> None:
+            self.work_dir = work_dir
+
+        async def download(
+            self, url: str, *, verify_checksum: bool = True
+        ) -> Path | None:
+            if "metrics" in url:
+                return None
+            p = self.work_dir / f"{hashlib.md5(url.encode()).hexdigest()}.zip"
+            p.write_bytes(b"")
+            return p
+
+        def cleanup(self, path: Path | None) -> None:
+            if path is None:
+                return
+            events.append("cleanup")
+            raise RuntimeError("cleanup boom")
+
+        async def aclose(self) -> None:
+            events.append("aclose")
+            raise RuntimeError("aclose boom")
+
+    real_resume = hist.resume_compression_job
+
+    async def _tracked_resume(pool: Any, job_id: int | None, **kwargs: Any) -> bool:
+        events.append("resume")
+        return await real_resume(pool, job_id, **kwargs)
+
+    monkeypatch.setattr(hist, "ProcessPoolExecutor", _BoomPoolExec)
+    monkeypatch.setattr(hist.src, "ArchiveDownloader", _BoomDownloader)
+    monkeypatch.setattr(hist, "resume_compression_job", _tracked_resume)
+
+    conn = _FakeConn(comp_job={"job_id": 62, "scheduled": True})
+    res = await run_history(
+        _FakePool(conn),
+        since=date(2026, 11, 10),
+        until=date(2026, 11, 10),
+        work_dir=tmp_path,
+        workers=2,
+    )
+    assert res["errors"] == 0
+    assert conn.comp_job["scheduled"] is True
+    assert created_pool_kwargs[0]["mp_context"].get_start_method() == "spawn"
+    assert created_pool_kwargs[0]["initializer"] is hist._init_worker
+    assert events[0] == "shutdown"
+    assert events[1] == "resume"
+    assert "cleanup" in events[2:]
+    assert events[-1] == "aclose"
+
+
+async def test_cancel_during_run_resumes_job_cancels_queued_and_leaves_resumable(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(
+        hist.shutil,
+        "disk_usage",
+        lambda _: _DiskUsage(200 * 1024**3, 100 * 1024**3, 100 * 1024**3),
+    )
+    symbols = [
+        {
+            "symbol": f"COIN{i}-USDT-SWAP",
+            "binance_symbol": f"COIN{i}USDT",
+            "onboard_at": None,
+        }
+        for i in range(6)
+    ]
+    conn = _FakeConn(
+        comp_job={"job_id": 63, "scheduled": True},
+        active_symbols=symbols,
+    )
+    started: list[str] = []
+    two_in_flight = asyncio.Event()
+
+    async def _slow_coin(meta: dict[str, Any], day: date) -> tuple[int, dict[str, Any]]:
+        started.append(meta["symbol"])
+        if len(started) >= 2:
+            two_in_flight.set()
+        await asyncio.Event().wait()
+        return 10, {"klines": "x.zip"}
+
+    # Also verify asyncio.shield keeps resume_compression_job alive even if
+    # the outer task is cancelled a second time while resuming!
+    real_resume = hist.resume_compression_job
+    resume_entered = asyncio.Event()
+    resume_release = asyncio.Event()
+
+    async def _shielded_resume(pool: Any, job_id: int | None, **kwargs: Any) -> bool:
+        resume_entered.set()
+        await resume_release.wait()
+        return await real_resume(pool, job_id, **kwargs)
+
+    monkeypatch.setattr(hist, "resume_compression_job", _shielded_resume)
+
+    task = asyncio.create_task(
+        run_history(
+            _FakePool(conn),
+            since=date(2026, 12, 20),
+            until=date(2026, 12, 20),
+            work_dir=tmp_path,
+            workers=2,
+            process_coin_day=_slow_coin,
+        )
+    )
+    await asyncio.wait_for(two_in_flight.wait(), timeout=5.0)
+    task.cancel()
+    await asyncio.wait_for(resume_entered.wait(), timeout=5.0)
+    # Second cancel during resume must NOT abort resume_compression_job.
+    task.cancel()
+    await asyncio.sleep(0)
+    resume_release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert conn.comp_job["scheduled"] is True
+    assert len(started) == 2  # queued coins C2..C5 never started
+    states = {row[0]: row[2] for row in conn.progress}
+    assert set(states) == set(started)
+    assert all(st == "pending" for st in states.values())
+    assert not any(row[2] == "done" for row in conn.progress)
+
+
+def test_sigterm_subprocess_exits_143_and_resumes_compression(tmp_path):
+    marker = tmp_path / "sigterm_state.json"
+    work_dir = tmp_path / "work"
+    script = f"""
+import asyncio, json, sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+from collections import namedtuple
+from backend.binance import history as hist
+
+_Disk = namedtuple("_Disk", ["total", "used", "free"])
+hist.shutil.disk_usage = lambda _: _Disk(200 * 1024**3, 100 * 1024**3, 100 * 1024**3)
+hist.configure_logging = lambda *_: None
+
+class _Conn:
+    def __init__(self):
+        self.comp_job = {{"job_id": 91, "scheduled": True}}
+        self.progress = []
+        self._in_txn = False
+    def is_in_transaction(self):
+        return self._in_txn
+    @asynccontextmanager
+    async def transaction(self, readonly=False):
+        self._in_txn = True
+        try:
+            yield self
+        finally:
+            self._in_txn = False
+    async def execute(self, sql, *args):
+        if "alter_job($1, scheduled => false)" in sql:
+            self.comp_job["scheduled"] = False
+        elif "alter_job($1, scheduled => true)" in sql:
+            self.comp_job["scheduled"] = True
+        elif "INSERT INTO bn.history_progress" in sql:
+            self.progress.append(args)
+        return "OK"
+    async def fetchval(self, sql, *args):
+        return "bn.ok" if "to_regclass(" in sql else None
+    async def fetchrow(self, sql, *args):
+        return dict(self.comp_job) if "timescaledb_information.jobs" in sql else None
+    async def fetch(self, sql, *args):
+        if "FROM public.bn_symbols" in sql:
+            return [
+                {{
+                    "symbol": f"S{{i}}-USDT-SWAP",
+                    "binance_symbol": f"S{{i}}USDT",
+                    "onboard_at": None,
+                }}
+                for i in range(10)
+            ]
+        return []
+
+class _Pool:
+    def __init__(self, conn):
+        self.conn = conn
+        self.closed = False
+    @asynccontextmanager
+    async def acquire(self):
+        yield self.conn
+    async def close(self):
+        self.closed = True
+
+class _Redis:
+    def __init__(self, _settings):
+        pass
+    async def connect(self):
+        return None
+    async def close(self):
+        return None
+    def connection(self):
+        class _C:
+            async def get(self, key):
+                return '{{"owner": true}}' if key == hist.COLLECTOR_STATUS_KEY else None
+            async def pttl(self, key):
+                return 55000
+        return _C()
+
+conn = _Conn()
+pool = _Pool(conn)
+started = []
+
+async def _make_pool(*a, **kw):
+    return pool
+
+orig_run_history = hist.run_history
+
+async def _wrapped_run_history(*a, **kw):
+    async def _slow_coin(meta, day):
+        started.append(meta["symbol"])
+        if len(started) == 2:
+            print("READY", flush=True)
+        await asyncio.sleep(60)
+        return 1, {{}}
+    kw["process_coin_day"] = _slow_coin
+    return await orig_run_history(*a, **kw)
+
+hist._make_pool = _make_pool
+hist.RedisClient = _Redis
+hist.run_history = _wrapped_run_history
+
+rc = asyncio.run(
+    hist._run_cli(
+        hist.build_parser().parse_args(
+            [
+                "--phase", "minutes",
+                "--since", "2026-12-20",
+                "--until", "2026-12-20",
+                "--workers", "2",
+                "--work-dir", {str(work_dir)!r},
+            ]
+        )
+    )
+)
+Path({str(marker)!r}).write_text(
+    json.dumps(
+        {{
+            "rc": rc,
+            "comp_scheduled": conn.comp_job["scheduled"],
+            "pool_closed": pool.closed,
+            "started": len(started),
+            "done": sum(1 for r in conn.progress if r[2] == "done"),
+        }}
+    ),
+    encoding="utf-8",
+)
+sys.exit(rc)
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert proc.stdout is not None
+        ready_line = proc.stdout.readline().strip()
+        if ready_line != "READY":
+            err_txt = proc.stderr.read() if proc.stderr else ""
+            pytest.fail(
+                f"child failed to reach READY ({ready_line!r}); stderr={err_txt}"
+            )
+        proc.send_signal(signal.SIGTERM)
+        stdout, stderr = proc.communicate(timeout=15)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+    assert proc.returncode == 143, f"stdout={stdout}\nstderr={stderr}"
+    state = json.loads(marker.read_text(encoding="utf-8"))
+    assert state == {
+        "rc": 143,
+        "comp_scheduled": True,
+        "pool_closed": True,
+        "started": 2,
+        "done": 0,
+    }
+
+
+async def test_run_cli_sigint_exits_130_and_cancels_once(monkeypatch, tmp_path):
+    entered = asyncio.Event()
+    cleanup_started = asyncio.Event()
+    cleanup_finished = False
+    second_sig_sent = False
+
+    class _DummyPool:
+        async def close(self) -> None:
+            return None
+
+    class _DummyRedis:
+        def __init__(self, _settings: Any) -> None:
+            pass
+
+        async def connect(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+    async def _fake_make_pool(*args: Any, **kwargs: Any) -> _DummyPool:
+        return _DummyPool()
+
+    async def _fake_run_history(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        nonlocal cleanup_finished
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleanup_started.set()
+            await asyncio.sleep(0.05)
+            cleanup_finished = True
+        return {"errors": 0}
+
+    monkeypatch.setattr(hist, "_make_pool", _fake_make_pool)
+    monkeypatch.setattr(hist, "RedisClient", _DummyRedis)
+    monkeypatch.setattr(hist, "run_history", _fake_run_history)
+    monkeypatch.setattr(hist, "configure_logging", lambda *_: None)
+
+    args = hist.build_parser().parse_args(
+        ["--phase", "minutes", "--work-dir", str(tmp_path)]
+    )
+    cli_coro = asyncio.create_task(hist._run_cli(args))
+    await asyncio.wait_for(entered.wait(), timeout=5.0)
+    os.kill(os.getpid(), signal.SIGINT)
+    await asyncio.wait_for(cleanup_started.wait(), timeout=5.0)
+    # A second SIGINT during finally cleanup must be ignored (cancel ONCE).
+    os.kill(os.getpid(), signal.SIGINT)
+    second_sig_sent = True
+
+    rc = await asyncio.wait_for(cli_coro, timeout=5.0)
+    assert second_sig_sent is True
+    assert cleanup_finished is True
+    assert rc == 130
+
+
+def test_spawn_worker_matches_in_process_and_sets_blas_and_nice(tmp_path):
+    day = date(2026, 11, 10)
+    t0 = datetime(2026, 11, 10, 0, 0, tzinfo=timezone.utc)
+    ms0 = int(t0.timestamp() * 1000)
+    kline_path = tmp_path / "BTCUSDT-1m-2026-11.zip"
+    mark_path = tmp_path / "BTCUSDT-mark-2026-11.zip"
+    idx_path = tmp_path / "BTCUSDT-index-2026-11.zip"
+    prem_path = tmp_path / "BTCUSDT-prem-2026-11.zip"
+    fr_path = tmp_path / "BTCUSDT-fr-2026-11.zip"
+    kline_path.write_bytes(
+        _zip_csv(
+            "BTCUSDT-1m-2026-11.csv",
+            f"{ms0},100,101,99,100.5,10,{ms0 + 59999},1005,25,6,603,0\n",
+        )
+    )
+    price_bytes = _zip_csv(
+        "BTCUSDT-1m-2026-11.csv",
+        f"{ms0},100.1,100.2,100.0,100.15,{ms0 + 59999},0,0,0,0,0,0\n",
+    )
+    mark_path.write_bytes(price_bytes)
+    idx_path.write_bytes(price_bytes)
+    prem_path.write_bytes(
+        _zip_csv(
+            "BTCUSDT-1m-2026-11.csv",
+            f"{ms0},0.0001,0.0002,0.0001,0.00015,{ms0 + 59999},0,0,0,0,0,0\n",
+        )
+    )
+    fr_path.write_bytes(
+        _zip_csv(
+            "BTCUSDT-fundingRate-2026-11.csv",
+            f"calc_time,funding_interval_hours,last_funding_rate\n{ms0},8,0.0001\n",
+        )
+    )
+
+    paths = {
+        "klines": [kline_path],
+        "markPriceKlines": [mark_path],
+        "indexPriceKlines": [idx_path],
+        "premiumIndexKlines": [prem_path],
+        "fundingRate": [fr_path],
+        "metrics": [],
+    }
+    end_excl = datetime(2026, 11, 11, 0, 0, tzinfo=timezone.utc)
+    rest_settlements = [(t0, None, Decimal("0.0001"))]
+
+    in_proc = hist._parse_and_build_day(
+        "BTC-USDT-SWAP",
+        day,
+        None,
+        paths,
+        end_excl,
+        [],
+        rest_settlements,
+    )
+    assert len(in_proc) == 1
+
+    with hist.ProcessPoolExecutor(
+        max_workers=1,
+        mp_context=multiprocessing.get_context("spawn"),
+        initializer=hist._init_worker,
+    ) as pool_exec:
+        spawn_rows = pool_exec.submit(
+            hist._parse_and_build_day,
+            "BTC-USDT-SWAP",
+            day,
+            None,
+            paths,
+            end_excl,
+            [],
+            rest_settlements,
+        ).result(timeout=30)
+        openblas = pool_exec.submit(os.getenv, "OPENBLAS_NUM_THREADS").result(
+            timeout=15
+        )
+        omp = pool_exec.submit(os.getenv, "OMP_NUM_THREADS").result(timeout=15)
+        mkl = pool_exec.submit(os.getenv, "MKL_NUM_THREADS").result(timeout=15)
+        worker_nice = pool_exec.submit(os.nice, 0).result(timeout=15)
+
+    assert spawn_rows == in_proc
+    assert openblas == "1"
+    assert omp == "1"
+    assert mkl == "1"
+    assert worker_nice >= 10
+
+
+async def test_incremental_funding_early_stop_preserves_complete_cache_and_resumes(
+    tmp_path,
+):
+    from backend.binance.rest import RateLimited
+
+    t0 = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+    ms0 = int(t0.timestamp() * 1000)
+    end1 = datetime(2026, 12, 20, 23, 59, tzinfo=timezone.utc)
+    end2 = datetime(2026, 12, 21, 20, 0, tzinfo=timezone.utc)
+
+    rows_data = [
+        {
+            "symbol": "BTCUSDT" if i % 2 == 0 else "ETHUSDT",
+            "fundingTime": ms0 + (i // 2) * 3_600_000,
+            "fundingRate": "0.0001",
+        }
+        for i in range(6)
+    ]
+
+    class _Client:
+        def __init__(self, *, fail_on_call: int | None = None) -> None:
+            self.fail_on_call = fail_on_call
+            self.calls: list[int | None] = []
+
+        async def funding_rate(self, **kwargs: Any) -> list[dict[str, Any]]:
+            st = kwargs.get("start_time") or 0
+            et = kwargs.get("end_time")
+            lim = kwargs.get("limit") or 1000
+            self.calls.append(st)
+            if self.fail_on_call is not None and len(self.calls) == self.fail_on_call:
+                raise RateLimited(
+                    403, "/fapi/v1/fundingRate", retry_after=60.0, until=120.0
+                )
+            return [
+                r
+                for r in rows_data
+                if r["fundingTime"] >= st and (et is None or r["fundingTime"] <= et)
+            ][:lim]
+
+    async def _no_sleep(_sec: float) -> None:
+        return None
+
+    ok_redis = _FakeRedis([], collector_raw=json.dumps({"used_weight_1m": 200}))
+
+    # 1) Initial complete fetch through end1.
+    res1 = await hist.run_funding_phase(
+        work_dir=tmp_path,
+        redis=ok_redis,
+        client=_Client(),
+        start=t0,
+        end=end1,
+        page_limit=2,
+        checkpoint_pages=2,
+        sleep=_no_sleep,
+    )
+    assert res1["complete"] is True
+    assert res1["fetched_to"] == end1.isoformat()
+    initial_data = json.loads(
+        (tmp_path / hist.FUNDING_REST_FILENAME).read_text(encoding="utf-8")
+    )
+    initial_cursor = initial_data["cursor_ms"]
+
+    # 2) Append 12 new rows on Dec 21; incremental run hits 403 on call 4
+    #    (after checkpoint at page 2 and fetching 3 pages).
+    dec21_ms = int(datetime(2026, 12, 21, 0, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    for j in range(12):
+        rows_data.append(
+            {
+                "symbol": "BTCUSDT" if j % 2 == 0 else "ETHUSDT",
+                "fundingTime": dec21_ms + (j // 2) * 3_600_000,
+                "fundingRate": "0.0002",
+            }
+        )
+
+    c_inc_403 = _Client(fail_on_call=4)
+    with pytest.raises(hist.FundingPhaseStopped) as exc403:
+        await hist.run_funding_phase(
+            work_dir=tmp_path,
+            redis=ok_redis,
+            client=c_inc_403,
+            start=t0,
+            end=end2,
+            page_limit=2,
+            checkpoint_pages=2,
+            sleep=_no_sleep,
+        )
+    assert exc403.value.exit_code == 3
+    assert exc403.value.summary["complete"] is True
+    assert exc403.value.summary["fetched_to"] == end1.isoformat()
+
+    after_403 = json.loads(
+        (tmp_path / hist.FUNDING_REST_FILENAME).read_text(encoding="utf-8")
+    )
+    assert after_403["complete"] is True
+    assert after_403["fetched_to"] == end1.isoformat()  # old truthful fetched_to!
+    saved_cursor = after_403["cursor_ms"]
+    assert saved_cursor > initial_cursor
+    # Valid for <= end1, refuses > end1 because fetched_to tells the truth!
+    assert hist.load_funding_rest_file(tmp_path, required_until=end1)
+    with pytest.raises(RuntimeError, match="earlier than required"):
+        hist.load_funding_rest_file(tmp_path, required_until=end1 + timedelta(hours=1))
+
+    # 3) High Redis weight (> 2000) also keeps complete=True, old fetched_to, cursor.
+    heavy_redis = _FakeRedis([], collector_raw=json.dumps({"used_weight_1m": 2500}))
+    c_heavy = _Client()
+    with pytest.raises(hist.FundingPhaseStopped) as exc_heavy:
+        await hist.run_funding_phase(
+            work_dir=tmp_path,
+            redis=heavy_redis,
+            client=c_heavy,
+            start=t0,
+            end=end2,
+            page_limit=2,
+            checkpoint_pages=2,
+            sleep=_no_sleep,
+        )
+    assert exc_heavy.value.exit_code == 3
+    assert c_heavy.calls == []
+    after_heavy = json.loads(
+        (tmp_path / hist.FUNDING_REST_FILENAME).read_text(encoding="utf-8")
+    )
+    assert after_heavy["complete"] is True
+    assert after_heavy["fetched_to"] == end1.isoformat()
+    assert after_heavy["cursor_ms"] == saved_cursor
+
+    # 4) Next run resumes directly from saved_cursor and finishes cleanly to end2!
+    c_resume = _Client()
+    res_final = await hist.run_funding_phase(
+        work_dir=tmp_path,
+        redis=ok_redis,
+        client=c_resume,
+        start=t0,
+        end=end2,
+        page_limit=2,
+        checkpoint_pages=2,
+        sleep=_no_sleep,
+    )
+    assert c_resume.calls[0] == saved_cursor
+    assert res_final["complete"] is True
+    assert res_final["fetched_to"] == end2.isoformat()
+    assert res_final["rows"] == len(rows_data)
+    assert hist.load_funding_rest_file(tmp_path, required_until=end2)
