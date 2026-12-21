@@ -18,7 +18,8 @@ import {
   type SourceKey,
 } from '../signal/pipeline';
 import {
-  checks,
+  BINANCE_INTEGRITY_STALE_MS,
+  checkTitle,
   qualityVerdict,
   queueWait,
   queueWaitText,
@@ -66,13 +67,34 @@ export function combineHealthVerdicts(
 
   if (pipeline?.venue === 'binance') {
     const p = pipelineVerdict(pipeline, nowMs);
-    const reasons = [...p.reasons];
-    let level: CombinedHealthLevel = p.level;
-    if (quality?.degraded) {
-      if (level === 'ok') level = 'warn';
-      if (!reasons.includes('部分统计超时')) reasons.push('部分统计超时');
+    let qLevel: CombinedHealthLevel = 'ok';
+    const qReasons: string[] = [];
+    const latestIntegrity = quality?.integrity.latest ?? quality?.integrity.runs?.[0] ?? null;
+    if (latestIntegrity) {
+      const failKeys = Object.keys(latestIntegrity.failures);
+      const errKeys = Object.keys(latestIntegrity.errors);
+      if (nowMs - Date.parse(latestIntegrity.time) > BINANCE_INTEGRITY_STALE_MS) {
+        qLevel = 'bad';
+        qReasons.push('体检已停');
+      } else if (failKeys.length > 0) {
+        qLevel = 'warn';
+        qReasons.push(failKeys.map(k => checkTitle(k, 'binance')).join('、'));
+      } else if (errKeys.length > 0) {
+        qLevel = 'warn';
+        qReasons.push(`${errKeys.map(k => checkTitle(k, 'binance')).join('、')}检查超时`);
+      }
     }
-    const unique = Array.from(new Set(reasons.filter(Boolean)));
+    if (quality?.degraded) {
+      if (LEVEL_RANK[qLevel] < LEVEL_RANK.warn) qLevel = 'warn';
+      qReasons.push('部分统计超时');
+    }
+    const level: CombinedHealthLevel =
+      LEVEL_RANK[qLevel] > LEVEL_RANK[p.level] ? qLevel : p.level;
+    const ordered =
+      LEVEL_RANK[qLevel] > LEVEL_RANK[p.level]
+        ? [...qReasons, ...p.reasons]
+        : [...p.reasons, ...qReasons];
+    const unique = Array.from(new Set(ordered.filter(Boolean)));
     const firstReason = unique[0] ?? '';
     return {
       level,
@@ -251,26 +273,45 @@ function HealthDetailsBody({
   const latestIntegrity = quality?.integrity.latest ?? quality?.integrity.runs?.[0] ?? null;
   const failKeys = latestIntegrity ? Object.keys(latestIntegrity.failures) : [];
   const errKeys = latestIntegrity ? Object.keys(latestIntegrity.errors) : [];
-  const checkTitle = (key: string) => checks.find(c => c.key === key)?.title ?? key;
   let integrityText = '—';
   let integritySub: string | undefined;
   let integrityLvl: CombinedHealthLevel = 'unknown';
-  if (isBinance && !latestIntegrity) {
-    integrityText = '币安模式未启用';
-    integrityLvl = 'ok';
-  } else if (quality) {
-    if (!latestIntegrity) {
+  if (quality) {
+    if (isBinance) {
+      if (!latestIntegrity) {
+        integrityText = '等待首次检查';
+        integrityLvl = 'unknown';
+      } else {
+        const hm = localHm(latestIntegrity.time);
+        if (nowMs - Date.parse(latestIntegrity.time) > BINANCE_INTEGRITY_STALE_MS) {
+          integrityText = '体检已停';
+          integritySub = `最近一次 ${hm}`;
+          integrityLvl = 'bad';
+        } else if (failKeys.length > 0) {
+          integrityText = `${hm} · ${failKeys.length} 项异常`;
+          integritySub = failKeys.map(k => checkTitle(k, 'binance')).join('、');
+          integrityLvl = 'bad';
+        } else if (errKeys.length > 0) {
+          integrityText = `${hm} · ${errKeys.length} 项超时`;
+          integritySub = errKeys.map(k => checkTitle(k, 'binance')).join('、');
+          integrityLvl = 'warn';
+        } else {
+          integrityText = `${hm} · 通过`;
+          integrityLvl = 'ok';
+        }
+      }
+    } else if (!latestIntegrity) {
       integrityText = '暂无记录';
       integrityLvl = quality.integrity.runs === null ? 'unknown' : 'warn';
     } else {
       const hm = localHm(latestIntegrity.time);
       if (failKeys.length > 0) {
         integrityText = `${hm} · ${failKeys.length} 项异常`;
-        integritySub = failKeys.map(checkTitle).join('、');
+        integritySub = failKeys.map(k => checkTitle(k)).join('、');
         integrityLvl = 'bad';
       } else if (errKeys.length > 0) {
         integrityText = `${hm} · ${errKeys.length} 项超时`;
-        integritySub = errKeys.map(checkTitle).join('、');
+        integritySub = errKeys.map(k => checkTitle(k)).join('、');
         integrityLvl = 'warn';
       } else {
         integrityText = `${hm} · 通过`;

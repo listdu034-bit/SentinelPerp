@@ -35,6 +35,10 @@ from backend.binance.features_proof import (
     list_final_minutes,
     load_stored_final_minute,
 )
+from backend.binance.integrity import (
+    INTEGRITY_SCHEDULE_MINUTES,
+    run_and_record_binance_integrity,
+)
 from backend.config.settings import Settings, get_settings
 from backend.features.hourly import complete_window, upsert_hours
 from backend.features.invalidation import FEATURE_FINAL_DELAY
@@ -197,6 +201,22 @@ async def _save_watermark(pool: Any, watermark: datetime, now: datetime) -> None
         )
 
 
+def should_run_integrity(
+    minute: datetime,
+    backlog_minutes: int,
+    *,
+    last_minute: datetime | None,
+    running: bool,
+) -> bool:
+    """Return True when the background Binance integrity check may launch."""
+    return (
+        minute.minute in INTEGRITY_SCHEDULE_MINUTES
+        and last_minute != minute
+        and backlog_minutes == 0
+        and not running
+    )
+
+
 class BinanceFeaturesRunner:
     """Single-instance Binance minute + hourly feature worker."""
 
@@ -208,18 +228,30 @@ class BinanceFeaturesRunner:
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], datetime] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        integrity_runner: Callable[..., Awaitable[Any]] | None = None,
     ):
         self.pool, self.redis = pool, redis
         self._clock, self._sleep = clock, sleep
         self._wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
+        self._integrity_runner = integrity_runner or run_and_record_binance_integrity
         self._pending_late: list[tuple[datetime, tuple[str, ...]]] = []
         self._pending_watermark: datetime | None = None
         self._seen_late: dict[tuple[str, datetime, datetime], datetime] = {}
         self._last_hourly_hour: datetime | None = None
+        self._last_integrity_minute: datetime | None = None
+        self._integrity_task: asyncio.Task[Any] | None = None
         self.last_minute: datetime | None = None
         self.final_minute: datetime | None = None
         self.last_error: str | None = None
         self.last_error_at: datetime | None = None
+
+    async def _run_integrity_background(self, now_utc: datetime) -> None:
+        try:
+            await self._integrity_runner(self.pool, self.redis, now=now_utc)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("binance_integrity_task_failed", exc_info=True)
 
     async def _scan_late_klines(self, now_utc: datetime, max_minute: datetime) -> None:
         if self._pending_late:
@@ -348,6 +380,17 @@ class BinanceFeaturesRunner:
         except Exception:
             log.warning("binance_features_status_cache_failed", exc_info=True)
         log.info("binance_features_status", **status)
+        running = self._integrity_task is not None and not self._integrity_task.done()
+        if should_run_integrity(
+            cur_min,
+            status["backlog_minutes"],
+            last_minute=self._last_integrity_minute,
+            running=running,
+        ):
+            self._last_integrity_minute = cur_min
+            self._integrity_task = asyncio.create_task(
+                self._run_integrity_background(now_utc)
+            )
         return status
 
     async def _wait(self, stop_event: asyncio.Event, seconds: float) -> None:
@@ -383,6 +426,10 @@ class BinanceFeaturesRunner:
                         raise RuntimeError("Binance features advisory lock lost")
                     await self.tick_once()
             finally:
+                if self._integrity_task is not None and not self._integrity_task.done():
+                    self._integrity_task.cancel()
+                    with suppress(asyncio.CancelledError, Exception):
+                        await self._integrity_task
                 with suppress(Exception):
                     await lock_conn.fetchval(
                         "SELECT pg_advisory_unlock($1)", BN_FEATURES_LOCK

@@ -601,7 +601,8 @@ async def test_quality_overview_binance_skips_okx_integrity_and_prefixes_keys():
     assert res.degraded is False
     assert res.integrity.runs == []
     assert res.integrity.latest is None
-    assert redis.lrange_calls == []
+    assert redis.lrange_calls == ["binance:integrity:runs"]
+    assert "integrity:runs" not in redis.lrange_calls
     written = [k for k, _ in redis.set_calls]
     assert "binance:api:quality:overview:v2" in written
     assert any(k.startswith("binance:api:quality:hour:") for k in written)

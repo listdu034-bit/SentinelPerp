@@ -8,10 +8,13 @@ import subprocess
 import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
+from backend.api import quality_overview as quality_overview_mod
 from backend.binance import features_main as main_mod
 from backend.binance.features import (
     BN_FEATURES_LOCK,
@@ -21,6 +24,7 @@ from backend.binance.features import (
 )
 from backend.binance.features_main import (
     CATCHUP_PER_TICK,
+    INTEGRITY_SCHEDULE_MINUTES,
     LATE_MINUTES_PER_TICK,
     LATE_SCAN_LOOKBACK,
     STATUS_KEY,
@@ -34,9 +38,11 @@ from backend.binance.features_main import (
     recompute_final_minutes,
     run_hourly,
     seconds_until_minute_offset,
+    should_run_integrity,
     status_summary,
 )
 from backend.features.invalidation import FEATURE_FINAL_DELAY
+from backend.features.quality_state import QUEUE_QUERIES
 from tests.test_bn_features_proof import _FakeConn as _AuditConn
 from tests.test_bn_features_proof import _FakePool as _AuditPool
 from tests.test_bn_features_proof import _sample_row as _full_row
@@ -399,8 +405,11 @@ async def test_late_kline_watermark_overlap_dedup_drain_and_error_recovery(monke
     monkeypatch.setattr(main_mod, "find_catchup_minutes", fake_catchup)
     monkeypatch.setattr(main_mod, "run_hourly", fake_hourly)
 
+    async def noop_integrity(pool, redis_arg, *, now=None):
+        return None
+
     redis = _FakeRedis()
-    runner = BinanceFeaturesRunner(_Pool(), redis)
+    runner = BinanceFeaturesRunner(_Pool(), redis, integrity_runner=noop_integrity)
 
     # Tick 1 at 10:15:12 -> 19 final minutes (10:13 skipped!) -> 15 drained, 4 remain
     t1 = datetime(2026, 12, 21, 10, 15, 12, tzinfo=timezone.utc)
@@ -991,3 +1000,339 @@ def test_cli_recompute_parses_utc_prints_summary_and_validates(monkeypatch, caps
             ]
         )
     assert exc_both.value.code == 2
+
+
+def _stub_clean_tick(monkeypatch, *, catchup: list[datetime] | None = None) -> None:
+    async def fake_compute(pool, minute, *, now, symbols=None):
+        return [_fake_row("BTC-USDT-SWAP")], {"BTC-USDT-SWAP": _fake_src(minute)}
+
+    async def fake_catchup(pool, now_dt):
+        return list(catchup or [])
+
+    async def fake_scan(self, now_utc, max_minute):
+        return None
+
+    async def fake_hourly(pool, now_dt):
+        return None
+
+    monkeypatch.setattr(main_mod, "compute_and_store_minute", fake_compute)
+    monkeypatch.setattr(main_mod, "find_catchup_minutes", fake_catchup)
+    monkeypatch.setattr(BinanceFeaturesRunner, "_scan_late_klines", fake_scan)
+    monkeypatch.setattr(main_mod, "run_hourly", fake_hourly)
+
+
+async def test_integrity_triggers_only_on_scheduled_minutes_and_once_per_minute(
+    monkeypatch,
+):
+    assert INTEGRITY_SCHEDULE_MINUTES == frozenset({2, 17, 32, 47})
+    _stub_clean_tick(monkeypatch)
+    calls: list[datetime] = []
+
+    async def fake_integrity(pool, redis, *, now=None):
+        calls.append(now)
+        return {"ok": True}
+
+    runner = BinanceFeaturesRunner(
+        "pool", _FakeRedis(), integrity_runner=fake_integrity
+    )
+
+    # Non-scheduled minutes (1, 16, 31, 46) must NOT trigger.
+    for minute in (1, 16, 31, 46):
+        ts = datetime(2026, 12, 21, 10, minute, 12, tzinfo=timezone.utc)
+        st = await runner.tick_once(now=ts)
+        assert st["backlog_minutes"] == 0
+        await asyncio.sleep(0)
+    assert calls == []
+
+    # Scheduled minutes (2, 17, 32, 47) MUST trigger once each.
+    expected: list[datetime] = []
+    for minute in (2, 17, 32, 47):
+        ts = datetime(2026, 12, 21, 10, minute, 12, tzinfo=timezone.utc)
+        expected.append(ts)
+        st = await runner.tick_once(now=ts)
+        assert st["backlog_minutes"] == 0
+        assert runner._integrity_task is not None
+        await runner._integrity_task
+        # Calling tick_once again in the same minute must NOT re-trigger.
+        await runner.tick_once(now=ts + timedelta(seconds=5))
+        await asyncio.sleep(0)
+
+    assert calls == expected
+
+
+async def test_integrity_skips_when_backlog_from_catchup_or_late_klines(monkeypatch):
+    # 1) Catch-up backlog > 0 (more than CATCHUP_PER_TICK=5 pending)
+    catchup = [
+        datetime(2026, 12, 21, 9, i, 0, tzinfo=timezone.utc)
+        for i in range(CATCHUP_PER_TICK + 2)
+    ]
+    _stub_clean_tick(monkeypatch, catchup=catchup)
+    calls: list[datetime] = []
+
+    async def fake_integrity(pool, redis, *, now=None):
+        calls.append(now)
+
+    runner = BinanceFeaturesRunner(
+        "pool", _FakeRedis(), integrity_runner=fake_integrity
+    )
+    t_sched = datetime(2026, 12, 21, 10, 17, 12, tzinfo=timezone.utc)
+    st_catchup = await runner.tick_once(now=t_sched)
+    assert st_catchup["backlog_minutes"] == 2
+    await asyncio.sleep(0)
+    assert calls == []
+    assert runner._integrity_task is None
+
+    # 2) Pending late klines backlog > 0 (more than LATE_MINUTES_PER_TICK=15 pending)
+    _stub_clean_tick(monkeypatch, catchup=[])
+    runner._pending_late = [
+        (datetime(2026, 12, 21, 9, i, 0, tzinfo=timezone.utc), ("BTC-USDT-SWAP",))
+        for i in range(LATE_MINUTES_PER_TICK + 1)
+    ]
+    st_late = await runner.tick_once(now=t_sched)
+    assert st_late["backlog_minutes"] == 1
+    await asyncio.sleep(0)
+    assert calls == []
+    assert runner._integrity_task is None
+
+    # Unit check on helper directly
+    assert not should_run_integrity(
+        t_sched.replace(second=0), 1, last_minute=None, running=False
+    )
+    assert should_run_integrity(
+        t_sched.replace(second=0), 0, last_minute=None, running=False
+    )
+
+
+async def test_integrity_overlap_guard_does_not_delay_tick_and_cancels_on_shutdown(
+    monkeypatch,
+):
+    _stub_clean_tick(monkeypatch)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls: list[datetime] = []
+
+    async def slow_integrity(pool, redis, *, now=None):
+        calls.append(now)
+        started.set()
+        await release.wait()
+
+    runner = BinanceFeaturesRunner(
+        "pool", _FakeRedis(), integrity_runner=slow_integrity
+    )
+
+    t1 = datetime(2026, 12, 21, 10, 2, 12, tzinfo=timezone.utc)
+    st1 = await runner.tick_once(now=t1)
+    assert st1["backlog_minutes"] == 0
+    first_task = runner._integrity_task
+    assert first_task is not None and not first_task.done()
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+
+    # Next scheduled minute while first check is still running: skips without waiting!
+    t2 = datetime(2026, 12, 21, 10, 17, 12, tzinfo=timezone.utc)
+    st2 = await asyncio.wait_for(runner.tick_once(now=t2), timeout=1.0)
+    assert st2["backlog_minutes"] == 0
+    assert calls == [t1]
+    assert runner._integrity_task is first_task
+
+    # Release first task; subsequent scheduled minute launches cleanly.
+    release.set()
+    await first_task
+    t3 = datetime(2026, 12, 21, 10, 32, 12, tzinfo=timezone.utc)
+    await runner.tick_once(now=t3)
+    assert runner._integrity_task is not None
+    await runner._integrity_task
+    assert calls == [t1, t3]
+
+    # Shutdown in run() cancels an in-flight integrity task before unlocking.
+    events: list[str] = []
+    hang_started = asyncio.Event()
+    block = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def hang_integrity(pool, redis, *, now=None):
+        hang_started.set()
+        try:
+            await block.wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            events.append("integrity_cancelled")
+            raise
+
+    class _LockConn:
+        def is_closed(self):
+            return False
+
+        async def fetchval(self, sql: str, *args: Any):
+            if "to_regclass" in sql:
+                return "bn.table"
+            if "pg_try_advisory_lock" in sql or "pg_locks" in sql:
+                return True
+            if "pg_advisory_unlock" in sql:
+                events.append("unlock")
+                return True
+            return None
+
+    class _Pool:
+        @asynccontextmanager
+        async def acquire(self):
+            yield _LockConn()
+
+    stop = asyncio.Event()
+    t_run = datetime(2026, 12, 21, 10, 47, 12, tzinfo=timezone.utc)
+    runner_stop = BinanceFeaturesRunner(
+        _Pool(),
+        _FakeRedis(),
+        wall_clock=lambda: t_run,
+        sleep=lambda _s: asyncio.sleep(0),
+        integrity_runner=hang_integrity,
+    )
+    orig_tick = runner_stop.tick_once
+
+    async def tick_and_stop(*, now=None):
+        res = await orig_tick(now=now)
+        await asyncio.wait_for(hang_started.wait(), timeout=1.0)
+        stop.set()
+        return res
+
+    monkeypatch.setattr(runner_stop, "tick_once", tick_and_stop)
+    await runner_stop.run(stop)
+    assert cancelled.is_set()
+    assert events == ["integrity_cancelled", "unlock"]
+
+
+async def test_integrity_failure_never_breaks_tick_or_future_ticks(monkeypatch):
+    _stub_clean_tick(monkeypatch)
+    attempts: list[datetime] = []
+
+    async def flaky_integrity(pool, redis, *, now=None):
+        attempts.append(now)
+        if len(attempts) == 1:
+            raise RuntimeError("integrity boom")
+
+    runner = BinanceFeaturesRunner(
+        "pool", _FakeRedis(), integrity_runner=flaky_integrity
+    )
+
+    t1 = datetime(2026, 12, 21, 10, 2, 12, tzinfo=timezone.utc)
+    st1 = await runner.tick_once(now=t1)
+    assert st1["last_error"] is None
+    assert runner._integrity_task is not None
+    # Background wrapper catches the exception without propagating it.
+    await runner._integrity_task
+    assert runner._integrity_task.done()
+    assert runner._integrity_task.exception() is None
+    assert runner.last_error is None
+
+    # Next regular tick and next scheduled integrity tick both work cleanly.
+    t2 = datetime(2026, 12, 21, 10, 3, 12, tzinfo=timezone.utc)
+    st2 = await runner.tick_once(now=t2)
+    assert st2["coins"] == 1
+    assert st2["last_error"] is None
+
+    t3 = datetime(2026, 12, 21, 10, 17, 12, tzinfo=timezone.utc)
+    st3 = await runner.tick_once(now=t3)
+    assert st3["last_error"] is None
+    await runner._integrity_task
+    assert attempts == [t1, t3]
+
+
+async def test_quality_overview_reads_venue_prefixed_integrity_runs():
+    now = datetime(2026, 12, 21, 12, 20, 0, tzinfo=timezone.utc)
+    bn_run = {
+        "time": (now - timedelta(minutes=3)).isoformat(),
+        "finished": (now - timedelta(minutes=2, seconds=58)).isoformat(),
+        "failures": {
+            "missing_oi": {
+                "count": 2,
+                "symbols": ["BTC-USDT-SWAP"],
+                "minutes": [(now - timedelta(minutes=15)).isoformat()],
+            }
+        },
+        "errors": {},
+        "durations_ms": {"missing_candles": 120.5, "missing_oi": 45.0},
+        "checks": ["missing_candles", "missing_oi"],
+        "queue": None,
+    }
+    okx_run = {
+        "time": (now - timedelta(minutes=5)).isoformat(),
+        "finished": (now - timedelta(minutes=4, seconds=59)).isoformat(),
+        "failures": {},
+        "errors": {},
+        "durations_ms": {"missing_candles": 80.0},
+        "checks": ["missing_candles"],
+        "queue": None,
+    }
+
+    empty_queue = {
+        "feature": {
+            "symbols": 0,
+            "minutes": 0,
+            "oldest_minute": None,
+            "oldest_pending_since": None,
+        },
+        "basis": {"rows": 0, "oldest": None},
+        "cvd": {"rows": 0, "oldest_day": None},
+        "liquidation": {"rows": 0, "oldest_pending_since": None},
+    }
+
+    async def _fetchrow(sql, *, timeout):
+        key = next(k for k, q in QUEUE_QUERIES.items() if sql == q)
+        return empty_queue[key]
+
+    db = SimpleNamespace(
+        fetchrow=AsyncMock(side_effect=_fetchrow),
+        fetchval=AsyncMock(return_value=0),
+        fetch=AsyncMock(return_value=[]),
+    )
+
+    class _OverviewRedis:
+        def __init__(self, lists: dict[str, list[str]]):
+            self.lists = lists
+            self.lrange_calls: list[tuple[str, int, int]] = []
+            self.values: dict[str, str] = {}
+
+        async def get(self, key: str):
+            return self.values.get(key)
+
+        async def set(self, key: str, value: str, *, ex: int | None = None):
+            self.values[key] = value
+
+        async def lrange(self, key: str, start: int, end: int):
+            self.lrange_calls.append((key, start, end))
+            return list(self.lists.get(key, []))
+
+    redis = _OverviewRedis(
+        {
+            "binance:integrity:runs": [json.dumps(bn_run)],
+            "integrity:runs": [json.dumps(okx_run)],
+        }
+    )
+
+    bn_res = await quality_overview_mod.quality_overview(
+        db, redis, now, venue="binance"
+    )
+    assert bn_res.degraded is False
+    assert ("binance:integrity:runs", 0, 95) in redis.lrange_calls
+    assert bn_res.integrity.runs is not None
+    assert len(bn_res.integrity.runs) == 1
+    assert bn_res.integrity.latest == bn_res.integrity.runs[0]
+    assert bn_res.integrity.latest.failures == bn_run["failures"]
+    assert bn_res.integrity.latest.queue is None
+
+    okx_res = await quality_overview_mod.quality_overview(db, redis, now, venue="okx")
+    assert okx_res.degraded is False
+    assert ("integrity:runs", 0, 95) in redis.lrange_calls
+    assert okx_res.integrity.runs is not None
+    assert len(okx_res.integrity.runs) == 1
+    assert okx_res.integrity.latest is not None
+    assert okx_res.integrity.latest.failures == {}
+
+    # Empty binance list returns empty runs and latest=None (not degraded)
+    empty_redis = _OverviewRedis({})
+    empty_res = await quality_overview_mod.quality_overview(
+        db, empty_redis, now, venue="binance"
+    )
+    assert empty_res.degraded is False
+    assert empty_redis.lrange_calls == [("binance:integrity:runs", 0, 95)]
+    assert empty_res.integrity.runs == []
+    assert empty_res.integrity.latest is None

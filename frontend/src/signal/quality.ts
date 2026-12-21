@@ -2,6 +2,12 @@ import type { QualityLogResponse } from '../types';
 import { clockTime, shortTime } from '../format';
 import { finiteNumber, type HealthLevel, type PipelineStatus, type SourceKey } from './pipeline';
 
+export interface CheckSpec {
+  readonly key: string;
+  readonly title: string;
+  readonly meaning: string;
+}
+
 export const checks = [
   {key:'missing_candles',title:'缺失 1m K 线',meaning:'最近 2 小时，每个在架合约每分钟都应有已确认 K 线'},
   {key:'trade_gap_unrepaired',title:'成交缺口未修复',meaning:'2 小时前的分钟，逐笔成交量仍少于 K 线量'},
@@ -12,6 +18,27 @@ export const checks = [
   {key:'duplicate_liquidations',title:'重复清算',meaning:'同一清算事件写入多次'},
   {key:'outside_crypto_scope',title:'范围外合约',meaning:'采集表出现不在加密合约范围内的合约'},
 ] as const;
+
+export const binanceChecks = [
+  {key:'missing_candles',title:'缺失 1m K 线',meaning:'最近 2 小时，每个在架合约每分钟都应有已确认 K 线'},
+  {key:'missing_features',title:'缺少特征行',meaning:'有 K 线的分钟却没有币安 market_features_1m 行'},
+  {key:'bad_ohlc',title:'K 线数值异常',meaning:'开高低收或成交量不合法'},
+  {key:'late_final',title:'定稿过晚',meaning:'超过 10 分钟前的数据仍未定稿'},
+  {key:'missing_book',title:'缺盘口',meaning:'最近 2 小时，采集盘口的合约每分钟都应有盘口快照'},
+  {key:'missing_oi',title:'缺持仓量',meaning:'最近 2 小时，采集持仓量的合约每分钟都应有持仓量数据'},
+  {key:'missing_ratio',title:'缺多空比',meaning:'20 分钟前、最近 2 小时内，采集多空比的合约每 5 分钟都应有多空比数据'},
+  {key:'recompute',title:'重算不一致',meaning:'抽查已定稿分钟重算结果与存库值不一致'},
+] as const;
+
+export const BINANCE_INTEGRITY_STALE_MS = 35 * 60_000;
+
+export const checksForVenue = (venue?: string | null): readonly CheckSpec[] =>
+  venue === 'binance' ? binanceChecks : checks;
+
+export const checkTitle = (key: string, venue?: string | null): string =>
+  checksForVenue(venue).find(check => check.key === key)?.title
+  ?? checks.find(check => check.key === key)?.title
+  ?? key;
 export interface RecomputeQueue {
   feature:{symbols:number;minutes:number;oldest_minute:string|null;oldest_pending_since:string|null;recent?:{symbols:number;minutes:number;oldest_minute:string|null}|null};
   basis:{rows:number;oldest:string|null};cvd:{rows:number;oldest_day:string|null};
@@ -50,7 +77,7 @@ const meanings:Record<string,[string,string,'info'|'warn']>={
 };
 export const issueWords:Record<string,string>={latency:'延迟',staleness:'迟到',out_of_order:'乱序',large_basis:'基差过大',gap:'ID 不连续',trade_gap_unrepaired:'缺口修复失败'};
 export const sourceName=(source:string)=>source==='integrity'?'完整性':sourceMap[source]?.label??source;
-export const logIssueName=(issue:string)=>issueWords[issue]??checks.find(check=>'integrity_'+check.key===issue)?.title??issue;
+export const logIssueName=(issue:string)=>issueWords[issue]??checks.find(check=>'integrity_'+check.key===issue)?.title??binanceChecks.find(check=>'integrity_'+check.key===issue)?.title??issue;
 export const isSilence=(group:Pick<EventGroup,'data_type'|'issue_type'|'kind'>)=>group.data_type==='trade'&&group.issue_type==='staleness'&&group.kind==='silence';
 export const eventKey=(group:Pick<EventGroup,'data_type'|'issue_type'|'kind'|'severity'>)=>[group.data_type,group.issue_type,group.kind??'',group.severity].join('/');
 export function eventMeaning(group:EventGroup){
@@ -137,7 +164,7 @@ export function general(value:number){
   return Number(mantissa)+'e'+(Number(exp)>=0?'+':'-')+Math.abs(Number(exp)).toString().padStart(2,'0');
 }
 export type DetailRow=Pick<QualityLogResponse,'details'>&Partial<Pick<QualityLogResponse,'data_type'|'issue_type'|'time'>>;
-const units:Record<string,string>={missing_candles:'缺 {n} 行 K 线',trade_gap_unrepaired:'{n} 根 K 线成交不足',missing_features:'缺 {n} 行特征',trade_volume_over:'{n} 根 K 线成交超量',bad_ohlc:'{n} 根 K 线异常',duplicate_liquidations:'{n} 组重复清算',outside_crypto_scope:'{n} 处（表 × 合约）'};
+const units:Record<string,string>={missing_candles:'缺 {n} 行 K 线',trade_gap_unrepaired:'{n} 根 K 线成交不足',missing_features:'缺 {n} 行特征',trade_volume_over:'{n} 根 K 线成交超量',bad_ohlc:'{n} 根 K 线异常',duplicate_liquidations:'{n} 组重复清算',outside_crypto_scope:'{n} 处（表 × 合约）',late_final:'{n} 行未定稿',missing_book:'缺 {n} 行盘口',missing_oi:'缺 {n} 行持仓量',missing_ratio:'缺 {n} 行多空比',recompute:'{n} 处重算不一致'};
 export const integrityKey=(row:DetailRow)=>(row.issue_type??'').replace(/^integrity_/, '');
 export const detailSymbols=(d:Record<string,unknown>)=>Array.isArray(d.symbols)?d.symbols.filter((value):value is string=>typeof value==='string'):[];
 export function symbolSummary(symbols:string[]){

@@ -184,9 +184,37 @@ export const freshPipelineFixture = {
   degraded: false,
 };
 
+const freshIntegrityRun = {
+  time: stamp(-5 * 60_000),
+  finished: stamp(-5 * 60_000 + 2_000),
+  failures: {},
+  errors: {},
+  durations_ms: {
+    missing_candles: 320,
+    missing_features: 180,
+    bad_ohlc: 90,
+    late_final: 65,
+    missing_book: 240,
+    missing_oi: 210,
+    missing_ratio: 195,
+    recompute: 410,
+  },
+  checks: [
+    'missing_candles',
+    'missing_features',
+    'bad_ohlc',
+    'late_final',
+    'missing_book',
+    'missing_oi',
+    'missing_ratio',
+    'recompute',
+  ],
+  queue: null,
+};
+
 export const freshQualityFixture = {
   time: freshTime,
-  integrity: { runs: [], latest: null },
+  integrity: { runs: [freshIntegrityRun], latest: freshIntegrityRun },
   queue: null,
   events: {
     start: stamp(-4 * 3_600_000),
