@@ -1,0 +1,57 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_streams.sql:47: NOTICE:  relation "bn_kline_1m" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_streams.sql:54: NOTICE:  table "bn_kline_1m" is already a hypertable, skipping
+     create_hypertable     
+---------------------------
+ (23,public,bn_kline_1m,f)
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:56: NOTICE:  relation "idx_bn_kline_1m_symbol_time" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_streams.sql:61: NOTICE:  retention policy already exists for hypertable "bn_kline_1m", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:83: NOTICE:  relation "bn_mark_1m" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_streams.sql:90: NOTICE:  table "bn_mark_1m" is already a hypertable, skipping
+    create_hypertable     
+--------------------------
+ (24,public,bn_mark_1m,f)
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:92: NOTICE:  relation "idx_bn_mark_1m_symbol_time" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_streams.sql:97: NOTICE:  retention policy already exists for hypertable "bn_mark_1m", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:111: NOTICE:  relation "bn_liquidations" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_streams.sql:118: NOTICE:  table "bn_liquidations" is already a hypertable, skipping
+       create_hypertable       
+-------------------------------
+ (25,public,bn_liquidations,f)
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:120: NOTICE:  relation "idx_bn_liquidations_symbol_time" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_streams.sql:125: NOTICE:  retention policy already exists for hypertable "bn_liquidations", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:144: NOTICE:  relation "bn_funding" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_streams.sql:147: NOTICE:  relation "idx_bn_funding_symbol_time" already exists, skipping
+CREATE INDEX
+CREATE TABLE
+psql:/task-scripts/migrate_bn_streams.sql:153: NOTICE:  relation "bn_collector_state" already exists, skipping
+COMMIT

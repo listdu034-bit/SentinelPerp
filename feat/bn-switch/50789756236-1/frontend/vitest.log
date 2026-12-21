@@ -1,0 +1,1595 @@
+
+> sentinelperp-console@0.1.0 test
+> vitest run --maxWorkers=1 --reporter=default --reporter=junit --outputFile=/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.12 [39m[90m/home/runner/work/SentinelPerp/SentinelPerp/frontend[39m
+
+[90mstderr[2m | src/pages/Desk.test.tsx[2m > [22m[2mrenders neon desk panels without SelectedPanel, header counters, and honest copy
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [31m❯[39m src/pages/Desk.test.tsx [2m([22m[2m24 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 3173[2mms[22m[39m
+   [32m✓[39m renders neon desk panels without SelectedPanel, header counters, and honest copy[32m 207[2mms[22m[39m
+   [32m✓[39m selects coins from 信号流 (including extra_coins), 星图候选连线, and 爆仓热力 to drive bottom panels[32m 248[2mms[22m[39m
+   [32m✓[39m disables motion classes under prefers-reduced-motion and locks desktop/mobile layout in CSS[32m 64[2mms[22m[39m
+   [33m[2m✓[22m[39m renders uncapped candidate pool with Jev-top-12 cap, dimmed unseen rows, short stop, and empty state [33m 371[2mms[22m[39m
+   [32m✓[39m renders 下单 panel live-only with 5 slots (disarmed empty state, live position click, and error state)[32m 131[2mms[22m[39m
+   [32m✓[39m shows role=alert on desk error and explicit empty states when lists are empty[32m 53[2mms[22m[39m
+   [32m✓[39m uses pipeline.latest_minute for 采集延迟 with tooltip and severity colours[32m 150[2mms[22m[39m
+   [32m✓[39m renders slot case chips (双确认, 案例分歧, 案例支持, 案例不支持) in Desk SlotsPanel[32m 23[2mms[22m[39m
+   [32m✓[39m shows LIVE positions with 实盘 chip, single /cycles/open fetch, exact symbol match, and strict stop ④ gating[32m 76[2mms[22m[39m
+   [32m✓[39m handles LIVE empty state, auto-disarm visibility, and disarmed live-closed history[32m 88[2mms[22m[39m
+   [32m✓[39m lights LONG warning/triggered stops and SHORT near-stop/triggered stops accurately[32m 73[2mms[22m[39m
+   [32m✓[39m handles no-cycle fallback with null prices and open-cycles error state without breaking the card[32m 60[2mms[22m[39m
+   [32m✓[39m selects WebGL renderer when available, falls back on webglcontextlost, and hides order conduits below 1100px[32m 60[2mms[22m[39m
+   [32m✓[39m renders header bot chip text and tone for running, paused, and disarmed states[32m 87[2mms[22m[39m
+   [32m✓[39m renders real-time performance strip with signed number colours, sample-size note, and 5s poll[32m 57[2mms[22m[39m
+   [32m✓[39m computes combined system health verdict as the worse of pipeline and quality[32m 1[2mms[22m[39m
+   [32m✓[39m renders Desk header system health chip and opens 360px popover with pipeline and quality rows[32m 63[2mms[22m[39m
+   [32m✓[39m opens system health as a bottom sheet on 390px narrow viewports[32m 58[2mms[22m[39m
+   [32m✓[39m shows observation queue count and names in desk header and opens/closes dialog[32m 58[2mms[22m[39m
+   [32m✓[39m supports nested confirm dialog (Escape closes top only) and sends PUT from desk[32m 84[2mms[22m[39m
+   [32m✓[39m shows fallback dash and remains clickable when observation queue query fails[32m 44[2mms[22m[39m
+   [32m✓[39m renders Binance fresh-start notice and clean empty states on 0-24h history[32m 32[2mms[22m[39m
+[31m   [31m×[31m keeps venue pill until 720h and phase text until 600h while short panels end at 24h[39m[33m 1020[2mms[22m[39m
+   [32m✓[39m shows green normal health for Binance pipeline without OKX trade_shards and with tls NOT_COLLECTED[32m 61[2mms[22m[39m
+ [32m✓[39m src/pages/starMapTorus.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 83[2mms[22m[39m
+[90mstderr[2m | src/pages/DirectionalCycles.test.tsx[2m > [22m[2mshows the completed-cycle columns and searches by coin
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/DirectionalCycles.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 572[2mms[22m[39m
+ [32m✓[39m src/pages/deskData.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+[90mstderr[2m | src/pages/Picks.test.tsx[2m > [22m[2mrenders uncapped 15-row candidate pool table with Jev top-12 cap, dimmed unseen rows, and zero retired requests
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Picks.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 463[2mms[22m[39m
+ [32m✓[39m src/components/LiveAutoCard.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 335[2mms[22m[39m
+[90mstderr[2m | src/pages/Settings.test.tsx[2m > [22m[2mswitches protocols, restores defaults, saves and tests a custom model
+[22m[39mWarning: Warning: There may be circular references
+
+ [32m✓[39m src/pages/Settings.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[33m 48335[2mms[22m[39m
+   [33m[2m✓[22m[39m switches protocols, restores defaults, saves and tests a custom model [33m 14048[2mms[22m[39m
+   [33m[2m✓[22m[39m shows fallback model warning and keeps manual input available [33m 4536[2mms[22m[39m
+   [33m[2m✓[22m[39m offers DeepSeek defaults and models, saves its provider and explains embedding limits [33m 6825[2mms[22m[39m
+   [33m[2m✓[22m[39m restores saved DeepSeek settings with its common models and status label [33m 4021[2mms[22m[39m
+   [33m[2m✓[22m[39m shows unsupported cards without credential forms [33m 2265[2mms[22m[39m
+   [33m[2m✓[22m[39m builds the form from the selected exchange credential fields (live only) [33m 2607[2mms[22m[39m
+   [33m[2m✓[22m[39m shows live key rejections, saves/deletes a masked live key, and renders no demo slot or bot switch [33m 6661[2mms[22m[39m
+   [33m[2m✓[22m[39m saves and clears Jev API key independently and points live auto controls to Account without demo switch [33m 4924[2mms[22m[39m
+   [33m[2m✓[22m[39m renders CollectionModes control section on the Settings page [33m 2445[2mms[22m[39m
+[90mstderr[2m | src/App.test.tsx[2m > [22m[2mredirects anonymous protected routes to login without requesting session
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrestores a session and clears the token after logout
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /markets/BTC-USDT-SWAP with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /status
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:93:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /quality?window=24h
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:93:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2msettings saves, verifies, clears secret and deletes configuration
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mplaces mobile navigation and account in a drawer and closes it after navigation
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:93:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /rankings to /desk with updated primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:93:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /screener to /desk with updated primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:93:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /opportunities to /desk with updated primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:93:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /opportunity-model to /desk with updated primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:93:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /status to /desk with updated primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:93:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /quality to /desk with updated primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:93:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects /movers to /library?tab=open
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mkeeps the authenticated session and reports failed logout from the account popover
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:93:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+ [32m✓[39m src/App.test.tsx [2m([22m[2m18 tests[22m[2m)[22m[33m 17343[2mms[22m[39m
+   [33m[2m✓[22m[39m settings saves, verifies, clears secret and deletes configuration [33m 9846[2mms[22m[39m
+   [33m[2m✓[22m[39m places mobile navigation and account in a drawer and closes it after navigation [33m 1339[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /rankings to /desk with updated primary nav [33m 575[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /screener to /desk with updated primary nav [33m 577[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /opportunities to /desk with updated primary nav [33m 621[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /opportunity-model to /desk with updated primary nav [33m 564[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /status to /desk with updated primary nav [33m 562[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /quality to /desk with updated primary nav [33m 551[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects /movers to /library?tab=open [33m 552[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps the authenticated session and reports failed logout from the account popover [33m 1618[2mms[22m[39m
+ [32m✓[39m src/screener.test.tsx [2m([22m[2m26 tests[22m[2m)[22m[33m 404[2mms[22m[39m
+ [32m✓[39m src/signal/quality.test.ts [2m([22m[2m37 tests[22m[2m)[22m[32m 23[2mms[22m[39m
+[90mstderr[2m | src/pages/Account.test.tsx[2m > [22m[2mrenders live balance, coverage, positions, LiveAutoCard, and omits removed manual/legacy cards
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Account.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[33m 315[2mms[22m[39m
+[90mstderr[2m | src/pages/Market.interaction.test.tsx[2m > [22m[2muses container width 1440 for wide layout
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Market.interaction.test.tsx [2m([22m[2m14 tests[22m[2m)[22m[33m 805[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.interaction.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[32m 144[2mms[22m[39m
+ [32m✓[39m src/signal/CollectionModes.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 286[2mms[22m[39m
+ [32m✓[39m src/signal/pipeline.test.ts [2m([22m[2m36 tests[22m[2m)[22m[32m 23[2mms[22m[39m
+[90mstderr[2m | src/pages/Login.test.tsx[2m > [22m[2muses a plain Signal form, wordmark, h1, labels and autocomplete without antd
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mshows the errorMessage result in an alert and clears it on the next submit
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/quality?window=24h"
+[22m[39m[auth] Redirecting to /quality?window=24h
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/markets/BTC-USDT-SWAP#chart"
+[22m[39m[auth] Redirecting to /markets/BTC-USDT-SWAP#chart
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "//evil"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/login"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/login?next=/quality"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "\\"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/markets\\evil"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for undefined
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for 123
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for {"pathname":"/quality"}
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mhonors the safe destination after login through the form submit path
+[22m[39m[auth] Redirecting to /quality?window=24h
+
+ [32m✓[39m src/pages/Login.test.tsx [2m([22m[2m16 tests[22m[2m)[22m[32m 190[2mms[22m[39m
+ [32m✓[39m src/market.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 90[2mms[22m[39m
+[90mstderr[2m | src/signal/Shell.test.tsx[2m > [22m[2morders top-level primary links with 设置 promoted out of the retired system menu
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/Shell.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[32m 196[2mms[22m[39m
+ [2m[90m↓[39m[22m src/live.integration.test.tsx [2m([22m[2m3 tests[22m[2m | [22m[33m3 skipped[39m[2m)[22m
+ [32m✓[39m src/signal/opportunityReasons.test.ts [2m([22m[2m58 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/signal/marketCells.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[32m 180[2mms[22m[39m
+[90mstderr[2m | src/signal/consensus.test.tsx[2m > [22m[2mrenders v6 case support, agreement, and both score segments
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/consensus.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 115[2mms[22m[39m
+ [32m✓[39m src/signal/phase.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[32m 61[2mms[22m[39m
+ [32m✓[39m src/signal/data.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/signal/marketChart.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/signal/MarketCards.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 130[2mms[22m[39m
+ [32m✓[39m src/api.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 233[2mms[22m[39m
+ [32m✓[39m src/components/ConnectionStatus.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 89[2mms[22m[39m
+ [32m✓[39m src/useTableHeight.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 57[2mms[22m[39m
+[90mstderr[2m | src/signal/depthLowBase.test.tsx[2m > [22m[2mlabels LOW_BASE and explains it in the cell
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/depthLowBase.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 161[2mms[22m[39m
+ [32m✓[39m src/signal/marketQuery.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 173[2mms[22m[39m
+ [32m✓[39m src/m2.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/format.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/labels.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/theme.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 34[2mms[22m[39m
+ [32m✓[39m src/signal/marketData.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/errorMessages.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/components/useSustainedFlag.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/components/AnalysisProgress.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 58[2mms[22m[39m
+ [32m✓[39m src/components/FeatureGroups.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 68[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/pages/Market.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 3[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/pages/Desk.test.tsx[2m > [22mkeeps venue pill until 720h and phase text until 600h while short panels end at 24h
+[31m[1mTestingLibraryElementError[22m[39m: Unable to find an element with the text: 数据积累中，暂无上涨周期相位数据. This could be because the text is broken up by multiple elements. In this case, you can provide a function for your text matcher to make your matcher more flexible.
+
+Ignored nodes: comments, script, style
+[36m<body[39m
+  [33mstyle[39m=[32m""[39m
+[36m>[39m
+  [36m<div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"desk-page desk-neon"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33maria-label[39m=[32m"交易台概览"[39m
+        [33mclass[39m=[32m"dn-header"[39m
+        [33mrole[39m=[32m"region"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"dn-brand"[39m
+        [36m>[39m
+          [36m<img[39m
+            [33malt[39m=[32m""[39m
+            [33mclass[39m=[32m"dn-brand-mark"[39m
+            [33mheight[39m=[32m"36"[39m
+            [33msrc[39m=[32m"/brand/mark-128.png"[39m
+            [33mwidth[39m=[32m"36"[39m
+          [36m/>[39m
+          [36m<h1[39m
+            [33mclass[39m=[32m"dn-title"[39m
+          [36m>[39m
+            [0m交易台[0m
+          [36m</h1>[39m
+        [36m</div>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"dn-counters"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-counter"[39m
+            [33mtitle[39m=[32m"特征库进行中上涨周期"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m上涨周期[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-value dn-counter-green"[39m
+            [36m>[39m
+              [0m0[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-counter"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m逼空中[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-value dn-counter-red"[39m
+            [36m>[39m
+              [0m0[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-counter"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m空头拥挤[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-value dn-counter-amber"[39m
+            [36m>[39m
+              [0m0[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-counter"[39m
+            [33mtitle[39m=[32m"已过顶且资金费 ≤ −0.10%、散户多空比 ≥ 1.2（描述性提醒）"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m别碰[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-value dn-counter-violet"[39m
+            [36m>[39m
+              [0m0[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-counter"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m红灯亮[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-value dn-counter-amber"[39m
+            [36m>[39m
+              [0m0[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-counter"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m见顶观察(24h)[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-value dn-counter-yellow"[39m
+            [36m>[39m
+              [0m0[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-counter"[39m
+            [33mtitle[39m=[32m"最新分钟数据距现在的时间（正常 2–3 分钟）"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m采集延迟[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-value"[39m
+            [36m>[39m
+              [0m0:00[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<button[39m
+            [33maria-expanded[39m=[32m"false"[39m
+            [33maria-haspopup[39m=[32m"dialog"[39m
+            [33mclass[39m=[32m"dn-obs-btn"[39m
+            [33mdata-desk-obs[39m=[32m"trigger"[39m
+            [33mdata-state[39m=[32m"closed"[39m
+            [33mtitle[39m=[32m"观察队列暂无合约"[39m
+            [33mtype[39m=[32m"button"[39m
+          [36m>[39m
+            [0m观察队列 [0m
+            [0m0[0m
+          [36m</button>[39m
+          [36m<button[39m
+            [33maria-expanded[39m=[32m"false"[39m
+            [33maria-haspopup[39m=[32m"dialog"[39m
+            [33maria-label[39m=[32m"系统 异常"[39m
+            [33mclass[39m=[32m"dn-health-chip is-bad"[39m
+            [33mdata-desk-health[39m=[32m"chip"[39m
+            [33mdata-health-level[39m=[32m"bad"[39m
+            [33mdata-state[39m=[32m"closed"[39m
+            [33mtitle[39m=[32m"最终分钟落后超过 15 分钟；超过 20 分钟没有完整性检查记录"[39m
+            [33mtype[39m=[32m"button"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m系统[0m
+            [36m</span>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-health-chip-val"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33maria-hidden[39m=[32m"true"[39m
+                [33mclass[39m=[32m"dn-health-dot is-bad"[39m
+              [36m/>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-health-word"[39m
+              [36m>[39m
+                [0m异常[0m
+              [36m</span>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-health-reason"[39m
+              [36m>[39m
+                [0m最终分钟落后超过 15 分钟[0m
+              [36m</span>[39m
+            [36m</span>[39m
+          [36m</button>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-clock-box"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-utc"[39m
+            [36m>[39m
+              [0m11:23:53 UTC[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-clock-sub"[39m
+            [36m>[39m
+              [36m<span>[39m
+                [0m北京 [0m
+                [0m19:23[0m
+              [36m</span>[39m
+              [36m<span>[39m
+                [0m·[0m
+              [36m</span>[39m
+              [36m<span>[39m
+                [0m全市场 [0m
+                [0m0 秒前[0m
+              [36m</span>[39m
+              [36m<span>[39m
+                [0m·[0m
+              [36m</span>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-bot-chip is-paused"[39m
+              [36m>[39m
+                [0m交易已停用[0m
+              [36m</span>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"dn-venue-bar"[39m
+        [33mdata-desk-venue[39m=[32m"binance"[39m
+        [33mrole[39m=[32m"note"[39m
+      [36m>[39m
+        [36m<span[39m
+          [33mclass[39m=[32m"dn-venue-badge"[39m
+        [36m>[39m
+          [0m币安[0m
+        [36m</span>[39m
+        [36m<span[39m
+          [33mclass[39m=[32m"dn-venue-text"[39m
+        [36m>[39m
+          [0m数据自 12-21 起重新积累 · 72 小时[0m
+        [36m</span>[39m
+        [36m<span[39m
+          [33mclass[39m=[32m"dn-venue-pill"[39m
+        [36m>[39m
+          [0m积累中[0m
+        [36m</span>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33maria-label[39m=[32m"实时信号滚动条"[39m
+        [33mclass[39m=[32m"dn-ticker"[39m
+        [33mrole[39m=[32m"region"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"dn-live-badge"[39m
+        [36m>[39m
+          [36m<span[39m
+            [33maria-hidden[39m=[32m"true"[39m
+            [33mclass[39m=[32m"dn-live-dot"[39m
+          [36m>[39m
+            [0m●[0m
+          [36m</span>[39m
+          [0m LIVE[0m
+        [36m</div>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"dn-ticker-viewport"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-tape-empty"[39m
+          [36m>[39m
+            [0m近 7 天暂无信号记录[0m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"dn-grid"[39m
+      [36m>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"实盘绩效"[39m
+          [33mclass[39m=[32m"dn-panel dn-hero"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ 实盘 [0m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-panel-head-sub"[39m
+              [36m>[39m
+                [0m· Jev [0m
+                [0m5[0m
+                [0m 仓[0m
+              [36m</span>[39m
+            [36m</h2>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-acct-chip is-live is-disabled"[39m
+            [36m>[39m
+              [0m交易已停用[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-hero-body"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-hero-perf dn-hero-no-perf"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"dn-hero-top"[39m
+              [36m>[39m
+                [36m<span[39m
+                  [33mclass[39m=[32m"dn-perf-label"[39m
+                [36m>[39m
+                  [0m总收益[0m
+                [36m</span>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"dn-hero-val-row"[39m
+                [36m>[39m
+                  [36m<span[39m
+                    [33mclass[39m=[32m"dn-hero-num"[39m
+                  [36m>[39m
+                    [0m—[0m
+                  [36m</span>[39m
+                [36m</div>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"dn-hero-foot"[39m
+              [36m>[39m
+                [36m<p[39m
+                  [33mclass[39m=[32m"dn-hero-settings"[39m
+                [36m>[39m
+                  [0m实盘 · 2x · 每仓 = 总权益 ÷ 5 · 日亏 3% 自停[0m
+                [36m</p>[39m
+                [36m<p[39m
+                  [33mclass[39m=[32m"dn-perf-meta"[39m
+                [36m>[39m
+                  [0m当前数据源为币安，OKX 下单已停用[0m
+                [36m</p>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"选中币图"[39m
+          [33mclass[39m=[32m"dn-panel dn-chart"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ [0m
+              [0m选中币图[0m
+              [0m [0m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-panel-head-sub"[39m
+              [36m>[39m
+                [0m· 价格 / 持仓量（币） / 资金费 · [0m
+                [0m36h[0m
+              [36m</span>[39m
+            [36m</h2>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-bar-group"[39m
+            [36m>[39m
+              [36m<button[39m
+                [33maria-pressed[39m=[32m"true"[39m
+                [33mclass[39m=[32m"dn-bar-btn"[39m
+                [33mtype[39m=[32m"button"[39m
+              [36m>[39m
+                [0m1H[0m
+              [36m</button>[39m
+              [36m<button[39m
+                [33maria-pressed[39m=[32m"false"[39m
+                [33mclass[39m=[32m"dn-bar-btn"[39m
+                [33mtype[39m=[32m"button"[39m
+              [36m>[39m
+                [0m4H[0m
+              [36m</button>[39m
+              [36m<button[39m
+                [33maria-pressed[39m=[32m"false"[39m
+                [33mclass[39m=[32m"dn-bar-btn"[39m
+                [33mtype[39m=[32m"button"[39m
+              [36m>[39m
+                [0m1D[0m
+              [36m</button>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-chart-body"[39m
+          [36m>[39m
+            [36m<p[39m
+              [33mclass[39m=[32m"dn-empty"[39m
+              [33mrole[39m=[32m"status"[39m
+            [36m>[39m
+              [0m暂无选中币种[0m
+            [36m</p>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"周期相位"[39m
+          [33mclass[39m=[32m"dn-panel dn-phase"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ 周期相位 [0m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-panel-head-sub"[39m
+              [36m>[39m
+                [0m· [0m
+                [0m—[0m
+              [36m</span>[39m
+            [36m</h2>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-phase-body"[39m
+          [36m>[39m
+            [36m<p[39m
+              [33mclass[39m=[32m"dn-empty"[39m
+              [33mrole[39m=[32m"status"[39m
+            [36m>[39m
+              [0m暂无选中币种[0m
+            [36m</p>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"全市场星图"[39m
+          [33mclass[39m=[32m"dn-panel dn-starmap"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ 全市场星图[0m
+            [36m</h2>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-panel-sub"[39m
+            [36m>[39m
+              [0m512[0m
+              [0m 合约 · 候选 [0m
+              [0m0[0m
+              [0m · 持仓 [0m
+              [0m0[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-starmap-body"[39m
+          [36m>[39m
+            [36m<p[39m
+              [33mclass[39m=[32m"dn-empty"[39m
+            [36m>[39m
+              [0m暂无合约数据[0m
+            [36m</p>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"下单"[39m
+          [33mclass[39m=[32m"dn-panel dn-orders"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ 持仓 [0m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-panel-head-sub"[39m
+              [36m>[39m
+                [0m· Jev [0m
+                [0m5[0m
+                [0m 仓[0m
+              [36m</span>[39m
+            [36m</h2>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-panel-sub"[39m
+            [36m>[39m
+              [0m0/5 持仓[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-orders-body"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-order-empty"[39m
+              [33mdata-order-armed[39m=[32m"false"[39m
+              [33mdata-order-card[39m=[32m"empty-box"[39m
+            [36m>[39m
+              [36m<strong>[39m
+                [0m交易已停用 · OKX 下单已停用[0m
+              [36m</strong>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-empty-sub"[39m
+              [36m>[39m
+                [0m当前数据源为币安，OKX 下单已停用[0m
+              [36m</span>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"选币"[39m
+          [33mclass[39m=[32m"dn-panel dn-picks"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ 候选池 [0m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-panel-head-sub"[39m
+              [36m>[39m
+                [0m· [0m
+                [0m0[0m
+                [0m · Jev 前 [0m
+                [0m12[0m
+              [36m</span>[39m
+            [36m</h2>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-panel-sub"[39m
+            [36m>[39m
+              [0m多 [0m
+              [0m0[0m
+              [0m · 空 [0m
+              [0m0[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-picks-body"[39m
+          [36m>[39m
+            [36m<p[39m
+              [33mclass[39m=[32m"dn-empty"[39m
+            [36m>[39m
+              [0m暂无符合规则的币[0m
+            [36m</p>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-picks-foot"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-panel-sub"[39m
+              [36m>[39m
+                [0m仅供观察 · 交易已停用[0m
+              [36m</span>[39m
+              [36m<a[39m
+                [33mclass[39m=[32m"dn-picks-more"[39m
+                [33mhref[39m=[32m"/picks"[39m
+              [36m>[39m
+                [0m候选池与计分板 →[0m
+              [36m</a>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+        [36m<canvas[39m
+          [33maria-hidden[39m=[32m"true"[39m
+          [33mclass[39m=[32m"dn-order-pulses"[39m
+          [33mdata-conduits-active[39m=[32m"false"[39m
+          [33mstyle[39m=[32m"display: none;"[39m
+        [36m/>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"爆仓热力"[39m
+          [33mclass[39m=[32m"dn-panel dn-heat"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ 爆仓热力 [0m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-panel-head-sub"[39m
+              [36m>[39m
+                [0m· [0m
+                [0m30 分钟爆仓前 16[0m
+                [0m · 30 分钟[0m
+              [36m</span>[39m
+            [36m</h2>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-panel-sub"[39m
+            [36m>[39m
+              [0m每格 1 分钟[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-heat-body"[39m
+          [36m>[39m
+            [36m<p[39m
+              [33mclass[39m=[32m"dn-empty"[39m
+            [36m>[39m
+              [0m近 30 分钟全市场无爆仓记录[0m
+            [36m</p>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"信号流"[39m
+          [33mclass[39m=[32m"dn-panel dn-feed"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ 信号流[0m
+            [36m</h2>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-live-dot dn-down"[39m
+            [36m>[39m
+              [0m● LIVE[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-feed-body"[39m
+          [36m>[39m
+            [36m<p[39m
+              [33mclass[39m=[32m"dn-empty"[39m
+            [36m>[39m
+              [0m近 7 天暂无信号记录[0m
+            [36m</p>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+      [36m</div>[39m
+    [36m</div>[39m
+  [36m</div>[39m
+[36m</body>[39m
+
+Ignored nodes: comments, script, style
+[36m<body[39m
+  [33mstyle[39m=[32m""[39m
+[36m>[39m
+  [36m<div>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"desk-page desk-neon"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33maria-label[39m=[32m"交易台概览"[39m
+        [33mclass[39m=[32m"dn-header"[39m
+        [33mrole[39m=[32m"region"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"dn-brand"[39m
+        [36m>[39m
+          [36m<img[39m
+            [33malt[39m=[32m""[39m
+            [33mclass[39m=[32m"dn-brand-mark"[39m
+            [33mheight[39m=[32m"36"[39m
+            [33msrc[39m=[32m"/brand/mark-128.png"[39m
+            [33mwidth[39m=[32m"36"[39m
+          [36m/>[39m
+          [36m<h1[39m
+            [33mclass[39m=[32m"dn-title"[39m
+          [36m>[39m
+            [0m交易台[0m
+          [36m</h1>[39m
+        [36m</div>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"dn-counters"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-counter"[39m
+            [33mtitle[39m=[32m"特征库进行中上涨周期"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m上涨周期[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-value dn-counter-green"[39m
+            [36m>[39m
+              [0m0[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-counter"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m逼空中[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-value dn-counter-red"[39m
+            [36m>[39m
+              [0m0[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-counter"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m空头拥挤[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-value dn-counter-amber"[39m
+            [36m>[39m
+              [0m0[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-counter"[39m
+            [33mtitle[39m=[32m"已过顶且资金费 ≤ −0.10%、散户多空比 ≥ 1.2（描述性提醒）"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m别碰[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-value dn-counter-violet"[39m
+            [36m>[39m
+              [0m0[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-counter"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m红灯亮[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-value dn-counter-amber"[39m
+            [36m>[39m
+              [0m0[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-counter"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m见顶观察(24h)[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-value dn-counter-yellow"[39m
+            [36m>[39m
+              [0m0[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-counter"[39m
+            [33mtitle[39m=[32m"最新分钟数据距现在的时间（正常 2–3 分钟）"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m采集延迟[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-counter-value"[39m
+            [36m>[39m
+              [0m0:00[0m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<button[39m
+            [33maria-expanded[39m=[32m"false"[39m
+            [33maria-haspopup[39m=[32m"dialog"[39m
+            [33mclass[39m=[32m"dn-obs-btn"[39m
+            [33mdata-desk-obs[39m=[32m"trigger"[39m
+            [33mdata-state[39m=[32m"closed"[39m
+            [33mtitle[39m=[32m"观察队列暂无合约"[39m
+            [33mtype[39m=[32m"button"[39m
+          [36m>[39m
+            [0m观察队列 [0m
+            [0m0[0m
+          [36m</button>[39m
+          [36m<button[39m
+            [33maria-expanded[39m=[32m"false"[39m
+            [33maria-haspopup[39m=[32m"dialog"[39m
+            [33maria-label[39m=[32m"系统 异常"[39m
+            [33mclass[39m=[32m"dn-health-chip is-bad"[39m
+            [33mdata-desk-health[39m=[32m"chip"[39m
+            [33mdata-health-level[39m=[32m"bad"[39m
+            [33mdata-state[39m=[32m"closed"[39m
+            [33mtitle[39m=[32m"最终分钟落后超过 15 分钟；超过 20 分钟没有完整性检查记录"[39m
+            [33mtype[39m=[32m"button"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-counter-label"[39m
+            [36m>[39m
+              [0m系统[0m
+            [36m</span>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-health-chip-val"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33maria-hidden[39m=[32m"true"[39m
+                [33mclass[39m=[32m"dn-health-dot is-bad"[39m
+              [36m/>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-health-word"[39m
+              [36m>[39m
+                [0m异常[0m
+              [36m</span>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-health-reason"[39m
+              [36m>[39m
+                [0m最终分钟落后超过 15 分钟[0m
+              [36m</span>[39m
+            [36m</span>[39m
+          [36m</button>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-clock-box"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-utc"[39m
+            [36m>[39m
+              [0m11:23:53 UTC[0m
+            [36m</div>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-clock-sub"[39m
+            [36m>[39m
+              [36m<span>[39m
+                [0m北京 [0m
+                [0m19:23[0m
+              [36m</span>[39m
+              [36m<span>[39m
+                [0m·[0m
+              [36m</span>[39m
+              [36m<span>[39m
+                [0m全市场 [0m
+                [0m0 秒前[0m
+              [36m</span>[39m
+              [36m<span>[39m
+                [0m·[0m
+              [36m</span>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-bot-chip is-paused"[39m
+              [36m>[39m
+                [0m交易已停用[0m
+              [36m</span>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"dn-venue-bar"[39m
+        [33mdata-desk-venue[39m=[32m"binance"[39m
+        [33mrole[39m=[32m"note"[39m
+      [36m>[39m
+        [36m<span[39m
+          [33mclass[39m=[32m"dn-venue-badge"[39m
+        [36m>[39m
+          [0m币安[0m
+        [36m</span>[39m
+        [36m<span[39m
+          [33mclass[39m=[32m"dn-venue-text"[39m
+        [36m>[39m
+          [0m数据自 12-21 起重新积累 · 72 小时[0m
+        [36m</span>[39m
+        [36m<span[39m
+          [33mclass[39m=[32m"dn-venue-pill"[39m
+        [36m>[39m
+          [0m积累中[0m
+        [36m</span>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33maria-label[39m=[32m"实时信号滚动条"[39m
+        [33mclass[39m=[32m"dn-ticker"[39m
+        [33mrole[39m=[32m"region"[39m
+      [36m>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"dn-live-badge"[39m
+        [36m>[39m
+          [36m<span[39m
+            [33maria-hidden[39m=[32m"true"[39m
+            [33mclass[39m=[32m"dn-live-dot"[39m
+          [36m>[39m
+            [0m●[0m
+          [36m</span>[39m
+          [0m LIVE[0m
+        [36m</div>[39m
+        [36m<div[39m
+          [33mclass[39m=[32m"dn-ticker-viewport"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-tape-empty"[39m
+          [36m>[39m
+            [0m近 7 天暂无信号记录[0m
+          [36m</div>[39m
+        [36m</div>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"dn-grid"[39m
+      [36m>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"实盘绩效"[39m
+          [33mclass[39m=[32m"dn-panel dn-hero"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ 实盘 [0m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-panel-head-sub"[39m
+              [36m>[39m
+                [0m· Jev [0m
+                [0m5[0m
+                [0m 仓[0m
+              [36m</span>[39m
+            [36m</h2>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-acct-chip is-live is-disabled"[39m
+            [36m>[39m
+              [0m交易已停用[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-hero-body"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-hero-perf dn-hero-no-perf"[39m
+            [36m>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"dn-hero-top"[39m
+              [36m>[39m
+                [36m<span[39m
+                  [33mclass[39m=[32m"dn-perf-label"[39m
+                [36m>[39m
+                  [0m总收益[0m
+                [36m</span>[39m
+                [36m<div[39m
+                  [33mclass[39m=[32m"dn-hero-val-row"[39m
+                [36m>[39m
+                  [36m<span[39m
+                    [33mclass[39m=[32m"dn-hero-num"[39m
+                  [36m>[39m
+                    [0m—[0m
+                  [36m</span>[39m
+                [36m</div>[39m
+              [36m</div>[39m
+              [36m<div[39m
+                [33mclass[39m=[32m"dn-hero-foot"[39m
+              [36m>[39m
+                [36m<p[39m
+                  [33mclass[39m=[32m"dn-hero-settings"[39m
+                [36m>[39m
+                  [0m实盘 · 2x · 每仓 = 总权益 ÷ 5 · 日亏 3% 自停[0m
+                [36m</p>[39m
+                [36m<p[39m
+                  [33mclass[39m=[32m"dn-perf-meta"[39m
+                [36m>[39m
+                  [0m当前数据源为币安，OKX 下单已停用[0m
+                [36m</p>[39m
+              [36m</div>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"选中币图"[39m
+          [33mclass[39m=[32m"dn-panel dn-chart"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ [0m
+              [0m选中币图[0m
+              [0m [0m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-panel-head-sub"[39m
+              [36m>[39m
+                [0m· 价格 / 持仓量（币） / 资金费 · [0m
+                [0m36h[0m
+              [36m</span>[39m
+            [36m</h2>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-bar-group"[39m
+            [36m>[39m
+              [36m<button[39m
+                [33maria-pressed[39m=[32m"true"[39m
+                [33mclass[39m=[32m"dn-bar-btn"[39m
+                [33mtype[39m=[32m"button"[39m
+              [36m>[39m
+                [0m1H[0m
+              [36m</button>[39m
+              [36m<button[39m
+                [33maria-pressed[39m=[32m"false"[39m
+                [33mclass[39m=[32m"dn-bar-btn"[39m
+                [33mtype[39m=[32m"button"[39m
+              [36m>[39m
+                [0m4H[0m
+              [36m</button>[39m
+              [36m<button[39m
+                [33maria-pressed[39m=[32m"false"[39m
+                [33mclass[39m=[32m"dn-bar-btn"[39m
+                [33mtype[39m=[32m"button"[39m
+              [36m>[39m
+                [0m1D[0m
+              [36m</button>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-chart-body"[39m
+          [36m>[39m
+            [36m<p[39m
+              [33mclass[39m=[32m"dn-empty"[39m
+              [33mrole[39m=[32m"status"[39m
+            [36m>[39m
+              [0m暂无选中币种[0m
+            [36m</p>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"周期相位"[39m
+          [33mclass[39m=[32m"dn-panel dn-phase"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ 周期相位 [0m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-panel-head-sub"[39m
+              [36m>[39m
+                [0m· [0m
+                [0m—[0m
+              [36m</span>[39m
+            [36m</h2>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-phase-body"[39m
+          [36m>[39m
+            [36m<p[39m
+              [33mclass[39m=[32m"dn-empty"[39m
+              [33mrole[39m=[32m"status"[39m
+            [36m>[39m
+              [0m暂无选中币种[0m
+            [36m</p>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"全市场星图"[39m
+          [33mclass[39m=[32m"dn-panel dn-starmap"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ 全市场星图[0m
+            [36m</h2>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-panel-sub"[39m
+            [36m>[39m
+              [0m512[0m
+              [0m 合约 · 候选 [0m
+              [0m0[0m
+              [0m · 持仓 [0m
+              [0m0[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-starmap-body"[39m
+          [36m>[39m
+            [36m<p[39m
+              [33mclass[39m=[32m"dn-empty"[39m
+            [36m>[39m
+              [0m暂无合约数据[0m
+            [36m</p>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"下单"[39m
+          [33mclass[39m=[32m"dn-panel dn-orders"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ 持仓 [0m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-panel-head-sub"[39m
+              [36m>[39m
+                [0m· Jev [0m
+                [0m5[0m
+                [0m 仓[0m
+              [36m</span>[39m
+            [36m</h2>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-panel-sub"[39m
+            [36m>[39m
+              [0m0/5 持仓[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-orders-body"[39m
+          [36m>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-order-empty"[39m
+              [33mdata-order-armed[39m=[32m"false"[39m
+              [33mdata-order-card[39m=[32m"empty-box"[39m
+            [36m>[39m
+              [36m<strong>[39m
+                [0m交易已停用 · OKX 下单已停用[0m
+              [36m</strong>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-empty-sub"[39m
+              [36m>[39m
+                [0m当前数据源为币安，OKX 下单已停用[0m
+              [36m</span>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"选币"[39m
+          [33mclass[39m=[32m"dn-panel dn-picks"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ 候选池 [0m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-panel-head-sub"[39m
+              [36m>[39m
+                [0m· [0m
+                [0m0[0m
+                [0m · Jev 前 [0m
+                [0m12[0m
+              [36m</span>[39m
+            [36m</h2>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-panel-sub"[39m
+            [36m>[39m
+              [0m多 [0m
+              [0m0[0m
+              [0m · 空 [0m
+              [0m0[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-picks-body"[39m
+          [36m>[39m
+            [36m<p[39m
+              [33mclass[39m=[32m"dn-empty"[39m
+            [36m>[39m
+              [0m暂无符合规则的币[0m
+            [36m</p>[39m
+            [36m<div[39m
+              [33mclass[39m=[32m"dn-picks-foot"[39m
+            [36m>[39m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-panel-sub"[39m
+              [36m>[39m
+                [0m仅供观察 · 交易已停用[0m
+              [36m</span>[39m
+              [36m<a[39m
+                [33mclass[39m=[32m"dn-picks-more"[39m
+                [33mhref[39m=[32m"/picks"[39m
+              [36m>[39m
+                [0m候选池与计分板 →[0m
+              [36m</a>[39m
+            [36m</div>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+        [36m<canvas[39m
+          [33maria-hidden[39m=[32m"true"[39m
+          [33mclass[39m=[32m"dn-order-pulses"[39m
+          [33mdata-conduits-active[39m=[32m"false"[39m
+          [33mstyle[39m=[32m"display: none;"[39m
+        [36m/>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"爆仓热力"[39m
+          [33mclass[39m=[32m"dn-panel dn-heat"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ 爆仓热力 [0m
+              [36m<span[39m
+                [33mclass[39m=[32m"dn-panel-head-sub"[39m
+              [36m>[39m
+                [0m· [0m
+                [0m30 分钟爆仓前 16[0m
+                [0m · 30 分钟[0m
+              [36m</span>[39m
+            [36m</h2>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-panel-sub"[39m
+            [36m>[39m
+              [0m每格 1 分钟[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-heat-body"[39m
+          [36m>[39m
+            [36m<p[39m
+              [33mclass[39m=[32m"dn-empty"[39m
+            [36m>[39m
+              [0m近 30 分钟全市场无爆仓记录[0m
+            [36m</p>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+        [36m<section[39m
+          [33maria-label[39m=[32m"信号流"[39m
+          [33mclass[39m=[32m"dn-panel dn-feed"[39m
+        [36m>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-head"[39m
+          [36m>[39m
+            [36m<h2>[39m
+              [0m◆ 信号流[0m
+            [36m</h2>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-live-dot dn-down"[39m
+            [36m>[39m
+              [0m● LIVE[0m
+            [36m</span>[39m
+          [36m</div>[39m
+          [36m<div[39m
+            [33mclass[39m=[32m"dn-panel-body dn-feed-body"[39m
+          [36m>[39m
+            [36m<p[39m
+              [33mclass[39m=[32m"dn-empty"[39m
+            [36m>[39m
+              [0m近 7 天暂无信号记录[0m
+            [36m</p>[39m
+          [36m</div>[39m
+        [36m</section>[39m
+      [36m</div>[39m
+    [36m</div>[39m
+  [36m</div>[39m
+[36m</body>[39m
+[90m [2m❯[22m waitForWrapper node_modules/@testing-library/dom/dist/wait-for.js:[2m163:27[22m[39m
+[90m [2m❯[22m node_modules/@testing-library/dom/dist/query-helpers.js:[2m86:33[22m[39m
+[36m [2m❯[22m src/pages/Desk.test.tsx:[2m2032:23[22m[39m
+    [90m2030|[39m   [35mconst[39m venueBar [33m=[39m [35mawait[39m screen[33m.[39m[34mfindByRole[39m([32m'note'[39m)[33m;[39m
+    [90m2031|[39m   [34mexpect[39m([34mwithin[39m(venueBar)[33m.[39m[34mgetByText[39m([32m'积累中'[39m))[33m.[39m[34mtoBeTruthy[39m()[33m;[39m
+    [90m2032|[39m   [34mexpect[39m([35mawait[39m screen[33m.[39m[34mfindByText[39m([32m'数据积累中，暂无上涨周期相位数据'[39m))[33m.[39m[34mtoBeTruthy[39m()[33m;[39m
+    [90m   |[39m                       [31m^[39m
+    [90m2033|[39m   [34mexpect[39m([35mawait[39m screen[33m.[39m[34mfindByText[39m([32m'暂无符合规则的币'[39m))[33m.[39m[34mtoBeTruthy[39m()[33m;[39m
+    [90m2034|[39m   [34mexpect[39m([35mawait[39m screen[33m.[39m[34mfindByText[39m([32m'仅供观察 · 交易已停用'[39m))[33m.[39m[34mtoBeTruthy[39m()[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m40 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (42)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m428 passed[39m[22m[2m | [22m[33m3 skipped[39m[90m (432)[39m
+[2m   Start at [22m 19:23:48
+[2m   Duration [22m 93.32s[2m (transform 1.36s, setup 0ms, import 9.20s, tests 74.24s, environment 6.47s)[22m
+
+JUNIT report written to /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
