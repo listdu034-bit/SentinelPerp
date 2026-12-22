@@ -333,8 +333,11 @@ async def test_study_bounce_readonly_transaction_and_timeout():
 async def _write_hourly(conn, schema: str, symbol: str, bars: list[dict]):
     await conn.executemany(
         f"INSERT INTO {schema}.feature_hourly "
-        "(symbol, hour, open, high, low, close, volume_usd, oi_usd, minutes) "
-        "VALUES ($1, $2, $3, $4, $5, $6, 1000000, 5000000, 60) "
+        "(symbol, hour, open, high, low, close, volume_usd, oi_usd, "
+        "long_liq_usd, short_liq_usd, minutes, final_minutes, trade_minutes, "
+        "oi_minutes, funding_minutes, basis_minutes, obi_minutes) "
+        "VALUES ($1, $2, $3, $4, $5, $6, 1000000, 5000000, "
+        "0, 0, 60, 60, 0, 60, 0, 0, 0) "
         "ON CONFLICT (symbol, hour) DO UPDATE SET open=EXCLUDED.open, "
         "high=EXCLUDED.high, low=EXCLUDED.low, close=EXCLUDED.close",
         [
@@ -478,9 +481,8 @@ async def test_binance_backfill_dry_run_and_replace_isolates_public_schema(bn_db
     await conn.execute(
         """
         INSERT INTO public.case_anchors
-            (cycle_id, symbol, top_at, anchor_at, anchor_type, price,
-             anchor_ret_from_top_pct)
-        VALUES ($1, $2, $3, $3, 'A1', 1.5, 0.0)
+            (side, symbol, cycle_id, anchor_kind, anchor_hour, entry_price)
+        VALUES ('long', $2, $1, 'chk0', $3, 1.5)
         """,
         okx_id,
         okx_symbol,
@@ -527,9 +529,8 @@ async def test_binance_backfill_dry_run_and_replace_isolates_public_schema(bn_db
     await conn.execute(
         """
         INSERT INTO bn.case_anchors
-            (cycle_id, symbol, top_at, anchor_at, anchor_type, price,
-             anchor_ret_from_top_pct)
-        VALUES ($1, $2, $3, $3, 'A1', 0.24958, 0.0)
+            (side, symbol, cycle_id, anchor_kind, anchor_hour, entry_price)
+        VALUES ('long', $2, $1, 'chk0', $3, 0.24958)
         """,
         stale_id,
         stale_sym,
@@ -645,22 +646,31 @@ async def test_binance_label_and_anchor_backfills_skip_pre_live(bn_db):
         "fall_metrics=NULL, rise_type=NULL, top_type=NULL, st_type_basis=NULL"
     )
 
-    fall_res = await backfill_fall_labels.run_backfill(
-        conn, apply=True, recompute=True, venue="binance"
+    fall_res = await backfill_fall_labels.backfill_fall_labels(
+        conn, apply=True, recompute=True, sleep_seconds=0, venue="binance"
     )
     assert fall_res["skipped_pre_live"] == 1
-    assert fall_res["processed"] == 1
+    assert fall_res["classified"] == 1
+    assert fall_res["updated"] == 1
 
-    st_res = await backfill_st_labels.run_backfill(
-        conn, apply=True, recompute=True, venue="binance"
+    st_res = await backfill_st_labels.backfill_st_labels(
+        conn, apply=True, recompute=True, sleep_seconds=0, venue="binance"
     )
     assert st_res["skipped_pre_live"] == 1
-    assert st_res["processed"] == 1
+    assert st_res["classified"] == 1
+    assert st_res["updated"] == 1
 
-    anchor_res = await backfill_case_anchors.run_backfill(
-        conn, apply=True, recompute=True, venue="binance"
+    anchor_res = await backfill_case_anchors.backfill_case_anchors(
+        conn,
+        start=BINANCE_DEFAULT_START,
+        now=live_start + 40 * HOUR,
+        apply=True,
+        skip_signals=True,
+        sleep_seconds=0,
+        venue="binance",
     )
     assert anchor_res["skipped_pre_live"] == 1
+    assert anchor_res["cycles_scanned"] == 2
 
     pre_row = await conn.fetchrow(
         "SELECT fall_type, rise_type, top_type, st_type_basis "
