@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { sourceNames as analysisSourceNames } from '../analysis';
 import { sourceNames as librarySourceNames } from './library';
 import fixture from '../../e2e/fixtures/pipeline.json';
-import { finalLag, healthCell, pipelineNumber, pipelineSources, pipelineVerdict, referenceBaseNames, sourceNonValid, statusPresentation, storageRowCount, type PipelineStatus } from './pipeline';
+import { finalLag, healthCell, pipelineNumber, pipelineSources, pipelineVerdict, referenceBaseNames, sourceNonValid, statusOrder, statusPresentation, storageRowCount, type PipelineStatus } from './pipeline';
 const NOW=Date.parse(fixture.time);
 function clean(){
   const data=structuredClone(fixture) as PipelineStatus;
@@ -116,4 +116,19 @@ it('reports ok for Binance pipeline payloads without OKX trade_shards and with t
     completeness:null,
   };
   expect(pipelineVerdict(data,NOW).level).toBe('ok');
+});
+
+it('treats SOURCE_GAP as non-error grey status without triggering pipeline warnings',()=>{
+  expect(statusOrder.indexOf('SOURCE_GAP')).toBe(statusOrder.indexOf('NOT_COLLECTED')+1);
+  expect(sourceNonValid('als',{VALID:10,SOURCE_GAP:2})).toBe(0);
+  expect(sourceNonValid('tps',{VALID:10,SOURCE_GAP:2,STALE:1})).toBe(1);
+  expect(statusPresentation('SOURCE_GAP','als')).toEqual({label:'币安未提供',className:'null',unit:'合约分钟'});
+
+  const data=clean();
+  data.venue='binance';
+  data.sources!.als={VALID:17338,SOURCE_GAP:2};
+  data.sources!.tps={VALID:17337,SOURCE_GAP:3};
+  const verdict=pipelineVerdict(data,NOW);
+  expect(verdict.level).toBe('ok');
+  expect(verdict.reasons.some(reason=>reason.includes('存在非有效行'))).toBe(false);
 });

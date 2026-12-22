@@ -19,6 +19,7 @@ import {
 } from '../signal/pipeline';
 import {
   checkTitle,
+  integritySourceGapCount,
   qualityVerdict,
   queueWait,
   queueWaitText,
@@ -183,12 +184,14 @@ const getNarrow = () =>
 function HealthRow({
   label,
   value,
+  note,
   level,
   title,
   sub,
 }: {
   label: string;
   value: string;
+  note?: string;
   level: CombinedHealthLevel;
   title?: string;
   sub?: string;
@@ -199,6 +202,7 @@ function HealthRow({
         <span className="dn-health-row-label">{label}</span>
         <span className="dn-health-row-right">
           <span className="dn-health-row-val">{value}</span>
+          {note && <span className="dn-health-row-note">{note}</span>}
           <span
             className={`dn-health-dot is-${level}`}
             aria-label={combinedHealthWords[level]}
@@ -261,6 +265,7 @@ function HealthDetailsBody({
   const failKeys = latestIntegrity ? Object.keys(latestIntegrity.failures) : [];
   const errKeys = latestIntegrity ? Object.keys(latestIntegrity.errors) : [];
   let integrityText = '—';
+  let integrityNote: string | undefined;
   let integritySub: string | undefined;
   let integrityLvl: CombinedHealthLevel = 'unknown';
   if (quality) {
@@ -269,6 +274,10 @@ function HealthDetailsBody({
       integrityText = bn.value;
       integritySub = bn.sub;
       integrityLvl = bn.rowLevel;
+      const sourceGapCount = integritySourceGapCount(latestIntegrity);
+      if (sourceGapCount > 0) {
+        integrityNote = `币安未提供 ${sourceGapCount} 期`;
+      }
     } else if (!latestIntegrity) {
       integrityText = '暂无记录';
       integrityLvl = quality.integrity.runs === null ? 'unknown' : 'warn';
@@ -378,6 +387,7 @@ function HealthDetailsBody({
         <HealthRow
           label="最近完整性检查"
           value={integrityText}
+          note={integrityNote}
           level={integrityLvl}
           sub={integritySub}
         />

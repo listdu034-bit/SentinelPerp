@@ -27,6 +27,7 @@ import {
   checksForVenue,
   checkTitle,
   detail,
+  integritySourceGapCount,
   logIssueName,
   summarizeBinanceIntegrity,
   type IntegrityRun,
@@ -2788,4 +2789,136 @@ it('exposes Binance-specific check metadata without OKX wording while keeping OK
   expect(detail({ data_type: 'integrity', issue_type: 'integrity_missing_oi', details: { count: 5 } })).toBe('缺 5 行持仓量');
   expect(detail({ data_type: 'integrity', issue_type: 'integrity_missing_ratio', details: { count: 8 } })).toBe('缺 8 行多空比');
   expect(detail({ data_type: 'integrity', issue_type: 'integrity_recompute', details: { count: 2 } })).toBe('2 处重算不一致');
+});
+
+it('shows muted Binance source-gap note on clean integrity row without changing green chip or dot', async () => {
+  const realNow = Date.now;
+  const now = Date.parse(nowIso);
+  vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    const bnPipeline = makeBinancePipelineFixture();
+    const runWithGaps = makeBinanceIntegrityRun({
+      source_gaps: {
+        count: 2,
+        examples: [
+          { symbol: 'SUNUSDT', time: '2026-12-15T14:20:00Z' },
+          { symbol: 'GASUSDT', time: '2026-12-15T14:15:00Z' },
+        ],
+      },
+    });
+    expect(integritySourceGapCount(runWithGaps)).toBe(2);
+    expect(integritySourceGapCount(makeBinanceIntegrityRun({ source_gaps: 3 }))).toBe(3);
+    expect(integritySourceGapCount(makeBinanceIntegrityRun({ source_gaps: { count: 0, examples: [] } }))).toBe(0);
+    expect(integritySourceGapCount(makeBinanceIntegrityRun())).toBe(0);
+    expect(integritySourceGapCount(null)).toBe(0);
+
+    const qualityWithGaps: QualityOverview = {
+      time: nowIso,
+      integrity: { runs: [runWithGaps], latest: runWithGaps },
+      queue: null,
+      events: { start: '2026-12-14T14:35:00Z', end: nowIso, groups: [] },
+      degraded: false,
+    };
+
+    expect(combineHealthVerdicts(bnPipeline, qualityWithGaps, now).level).toBe('ok');
+
+    apiMock.onGet('/status/pipeline').reply(200, bnPipeline);
+    apiMock.onGet('/quality/overview').reply(200, qualityWithGaps);
+
+    renderDesk();
+    const banner = screen.getByRole('region', { name: '交易台概览' });
+    const chip = await within(banner).findByRole('button', { name: '系统 正常' });
+    expect(chip.className).toContain('is-ok');
+    expect(chip.getAttribute('data-health-level')).toBe('ok');
+
+    fireEvent.click(chip);
+    const popover = await screen.findByLabelText('系统健康');
+    const integrityRow = within(popover).getByText('最近完整性检查').closest('.dn-health-row') as HTMLElement;
+    expect(within(integrityRow).getByText(/· 通过$/)).toBeTruthy();
+    const note = integrityRow.querySelector('.dn-health-row-note');
+    expect(note?.textContent).toBe('币安未提供 2 期');
+    const dot = integrityRow.querySelector('.dn-health-dot');
+    expect(dot?.className).toContain('is-ok');
+    expect(dot?.getAttribute('aria-label')).toBe('正常');
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+it('omits Binance source-gap note when source_gaps is zero or absent', async () => {
+  const realNow = Date.now;
+  const now = Date.parse(nowIso);
+  vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    const bnPipeline = makeBinancePipelineFixture();
+    for (const run of [
+      makeBinanceIntegrityRun({ source_gaps: { count: 0, examples: [] } }),
+      makeBinanceIntegrityRun(),
+    ]) {
+      cleanup();
+      const quality: QualityOverview = {
+        time: nowIso,
+        integrity: { runs: [run], latest: run },
+        queue: null,
+        events: { start: '2026-12-14T14:35:00Z', end: nowIso, groups: [] },
+        degraded: false,
+      };
+      apiMock.onGet('/status/pipeline').reply(200, bnPipeline);
+      apiMock.onGet('/quality/overview').reply(200, quality);
+
+      renderDesk();
+      const banner = screen.getByRole('region', { name: '交易台概览' });
+      const chip = await within(banner).findByRole('button', { name: '系统 正常' });
+      fireEvent.click(chip);
+      const popover = await screen.findByLabelText('系统健康');
+      const integrityRow = within(popover).getByText('最近完整性检查').closest('.dn-health-row') as HTMLElement;
+      expect(within(integrityRow).getByText(/· 通过$/)).toBeTruthy();
+      expect(within(integrityRow).queryByText(/币安未提供/)).toBeNull();
+      expect(integrityRow.querySelector('.dn-health-row-note')).toBeNull();
+    }
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+it('keeps Binance system chip and als source dot green when als has only VALID and SOURCE_GAP', async () => {
+  const realNow = Date.now;
+  const now = Date.parse(nowIso);
+  vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    const basePipeline = makeBinancePipelineFixture();
+    const bnPipeline = makeBinancePipelineFixture({
+      sources: {
+        ...basePipeline.sources!,
+        als: { VALID: 100, SOURCE_GAP: 3 },
+      },
+    });
+    const run = makeBinanceIntegrityRun();
+    const quality: QualityOverview = {
+      time: nowIso,
+      integrity: { runs: [run], latest: run },
+      queue: null,
+      events: { start: '2026-12-14T14:35:00Z', end: nowIso, groups: [] },
+      degraded: false,
+    };
+
+    expect(combineHealthVerdicts(bnPipeline, quality, now).level).toBe('ok');
+
+    apiMock.onGet('/status/pipeline').reply(200, bnPipeline);
+    apiMock.onGet('/quality/overview').reply(200, quality);
+
+    renderDesk();
+    const banner = screen.getByRole('region', { name: '交易台概览' });
+    const chip = await within(banner).findByRole('button', { name: '系统 正常' });
+    expect(chip.className).toContain('is-ok');
+    expect(chip.getAttribute('data-health-level')).toBe('ok');
+
+    fireEvent.click(chip);
+    const popover = await screen.findByLabelText('系统健康');
+    const sourcesGroup = within(popover).getByLabelText('10 个数据源状态');
+    const alsDot = within(sourcesGroup).getByLabelText('散户多空比（人数） 正常');
+    expect(alsDot.className).toContain('is-ok');
+  } finally {
+    Date.now = realNow;
+  }
 });

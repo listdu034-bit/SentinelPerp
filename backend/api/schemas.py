@@ -232,6 +232,11 @@ class RecomputeQueue(BaseModel):
     )
 
 
+class IntegritySourceGaps(BaseModel):
+    count: int = 0
+    examples: list[dict[str, str]] = Field(default_factory=list)
+
+
 class IntegrityRun(BaseModel):
     time: datetime
     finished: datetime
@@ -242,6 +247,7 @@ class IntegrityRun(BaseModel):
     queue: RecomputeQueue | None
     recompute_minute: datetime | None = None
     recompute_rows: int | None = None
+    source_gaps: IntegritySourceGaps | None = None
 
 
 class IntegrityHistory(BaseModel):
