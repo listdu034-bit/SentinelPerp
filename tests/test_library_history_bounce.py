@@ -53,7 +53,7 @@ def _pump_bars(start: datetime, base: float = 100.0):
 # ---------------------------------------------------------------------------
 
 
-def test_cycles_backfill_arguments_venue_and_replace():
+def test_cycles_backfill_arguments_venue_and_replace(capsys):
     okx_args = cycles_backfill.arguments([])
     assert okx_args.venue == "okx"
     assert okx_args.replace is False
@@ -74,6 +74,12 @@ def test_cycles_backfill_arguments_venue_and_replace():
 
     with pytest.raises(SystemExit):
         cycles_backfill.arguments(["--venue", "okx", "--replace"])
+
+    with pytest.raises(SystemExit):
+        cycles_backfill.arguments(["--help"])
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "M2_SCHEDULER_ENABLED=false" in help_text
+    assert "Pause the api scheduler" in help_text
 
 
 def test_is_pre_live_cycle_boundary():
@@ -415,11 +421,18 @@ async def test_binance_live_run_keeps_pre_live_cycles_without_labels(bn_db):
     assert row["status"] == "complete"
     assert row["trigger_at"] < LIVE_HOURLY_START
     assert row["start_at"] < LIVE_HOURLY_START
-    # Pre-live gating: S/T/F labels stay NULL
+    # Pre-live gating: S/T/F labels stay NULL and no AI analysis job is queued
     assert row["fall_type"] is None
     assert row["rise_type"] is None
     assert row["top_type"] is None
     assert row["st_type_basis"] is None
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_analyses WHERE cycle_id = $1",
+            row["id"],
+        )
+        == 0
+    )
 
     # API list + detail on Binance report type_insufficient=True and NULL labels
     app = FastAPI()
@@ -561,6 +574,7 @@ async def test_binance_backfill_dry_run_and_replace_isolates_public_schema(bn_db
     assert dry["total"] == 2
     assert dry["pre_live_count"] == 1
     assert dry["live_count"] == 1
+    assert dry["analysis_estimate"]["maximum_new_jobs"] == 1
     assert {item["symbol"] for item in dry["preview"]} == {pre_sym, live_sym}
     assert (
         await conn.fetchval(
@@ -584,7 +598,7 @@ async def test_binance_backfill_dry_run_and_replace_isolates_public_schema(bn_db
     assert applied["total"] == 2
 
     bn_rows = await conn.fetch(
-        "SELECT symbol, start_at, fall_type, rise_type, top_type, st_type_basis "
+        "SELECT id, symbol, start_at, fall_type, rise_type, top_type, st_type_basis "
         "FROM bn.library_cycles ORDER BY start_at"
     )
     assert [r["symbol"] for r in bn_rows] == [pre_sym, live_sym]
@@ -593,6 +607,15 @@ async def test_binance_backfill_dry_run_and_replace_isolates_public_schema(bn_db
     assert bn_rows[0]["rise_type"] is None
     assert bn_rows[0]["top_type"] is None
     assert bn_rows[0]["st_type_basis"] is None
+
+    # Pre-live cycle has NO pending AI analysis; live cycle DOES have one
+    analysis_cycle_ids = [
+        r["cycle_id"]
+        for r in await conn.fetch(
+            "SELECT cycle_id FROM bn.library_cycle_analyses ORDER BY cycle_id"
+        )
+    ]
+    assert analysis_cycle_ids == [bn_rows[1]["id"]]
 
     # Stale INIT bounce and anchor are gone from bn.*
     assert (

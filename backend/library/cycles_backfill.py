@@ -1,4 +1,10 @@
-"""Backfill the permanent cycle library from local hourly features and legacy cases."""
+"""Backfill the permanent cycle library from local hourly features and legacy cases.
+
+Operational note for ``--venue binance --replace --apply``: pause the ``api``
+scheduler (or set ``M2_SCHEDULER_ENABLED=false``) for the duration of the
+replace run so live jobs such as ``cycle_watch`` never read an empty or
+half-rebuilt ``bn.library_cycles``.
+"""
 
 import argparse
 import asyncio
@@ -583,7 +589,12 @@ async def backfill(
             }
             for record, _, _ in plans[:25]
         ]
-        complete = result["counts_by_status"]["complete"]
+        complete = sum(
+            1
+            for record, _, _ in plans
+            if record["status"] == "complete"
+            and not is_pre_live_cycle(record["start_at"], venue=venue)
+        )
         result["analysis_estimate"] = {
             "maximum_new_jobs": complete,
             "input_tokens_assumed_per_job": 3000,
@@ -611,7 +622,8 @@ def arguments(argv=None):
         action="store_true",
         default=None,
         help="replace bn.* cycles before rebuilding (default on --venue binance; "
-        "forbidden on --venue okx)",
+        "forbidden on --venue okx). Pause the api scheduler (or set "
+        "M2_SCHEDULER_ENABLED=false) while --replace runs.",
     )
     parser.add_argument(
         "--no-replace",

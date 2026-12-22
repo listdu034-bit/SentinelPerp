@@ -272,11 +272,11 @@ async def finish_snapshot(
                 await compute_and_store_fall_label(db, cycle, venue=venue)
             if dict(cycle).get("st_type_basis") is None:
                 await compute_and_store_st_labels(db, cycle, venue=venue)
-        await db.execute(
-            "INSERT INTO library_cycle_analyses (cycle_id) VALUES ($1) "
-            "ON CONFLICT (cycle_id) DO NOTHING",
-            cycle["id"],
-        )
+            await db.execute(
+                "INSERT INTO library_cycle_analyses (cycle_id) VALUES ($1) "
+                "ON CONFLICT (cycle_id) DO NOTHING",
+                cycle["id"],
+            )
     return profile_seconds
 
 
