@@ -26,6 +26,7 @@ from typing import Any
 
 import asyncpg
 
+from backend.binance.features import is_pre_live_cycle
 from backend.features.hourly import HOUR, floor_hour
 from backend.library.case_anchors import (
     HOURLY_TIMEOUT_SQL,
@@ -128,8 +129,15 @@ async def backfill_case_anchors(
     skip_signals: bool = False,
     batch_size: int = DEFAULT_BATCH_SIZE,
     sleep_seconds: float = DEFAULT_SLEEP_SECONDS,
+    venue: str = "okx",
 ) -> dict[str, Any]:
     """Backfill historical anchors and optionally score them causally."""
+    if venue == "binance":
+        schemas = list(await db.fetchval("SELECT current_schemas(false)"))
+        if not schemas or schemas[0] != "bn":
+            raise RuntimeError(
+                f"Binance case-anchor backfill requires bn search_path, got {schemas}"
+            )
     cur_now = now or datetime.now(timezone.utc)
     excluded = list(EXCLUDED_SYMBOLS)
     latest_cap = floor_hour(cur_now) - HOUR
@@ -137,8 +145,10 @@ async def backfill_case_anchors(
     if latest_pub is None:
         return {
             "mode": "apply" if apply else "dry-run",
+            "venue": venue,
             "start": start.isoformat(),
             "cycles_scanned": 0,
+            "skipped_pre_live": 0,
             "anchors_found": {"long": 0, "short": 0},
             "anchors_inserted": {"long": 0, "short": 0},
             "anchors_labeled": {"long": 0, "short": 0},
@@ -152,6 +162,7 @@ async def backfill_case_anchors(
     alt_short_cache: dict[datetime, float | None] = {}
 
     cycles_scanned = 0
+    skipped_pre_live = 0
     anchors_found = {"long": 0, "short": 0}
     anchors_inserted = {"long": 0, "short": 0}
     anchors_labeled = {"long": 0, "short": 0}
@@ -169,6 +180,9 @@ async def backfill_case_anchors(
             cycles_scanned += 1
             cyc_dict = dict(cyc)
             start_at: datetime = cyc_dict["start_at"]
+            if is_pre_live_cycle(start_at, venue=venue):
+                skipped_pre_live += 1
+                continue
             end_at: datetime | None = cyc_dict.get("end_at")
             fetch_end = (
                 min(latest_pub, end_at + 49 * HOUR)
@@ -370,8 +384,10 @@ async def backfill_case_anchors(
 
     return {
         "mode": "apply" if apply else "dry-run",
+        "venue": venue,
         "start": start.isoformat(),
         "cycles_scanned": cycles_scanned,
+        "skipped_pre_live": skipped_pre_live,
         "anchors_found": anchors_found,
         "anchors_inserted": anchors_inserted,
         "anchors_labeled": anchors_labeled,
@@ -384,6 +400,12 @@ async def backfill_case_anchors(
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--apply", action="store_true", help="Write rows to DB.")
+    parser.add_argument(
+        "--venue",
+        choices=("okx", "binance"),
+        default="okx",
+        help="Target venue schema (okx=public, binance=bn).",
+    )
     parser.add_argument(
         "--start",
         default=DEFAULT_START,
@@ -419,9 +441,12 @@ async def main(args):
     if "DATABASE_URL" not in os.environ:
         print("DATABASE_URL is required", file=sys.stderr)
         raise SystemExit(2)
+    server_settings = {"application_name": f"backfill_case_anchors_{args.venue}"}
+    if args.venue == "binance":
+        server_settings["search_path"] = "bn,public"
     db = await asyncpg.connect(
         os.environ["DATABASE_URL"],
-        server_settings={"application_name": "backfill_case_anchors"},
+        server_settings=server_settings,
     )
     try:
         summary = await backfill_case_anchors(
@@ -431,6 +456,7 @@ async def main(args):
             skip_signals=args.skip_signals,
             batch_size=args.batch_size,
             sleep_seconds=args.sleep,
+            venue=args.venue,
         )
         print(json.dumps(summary, indent=2, ensure_ascii=False), flush=True)
     finally:

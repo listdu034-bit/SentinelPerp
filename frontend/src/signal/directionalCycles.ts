@@ -1,5 +1,7 @@
 export type AnalysisStatus = 'pending' | 'running' | 'completed' | 'failed' | null;
 
+export const PRE_LIVE_DATA_NOTE = '12-21 前无爆仓和盘口数据';
+
 export const cycleTypes = {
   squeeze: { label: '轧空型', rule: '拉升时散户多空比下降，且空头爆仓多于多头。' },
   new_money: { label: '新资金型', rule: '拉升时持仓量增加至少 20%，且未满足轧空型条件。' },

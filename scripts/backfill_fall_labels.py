@@ -21,6 +21,7 @@ from collections import Counter
 
 import asyncpg
 
+from backend.binance.features import is_pre_live_cycle
 from backend.library.fall_labels import (
     FALL_BASIS,
     FALL_HOURLY_SQL,
@@ -36,7 +37,8 @@ DEFAULT_BATCH_SIZE = 25
 DEFAULT_SLEEP_SECONDS = 0.1
 
 CANDIDATES_SQL = """
-SELECT id, symbol, status, extreme_at, extreme_price, low_at, low_price, fall_type
+SELECT id, symbol, status, start_at, extreme_at, extreme_price,
+       low_at, low_price, fall_type
 FROM library_cycles
 WHERE direction = 'up'
   AND status = 'complete'
@@ -54,14 +56,22 @@ async def backfill_fall_labels(
     recompute: bool = False,
     batch_size: int = DEFAULT_BATCH_SIZE,
     sleep_seconds: float = DEFAULT_SLEEP_SECONDS,
+    venue: str = "okx",
 ) -> dict[str, object]:
     """Classify completed cycles in small batches with a pause between cycles."""
+    if venue == "binance":
+        schemas = list(await db.fetchval("SELECT current_schemas(false)"))
+        if not schemas or schemas[0] != "bn":
+            raise RuntimeError(
+                f"Binance fall-label backfill requires bn search_path, got {schemas}"
+            )
     by_type: Counter[str] = Counter()
     by_basis: Counter[str] = Counter()
     scanned = 0
     classified = 0
     updated = 0
     skipped = 0
+    skipped_pre_live = 0
     batches = 0
     last_id = 0
 
@@ -73,6 +83,10 @@ async def backfill_fall_labels(
         for row in rows:
             last_id = row["id"]
             scanned += 1
+            if is_pre_live_cycle(row["start_at"], venue=venue):
+                skipped += 1
+                skipped_pre_live += 1
+                continue
             extreme_at = row["extreme_at"]
             low_at = row["low_at"]
             extreme_price = row["extreme_price"]
@@ -127,12 +141,14 @@ async def backfill_fall_labels(
 
     return {
         "mode": "apply" if apply else "dry-run",
+        "venue": venue,
         "recompute": recompute,
         "batches": batches,
         "scanned": scanned,
         "classified": classified,
         "updated": updated,
         "skipped": skipped,
+        "skipped_pre_live": skipped_pre_live,
         "by_fall_type": {key: by_type.get(key, 0) for key in FALL_TYPES},
         "by_basis": {key: by_basis.get(key, 0) for key in FALL_BASIS},
     }
@@ -141,6 +157,12 @@ async def backfill_fall_labels(
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--apply", action="store_true", help="Write updates.")
+    parser.add_argument(
+        "--venue",
+        choices=("okx", "binance"),
+        default="okx",
+        help="Target venue schema (okx=public, binance=bn).",
+    )
     parser.add_argument(
         "--recompute",
         action="store_true",
@@ -170,9 +192,12 @@ async def main(args):
     if "DATABASE_URL" not in os.environ:
         print("DATABASE_URL is required", file=sys.stderr)
         raise SystemExit(2)
+    server_settings = {"application_name": f"backfill_fall_labels_{args.venue}"}
+    if args.venue == "binance":
+        server_settings["search_path"] = "bn,public"
     db = await asyncpg.connect(
         os.environ["DATABASE_URL"],
-        server_settings={"application_name": "backfill_fall_labels"},
+        server_settings=server_settings,
     )
     try:
         summary = await backfill_fall_labels(
@@ -181,6 +206,7 @@ async def main(args):
             recompute=args.recompute,
             batch_size=args.batch_size,
             sleep_seconds=args.sleep,
+            venue=args.venue,
         )
         print(json.dumps(summary, indent=2, ensure_ascii=False), flush=True)
     finally:
