@@ -62,28 +62,9 @@ function renderCard(props: { totalEq?: number | null; availUsdt?: number | null 
   );
 }
 
-it('renders off state, dual long/short leverage sliders, three risk steppers, live rules text, and arms', async () => {
-  let state = makeStatus();
-  const putBodies: Array<Record<string, unknown>> = [];
+it('renders off state, dual long/short leverage sliders, three risk steppers, live rules text, and keeps arming disabled with no signal source', async () => {
+  const state = makeStatus();
   mock.onGet(LIVE_AUTO_ENDPOINT).reply(() => [200, state]);
-  mock.onPut(LIVE_AUTO_ENDPOINT).reply(config => {
-    const body = JSON.parse(config.data);
-    putBodies.push(body);
-    state = makeStatus({
-      armed: body.enabled,
-      allow_long: body.allow_long,
-      allow_short: body.allow_short,
-      order_source: body.order_source,
-      auto_leverage: body.long_leverage,
-      long_leverage: body.long_leverage,
-      short_leverage: body.short_leverage,
-      max_positions: body.jev_max_positions,
-      jev_max_positions: body.jev_max_positions,
-      daily_loss_pct: body.daily_loss_pct,
-      cooldown_hours: body.cooldown_hours,
-    });
-    return [200, state];
-  });
 
   renderCard({ totalEq: 1200 });
   const card = screen.getByRole('region', { name: '实盘自动下单' });
@@ -96,8 +77,10 @@ it('renders off state, dual long/short leverage sliders, three risk steppers, li
 
   expect(within(card).queryByRole('slider', { name: '杠杆倍数' })).toBeNull();
   expect(within(card).queryByLabelText('每单比例')).toBeNull();
+  expect(within(card).queryByRole('radiogroup', { name: '实盘下单来源' })).toBeNull();
+  expect(within(card).queryByText(/Jev|规则前 2/)).toBeNull();
   expect(
-    within(card).getByText('前瞻样本不足（2027-01-25 复查），开启即用真实资金'),
+    within(card).getByText('旧规则已移除，当前无可用信号来源，自动下单已停用'),
   ).toBeTruthy();
   expect(
     within(card).getByText(
@@ -139,35 +122,8 @@ it('renders off state, dual long/short leverage sliders, three risk steppers, li
   fireEvent.click(within(card).getByRole('switch', { name: '允许做多' }));
   fireEvent.change(longSlider, { target: { value: '7' } });
   fireEvent.change(shortSlider, { target: { value: '4' } });
-  expect(armBtn.disabled).toBe(false);
-
-  fireEvent.click(armBtn);
-  const dialog = await screen.findByRole('dialog', { name: '确认开启实盘自动交易' });
-  expect(within(dialog).getByText(/每仓 = 总权益 ÷ 3/)).toBeTruthy();
-  expect(within(dialog).getByText(/做多 7 倍 \/ 做空 4 倍逐仓/)).toBeTruthy();
-  const confirmBtn = within(dialog).getByRole('button', { name: '确认开启' }) as HTMLButtonElement;
-  expect(confirmBtn.disabled).toBe(true);
-
-  const input = within(dialog).getByLabelText(`请输入「${LIVE_ARM_CONFIRM_PHRASE}」确认`);
-  fireEvent.change(input, { target: { value: LIVE_ARM_CONFIRM_PHRASE } });
-  fireEvent.click(confirmBtn);
-  await waitFor(() => {
-    expect(putBodies).toHaveLength(1);
-    expect(putBodies[0]).toEqual({
-      enabled: true,
-      allow_long: true,
-      allow_short: false,
-      order_source: 'jev',
-      long_leverage: 7,
-      short_leverage: 4,
-      jev_max_positions: 3,
-      daily_loss_pct: 0.04,
-      cooldown_hours: 23,
-      confirm: LIVE_ARM_CONFIRM_PHRASE,
-    });
-    expect('pct' in putBodies[0]).toBe(false);
-  });
-  expect(await within(card).findByText('运行中')).toBeTruthy();
+  // Arming stays disabled because old rules / signal sources are removed.
+  expect(armBtn.disabled).toBe(true);
 });
 
 it('renders disarm reason pill, active/closed trades, and stop button works', async () => {
@@ -262,7 +218,6 @@ it('shows per-slider safe warnings and requires confirm ONLY on risk increases w
       armed: body.enabled,
       allow_long: body.allow_long,
       allow_short: body.allow_short,
-      order_source: body.order_source,
       auto_leverage: body.long_leverage,
       long_leverage: body.long_leverage,
       short_leverage: body.short_leverage,

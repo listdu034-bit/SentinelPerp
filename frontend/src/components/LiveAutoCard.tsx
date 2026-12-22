@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
 import type {
-  AutoOrderSource,
   LiveAutoLeverage,
   LiveAutoSafeLeverage,
   LiveAutoStatusResponse,
@@ -15,7 +14,7 @@ export const LIVE_AUTO_ENDPOINT = '/api/exchanges/okx/bot/live-auto';
 export const LIVE_AUTO_QUERY_KEY = ['okx-live-auto-bot'] as const;
 export const LIVE_ARM_CONFIRM_PHRASE = '开启实盘自动交易';
 
-const BANNER_TEXT = '前瞻样本不足（2027-01-25 复查），开启即用真实资金';
+const BANNER_TEXT = '旧规则已移除，当前无可用信号来源，自动下单已停用';
 const TRADING_DISABLED_REASON = '当前数据源为币安，OKX 下单已停用';
 const DEFAULT_MAX_LEVERAGE = 20;
 const DEFAULT_SAFE_LEVERAGE: LiveAutoSafeLeverage = { long: 7, short: 4 };
@@ -143,7 +142,6 @@ function statePillText(bot?: LiveAutoStatusResponse): { text: string; tone: 'arm
 interface PendingSettings {
   allowLong: boolean;
   allowShort: boolean;
-  orderSource: AutoOrderSource;
   longLeverage: LiveAutoLeverage;
   shortLeverage: LiveAutoLeverage;
   maxPositions: number;
@@ -170,7 +168,6 @@ export default function LiveAutoCard({
 
   const [draftLong, setDraftLong] = useState(false);
   const [draftShort, setDraftShort] = useState(false);
-  const [draftSource, setDraftSource] = useState<AutoOrderSource>('jev');
   const [draftLongLev, setDraftLongLev] = useState<LiveAutoLeverage>(1);
   const [draftShortLev, setDraftShortLev] = useState<LiveAutoLeverage>(1);
   const [draftMaxPositions, setDraftMaxPositions] = useState<number>(MAX_POSITIONS);
@@ -183,7 +180,6 @@ export default function LiveAutoCard({
 
   const maxLeverage = resolveMaxLeverage(bot);
   const safeLeverage = resolveSafeLeverage(bot);
-  const savedSource: AutoOrderSource = bot?.order_source === 'rule_top2' ? 'rule_top2' : 'jev';
   const savedLongLev = clampLeverage(bot?.long_leverage ?? bot?.auto_leverage, maxLeverage);
   const savedShortLev = clampLeverage(bot?.short_leverage ?? bot?.auto_leverage, maxLeverage);
   const savedMaxPositions = clampInt(
@@ -210,7 +206,6 @@ export default function LiveAutoCard({
     const cap = resolveMaxLeverage(bot);
     setDraftLong(bot.allow_long);
     setDraftShort(bot.allow_short);
-    setDraftSource(bot.order_source === 'rule_top2' ? 'rule_top2' : 'jev');
     setDraftLongLev(clampLeverage(bot.long_leverage ?? bot.auto_leverage, cap));
     setDraftShortLev(clampLeverage(bot.short_leverage ?? bot.auto_leverage, cap));
     setDraftMaxPositions(
@@ -231,7 +226,6 @@ export default function LiveAutoCard({
     bot?.armed,
     bot?.allow_long,
     bot?.allow_short,
-    bot?.order_source,
     bot?.auto_leverage,
     bot?.long_leverage,
     bot?.short_leverage,
@@ -247,9 +241,7 @@ export default function LiveAutoCard({
   const tradingDisabledReason = bot?.trading_disabled_reason?.trim() || TRADING_DISABLED_REASON;
   const editDisabled = busy || isTradingDisabled;
   const stopDisabled = busy || (isTradingDisabled && !bot?.armed);
-  const hasSide = draftLong || draftShort;
-  const needsJevKey = draftSource === 'jev' && !bot?.jev_key_configured;
-  const canArm = Boolean(bot?.key_configured) && hasSide && !needsJevKey && !isTradingDisabled;
+  const canArm = false;
   const ticks = leverageTicks(maxLeverage);
   const longLevWarn = sideLeverageWarning('long', draftLongLev, safeLeverage.long);
   const shortLevWarn = sideLeverageWarning('short', draftShortLev, safeLeverage.short);
@@ -264,7 +256,6 @@ export default function LiveAutoCard({
     return {
       allowLong: draftLong,
       allowShort: draftShort,
-      orderSource: draftSource,
       longLeverage: draftLongLev,
       shortLeverage: draftShortLev,
       maxPositions: draftMaxPositions,
@@ -278,7 +269,6 @@ export default function LiveAutoCard({
     if (!bot) return;
     setDraftLong(bot.allow_long);
     setDraftShort(bot.allow_short);
-    setDraftSource(savedSource);
     setDraftLongLev(savedLongLev);
     setDraftShortLev(savedShortLev);
     setDraftMaxPositions(savedMaxPositions);
@@ -291,7 +281,6 @@ export default function LiveAutoCard({
     return (
       next.allowLong !== bot.allow_long ||
       next.allowShort !== bot.allow_short ||
-      next.orderSource !== savedSource ||
       next.longLeverage !== savedLongLev ||
       next.shortLeverage !== savedShortLev ||
       next.maxPositions !== savedMaxPositions ||
@@ -304,10 +293,8 @@ export default function LiveAutoCard({
     if (!bot?.armed) return false;
     const addingSide =
       (next.allowLong && !bot.allow_long) || (next.allowShort && !bot.allow_short);
-    const changingSource = next.orderSource !== savedSource;
     return (
       addingSide ||
-      changingSource ||
       next.longLeverage > savedLongLev ||
       next.shortLeverage > savedShortLev ||
       next.maxPositions > savedMaxPositions ||
@@ -324,7 +311,6 @@ export default function LiveAutoCard({
         enabled,
         allow_long: next.allowLong,
         allow_short: next.allowShort,
-        order_source: next.orderSource,
         long_leverage: next.longLeverage,
         short_leverage: next.shortLeverage,
         jev_max_positions: next.maxPositions,
@@ -385,15 +371,6 @@ export default function LiveAutoCard({
       return;
     }
     applyArmedChange(currentDraft({ allowLong: nextLong, allowShort: nextShort }));
-  }
-
-  function handleSourceChange(nextSource: AutoOrderSource) {
-    if (nextSource === draftSource) return;
-    if (!bot?.armed) {
-      setDraftSource(nextSource);
-      return;
-    }
-    applyArmedChange(currentDraft({ orderSource: nextSource }));
   }
 
   function handleMaxPositionsChange(raw: number, commitIfArmed: boolean) {
@@ -527,30 +504,6 @@ export default function LiveAutoCard({
                 onClick={() => handleSideToggle('short')}
               >
                 做空：{draftShort ? '开' : '关'}
-              </button>
-            </div>
-
-            <div className="live-auto-group" role="radiogroup" aria-label="实盘下单来源">
-              <span className="live-auto-label">下单来源</span>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={draftSource === 'jev'}
-                className={`live-auto-btn${draftSource === 'jev' ? ' is-active' : ''}`}
-                disabled={editDisabled}
-                onClick={() => handleSourceChange('jev')}
-              >
-                Jev（默认）
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={draftSource === 'rule_top2'}
-                className={`live-auto-btn${draftSource === 'rule_top2' ? ' is-active' : ''}`}
-                disabled={editDisabled}
-                onClick={() => handleSourceChange('rule_top2')}
-              >
-                规则前 2
               </button>
             </div>
           </div>
@@ -828,12 +781,6 @@ export default function LiveAutoCard({
             ) : (
               <>
                 {!bot.key_configured && <span className="live-auto-warn">需先配置实盘 OKX 密钥</span>}
-                {!hasSide && !bot.armed && (
-                  <span className="live-auto-warn">请至少开启做多或做空方向后再启动</span>
-                )}
-                {needsJevKey && (
-                  <span className="live-auto-warn">未配置 Jev Key，无法以 Jev 来源开启</span>
-                )}
               </>
             )}
           </div>
@@ -985,7 +932,6 @@ export default function LiveAutoCard({
               {[confirmModal.allowLong ? '做多' : null, confirmModal.allowShort ? '做空' : null]
                 .filter(Boolean)
                 .join(' / ')}
-              {' · '}来源：{confirmModal.orderSource === 'jev' ? 'Jev' : '规则前 2'}
               {' · '}每仓 = 总权益 ÷ {confirmModal.maxPositions}（余额不足按可用） · 做多{' '}
               {confirmModal.longLeverage} 倍 / 做空 {confirmModal.shortLeverage} 倍逐仓 · 日亏{' '}
               {confirmModal.dailyLossPctInt}% · 冷却 {confirmModal.cooldownHours}h

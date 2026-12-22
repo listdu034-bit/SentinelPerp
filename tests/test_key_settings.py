@@ -99,7 +99,7 @@ async def test_save_status_switch_delete(client):
         assert status["provider"] == provider
         assert status["base_url"] == DEFAULT_URLS[provider]
         assert status["model"] == "custom"
-        assert status["embeddings_enabled"] == (provider == "openai")
+        assert "embeddings_enabled" not in status
         assert "sk-secret-value" not in response.text
         assert status["masked_api_key"].endswith("alue")
         assert response.headers["cache-control"] == "no-store"
@@ -292,7 +292,7 @@ async def test_deepseek_models_api_and_provider_specific_fallbacks(client):
     }
     assert (await client.post(root, json=body)).status_code == 200
     status = (await client.get(root + "/status")).json()
-    assert status["provider"] == "deepseek" and not status["embeddings_enabled"]
+    assert status["provider"] == "deepseek" and "embeddings_enabled" not in status
 
     def handler(request):
         assert str(request.url) == "https://api.deepseek.com/v1/models"

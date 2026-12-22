@@ -86,7 +86,7 @@ it("shows fallback model warning and keeps manual input available", async () => 
     expect(await screen.findByRole("option", { name: "fallback-model" })).toBeTruthy();
 });
 
-it("offers DeepSeek defaults and models, saves its provider and explains embedding limits", async () => {
+it("offers DeepSeek defaults and models, saves its provider without removed embedding copy", async () => {
     await start();
     fireEvent.click(screen.getByRole("radio", { name: "DeepSeek" }));
     expect((screen.getByRole("textbox", { name: "Base URL" }) as HTMLInputElement).value).toBe("https://api.deepseek.com/v1");
@@ -99,19 +99,19 @@ it("offers DeepSeek defaults and models, saves its provider and explains embeddi
     mock.onPost("/api/settings/ai-config").reply(config => {
         const body = JSON.parse(config.data);
         expect(body).toEqual({ provider: "deepseek", api_key: "test-only-not-a-real-key", base_url: "https://api.deepseek.com/v1", model: "deepseek-v4-pro" });
-        return [200, { ...body, api_key: undefined, configured: true, ai_enabled: true, embeddings_enabled: false, masked_api_key: "••••-key" }];
+        return [200, { ...body, api_key: undefined, configured: true, ai_enabled: true, masked_api_key: "••••-key" }];
     });
     fireEvent.click(screen.getByRole("button", { name: /保存配置/ }));
     expect(await screen.findByText(/配置已加密保存/)).toBeTruthy();
-    expect(await screen.findByText("DeepSeek 支持特征分析；它不提供 Embedding，机会扫描和相似案例暂不可用。")).toBeTruthy();
+    expect(screen.queryByText(/案例向量检索|机会扫描|相似案例/)).toBeNull();
     expect(screen.getByText("当前提供商").closest("tr")!.textContent).toContain("DeepSeek");
     expect((screen.getByPlaceholderText(/输入(?:提供商 API Key| API Key 以修改或测试配置)/) as HTMLInputElement).value).toBe("");
 });
 it("restores saved DeepSeek settings with its common models and status label", async () => {
-    await start({ configured: true, ai_enabled: true, provider: "deepseek", model: "deepseek-flash", base_url: "https://api.deepseek.com/v1", masked_api_key: "••••fake", embeddings_enabled: false });
+    await start({ configured: true, ai_enabled: true, provider: "deepseek", model: "deepseek-flash", base_url: "https://api.deepseek.com/v1", masked_api_key: "••••fake" });
     expect((screen.getByRole("radio", { name: "DeepSeek" }) as HTMLInputElement).checked).toBe(true);
     expect(screen.getByText("当前提供商").closest("tr")!.textContent).toContain("DeepSeek");
-    expect(screen.getByText("DeepSeek 支持特征分析；它不提供 Embedding，机会扫描和相似案例暂不可用。")).toBeTruthy();
+    expect(screen.queryByText(/案例向量检索|机会扫描|相似案例/)).toBeNull();
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "模型名称" }));
     expect(await screen.findByRole("option", { name: "deepseek-v4-pro" })).toBeTruthy();
     expect(await screen.findByRole("option", { name: "deepseek-flash" })).toBeTruthy();
@@ -196,7 +196,7 @@ it('shows live key rejections, saves/deletes a masked live key, and renders no d
 });
 
 it('omits removed Jev pick-agent settings section', async () => {
-    await start({ configured: true, ai_enabled: true, provider: 'deepseek', model: 'deepseek-v4-pro', base_url: 'https://api.deepseek.com/v1', masked_api_key: '••••deep', embeddings_enabled: false });
+    await start({ configured: true, ai_enabled: true, provider: 'deepseek', model: 'deepseek-v4-pro', base_url: 'https://api.deepseek.com/v1', masked_api_key: '••••deep' });
     expect(screen.queryByRole('region', { name: 'Jev 实盘自动选单配置' })).toBeNull();
     expect(screen.queryByText('Jev API Key')).toBeNull();
 });

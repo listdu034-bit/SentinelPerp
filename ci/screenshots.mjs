@@ -208,7 +208,7 @@ try {
         }
         if (path === '/auth/jwt/logout') return route.fulfill({ status: 204 });
         if (path === '/api/v1/collection/modes') return reply(collectionModes);
-        if (path === '/api/settings/ai-config/status') return reply({ configured: true, ai_enabled: true, provider: 'deepseek', model: 'deepseek-v4-pro', base_url: 'https://api.deepseek.com/v1', masked_api_key: '••••demo', embeddings_enabled: false });
+        if (path === '/api/settings/ai-config/status') return reply({ configured: true, ai_enabled: true, provider: 'deepseek', model: 'deepseek-v4-pro', base_url: 'https://api.deepseek.com/v1', masked_api_key: '••••demo' });
         if (path === '/api/exchanges' && request.method() === 'GET') return reply(exchangeFixture(evidence.stage !== 'account-empty'));
         if (path === '/api/exchanges/okx/account' && request.method() === 'GET' && url.searchParams.get('env') === 'live') {
           return reply(okxAccount);
@@ -841,7 +841,13 @@ try {
         const livePositions = page.getByRole('region', { name: '持仓', exact: true });
         await livePositions.waitFor();
         const liveAuto = page.getByRole('region', { name: '实盘自动下单', exact: true });
-        await liveAuto.getByText('前瞻样本不足（2027-01-25 复查），开启即用真实资金', { exact: true }).waitFor();
+        await liveAuto.getByText('旧规则已移除，当前无可用信号来源，自动下单已停用', { exact: true }).waitFor();
+        if (await liveAuto.getByRole('radiogroup', { name: '实盘下单来源' }).count() !== 0) {
+          throw new Error('LiveAutoCard must not render removed order-source radiogroup');
+        }
+        if (await liveAuto.getByText(/Jev|规则前 2/).count() !== 0) {
+          throw new Error('LiveAutoCard must not render removed Jev or 规则前 2 copy');
+        }
         await liveAuto.getByText('未开启', { exact: true }).waitFor();
         await liveAuto.getByRole('button', { name: '停止自动交易', exact: true }).waitFor();
         await liveAuto.getByText('实际倍数不超过该币在 OKX 的上限', { exact: true }).waitFor();

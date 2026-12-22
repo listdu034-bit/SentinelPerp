@@ -28,7 +28,6 @@ def config_status(config):
         "model": config.model,
         "base_url": config.base_url,
         "masked_api_key": "••••••••" + config.api_key.get_secret_value()[-4:],
-        "embeddings_enabled": config.provider == "openai",
     }
 
 

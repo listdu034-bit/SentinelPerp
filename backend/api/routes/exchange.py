@@ -58,7 +58,6 @@ from backend.trading.executor import (
     TODAY_AUTO_PNL_ENV,
     compute_live_auto_unrealized,
     day_start,
-    validate_live_key_config,
 )
 
 log = logging.getLogger(__name__)
@@ -793,10 +792,8 @@ async def save_live_auto_settings(
         )
         if modifying_config:
             raise HTTPException(403, BINANCE_TRADING_DISABLED_MSG)
-    now = datetime.now(UTC)
     existing = await db.fetchrow(SETTINGS_ENV, "live")
     existing_map = dict(existing) if existing else {}
-    currently_armed = bool(existing_map.get("jev_enabled"))
     raw_prev_pct = existing_map.get("pct")
     prev_pct = (
         Decimal(str(raw_prev_pct))
@@ -872,78 +869,10 @@ async def save_live_auto_settings(
     )
 
     if settings.enabled:
-        if not settings.allow_long and not settings.allow_short:
-            raise HTTPException(400, "请至少开启做多或做空中的一个方向")
-        if settings.order_source == "jev":
-            raise HTTPException(400, "旧选币规则已移除，无法使用 Jev 下单来源")
-        if not currently_armed:
-            if settings.confirm != LIVE_ARM_CONFIRM_PHRASE:
-                raise HTTPException(400, f"请输入确认口令：{LIVE_ARM_CONFIRM_PHRASE}")
-        else:
-            prev_long = bool(existing_map.get("allow_long"))
-            prev_short = bool(existing_map.get("allow_short"))
-            prev_src = existing_map.get("order_source") or DEFAULT_ORDER_SOURCE
-            enabling_new_side = (settings.allow_long and not prev_long) or (
-                settings.allow_short and not prev_short
-            )
-            changing_source = settings.order_source != prev_src
-            risk_increased = (
-                enabling_new_side
-                or changing_source
-                or eff_long_lev > prev_long_lev
-                or eff_short_lev > prev_short_lev
-                or eff_max_pos > prev_max_pos
-                or eff_daily_loss > prev_daily_loss
-                or eff_cooldown_hours < prev_cooldown_hours
-            )
-            if risk_increased and settings.confirm != LIVE_ARM_CONFIRM_PHRASE:
-                raise HTTPException(
-                    400,
-                    "运行中提高风险（新增方向、切换来源、提高杠杆/持仓数/"
-                    "日亏上限或缩短冷却）需先停止或重新输入确认口令",
-                )
-
-        # Run OKX key and daily-stop checks strictly outside any DB transaction.
-        saved = _store(request).load(adapter.id, "live")
-        if saved is None:
-            raise HTTPException(400, "请先保存实盘 OKX 密钥")
-        client = _client(request, adapter, saved.keys, "live")
-        try:
-            config = await client.account_config()
-        except ExchangeError as exc:
-            raise HTTPException(400 if exc.auth_error else 502, str(exc)) from None
-        except ExchangeUnavailable as exc:
-            raise HTTPException(502, str(exc)) from None
-        key_err = validate_live_key_config(saved, config)
-        if key_err is not None:
-            raise HTTPException(400, key_err)
-
-        if not currently_armed:
-            active = await db.fetch(ACTIVE_AUTO_ENV, "live")
-            try:
-                balance = await client.balance()
-                raw_eq = balance.get("total_eq")
-                equity = Decimal(str(raw_eq)) if raw_eq is not None else None
-                if equity is None or equity <= 0:
-                    raise HTTPException(502, "OKX 未返回有效账户权益")
-                unrealized = Decimal("0")
-                if active:
-                    raw_pos = await client.positions()
-                    open_pos = [p for p in raw_pos if p["size"]]
-                    unrealized = compute_live_auto_unrealized(active, open_pos)
-            except HTTPException:
-                raise
-            except (ExchangeError, ExchangeUnavailable) as exc:
-                raise HTTPException(502, f"实盘账户余额或持仓读取失败：{exc}") from None
-            realized = Decimal(
-                str(await db.fetchval(TODAY_AUTO_PNL_ENV, day_start(now), "live") or 0)
-            )
-            if realized + unrealized <= -eff_daily_loss * equity:
-                raise HTTPException(
-                    400,
-                    "今日实盘自动交易亏损（含浮亏）已触及日内止损上限，"
-                    "今日暂不可重新开启",
-                )
+        raise HTTPException(
+            400,
+            "旧规则已移除，当前无可用信号来源，无法开启实盘自动交易",
+        )
 
     async with db.transaction():
         await db.fetchval("SELECT pg_advisory_xact_lock($1::bigint)", LIVE_LOCK)

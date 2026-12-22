@@ -503,10 +503,9 @@ def test_api_risk_param_clamps_and_confirm_only_on_risk_increases_while_armed(
     assert got["cooldown_hours"] == 24
 
     base_payload = {
-        "enabled": True,
+        "enabled": False,
         "allow_long": True,
         "allow_short": True,
-        "order_source": "rule_top2",
         "long_leverage": 6,
         "short_leverage": 4,
         "jev_max_positions": 4,
@@ -534,20 +533,20 @@ def test_api_risk_param_clamps_and_confirm_only_on_risk_increases_while_armed(
         )
         assert res.status_code == 422, bad
 
-    # Risk INCREASES while armed without confirm -> 400
-    for inc in (
-        {"long_leverage": 7},
-        {"short_leverage": 5},
-        {"jev_max_positions": 5},
-        {"daily_loss_pct": 0.06},
-        {"cooldown_hours": 12},
-    ):
+    # Arming is rejected for every order_source (no active signal source)
+    for src in ("jev", "rule_top2"):
         res = client.put(
-            "/api/exchanges/okx/bot/live-auto", json={**base_payload, **inc}
+            "/api/exchanges/okx/bot/live-auto",
+            json={
+                **base_payload,
+                "enabled": True,
+                "order_source": src,
+                "confirm": "开启实盘自动交易",
+            },
         )
-        assert res.status_code == 400, inc
+        assert res.status_code == 400, src
 
-    # Risk DECREASES while armed without confirm -> 200!
+    # Disarmed risk updates save cleanly and sync auto_leverage = long_leverage
     res_dec = client.put(
         "/api/exchanges/okx/bot/live-auto",
         json={
@@ -561,6 +560,7 @@ def test_api_risk_param_clamps_and_confirm_only_on_risk_increases_while_armed(
     )
     assert res_dec.status_code == 200
     dec_body = res_dec.json()
+    assert dec_body["armed"] is False
     assert dec_body["long_leverage"] == 5
     assert dec_body["short_leverage"] == 3
     assert dec_body["auto_leverage"] == 5
@@ -568,7 +568,6 @@ def test_api_risk_param_clamps_and_confirm_only_on_risk_increases_while_armed(
     assert dec_body["daily_loss_pct"] == pytest.approx(0.03)
     assert dec_body["cooldown_hours"] == 48
 
-    # Risk INCREASES while armed WITH confirm -> 200 and syncs auto_leverage = long
     res_inc = client.put(
         "/api/exchanges/okx/bot/live-auto",
         json={
@@ -578,11 +577,11 @@ def test_api_risk_param_clamps_and_confirm_only_on_risk_increases_while_armed(
             "jev_max_positions": 5,
             "daily_loss_pct": 0.06,
             "cooldown_hours": 12,
-            "confirm": "开启实盘自动交易",
         },
     )
     assert res_inc.status_code == 200
     inc_body = res_inc.json()
+    assert inc_body["armed"] is False
     assert inc_body["long_leverage"] == 8
     assert inc_body["short_leverage"] == 4
     assert inc_body["auto_leverage"] == 8
