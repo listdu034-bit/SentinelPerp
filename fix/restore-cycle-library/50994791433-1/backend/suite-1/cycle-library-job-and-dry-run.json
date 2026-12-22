@@ -1,0 +1,42 @@
+{
+  "mode": "dry-run",
+  "total": 3,
+  "counts_by_status": {
+    "open": 1,
+    "complete": 1,
+    "abandoned": 1
+  },
+  "counts": [
+    {
+      "direction": "up",
+      "kind": "multi",
+      "status": "abandoned",
+      "count": 1
+    },
+    {
+      "direction": "up",
+      "kind": "multi",
+      "status": "complete",
+      "count": 1
+    },
+    {
+      "direction": "up",
+      "kind": "multi",
+      "status": "open",
+      "count": 1
+    }
+  ],
+  "minutes_to_copy": {
+    "cycle_symbol_rows": 0,
+    "shared_reference_rows": 0,
+    "total_rows": 0
+  },
+  "analysis_estimate": {
+    "maximum_new_jobs": 1,
+    "input_tokens_assumed_per_job": 3000,
+    "output_tokens_assumed_per_job": 1000,
+    "estimated_usd": 0.0015,
+    "assumed_usd_per_million_input_tokens": 0.3,
+    "assumed_usd_per_million_output_tokens": 0.6
+  }
+}
