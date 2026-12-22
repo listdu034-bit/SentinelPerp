@@ -18,6 +18,7 @@ from backend.library.st_labels import compute_and_store_st_labels
 LOCK = 420223
 MINUTE = timedelta(minutes=1)
 SNAPSHOT_TAIL = 48 * HOUR
+CASE_MIN_WINDOW = 7 * DAY
 FIELDS = tuple(field.name for field in fields(Cycle) if field.name != "id")
 VALUE_COLUMNS = (
     *FIELDS,
@@ -48,13 +49,132 @@ SELECT symbol, hour, close, high, low FROM feature_hourly
 WHERE symbol=ANY($1::text[]) AND hour >= $2 AND hour < $3
 ORDER BY symbol, hour
 """
+EARLIEST_HOURS_SQL = """
+SELECT s.symbol, h.earliest
+FROM unnest($1::text[]) AS s(symbol)
+CROSS JOIN LATERAL (
+    SELECT hour AS earliest
+    FROM feature_hourly
+    WHERE symbol = s.symbol
+    ORDER BY hour ASC
+    LIMIT 1
+) h
+"""
+BINANCE_TAIL_CYCLES_SQL = """
+SELECT * FROM library_cycles
+WHERE direction='up'
+  AND status='complete'
+  AND end_at IS NOT NULL
+  AND end_reason <> 'unverified'
+  AND end_at >= $1
+  AND (copied_through IS NULL OR copied_through < end_at + interval '7 days')
+ORDER BY trigger_at, id
+"""
+BINANCE_EARLIEST_CTE_SQL = """
+earliest_by_sym AS (
+    SELECT s.symbol, fh.earliest
+    FROM (SELECT DISTINCT symbol FROM library_cycles WHERE direction = 'up') s
+    LEFT JOIN LATERAL (
+        SELECT min(hour) AS earliest
+        FROM feature_hourly
+        WHERE symbol = s.symbol
+    ) fh ON true
+)
+"""
+
+
+def binance_case_window_joins(earliest_expr: str = "e.earliest") -> str:
+    """SQL LATERAL joins computing (win_start, win_end) matching case_window()."""
+    return f"""
+CROSS JOIN LATERAL (
+    SELECT CASE
+        WHEN c.end_at IS NULL THEN NULL
+        ELSE GREATEST(
+            0,
+            ceil(
+                extract(epoch FROM (
+                    interval '7 days' - GREATEST(interval '0', c.end_at - c.start_at)
+                )) / 3600.0
+            )::int
+        )
+    END AS missing_h
+) mw
+CROSS JOIN LATERAL (
+    SELECT
+        (mw.missing_h / 2) * interval '1 hour' AS pad_before,
+        (mw.missing_h - (mw.missing_h / 2)) * interval '1 hour' AS pad_after,
+        CASE
+            WHEN {earliest_expr} IS NULL THEN NULL
+            ELSE LEAST({earliest_expr}, c.start_at)
+        END AS eff_earliest
+) pad
+CROSS JOIN LATERAL (
+    SELECT
+        CASE
+            WHEN mw.missing_h IS NULL THEN NULL
+            WHEN mw.missing_h <= 0 THEN c.start_at
+            WHEN pad.eff_earliest IS NOT NULL
+                 AND c.start_at - pad.pad_before < pad.eff_earliest
+                THEN pad.eff_earliest
+            ELSE c.start_at - pad.pad_before
+        END AS win_start,
+        CASE
+            WHEN mw.missing_h IS NULL THEN NULL
+            WHEN mw.missing_h <= 0 THEN c.end_at
+            WHEN pad.eff_earliest IS NOT NULL
+                 AND c.start_at - pad.pad_before < pad.eff_earliest
+                THEN c.end_at + pad.pad_after
+                     + (pad.eff_earliest - (c.start_at - pad.pad_before))
+            ELSE c.end_at + pad.pad_after
+        END AS win_end
+) win
+"""
+
+
+def case_window(start_at, end_at, *, earliest=None):
+    """Return the >=7-day padded (win_start, win_end) for a completed cycle."""
+    duration = max(timedelta(0), end_at - start_at)
+    missing = CASE_MIN_WINDOW - duration
+    if missing <= timedelta(0):
+        return start_at, end_at
+    missing_h = int((missing + HOUR - timedelta(microseconds=1)) // HOUR)
+    pad_before = (missing_h // 2) * HOUR
+    pad_after = (missing_h - missing_h // 2) * HOUR
+    win_start = start_at - pad_before
+    win_end = end_at + pad_after
+    if earliest is not None:
+        eff_earliest = min(earliest, start_at)
+        if win_start < eff_earliest:
+            shortfall = eff_earliest - win_start
+            win_start = eff_earliest
+            win_end = win_end + shortfall
+    return win_start, win_end
+
+
+async def earliest_hours(db, symbols) -> dict[str, datetime]:
+    unique = sorted(set(symbols))
+    if not unique:
+        return {}
+    rows = await db.fetch(EARLIEST_HOURS_SQL, unique)
+    return {row["symbol"]: row["earliest"] for row in rows}
 
 
 def final_minute(now):
     return (now - FEATURE_FINAL_DELAY).replace(second=0, microsecond=0)
 
 
-def coverage(cycle, through):
+def coverage(cycle, through, *, venue: str = "okx", earliest=None):
+    if (
+        venue == "binance"
+        and cycle["status"] == "complete"
+        and cycle["end_at"] is not None
+    ):
+        win_start, win_end = case_window(
+            cycle["start_at"], cycle["end_at"], earliest=earliest
+        )
+        start = min(cycle["start_at"] - DAY, win_start)
+        end = min(win_end, through)
+        return start, end, end
     start = cycle["start_at"] - DAY
     end = min(cycle["end_at"] or through, through)
     return start, end, min(end, cycle["extreme_at"] + SNAPSHOT_TAIL)
@@ -78,8 +198,10 @@ def merged_windows(windows):
 COPY_BATCH_WINDOW = 2 * HOUR
 
 
-def snapshot_windows(cycle, through, *, previous_start=None):
-    start, _, end = coverage(cycle, through)
+def snapshot_windows(
+    cycle, through, *, previous_start=None, venue: str = "okx", earliest=None
+):
+    start, _, end = coverage(cycle, through, venue=venue, earliest=earliest)
     if start > end:
         return []
     cursor = cycle["snapshot_through"]
@@ -165,12 +287,35 @@ async def copy_reference_windows(db, windows, columns):
     return rows, statements
 
 
-async def append_snapshots(db, cycles, columns, through):
+async def append_snapshots(
+    db,
+    cycles,
+    columns,
+    through,
+    *,
+    venue: str = "okx",
+    earliest_by_symbol=None,
+    previous_starts=None,
+):
     now_start = through - COPY_BATCH_WINDOW + MINUTE
     recent, historical_refs = [], []
     statements = 0
     for cycle in cycles:
-        for start, end in snapshot_windows(cycle, through):
+        earliest = (
+            earliest_by_symbol.get(cycle["symbol"])
+            if earliest_by_symbol is not None
+            else None
+        )
+        previous_start = (
+            previous_starts.get(cycle["id"]) if previous_starts is not None else None
+        )
+        for start, end in snapshot_windows(
+            cycle,
+            through,
+            previous_start=previous_start,
+            venue=venue,
+            earliest=earliest,
+        ):
             # New cycles, missed jobs, and an expanding extreme can need
             # older minutes. Read that prefix once, separately from the hot scan.
             if start < now_start:
@@ -203,9 +348,16 @@ async def save(db, cycle):
 
 
 async def finish_snapshot(
-    db, cycle, through, *, previous_start=None, open_profile=False, venue: str = "okx"
+    db,
+    cycle,
+    through,
+    *,
+    previous_start=None,
+    open_profile=False,
+    venue: str = "okx",
+    earliest=None,
 ):
-    start, end, snapshot_end = coverage(cycle, through)
+    start, end, snapshot_end = coverage(cycle, through, venue=venue, earliest=earliest)
     own_reference = cycle["symbol"] in REFERENCES
     cursor = cycle["snapshot_through"]
     if not own_reference and cursor is not None:
@@ -272,11 +424,17 @@ async def finish_snapshot(
                 await compute_and_store_fall_label(db, cycle, venue=venue)
             if dict(cycle).get("st_type_basis") is None:
                 await compute_and_store_st_labels(db, cycle, venue=venue)
-            await db.execute(
-                "INSERT INTO library_cycle_analyses (cycle_id) VALUES ($1) "
-                "ON CONFLICT (cycle_id) DO NOTHING",
-                cycle["id"],
+            analysis_ready = venue != "binance" or (
+                cycle["end_at"] is not None
+                and through
+                >= case_window(cycle["start_at"], cycle["end_at"], earliest=earliest)[1]
             )
+            if analysis_ready:
+                await db.execute(
+                    "INSERT INTO library_cycle_analyses (cycle_id) VALUES ($1) "
+                    "ON CONFLICT (cycle_id) DO NOTHING",
+                    cycle["id"],
+                )
     return profile_seconds
 
 
@@ -314,6 +472,7 @@ async def run(db, now, *, venue: str = "okx"):
     )
     existing = {}
     pending = {}
+    priors = {}
     changed = set()
     for row in stored:
         existing.setdefault(row["symbol"], []).append(
@@ -362,11 +521,57 @@ async def run(db, now, *, venue: str = "okx"):
                 if prior is not None and prior["evaluated_at"] == cycle.evaluated_at:
                     continue
                 saved = await save(db, cycle)
+                if prior is not None:
+                    priors[saved["id"]] = prior
                 pending[saved["id"]] = saved
                 changed.add(saved["id"])
 
+    earliest_by_symbol: dict[str, datetime] = {}
+    previous_starts: dict[int, datetime] = {}
+    if venue == "binance":
+        tail_rows = await db.fetch(BINANCE_TAIL_CYCLES_SQL, through - 8 * DAY)
+        candidate_symbols = {c["symbol"] for c in pending.values()} | {
+            r["symbol"] for r in tail_rows if r["id"] not in pending
+        }
+        earliest_by_symbol = await earliest_hours(db, candidate_symbols)
+        for cid, prior in priors.items():
+            previous_starts[cid] = coverage(
+                prior,
+                through,
+                venue=venue,
+                earliest=earliest_by_symbol.get(prior["symbol"]),
+            )[0]
+        for row in tail_rows:
+            if row["id"] in pending:
+                continue
+            _, target_end, target_snap_end = coverage(
+                row,
+                through,
+                venue=venue,
+                earliest=earliest_by_symbol.get(row["symbol"]),
+            )
+            if (
+                row["copied_through"] is None
+                or row["copied_through"] < target_end
+                or row["snapshot_through"] is None
+                or row["snapshot_through"] < target_snap_end
+            ):
+                pending[row["id"]] = row
+
     columns = await minute_columns(db)
-    copy_statements = await append_snapshots(db, pending.values(), columns, through)
+    copy_statements = await (
+        append_snapshots(
+            db,
+            pending.values(),
+            columns,
+            through,
+            venue=venue,
+            earliest_by_symbol=earliest_by_symbol,
+            previous_starts=previous_starts,
+        )
+        if venue == "binance"
+        else append_snapshots(db, pending.values(), columns, through)
+    )
     open_ids = []
     open_profile_seconds = 0.0
     for cycle in pending.values():
@@ -376,7 +581,13 @@ async def run(db, now, *, venue: str = "okx"):
             and cycle["top_at"] >= through - 7 * DAY
         )
         seconds = await finish_snapshot(
-            db, cycle, through, open_profile=open_profile, venue=venue
+            db,
+            cycle,
+            through,
+            previous_start=previous_starts.get(cycle["id"]),
+            open_profile=open_profile,
+            venue=venue,
+            earliest=earliest_by_symbol.get(cycle["symbol"]),
         )
         if open_profile:
             if not is_pre_live_cycle(cycle["start_at"], venue=venue):

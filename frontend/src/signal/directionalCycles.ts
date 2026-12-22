@@ -278,6 +278,7 @@ export interface OpenCycle {
   exit_signal_label: string | null;
   exit_signal_at: string | null;
   t3_platform_warning: boolean;
+  padding_until?: string | null;
 }
 
 export interface OpenCyclesResponse {
@@ -313,6 +314,8 @@ export interface CycleDetail extends Cycle {
   analysis_text: string | null;
   analysis_error: string | null;
   legacy_analysis: { summary?: string; phases?: Record<string, string> } | null;
+  window_start?: string | null;
+  window_end?: string | null;
 }
 
 export const number = (value: number | null | undefined, digits = 2) =>

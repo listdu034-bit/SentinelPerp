@@ -9,6 +9,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from backend.binance.features import is_pre_live_cycle
+from backend.library.cycles import (
+    BINANCE_EARLIEST_CTE_SQL,
+    binance_case_window_joins,
+)
 from backend.library.fall_labels import RISE_PRIORITY, TOP_PRIORITY
 from backend.opportunities.exit_signals import (
     FORCE_CUSTOM_PLAN_SQL,
@@ -34,6 +38,30 @@ WHERE c.direction = 'up'
   AND c.end_at IS NULL
   AND coalesce(c.end_reason, '') <> 'unverified'
   AND c.symbol <> ALL($1::text[])
+ORDER BY c.trigger_at DESC, c.id DESC
+"""
+
+BINANCE_OPEN_CYCLES_SQL = f"""
+WITH {BINANCE_EARLIEST_CTE_SQL}
+SELECT c.id, c.symbol, c.start_at, c.start_price, c.trigger_at,
+       c.extreme_at, c.extreme_price, c.low_at, c.low_price,
+       c.evaluated_at,
+       CASE WHEN c.status = 'complete' THEN win.win_end ELSE NULL END
+           AS padding_until
+FROM library_cycles c
+LEFT JOIN earliest_by_sym e ON e.symbol = c.symbol
+{binance_case_window_joins("e.earliest")}
+WHERE c.direction = 'up'
+  AND coalesce(c.end_reason, '') <> 'unverified'
+  AND c.symbol <> ALL($1::text[])
+  AND (
+      (c.status = 'open' AND c.end_at IS NULL)
+      OR (
+          c.status = 'complete'
+          AND c.end_at IS NOT NULL
+          AND (c.copied_through IS NULL OR c.copied_through < win.win_end)
+      )
+  )
 ORDER BY c.trigger_at DESC, c.id DESC
 """
 
@@ -146,7 +174,10 @@ async def read_open_cycles(
     async with db.transaction(readonly=True):
         await db.execute(OPEN_TIMEOUT_SQL)
         await db.execute(FORCE_CUSTOM_PLAN_SQL)
-        rows = await db.fetch(OPEN_CYCLES_SQL, list(EXCLUDED_SYMBOLS))
+        rows = await db.fetch(
+            BINANCE_OPEN_CYCLES_SQL if venue == "binance" else OPEN_CYCLES_SQL,
+            list(EXCLUDED_SYMBOLS),
+        )
         if not rows:
             return {"cycles": [], "total": 0, "as_of": _iso(as_of)}
 
@@ -229,32 +260,34 @@ async def read_open_cycles(
         exit_at = top_exit.event_at if top_exit is not None else None
         t3_warning = bool(exit_state and exit_state.t3_platform_warning)
 
-        cycles.append(
-            {
-                "id": cid,
-                "symbol": sym,
-                "start_at": _iso(row["start_at"]),
-                "start_price": start_price,
-                "trigger_at": _iso(trigger_at),
-                "extreme_at": _iso(row["extreme_at"]),
-                "extreme_price": extreme_price,
-                "running_high": running_high,
-                "current_price": cur_price,
-                "price_at": _iso(price_at),
-                "rise_now_pct": rise_now_pct,
-                "drawdown_from_high_pct": drawdown_from_high_pct,
-                "hours_since_trigger": hours_since_trigger,
-                "type": None if type_insufficient else row.get("type"),
-                "rise_type": rise_type,
-                "top_type": top_type,
-                "top_clear_reason": top_clear_reason,
-                "type_insufficient": type_insufficient,
-                "exit_signal": exit_sig,
-                "exit_signal_label": exit_label,
-                "exit_signal_at": _iso(exit_at),
-                "t3_platform_warning": t3_warning,
-            }
-        )
+        item = {
+            "id": cid,
+            "symbol": sym,
+            "start_at": _iso(row["start_at"]),
+            "start_price": start_price,
+            "trigger_at": _iso(trigger_at),
+            "extreme_at": _iso(row["extreme_at"]),
+            "extreme_price": extreme_price,
+            "running_high": running_high,
+            "current_price": cur_price,
+            "price_at": _iso(price_at),
+            "rise_now_pct": rise_now_pct,
+            "drawdown_from_high_pct": drawdown_from_high_pct,
+            "hours_since_trigger": hours_since_trigger,
+            "type": None if type_insufficient else row.get("type"),
+            "rise_type": rise_type,
+            "top_type": top_type,
+            "top_clear_reason": top_clear_reason,
+            "type_insufficient": type_insufficient,
+            "exit_signal": exit_sig,
+            "exit_signal_label": exit_label,
+            "exit_signal_at": _iso(exit_at),
+            "t3_platform_warning": t3_warning,
+        }
+        if venue == "binance":
+            padding_until = row["padding_until"] if "padding_until" in row else None
+            item["padding_until"] = _iso(padding_until)
+        cycles.append(item)
 
     return {"cycles": cycles, "total": len(cycles), "as_of": _iso(as_of)}
 

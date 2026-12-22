@@ -25,9 +25,11 @@ from backend.library.cycles import (
     HOURS_SQL,
     LOCK,
     MINUTE,
+    case_window,
     copy_minutes,
     copy_reference_windows,
     coverage,
+    earliest_hours,
     feature_columns,
     final_minute,
     finish_snapshot,
@@ -75,7 +77,7 @@ ORDER BY c.bottom_at, c.id
 """
 
 
-async def history(db, end, *, start=None):
+async def history(db, end, *, start=None, venue: str = "okx"):
     oldest = await db.fetchval("SELECT min(hour) FROM feature_hourly")
     if oldest is None:
         return
@@ -87,7 +89,12 @@ async def history(db, end, *, start=None):
     for batch in batched((row["symbol"] for row in names), 1):
         hours = await db.fetch(HOURS_SQL, batch, read_from, end)
         for symbol, rows in groupby(hours, key=lambda row: row["symbol"]):
-            for cycle in detect(symbol, rows, start=start):
+            for cycle in detect(
+                symbol,
+                rows,
+                start=start,
+                use_base_trigger=(venue != "binance"),
+            ):
                 yield cycle
 
 
@@ -107,7 +114,7 @@ def detector_values(cycle):
     }
 
 
-async def plan(db, end, *, replace=False, start=None):
+async def plan(db, end, *, replace=False, start=None, venue: str = "okx"):
     stored = (
         []
         if replace
@@ -121,7 +128,7 @@ async def plan(db, end, *, replace=False, start=None):
     used = set()
     candidates = defaultdict(list)
     plans = []
-    detected = [cycle async for cycle in history(db, end, start=start)]
+    detected = [cycle async for cycle in history(db, end, start=start, venue=venue)]
     replayed_triggers = {(cycle.symbol, cycle.trigger_at) for cycle in detected}
     for cycle in detected:
         record = detector_values(cycle)
@@ -256,11 +263,18 @@ WHERE NOT EXISTS (
 """
 
 
-async def estimate(db, plans, through):
+async def estimate(db, plans, through, *, venue: str = "okx", earliest_by_symbol=None):
     own = reference = 0
     windows, legacy = [], []
     for record, cycle, cases in plans:
-        start, _, snapshot_end = coverage(record, through)
+        earliest = (
+            earliest_by_symbol.get(record["symbol"])
+            if earliest_by_symbol is not None
+            else None
+        )
+        start, _, snapshot_end = coverage(
+            record, through, venue=venue, earliest=earliest
+        )
         if record["symbol"] not in REFERENCES:
             cycle_id = cycle.id if cycle is not None else record.get("id")
             if cases:
@@ -295,8 +309,10 @@ async def estimate(db, plans, through):
     }
 
 
-async def copy_legacy(db, saved, columns, cases, through):
-    start, _, snapshot_end = coverage(saved, through)
+async def copy_legacy(
+    db, saved, columns, cases, through, *, venue: str = "okx", earliest=None
+):
+    start, _, snapshot_end = coverage(saved, through, venue=venue, earliest=earliest)
     own = "INSERT 0 0"
     if saved["symbol"] not in REFERENCES:
         own = await db.execute(
@@ -363,12 +379,15 @@ async def existing_entry(db, record, cycle, cases):
     )
 
 
-def unchanged(prior, record, cycle, cases, through):
+def unchanged(
+    prior, record, cycle, cases, through, *, venue: str = "okx", earliest=None
+):
     if prior is None or prior["snapshot_through"] is None:
         return False
-    start, end, snapshot_end = coverage(record, through)
+    start, end, snapshot_end = coverage(record, through, venue=venue, earliest=earliest)
+    prior_start = coverage(prior, through, venue=venue, earliest=earliest)[0]
     return (
-        prior["start_at"] - DAY == start
+        prior_start == start
         and prior["copied_through"] == end
         and prior["snapshot_through"] == snapshot_end
         and all(
@@ -382,7 +401,15 @@ def unchanged(prior, record, cycle, cases, through):
 
 
 async def apply_batch(
-    db, entries, through, columns, old_columns, reference_coverage, *, venue="okx"
+    db,
+    entries,
+    through,
+    columns,
+    old_columns,
+    reference_coverage,
+    *,
+    venue="okx",
+    earliest_by_symbol=None,
 ):
     own_count = reference_count = 0
     pending, reference_windows = [], []
@@ -392,6 +419,11 @@ async def apply_batch(
             # Do not overwrite a cycle advanced by the hourly job between batches.
             if prior["copied_through"] > through:
                 continue
+        earliest = (
+            earliest_by_symbol.get(record["symbol"])
+            if earliest_by_symbol is not None
+            else None
+        )
         known_cases = (
             await db.fetch(
                 "SELECT case_id FROM library_cycle_legacy_cases WHERE cycle_id=$1",
@@ -402,13 +434,31 @@ async def apply_batch(
         )
         linked_cases = {row["case_id"] for row in known_cases}
         new_cases = [case_id for case_id in cases if case_id not in linked_cases]
-        if unchanged(prior, record, cycle, new_cases, through):
+        if unchanged(
+            prior,
+            record,
+            cycle,
+            new_cases,
+            through,
+            venue=venue,
+            earliest=earliest,
+        ):
             continue
         if prior is not None and cycle is not None:
             cycle.id = prior["id"]
         saved = await save_entry(db, record, cycle, new_cases, prior)
-        previous_start = prior["start_at"] - DAY if prior is not None else None
-        windows = snapshot_windows(saved, through, previous_start=previous_start)
+        previous_start = (
+            coverage(prior, through, venue=venue, earliest=earliest)[0]
+            if prior is not None
+            else None
+        )
+        windows = snapshot_windows(
+            saved,
+            through,
+            previous_start=previous_start,
+            venue=venue,
+            earliest=earliest,
+        )
         reference_windows.extend(windows)
         if saved["symbol"] not in REFERENCES:
             own, _ = await copy_minutes(
@@ -429,12 +479,30 @@ async def apply_batch(
     )
     reference_count += copied
     for saved, cases, previous_start in pending:
+        earliest = (
+            earliest_by_symbol.get(saved["symbol"])
+            if earliest_by_symbol is not None
+            else None
+        )
         if cases:
-            own, refs = await copy_legacy(db, saved, old_columns, cases, through)
+            own, refs = await copy_legacy(
+                db,
+                saved,
+                old_columns,
+                cases,
+                through,
+                venue=venue,
+                earliest=earliest,
+            )
             own_count += own
             reference_count += refs
         await finish_snapshot(
-            db, saved, through, previous_start=previous_start, venue=venue
+            db,
+            saved,
+            through,
+            previous_start=previous_start,
+            venue=venue,
+            earliest=earliest,
         )
     return (
         own_count,
@@ -464,24 +532,54 @@ async def _clear_binance_tables(db):
     return deleted
 
 
-async def apply_plan(db, plans, through, *, batch_size, venue="okx"):
+async def apply_plan(
+    db, plans, through, *, batch_size, venue="okx", earliest_by_symbol=None
+):
     began = perf_counter()
     columns = await minute_columns(db)
     old_columns = (
         await legacy_columns(db) if any(cases for _, _, cases in plans) else ""
     )
-    reference_coverage = [
-        (row["start_at"] - DAY, row["snapshot_through"])
-        for row in await db.fetch(
-            "SELECT start_at, snapshot_through FROM library_cycles "
-            "WHERE snapshot_through IS NOT NULL"
+    if venue == "binance":
+        existing_ref_rows = await db.fetch(
+            "SELECT symbol, status, start_at, end_at, extreme_at, snapshot_through "
+            "FROM library_cycles WHERE snapshot_through IS NOT NULL"
         )
-    ]
+        known_earliest = dict(earliest_by_symbol or {})
+        missing_syms = {
+            r["symbol"] for r in existing_ref_rows if r["symbol"] not in known_earliest
+        }
+        if missing_syms:
+            known_earliest.update(await earliest_hours(db, missing_syms))
+        reference_coverage = [
+            (
+                coverage(
+                    row,
+                    row["snapshot_through"],
+                    venue=venue,
+                    earliest=known_earliest.get(row["symbol"]),
+                )[0],
+                row["snapshot_through"],
+            )
+            for row in existing_ref_rows
+        ]
+    else:
+        known_earliest = earliest_by_symbol
+        reference_coverage = [
+            (row["start_at"] - DAY, row["snapshot_through"])
+            for row in await db.fetch(
+                "SELECT start_at, snapshot_through FROM library_cycles "
+                "WHERE snapshot_through IS NOT NULL"
+            )
+        ]
     reference_coverage = merged_windows(reference_coverage)
     own = refs = batches = 0
     for batch in batched(plans, batch_size):
         async with db.transaction():
             await db.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+            batch_kwargs = {"venue": venue}
+            if venue == "binance":
+                batch_kwargs["earliest_by_symbol"] = known_earliest
             new_own, new_refs, covered = await apply_batch(
                 db,
                 batch,
@@ -489,7 +587,7 @@ async def apply_plan(db, plans, through, *, batch_size, venue="okx"):
                 columns,
                 old_columns,
                 reference_coverage,
-                venue=venue,
+                **batch_kwargs,
             )
         own += new_own
         refs += new_refs
@@ -529,14 +627,21 @@ async def backfill(
     async with db.transaction(isolation="repeatable_read", readonly=True):
         existing_cycles = await db.fetchval("SELECT count(*) FROM library_cycles")
         plans = await plan(
-            db, floor_hour(through + MINUTE), replace=replace, start=start
+            db, floor_hour(through + MINUTE), replace=replace, start=start, venue=venue
+        )
+        earliest_by_symbol = (
+            await earliest_hours(db, {record["symbol"] for record, _, _ in plans})
+            if venue == "binance"
+            else {}
         )
         counts = Counter(
             (record["direction"], record["kind"], record["status"])
             for record, _, _ in plans
         )
         if not apply:
-            minutes = await estimate(db, plans, through)
+            minutes = await estimate(
+                db, plans, through, venue=venue, earliest_by_symbol=earliest_by_symbol
+            )
     pre_live_count = sum(
         1
         for record, _, _ in plans
@@ -566,7 +671,12 @@ async def backfill(
         if replace:
             result["replaced_deleted"] = await _clear_binance_tables(db)
         minutes, timing = await apply_plan(
-            db, plans, through, batch_size=batch_size, venue=venue
+            db,
+            plans,
+            through,
+            batch_size=batch_size,
+            venue=venue,
+            earliest_by_symbol=earliest_by_symbol,
         )
         result.update(minutes_copied=minutes, apply_timing=timing)
     else:
@@ -594,6 +704,18 @@ async def backfill(
             for record, _, _ in plans
             if record["status"] == "complete"
             and not is_pre_live_cycle(record["start_at"], venue=venue)
+            and (
+                venue != "binance"
+                or (
+                    record["end_at"] is not None
+                    and through
+                    >= case_window(
+                        record["start_at"],
+                        record["end_at"],
+                        earliest=earliest_by_symbol.get(record["symbol"]),
+                    )[1]
+                )
+            )
         )
         result["analysis_estimate"] = {
             "maximum_new_jobs": complete,

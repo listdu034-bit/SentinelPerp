@@ -15,7 +15,10 @@ from backend.binance.features import LIVE_HOURLY_START, is_pre_live_cycle
 from backend.features.hourly import HOUR
 from backend.library import cycles as cycles_mod
 from backend.library import cycles_backfill
+from backend.library.cycle_detector import DAY
+from backend.library.cycles import CASE_MIN_WINDOW, case_window, coverage
 from backend.library.cycles_backfill import BINANCE_DEFAULT_START, backfill
+from backend.library.open_cycles import read_open_cycles
 from scripts import backfill_case_anchors, backfill_fall_labels, backfill_st_labels
 from scripts.study_bounce_cycles import (
     CANDIDATE_RULES,
@@ -86,6 +89,117 @@ def test_is_pre_live_cycle_boundary():
     assert is_pre_live_cycle(LIVE_HOURLY_START - HOUR, venue="binance") is True
     assert is_pre_live_cycle(LIVE_HOURLY_START, venue="binance") is False
     assert is_pre_live_cycle(LIVE_HOURLY_START - HOUR, venue="okx") is False
+
+
+def test_case_window_padding_rules():
+    t0 = datetime(2026, 11, 10, 0, 0, tzinfo=UTC)
+    earliest_far = datetime(2026, 11, 5, 0, 0, tzinfo=UTC)
+
+    # 3-day cycle -> 2d before + 2d after (= 7d total)
+    ws, we = case_window(t0, t0 + 3 * DAY, earliest=earliest_far)
+    assert ws == t0 - 2 * DAY
+    assert we == t0 + 5 * DAY
+    assert we - ws == CASE_MIN_WINDOW
+
+    # 10-day cycle -> no padding
+    ws, we = case_window(t0, t0 + 10 * DAY, earliest=earliest_far)
+    assert ws == t0
+    assert we == t0 + 10 * DAY
+
+    # Exact 7-day cycle -> no padding
+    ws, we = case_window(t0, t0 + 7 * DAY, earliest=earliest_far)
+    assert ws == t0
+    assert we == t0 + 7 * DAY
+
+    # Odd hours (25h duration -> 143h missing -> 71h before + 72h after)
+    ws, we = case_window(t0, t0 + 25 * HOUR, earliest=earliest_far)
+    assert ws == t0 - 71 * HOUR
+    assert we == t0 + 25 * HOUR + 72 * HOUR
+    assert we - ws == CASE_MIN_WINDOW
+
+    # Zero duration -> 84h before + 84h after (= 7d total)
+    ws, we = case_window(t0, t0, earliest=earliest_far)
+    assert ws == t0 - 84 * HOUR
+    assert we == t0 + 84 * HOUR
+    assert we - ws == CASE_MIN_WINDOW
+
+    # Pre-history shortfall shifted to pad_after:
+    # earliest=11-05, start=11-06, end=11-07 (24h -> 72h before + 72h after)
+    # raw start=11-03 (< 11-05, shortfall 48h) -> win_start=11-05, win_end=11-12
+    pre_start = datetime(2026, 11, 6, 0, 0, tzinfo=UTC)
+    pre_end = datetime(2026, 11, 7, 0, 0, tzinfo=UTC)
+    ws, we = case_window(pre_start, pre_end, earliest=earliest_far)
+    assert ws == earliest_far
+    assert we == earliest_far + CASE_MIN_WINDOW
+
+    # New listing starting at earliest -> full 7d padded after
+    ws, we = case_window(earliest_far, earliest_far + 6 * HOUR, earliest=earliest_far)
+    assert ws == earliest_far
+    assert we == earliest_far + CASE_MIN_WINDOW
+
+
+def test_coverage_binance_vs_okx_unchanged():
+    t0 = datetime(2026, 11, 10, 0, 0, tzinfo=UTC)
+    earliest = datetime(2026, 11, 5, 0, 0, tzinfo=UTC)
+    short_complete = {
+        "status": "complete",
+        "start_at": t0,
+        "extreme_at": t0 + 6 * HOUR,
+        "end_at": t0 + 24 * HOUR,
+    }
+    through = t0 + 10 * DAY
+
+    # OKX: unchanged [start_at - 1d, end_at, min(end_at, extreme_at + 48h)]
+    okx_start, okx_end, okx_snap = coverage(
+        short_complete, through, venue="okx", earliest=earliest
+    )
+    assert okx_start == t0 - DAY
+    assert okx_end == t0 + 24 * HOUR
+    assert okx_snap == t0 + 24 * HOUR
+
+    # Binance complete: padded 72h before + 72h after, NOT capped at extreme_at + 48h
+    bn_start, bn_end, bn_snap = coverage(
+        short_complete, through, venue="binance", earliest=earliest
+    )
+    assert bn_start == t0 - 3 * DAY
+    assert bn_end == t0 + 4 * DAY
+    assert bn_snap == t0 + 4 * DAY  # > extreme_at + 48h (t0 + 54h)!
+
+    # Binance while through < win_end: capped at through
+    early_through = t0 + 48 * HOUR
+    _, partial_end, partial_snap = coverage(
+        short_complete, early_through, venue="binance", earliest=earliest
+    )
+    assert partial_end == early_through
+    assert partial_snap == early_through
+
+    # Binance open cycle: keeps start_at - 1d and 48h snapshot tail
+    open_cycle = {
+        "status": "open",
+        "start_at": t0,
+        "extreme_at": t0 + 6 * HOUR,
+        "end_at": None,
+    }
+    o_start, o_end, o_snap = coverage(
+        open_cycle, through, venue="binance", earliest=earliest
+    )
+    assert o_start == t0 - DAY
+    assert o_end == through
+    assert o_snap == t0 + 54 * HOUR
+
+    # Long (10d) Binance complete cycle: keeps start_at - 1d prefix, no extra tail
+    long_complete = {
+        "status": "complete",
+        "start_at": t0,
+        "extreme_at": t0 + 2 * DAY,
+        "end_at": t0 + 10 * DAY,
+    }
+    l_start, l_end, l_snap = coverage(
+        long_complete, t0 + 15 * DAY, venue="binance", earliest=earliest
+    )
+    assert l_start == t0 - DAY
+    assert l_end == t0 + 10 * DAY
+    assert l_snap == t0 + 10 * DAY
 
 
 # ---------------------------------------------------------------------------
@@ -434,11 +548,42 @@ async def test_binance_live_run_keeps_pre_live_cycles_without_labels(bn_db):
         == 0
     )
 
-    # API list + detail on Binance report type_insufficient=True and NULL labels
+    # While copied_through < win_end (earliest=pre_start -> win_end=pre_start+7d),
+    # it stays in open tab (with padding_until) and out of completed list/detail.
+    win_start, win_end = case_window(row["start_at"], row["end_at"], earliest=pre_start)
+    assert win_start == pre_start
+    assert win_end == pre_start + CASE_MIN_WINDOW
+    assert row["copied_through"] < win_end
+
     app = FastAPI()
     app.state.settings = SimpleNamespace(venue="binance")
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: conn
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        assert (await client.get("/library/cycles", params={"symbol": pre_sym})).json()[
+            "cycles"
+        ] == []
+        assert (await client.get(f"/library/cycles/{row['id']}")).status_code == 404
+
+    open_before = await read_open_cycles(conn, run_now, venue="binance")
+    matching_open = [c for c in open_before["cycles"] if c["symbol"] == pre_sym]
+    assert len(matching_open) == 1
+    assert matching_open[0]["padding_until"] == win_end.isoformat()
+
+    # Once a later hourly tick advances copied_through >= win_end, it moves into
+    # completed list + detail with window_start/window_end, type_insufficient=True,
+    # and still 0 AI analyses (pre-live).
+    await cycles_mod.run(conn, win_end + 16 * timedelta(minutes=1), venue="binance")
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_analyses WHERE cycle_id = $1",
+            row["id"],
+        )
+        == 0
+    )
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -459,6 +604,8 @@ async def test_binance_live_run_keeps_pre_live_cycles_without_labels(bn_db):
         assert body["type_insufficient"] is True
         assert body["type"] is None
         assert body["fall_type"] is None
+        assert body["window_start"] == win_start.isoformat()
+        assert body["window_end"] == win_end.isoformat()
 
 
 async def test_binance_backfill_dry_run_and_replace_isolates_public_schema(bn_db):
@@ -556,7 +703,19 @@ async def test_binance_backfill_dry_run_and_replace_isolates_public_schema(bn_db
     await _write_hourly(conn, "bn", pre_sym, _pump_bars(pre_start))
     await _write_hourly(conn, "bn", live_sym, _pump_bars(live_start))
 
-    now = live_start + 40 * HOUR
+    # At +40h live_sym is still inside its 7-day padding window -> 0 analysis jobs yet
+    early_dry = await backfill(
+        conn,
+        live_start + 40 * HOUR,
+        apply=False,
+        venue="binance",
+        replace=True,
+        start=BINANCE_DEFAULT_START,
+    )
+    assert early_dry["analysis_estimate"]["maximum_new_jobs"] == 0
+
+    # At +8d both cycles have passed their 7-day window -> live_sym gets 1 analysis job
+    now = live_start + 8 * DAY
 
     # 5. Dry-run prints plan and modifies nothing
     dry = await backfill(
@@ -735,3 +894,138 @@ async def test_study_bounce_load_from_db_integration(bn_db):
     assert res["removed"] == 1
     assert res["kept_falling_72h"] == 1
     assert res["broke_prev_top_72h"] == 0
+
+
+async def test_binance_7d_case_window_lifecycle_api_and_open_cycles(bn_db):
+    """End-to-end DB test of 7d padding: tail minute copy past +48h, COMPLETE gate,
+    open-tab padding_until, stats open.total parity, and detail window/SERIES range.
+    """
+    import httpx
+    from fastapi import FastAPI
+
+    from backend.api.dependencies import get_db
+    from backend.api.routes.library_cycles import router
+
+    conn, _, bn_symbols = bn_db
+    sym = f"WIN7D-{uuid4().hex[:6]}-USDT-SWAP"
+    bn_symbols.append(sym)
+
+    # Earliest history 5 days before start -> symmetric 7d padding (30h -> 69h + 69h)
+    earliest = datetime(2026, 12, 16, 0, 0, tzinfo=UTC)
+    live_start = datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
+    pre_flat = [
+        _bar(earliest, h, 100.0)
+        for h in range(int((live_start - earliest).total_seconds() // 3600))
+    ]
+    pump_bars = _pump_bars(live_start)
+    # Padded trailing hourly bars extending past win_end (+5 days after end_at)
+    end_at = live_start + 31 * HOUR
+    tail_bars = [_bar(end_at, h, 100.0) for h in range(1, 120)]
+    await _write_hourly(conn, "bn", sym, pre_flat + pump_bars + tail_bars)
+
+    # Also write a live minute row >48h after extreme_at (inside padded tail) to prove
+    # snapshot_end is NOT capped at extreme_at + 48h on Binance.
+    late_minute = live_start + 30 * HOUR + 60 * HOUR  # extreme_at + 60h
+    await conn.execute(
+        """
+        INSERT INTO bn.market_features_1m
+            (symbol, time, price_close, is_final, quality, coverage,
+             age_seconds, source_flags)
+        VALUES ($1, $2, 100.0, TRUE, 1, 1, 0, 0)
+        ON CONFLICT (symbol, time) DO NOTHING
+        """,
+        sym,
+        late_minute,
+    )
+
+    try:
+        await conn.execute("SET search_path TO bn, public")
+        # 1) First tick after cycle ends: complete in DB, copied_through < win_end
+        t_end_tick = end_at + HOUR + 16 * timedelta(minutes=1)
+        await cycles_mod.run(conn, t_end_tick, venue="binance")
+        row = await conn.fetchrow(
+            "SELECT * FROM bn.library_cycles WHERE symbol = $1", sym
+        )
+        assert row is not None and row["status"] == "complete"
+        win_start, win_end = case_window(
+            row["start_at"], row["end_at"], earliest=earliest
+        )
+        assert win_end - win_start == CASE_MIN_WINDOW
+        assert win_start == row["start_at"] - 69 * HOUR
+        assert win_end == row["end_at"] + 69 * HOUR
+        assert row["copied_through"] < win_end
+        # AI analysis NOT queued while still padding
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM bn.library_cycle_analyses WHERE cycle_id = $1",
+                row["id"],
+            )
+            == 0
+        )
+
+        app = FastAPI()
+        app.state.settings = SimpleNamespace(venue="binance")
+        app.include_router(router)
+        app.dependency_overrides[get_db] = lambda: conn
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            assert (await client.get("/library/cycles")).json()["total"] == 0
+            stats_mid = (await client.get("/library/cycles/stats")).json()
+            assert stats_mid["total"] == 0
+            assert stats_mid["open"]["total"] == 1
+            assert (await client.get(f"/library/cycles/{row['id']}")).status_code == 404
+
+        open_mid = await read_open_cycles(conn, t_end_tick, venue="binance")
+        assert open_mid["total"] == 1
+        assert open_mid["cycles"][0]["symbol"] == sym
+        assert open_mid["cycles"][0]["padding_until"] == win_end.isoformat()
+
+        # 2) Tick past win_end: tail query picks up cycle, copies late_minute (>48h),
+        # advances copied_through == win_end, queues AI analysis, publishes to 已完成.
+        t_done = win_end + 16 * timedelta(minutes=1)
+        await cycles_mod.run(conn, t_done, venue="binance")
+        row_done = await conn.fetchrow(
+            "SELECT * FROM bn.library_cycles WHERE id = $1", row["id"]
+        )
+        assert row_done["copied_through"] == win_end
+        assert row_done["snapshot_through"] == win_end
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM bn.library_cycle_minutes "
+                "WHERE cycle_id = $1 AND time = $2",
+                row["id"],
+                late_minute,
+            )
+            == 1
+        )
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM bn.library_cycle_analyses WHERE cycle_id = $1",
+                row["id"],
+            )
+            == 1
+        )
+
+        open_after = await read_open_cycles(conn, t_done, venue="binance")
+        assert open_after["total"] == 0
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            listed = (await client.get("/library/cycles")).json()
+            assert listed["total"] == 1
+            assert listed["cycles"][0]["id"] == row["id"]
+            stats_done = (await client.get("/library/cycles/stats")).json()
+            assert stats_done["total"] == 1
+            assert stats_done["open"]["total"] == 0
+
+            detail = (await client.get(f"/library/cycles/{row['id']}")).json()
+            assert detail["window_start"] == win_start.isoformat()
+            assert detail["window_end"] == win_end.isoformat()
+            hourly_ts = [bar["hour"] for bar in detail["hourly"]]
+            assert min(hourly_ts) <= win_start.isoformat()
+            assert max(hourly_ts) >= win_end.isoformat()
+    finally:
+        await conn.execute("DELETE FROM bn.market_features_1m WHERE symbol = $1", sym)

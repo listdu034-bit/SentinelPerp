@@ -27,10 +27,24 @@ const plotWidth = 1000;
 const hourMs = 3600000;
 const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 });
 
-export default function CycleChart({ cycle }: { cycle: CycleDetail }) {
+export default function CycleChart({
+  cycle,
+  windowStart,
+  windowEnd,
+}: {
+  cycle: CycleDetail;
+  windowStart?: string | null;
+  windowEnd?: string | null;
+}) {
   const [active, setActive] = useState<number | null>(null);
-  const start = Date.parse(cycle.segments.pre[0]) - hourMs / 2;
-  const end = Date.parse(cycle.low_at) + 24.5 * hourMs;
+  const rawWindowStart = windowStart ?? cycle.window_start;
+  const rawWindowEnd = windowEnd ?? cycle.window_end;
+  const parsedWindowStart = rawWindowStart ? Date.parse(rawWindowStart) : Number.NaN;
+  const parsedWindowEnd = rawWindowEnd ? Date.parse(rawWindowEnd) : Number.NaN;
+  const startBase = Date.parse(cycle.segments.pre[0]);
+  const start = (Number.isFinite(parsedWindowStart) ? Math.min(startBase, parsedWindowStart) : startBase) - hourMs / 2;
+  const defaultEnd = Date.parse(cycle.low_at) + 24.5 * hourMs;
+  const end = Number.isFinite(parsedWindowEnd) ? Math.max(defaultEnd, parsedWindowEnd + hourMs / 2) : defaultEnd;
   const hours = useMemo(() => cycle.hourly.map(row => ({ row, time: Date.parse(row.hour) })), [cycle.hourly]);
   const x = (time: number) => (time - start) / (end - start) * plotWidth;
   const marks = [['起涨', cycle.start_at], ['见顶', cycle.top_at], ['跌完', cycle.low_at]];

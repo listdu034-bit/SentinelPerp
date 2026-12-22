@@ -176,7 +176,7 @@ export default function DirectionalCycleDetail() {
             <div key={label}><dt>{label}</dt><dd><time dateTime={time}>{localMinute(time)}</time></dd></div>
           )}</dl>
         </header>
-        <CycleChart cycle={cycle} />
+        <CycleChart cycle={cycle} windowStart={cycle.window_start} windowEnd={cycle.window_end} />
         <CycleProfile cycle={cycle} />
         <section className="sg-panel cycle-panel cycle-story">
           <header><h2>AI 分析</h2><button className="sg-button" type="button" disabled={busy || regenerate.isPending}
