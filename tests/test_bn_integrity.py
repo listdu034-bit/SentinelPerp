@@ -1858,12 +1858,23 @@ async def test_db_integration_recompute_tier_change_tolerance():
         assert within["errors"] == {}
         assert within["failures"] == {}
 
-        # 2) Tier change > 20m away -> NOT ignored
+        # 2a) Tier demotion 25m AFTER minute (<= now, outside old ±20m) -> ignored
         await pool.execute(
             "UPDATE public.bn_symbol_tier_changes SET changed_at = $2::timestamptz "
             "WHERE symbol = $1",
             s_main,
             recompute_min + timedelta(minutes=25),
+        )
+        later_demotion = await run_binance_integrity(pool, now=now, seed=1)
+        assert later_demotion["errors"] == {}
+        assert later_demotion["failures"] == {}
+
+        # 2b) Tier change > 20m BEFORE minute -> NOT ignored
+        await pool.execute(
+            "UPDATE public.bn_symbol_tier_changes SET changed_at = $2::timestamptz "
+            "WHERE symbol = $1",
+            s_main,
+            recompute_min - timedelta(minutes=25),
         )
         outside = await run_binance_integrity(pool, now=now, seed=1)
         assert outside["errors"] == {}
