@@ -36,6 +36,21 @@ BN_VIEWS: tuple[str, ...] = (
 
 # Empty derived tables copied into schema bn (own sequences, indexes & intra-bn FKs).
 BN_DERIVED_TABLES: tuple[str, ...] = (
+    "library_cases",
+    "library_case_minutes",
+    "library_case_digests",
+    "library_case_analyses",
+    "library_cycles",
+    "library_cycle_legacy_cases",
+    "library_cycle_minutes",
+    "library_reference_minutes",
+    "library_cycle_matches",
+    "library_cycle_analyses",
+    "cycle_watch_squeeze",
+    "cycle_watch_rocket",
+    "cycle_type_events",
+    "case_anchors",
+    "case_signals",
     "quality_logs",
     "feed_episodes",
     "feature_invalidations",

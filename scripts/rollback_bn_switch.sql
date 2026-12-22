@@ -30,7 +30,7 @@ DROP VIEW IF EXISTS bn.candles_1h;
 DROP VIEW IF EXISTS bn.candles_5m;
 DROP VIEW IF EXISTS bn.candles;
 
--- Drop derived tables in bn (children before parents)
+-- Drop derived tables in bn (children before parents; owned sequences drop with tables)
 DROP TABLE IF EXISTS bn.trade_notional_1m;
 DROP TABLE IF EXISTS bn.trade_repaired_minutes;
 DROP TABLE IF EXISTS bn.mark_index_candle_revisions;
@@ -44,5 +44,22 @@ DROP TABLE IF EXISTS bn.feature_invalidations_recent;
 DROP TABLE IF EXISTS bn.feature_invalidations;
 DROP TABLE IF EXISTS bn.feed_episodes;
 DROP TABLE IF EXISTS bn.quality_logs;
+
+DROP TABLE IF EXISTS bn.case_signals;
+DROP TABLE IF EXISTS bn.case_anchors;
+DROP TABLE IF EXISTS bn.cycle_type_events;
+DROP TABLE IF EXISTS bn.cycle_watch_rocket;
+DROP TABLE IF EXISTS bn.cycle_watch_squeeze;
+
+DROP TABLE IF EXISTS bn.library_cycle_analyses;
+DROP TABLE IF EXISTS bn.library_cycle_matches;
+DROP TABLE IF EXISTS bn.library_reference_minutes;
+DROP TABLE IF EXISTS bn.library_cycle_minutes;
+DROP TABLE IF EXISTS bn.library_cycle_legacy_cases;
+DROP TABLE IF EXISTS bn.library_cycles;
+DROP TABLE IF EXISTS bn.library_case_analyses;
+DROP TABLE IF EXISTS bn.library_case_digests;
+DROP TABLE IF EXISTS bn.library_case_minutes;
+DROP TABLE IF EXISTS bn.library_cases;
 
 COMMIT;

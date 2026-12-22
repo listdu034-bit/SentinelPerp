@@ -327,6 +327,52 @@ export const freshLiveAutoFixture = {
   ],
 };
 
+export const freshDirectionalStats = {
+  total: 0,
+  median_rise_pct: null,
+  median_fall_pct: null,
+  median_hours_up: null,
+  median_hours_down: null,
+  round_trip_pct: null,
+  by_rise: [
+    { bucket: '<50', count: 0, median_fall_pct: null, median_hours_down: null },
+    { bucket: '50–100', count: 0, median_fall_pct: null, median_hours_down: null },
+    { bucket: '>=100', count: 0, median_fall_pct: null, median_hours_down: null },
+  ],
+  by_type: [
+    { type: 'squeeze', count: 0, median_rise_pct: null, median_fall_pct: null, median_hours_down: null, round_trip_pct: null },
+    { type: 'new_money', count: 0, median_rise_pct: null, median_fall_pct: null, median_hours_down: null, round_trip_pct: null },
+    { type: 'other', count: 0, median_rise_pct: null, median_fall_pct: null, median_hours_down: null, round_trip_pct: null },
+  ],
+  open: { total: 0, topped_over_72h: 0 },
+  stale: 0,
+  as_of: freshTime,
+};
+
+export const freshDirectionalCycles = { cycles: [], total: 0 };
+export const freshDirectionalOpenCycles = { cycles: [], total: 0, as_of: freshTime };
+
+export const freshDirectionalRules = {
+  venue: 'binance',
+  as_of: freshTime,
+  banner: '规则沿用原阈值，尚未用币安数据验证',
+  badges: {
+    hindsight: '事后归类 · 仅看结构，非下单依据',
+    forward: '前瞻实测 · 币安数据积累中',
+    sample_insufficient: '样本不足',
+  },
+  denominators: {
+    st_full: 0,
+    st_insufficient: 0,
+    st_unlabeled: 0,
+    fall_labeled: 0,
+    fall_unlabeled: 0,
+    excludes_majors: true,
+    excluded_symbols: ['BTC-USDT-SWAP', 'ETH-USDT-SWAP'],
+  },
+  sections: [],
+};
+
 export function freshMarketCandles(symbol, interval = '1m') {
   const basePx = symbol.startsWith('1000PEPE') ? 0.00001182 : 96420.5;
   const stepMs =

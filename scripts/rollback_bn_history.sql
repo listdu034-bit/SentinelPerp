@@ -40,6 +40,11 @@ BEGIN
                 ALTER COLUMN short_liq_usd SET NOT NULL;
         END IF;
     END IF;
+
+    IF to_regclass('bn.library_cycles') IS NOT NULL THEN
+        DELETE FROM bn.library_cycles
+        WHERE start_at < TIMESTAMPTZ '2026-12-21 09:00:00+00';
+    END IF;
 END
 $rollback_bn_history$;
 

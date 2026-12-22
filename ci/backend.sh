@@ -63,17 +63,20 @@ bootstrap() {
     migrate_invalidation_pending_since migrate_book_close migrate_source_status
     migrate_long_short migrate_long_short_features migrate_mark_index_candles
     migrate_basis_feature migrate_book_band_depth migrate_obi_10bps_feature
-    migrate_cvd_rollup migrate_retire_oi_direction
+    migrate_cvd_rollup migrate_retire_oi_direction migrate_case_library
     migrate_collection_modes migrate_candles_only_mode
     migrate_feed_episodes
-    migrate_liquidation_row_queue
+    migrate_case_analysis migrate_liquidation_row_queue
     migrate_feature_hourly
     migrate_trade_bot
     migrate_demo_real_compare migrate_demo_trigger_recheck migrate_manual_trade
     migrate_top_position_ratio
-    migrate_no_daily
+    migrate_no_daily migrate_case_minutes_top_position
+    migrate_cycle_library migrate_complete_cycles migrate_cycle_matches
+    migrate_cycle_watch migrate_cycle_watch_kind migrate_squeeze_types
+    migrate_cycle_type_events migrate_paper_short
     migrate_pick_slots migrate_jev_v3
-    migrate_live_auto
+    migrate_fall_labels migrate_st_labels migrate_case_anchors migrate_live_auto
     migrate_live_auto_leverage migrate_candidate_pool migrate_live_auto_20x
     migrate_live_risk_settings migrate_live_book_gate migrate_bn_symbols
     migrate_bn_streams migrate_bn_oi_ratios migrate_bn_book migrate_bn_features
@@ -258,6 +261,18 @@ roundtrip() {
       if [[ $stem == feature_hourly ]]; then
         # Same upsert as the hourly job. Not a schema backfill.
         echo "feature_hourly python backfill is operational, not a schema backfill"
+      elif [[ $stem == fall_labels ]]; then
+        # Operational replay of feature_hourly for completed library_cycles.
+        # Not a schema backfill: do not execute it inside the migration round trip.
+        echo "fall_labels python backfill is operational, not a schema backfill"
+      elif [[ $stem == st_labels ]]; then
+        # Operational replay of feature_hourly for completed library_cycles.
+        # Not a schema backfill: do not execute it inside the migration round trip.
+        echo "st_labels python backfill is operational, not a schema backfill"
+      elif [[ $stem == case_anchors ]]; then
+        # Operational replay of feature_hourly for causal case anchors.
+        # Not a schema backfill: do not execute it inside the migration round trip.
+        echo "case_anchors python backfill is operational, not a schema backfill"
       else
         echo "Non-SQL backfill needs a reviewed runner adapter: $stem" >&2
         return 1

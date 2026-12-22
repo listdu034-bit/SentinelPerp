@@ -15,4 +15,9 @@ CREATE TABLE IF NOT EXISTS collection_modes (
     EXCLUDE USING gist (symbol WITH =, tstzrange(valid_from,valid_to,'[)') WITH &&)
 );
 ALTER TABLE market_features_1m ADD COLUMN IF NOT EXISTS cvd_status text;
+DO $$ BEGIN
+    IF to_regclass('library_case_minutes') IS NOT NULL THEN
+        ALTER TABLE library_case_minutes ADD COLUMN IF NOT EXISTS cvd_status text;
+    END IF;
+END $$;
 COMMIT;

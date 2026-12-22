@@ -593,9 +593,12 @@ async def test_quality_overview_binance_skips_okx_integrity_and_prefixes_keys():
 
 
 def test_desk_and_quality_routes_use_venue_prefixed_redis_keys(monkeypatch):
+    from backend.api.routes import library_cycles
+
     app = FastAPI()
     app.state.settings = SimpleNamespace(venue="binance")
     app.include_router(desk.router, prefix="/api")
+    app.include_router(library_cycles.router, prefix="/api")
     app.include_router(quality.router, prefix="/api/v1")
 
     redis = FakeRedis()
@@ -637,19 +640,40 @@ def test_desk_and_quality_routes_use_venue_prefixed_redis_keys(monkeypatch):
     async def _fake_pipeline(db, r, now, *, venue="okx"):
         return PipelineStatusResponse(time=now, venue=venue)
 
+    seen_venues: list[str] = []
+
+    async def _fake_open_cycles(db, *, venue="okx"):
+        seen_venues.append(f"open:{venue}")
+        return {"cycles": [], "total": 0, "as_of": NOW.isoformat()}
+
+    async def _fake_rules(db):
+        seen_venues.append("rules")
+        return {"as_of": NOW.isoformat(), "sections": []}
+
     monkeypatch.setattr(desk, "pipeline_status", _fake_pipeline)
+    monkeypatch.setattr(library_cycles, "read_open_cycles", _fake_open_cycles)
+    monkeypatch.setattr(library_cycles, "read_library_rules", _fake_rules)
 
     with TestClient(app) as client:
         desk_resp = client.get("/api/desk")
         assert desk_resp.status_code == 200
         assert desk_resp.json()["header"]["venue"] == "binance"
+        open_resp = client.get("/api/library/cycles/open")
+        assert open_resp.status_code == 200
+        rules_resp = client.get("/api/library/cycles/rules")
+        assert rules_resp.status_code == 200
         qual_resp = client.get("/api/v1/quality/overview")
         assert qual_resp.status_code == 200
 
+    assert "open:binance" in seen_venues
     assert f"binance:{desk.DESK_CACHE_KEY}" in redis.values
     assert f"binance:{desk.DESK_SLOW_CACHE_KEY}" in redis.values
+    assert f"binance:{library_cycles.OPEN_CYCLES_CACHE_KEY}" in redis.values
+    assert f"binance:{library_cycles.LIBRARY_RULES_CACHE_KEY}" in redis.values
     assert "binance:api:quality:overview:v2" in redis.values
     assert desk.DESK_CACHE_KEY not in redis.values
+    assert library_cycles.OPEN_CYCLES_CACHE_KEY not in redis.values
+    assert library_cycles.LIBRARY_RULES_CACHE_KEY not in redis.values
     assert "api:quality:overview:v2" not in redis.values
 
 

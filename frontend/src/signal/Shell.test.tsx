@@ -17,20 +17,24 @@ function RouteContent() { const {pathname}=useLocation();return pathname === '/d
 function show(path = '/settings', child = <RouteContent />) {
   return render(<MemoryRouter initialEntries={[path]}><Shell username="operator" loggingOut={false} logoutError="" onLogout={vi.fn()}>{child}</Shell></MemoryRouter>);
 }
-it('shows only kept top-level primary links (/desk, /account, /settings) without retired analysis links', () => {
+it('shows top-level primary links (/desk, /library, /account, /settings) without retired /picks link', () => {
   show('/settings');
   const nav = screen.getByRole('navigation', {name:'主导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/desk', '/account', '/settings',
+    '/desk', '/library', '/account', '/settings',
   ]);
   expect(within(nav).getAllByRole('link').map(link => link.textContent)).toEqual([
-    '交易台', '账户', '设置',
+    '交易台', '特征库', '账户', '设置',
   ]);
   expect(within(nav).queryByRole('button', {name:'系统'})).toBeNull();
-  expect(within(nav).queryByRole('link', {name:'特征库'})).toBeNull();
   expect(within(nav).queryByRole('link', {name:'选币记录'})).toBeNull();
   expect(within(nav).getByRole('link', {name:'设置'}).getAttribute('aria-current')).toBe('page');
   expect(screen.getByRole('heading', {level:1}).textContent).toBe('设置');
+});
+it('activates the library link for /library and nested /library/cycles/:id paths', () => {
+  show('/library/cycles/1');
+  expect(screen.getByRole('link', {name:'特征库'}).getAttribute('aria-current')).toBe('page');
+  expect(screen.getByRole('heading', {level:1}).textContent).toBe('特征库');
 });
 it('activates the account link in primary nav and leaves its title to the page', () => {
   show('/account', <h1>账户</h1>);
@@ -53,11 +57,9 @@ it('uses the narrow sheet below 900 with kept pages only and closes after naviga
   const sheet = await screen.findByRole('dialog');
   const nav = within(sheet).getByRole('navigation', {name:'移动导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/desk', '/account', '/settings',
+    '/desk', '/library', '/account', '/settings',
   ]);
-  for (const group of ['市场','交易','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
-  expect(within(sheet).queryByRole('heading', {name:'分析'})).toBeNull();
-  expect(within(nav).queryByRole('link', {name:'特征库'})).toBeNull();
+  for (const group of ['市场','分析','交易','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
   expect(within(nav).queryByRole('link', {name:'选币记录'})).toBeNull();
   expect(within(sheet).getByRole('button', {name:'退出登录'})).toBeTruthy();
   fireEvent.keyDown(sheet, {key:'Escape'});

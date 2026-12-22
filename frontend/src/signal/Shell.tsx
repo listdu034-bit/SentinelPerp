@@ -10,6 +10,9 @@ const groups = [
   { label: '市场', items: [
     { path: '/desk', label: '交易台', title: '交易台' },
   ] },
+  { label: '分析', items: [
+    { path: '/library', label: '特征库', title: '特征库' },
+  ] },
   { label: '交易', items: [
     { path: '/account', label: '账户', title: '账户' },
   ] },
@@ -18,7 +21,7 @@ const groups = [
   ] },
 ];
 const primary = groups.flatMap(group => group.items);
-const activePath = (path: string, pathname: string) => path.startsWith('/markets/') ? pathname === '/markets' || pathname.startsWith('/markets/') : path === pathname;
+const activePath = (path: string, pathname: string) => path.startsWith('/markets/') ? pathname === '/markets' || pathname.startsWith('/markets/') : path === pathname || (path === '/library' && pathname.startsWith('/library/'));
 const subscribe = (listener: () => void) => {
   const media = window.matchMedia('(min-width: 900px)');
   media.addEventListener('change', listener);
@@ -67,6 +70,6 @@ export default function Shell({ username, loggingOut, logoutError, onLogout, chi
       {!menuOpen && error}
       {children}
     </main>
-    <Dialog.Root open={!wide && menuOpen} onOpenChange={setMenuOpen}><Dialog.Portal><Dialog.Overlay className="shell-sheet-overlay" /><Dialog.Content className="shell-sheet"><Dialog.Title className="shell-sr-only">导航</Dialog.Title><Dialog.Description className="shell-sr-only">市场、交易和系统页面导航</Dialog.Description><div className="shell-sheet-heading"><Wordmark navigate={closeNavigation} /><Dialog.Close asChild><button className="shell-menu-button" aria-label="关闭导航">×</button></Dialog.Close></div><nav className="shell-sheet-nav" aria-label="移动导航">{groups.map(group => <section key={group.label}><h2>{group.label}</h2>{group.items.map(item => navLink(item, true))}</section>)}</nav><div className="shell-sheet-account"><span>{username}</span>{error}{logoutButton}</div></Dialog.Content></Dialog.Portal></Dialog.Root>
+    <Dialog.Root open={!wide && menuOpen} onOpenChange={setMenuOpen}><Dialog.Portal><Dialog.Overlay className="shell-sheet-overlay" /><Dialog.Content className="shell-sheet"><Dialog.Title className="shell-sr-only">导航</Dialog.Title><Dialog.Description className="shell-sr-only">市场、分析、交易和系统页面导航</Dialog.Description><div className="shell-sheet-heading"><Wordmark navigate={closeNavigation} /><Dialog.Close asChild><button className="shell-menu-button" aria-label="关闭导航">×</button></Dialog.Close></div><nav className="shell-sheet-nav" aria-label="移动导航">{groups.map(group => <section key={group.label}><h2>{group.label}</h2>{group.items.map(item => navLink(item, true))}</section>)}</nav><div className="shell-sheet-account"><span>{username}</span>{error}{logoutButton}</div></Dialog.Content></Dialog.Portal></Dialog.Root>
   </div>;
 }

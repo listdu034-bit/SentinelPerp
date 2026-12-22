@@ -175,7 +175,13 @@ async def test_m2_runtime_scheduler_jobs_binance_vs_okx():
         assert "features" not in bn_jobs
         assert "hourly" not in bn_jobs
         assert "integrity" not in bn_jobs
-        assert bn_jobs == {"pipeline_hours"}
+        assert bn_jobs == {
+            "pipeline_hours",
+            "cycle_analysis",
+            "cycle_watch",
+            "cycle_library",
+            "case_anchors",
+        }
     finally:
         await bn_runtime.close()
 
@@ -183,7 +189,16 @@ async def test_m2_runtime_scheduler_jobs_binance_vs_okx():
     try:
         okx_runtime.start()
         okx_jobs = {job.id for job in okx_runtime.scheduler.get_jobs()}
-        assert okx_jobs == {"features", "hourly", "integrity", "pipeline_hours"}
+        assert okx_jobs == {
+            "features",
+            "hourly",
+            "integrity",
+            "pipeline_hours",
+            "cycle_analysis",
+            "cycle_watch",
+            "cycle_library",
+            "case_anchors",
+        }
     finally:
         await okx_runtime.close()
 

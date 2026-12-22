@@ -317,7 +317,8 @@ def test_modes_schema_has_one_source_after_m2_in_bootstrap():
     bootstrap = Path("ci/backend.sh").read_text()
     ordered = bootstrap.split("local ordered=(", 1)[1].split(")", 1)[0].split()
     start = ordered.index("migrate_retire_oi_direction")
-    assert ordered[start : start + 2] == [
+    assert ordered[start : start + 3] == [
         "migrate_retire_oi_direction",
+        "migrate_case_library",
         "migrate_collection_modes",
     ]
