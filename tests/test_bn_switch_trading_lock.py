@@ -6,7 +6,6 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -24,8 +23,6 @@ from backend.exchange.okx_client import (
     OkxClient,
 )
 from backend.exchange.okx_keys import OkxKeys
-from backend.features import runtime as rt
-from backend.opportunities import chooser, slots
 from backend.trading.executor import AutoTrader
 
 UTC = timezone.utc
@@ -238,121 +235,6 @@ async def test_layer2_executor_refuses_every_order_path_even_when_db_armed(
         await trader.reconcile(db, ExplodingClient(), [active_trade], open_pos, NOW)
 
 
-async def test_layer2_runtime_pick_slots_skips_trader_on_binance(monkeypatch):
-    redis_store: dict[str, str] = {}
-    trader_calls: list[str] = []
-
-    class FakeRedis:
-        async def set(self, key: str, val: str, ex: int | None = None):
-            redis_store[key] = val
-
-    class FakeDB:
-        async def fetch(self, sql, *args):
-            assert "trade_bot_trades" not in sql
-            return []
-
-        async def fetchrow(self, sql, *args):
-            assert "trade_bot_settings" not in sql
-            return None
-
-    class FakePool:
-        @asynccontextmanager
-        async def acquire(self):
-            yield FakeDB()
-
-    class FakeChooser:
-        async def choose(
-            self, slot_list, *, open_positions_count, now, max_positions=5
-        ):
-            return chooser.ChooserResult(
-                chooser_kind="null",
-                status="no_key",
-                model_id=None,
-                picks=[],
-                request_json={},
-                input_hash="h",
-            )
-
-    seen_venues: list[str] = []
-
-    async def fake_run_slots(db, now, *, state=None, venue="okx"):
-        seen_venues.append(venue)
-        assert venue == "binance"
-        return {
-            "slots": [
-                slots.ActiveSlot(
-                    event_id=None,
-                    slot_index=1,
-                    symbol="SOL-USDT-SWAP",
-                    direction="long",
-                    entered_at=now - timedelta(minutes=5),
-                    enter_reason="s1_slow",
-                    rule_tier=1,
-                    rule_sources=["s1_slow"],
-                    rule_tags=[slots.S1_RULE_TAG],
-                    strength=1.2,
-                    price_at_enter=100.0,
-                    current_price=102.0,
-                    snapshot={"vol_24h_usd": 5_000_000.0},
-                )
-            ],
-            "updated_at": now,
-            "sample_n": 0,
-            "short_sample_n": 0,
-            "membership_changed": True,
-        }
-
-    async def _noop_async(*args, **kwargs):
-        return 0
-
-    async def fake_record(db, **kwargs):
-        return 7, [], [{"symbol": "SOL-USDT-SWAP", "direction": "long"}]
-
-    runtime = rt.M2Runtime.__new__(rt.M2Runtime)
-    runtime.stopping = False
-    runtime.running = set()
-    runtime.pool = FakePool()
-    runtime.redis = FakeRedis()
-    runtime.settings = Settings(_env_file=None, venue="binance")
-    runtime._pick_slots_state = {}
-    runtime._jev_breaker = chooser.CircuitBreaker()
-
-    async def boom_tradable(*args, **kwargs):
-        trader_calls.append("tradable")
-        raise AssertionError("tradable_symbols must not be called on Binance")
-
-    async def boom_tick_jev(*args, **kwargs):
-        trader_calls.append("tick_jev")
-        raise AssertionError("tick_jev must not be called on Binance")
-
-    def boom_known(*args, **kwargs):
-        trader_calls.append("known_open_position_symbols")
-        raise AssertionError(
-            "known_open_position_symbols must not be called on Binance"
-        )
-
-    runtime.trader = SimpleNamespace(
-        tradable_symbols=boom_tradable,
-        tick_jev=boom_tick_jev,
-        known_open_position_symbols=boom_known,
-    )
-
-    async def fake_job(name, fn, *, with_connection=False):
-        await fn(FakeDB())
-
-    runtime._job = fake_job
-    monkeypatch.setattr(rt, "run_slots_db_tick", fake_run_slots)
-    monkeypatch.setattr(rt, "fill_jev_decision_outcomes", _noop_async)
-    monkeypatch.setattr(rt, "make_chooser", lambda cfg, breaker=None: FakeChooser())
-    monkeypatch.setattr(rt, "record_jev_decision", fake_record)
-
-    await runtime.pick_slots_tick()
-    assert seen_venues == ["binance"]
-    assert trader_calls == []
-    assert f"binance:{slots.PICK_SLOTS_REDIS_KEY}" in redis_store
-    assert slots.PICK_SLOTS_REDIS_KEY not in redis_store
-
-
 def test_layer3_exchange_api_refuses_arm_allows_stop_and_reads_without_binance_prices(
     tmp_path: Path, monkeypatch
 ):
@@ -479,12 +361,6 @@ def test_layer3_exchange_api_refuses_arm_allows_stop_and_reads_without_binance_p
             okx_calls.append("fills")
             return []
 
-    async def boom_exits(*args, **kwargs):
-        raise AssertionError(
-            "evaluate_live_exit_signals must not mix Binance signals with OKX"
-        )
-
-    monkeypatch.setattr(exchange_route, "evaluate_live_exit_signals", boom_exits)
     monkeypatch.setattr(
         exchange_route,
         "_client",

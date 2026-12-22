@@ -54,30 +54,26 @@ bootstrap() {
   # init_db alone intentionally precedes M2 on a fresh installation.
   # Match the documented dependencies before adding branch-specific migrations.
   # Roundtrip omits the migration under test, then applies it itself. Later
-  # ordered scripts can depend on that omitted one (mover_events references
-  # library_cases, which only migrate_case_library creates), so they wait
-  # until a roundtrip whose own subject is not their dependency.
+  # ordered scripts can depend on that omitted one (migrate_bn_switch requires
+  # migrate_bn_features), so they wait until a roundtrip whose own subject is
+  # not their dependency.
   local ordered=(
     migrate_m2 migrate_mark_index_prices migrate_trade_repair
     migrate_liquidations_unique migrate_feature_invalidations
     migrate_invalidation_pending_since migrate_book_close migrate_source_status
     migrate_long_short migrate_long_short_features migrate_mark_index_candles
     migrate_basis_feature migrate_book_band_depth migrate_obi_10bps_feature
-    migrate_cvd_rollup migrate_retire_oi_direction migrate_case_library
-    migrate_collection_modes migrate_candles_only_mode migrate_mover_events
-    migrate_mover_cases
+    migrate_cvd_rollup migrate_retire_oi_direction
+    migrate_collection_modes migrate_candles_only_mode
     migrate_feed_episodes
-    migrate_case_analysis migrate_liquidation_row_queue
-    migrate_feature_hourly migrate_opportunity_score
-    migrate_drop_legacy_opportunities migrate_consensus
-    migrate_consensus_signals migrate_consensus_bracket migrate_trade_bot
+    migrate_liquidation_row_queue
+    migrate_feature_hourly
+    migrate_trade_bot
     migrate_demo_real_compare migrate_demo_trigger_recheck migrate_manual_trade
-    migrate_top_warning migrate_top_watch migrate_top_position_ratio migrate_phase migrate_phase_cycles migrate_phase_live
-    migrate_no_daily migrate_top_warning_past_top migrate_case_minutes_top_position
-    migrate_phase_hours migrate_cycle_library migrate_complete_cycles migrate_cycle_matches
-    migrate_cycle_watch migrate_cycle_watch_kind
-    migrate_pick_slots migrate_slot_x2 migrate_jev_v3
-    migrate_fall_labels migrate_st_labels migrate_case_anchors migrate_live_auto
+    migrate_top_position_ratio
+    migrate_no_daily
+    migrate_pick_slots migrate_jev_v3
+    migrate_live_auto
     migrate_live_auto_leverage migrate_candidate_pool migrate_live_auto_20x
     migrate_live_risk_settings migrate_live_book_gate migrate_bn_symbols
     migrate_bn_streams migrate_bn_oi_ratios migrate_bn_book migrate_bn_features
@@ -151,7 +147,6 @@ suite() {
   export BASIS_MIGRATION_REPORT="$directory/reports/basis-migration.json"
   export LS_FEATURE_REPORT="$directory/reports/long-short-feature.json"
   export FUNDING_TIMING_REPORT="$directory/reports/funding-timing.json"
-  export TOP_WATCH_REPORT="$directory/reports/top-watch.json"
   # Each test supplies its own old/new probe mode and private probe DSN.
   unset PROBE_MODE PROBE_DSN
   local selectors=(tests) deselections=() heavy=() item
@@ -256,32 +251,13 @@ roundtrip() {
     bootstrap "$database" "migrate_$stem"
     logged "roundtrip-$stem-migrate" psql_db "$database" -f "/task-scripts/migrate_$stem.sql"
     backfill="scripts/backfill_$stem.sql"
-    if [[ $stem == opportunity_score ]]; then
-      # Operational fit over feature_hourly. Not a schema backfill.
-      echo "opportunity_score fit script is operational, not a schema backfill"
-    elif [[ -f $backfill ]]; then
+    if [[ -f $backfill ]]; then
       logged "roundtrip-$stem-backfill" psql_db "$database" -f "/task-scripts/backfill_$stem.sql"
     elif [[ -f scripts/backfill_$stem.sh || -f scripts/backfill_$stem.py ]]; then
       # Never invent a backfill CLI or accidentally use its production defaults.
-      if [[ $stem == mover_events ]]; then
-        # Operational replay of market_features_1m. Not a schema backfill:
-        # do not execute it inside the migration round trip.
-        echo "mover_events python replay is operational, not a schema backfill"
-      elif [[ $stem == feature_hourly ]]; then
+      if [[ $stem == feature_hourly ]]; then
         # Same upsert as the hourly job. Not a schema backfill.
         echo "feature_hourly python backfill is operational, not a schema backfill"
-      elif [[ $stem == fall_labels ]]; then
-        # Operational replay of feature_hourly for completed library_cycles.
-        # Not a schema backfill: do not execute it inside the migration round trip.
-        echo "fall_labels python backfill is operational, not a schema backfill"
-      elif [[ $stem == st_labels ]]; then
-        # Operational replay of feature_hourly for completed library_cycles.
-        # Not a schema backfill: do not execute it inside the migration round trip.
-        echo "st_labels python backfill is operational, not a schema backfill"
-      elif [[ $stem == case_anchors ]]; then
-        # Operational replay of feature_hourly for causal case anchors.
-        # Not a schema backfill: do not execute it inside the migration round trip.
-        echo "case_anchors python backfill is operational, not a schema backfill"
       else
         echo "Non-SQL backfill needs a reviewed runner adapter: $stem" >&2
         return 1

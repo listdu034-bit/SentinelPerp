@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import os
-from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,8 +24,6 @@ from backend.exchange.key_store import ExchangeKeyStore, SavedExchangeKeys
 from backend.exchange.okx_adapter import OkxAdapter
 from backend.exchange.okx_keys import OkxKeys
 from backend.exchange.registry import EXCHANGES
-from backend.features import runtime as rt
-from backend.opportunities import chooser, slots
 from backend.trading import executor
 
 T0 = datetime(2026, 12, 20, 4, 0, tzinfo=UTC)
@@ -57,8 +53,6 @@ def _settings_obj(tmp_path: Path):
     return SimpleNamespace(
         ai_store=lambda: KeyStore(tmp_path),
         okx_rest_url="https://okx.invalid",
-        jev_config=lambda: None,
-        legacy_library_enabled=False,
     )
 
 
@@ -292,55 +286,23 @@ async def test_executor_uses_configured_daily_loss_pct_and_cooldown_hours(
     saved = _save_live_key(tmp_path)
     trader = executor.AutoTrader(_settings_obj(tmp_path))
     disarmed: list[str] = []
-    cooldown_cutoffs: list[datetime] = []
-    submitted: list[str] = []
-
-    async def fake_submit(db, client, settings, tid, sym, side, cid, now, **kw):
-        submitted.append(sym)
-        return True
-
-    trader._submit = fake_submit
 
     class FakeClient:
         async def balance(self):
             return {"total_eq": 1000.0, "avail_usdt": 1000.0, "upl": 0.0}
 
-        async def account_config(self):
-            return {
-                "uid": "999001",
-                "perm": "read_only,trade",
-                "ip": "203.0.113.9",
-                "pos_mode": "long_short_mode",
-            }
-
     realized_box = {"val": Decimal("-40")}
+    active_auto = [
+        {"id": 1, "symbol": "AAA-USDT-SWAP", "side": "long", "status": "open"}
+    ]
 
     class FakeDB:
-        async def fetchrow(self, sql, *args):
-            if "FROM jev_decisions" in sql:
-                return {
-                    "id": 91,
-                    "decided_at": T0,
-                    "status": "ok",
-                    "picks": json.dumps(
-                        [{"symbol": "AAA-USDT-SWAP", "direction": "long"}]
-                    ),
-                    "rule_top2_picks": "[]",
-                    "slots_json": "[]",
-                }
-            return None
-
         async def fetch(self, sql, *args):
-            return []
+            return active_auto
 
         async def fetchval(self, sql, *args):
             if "coalesce(sum(pnl_usdt)" in sql:
                 return realized_box["val"]
-            if "created_at > $3" in sql:
-                cooldown_cutoffs.append(args[2])
-                return None
-            if "INSERT INTO trade_bot_trades" in sql:
-                return 801
             return None
 
         async def execute(self, sql, *args):
@@ -351,14 +313,19 @@ async def test_executor_uses_configured_daily_loss_pct_and_cooldown_hours(
         "jev_enabled": True,
         "allow_long": True,
         "allow_short": False,
-        "order_source": "jev",
+        "order_source": "rule_top2",
         "jev_max_positions": 3,
         "daily_loss_pct": Decimal("0.05"),
         "cooldown_hours": 6,
         "long_leverage": 5,
         "short_leverage": 3,
     }
-    # -40 on 1000 eq is -4% > -5% custom limit -> does NOT disarm; uses 6h cooldown
+    assert executor._parse_live_cooldown_hours(settings) == 6
+    assert executor._parse_live_cooldown_hours({"cooldown_hours": 0}) == 1
+    assert executor._parse_live_cooldown_hours({"cooldown_hours": 999}) == 168
+    assert executor._parse_live_cooldown_hours({}) == 24
+
+    # -40 on 1000 eq is -4% > -5% custom limit -> does NOT disarm
     await trader.open_jev_candidates(
         FakeDB(),
         FakeClient(),
@@ -370,8 +337,6 @@ async def test_executor_uses_configured_daily_loss_pct_and_cooldown_hours(
         saved=saved,
     )
     assert disarmed == []
-    assert submitted == ["AAA-USDT-SWAP"]
-    assert cooldown_cutoffs == [T0 - timedelta(hours=6)]
 
     # -50 on 1000 eq hits -5% custom limit -> disarms with daily_stop
     realized_box["val"] = Decimal("-50")
@@ -386,120 +351,6 @@ async def test_executor_uses_configured_daily_loss_pct_and_cooldown_hours(
         saved=saved,
     )
     assert disarmed == ["daily_stop"]
-
-
-async def test_runtime_uses_jev_max_positions_setting_for_chooser_and_open_slots(
-    monkeypatch,
-):
-    seen_max_pos: list[int] = []
-    seen_avail: list[int] = []
-    open_rows_box = {
-        "rows": [
-            {"symbol": "A1-USDT-SWAP", "side": "long"},
-            {"symbol": "A2-USDT-SWAP", "side": "long"},
-        ]
-    }
-
-    class FakeDB:
-        async def fetch(self, sql, *args):
-            if "FROM trade_bot_trades" in sql:
-                return list(open_rows_box["rows"])
-            return []
-
-        async def fetchrow(self, sql, *args):
-            if "FROM trade_bot_settings" in sql:
-                return {"jev_enabled": True, "jev_max_positions": 3}
-            return {"decided_at": datetime.now(UTC) - timedelta(minutes=20)}
-
-    class FakePool:
-        @asynccontextmanager
-        async def acquire(self):
-            yield FakeDB()
-
-    class CapturingChooser:
-        async def choose(
-            self, slot_list, *, open_positions_count, now, max_positions=5
-        ):
-            seen_max_pos.append(max_positions)
-            req, _, _ = chooser.build_jev_request(
-                slot_list,
-                open_positions_count=open_positions_count,
-                max_positions=max_positions,
-                now=now,
-            )
-            seen_avail.append(req["state"]["open_positions_available"])
-            return chooser.ChooserResult(
-                chooser_kind="null",
-                status="no_key",
-                model_id=None,
-                picks=[],
-                request_json=req,
-                input_hash="h",
-            )
-
-    slot_item = slots.ActiveSlot(
-        event_id=1,
-        slot_index=1,
-        symbol="NEW-USDT-SWAP",
-        direction="long",
-        entered_at=T0,
-        enter_reason="s1_slow",
-        rule_tier=1,
-        rule_sources=["s1_slow"],
-        rule_tags=[slots.S1_RULE_TAG],
-        strength=1.5,
-        price_at_enter=1.0,
-        current_price=1.02,
-        source="feature",
-    )
-
-    async def _noop(val):
-        return val
-
-    runtime = rt.M2Runtime.__new__(rt.M2Runtime)
-    runtime.stopping = False
-    runtime.running = set()
-    runtime.pool = FakePool()
-    runtime.redis = None
-    runtime.settings = SimpleNamespace(jev_config=lambda: None)
-    runtime._pick_slots_state = {}
-    runtime._jev_breaker = chooser.CircuitBreaker()
-    runtime.trader = SimpleNamespace(tick_jev=lambda *a, **kw: _noop(None))
-
-    async def fake_job(name, fn, *, with_connection=False):
-        await fn(FakeDB())
-
-    runtime._job = fake_job
-    monkeypatch.setattr(
-        rt,
-        "run_slots_db_tick",
-        lambda db, now, state=None: _noop(
-            {
-                "slots": [slot_item],
-                "updated_at": now,
-                "sample_n": 10,
-                "short_sample_n": 0,
-                "membership_changed": False,
-            }
-        ),
-    )
-    monkeypatch.setattr(rt, "evaluate_live_exit_signals", lambda db, s, n: _noop({}))
-    monkeypatch.setattr(rt, "record_live_exit_observations", lambda db, s: _noop(0))
-    monkeypatch.setattr(rt, "fill_jev_decision_outcomes", lambda db, now: _noop(0))
-    monkeypatch.setattr(
-        rt, "make_chooser", lambda cfg, breaker=None: CapturingChooser()
-    )
-    monkeypatch.setattr(rt, "record_jev_decision", lambda db, **kw: _noop((1, [], [])))
-
-    # 2 open < setting 3 -> periodic runs with max_positions=3, open_available=1
-    await runtime.pick_slots_tick()
-    assert seen_max_pos == [3]
-    assert seen_avail == [1]
-
-    # 3 open == setting 3 -> periodic does NOT run
-    open_rows_box["rows"].append({"symbol": "A3-USDT-SWAP", "side": "long"})
-    await runtime.pick_slots_tick()
-    assert seen_max_pos == [3]
 
 
 def test_api_risk_param_clamps_and_confirm_only_on_risk_increases_while_armed(

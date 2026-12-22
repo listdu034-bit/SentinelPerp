@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { get } from "./api";
 import type { CandleResponse, MarketRow, Page } from "./types";
-import type { Window } from "./m2";
+export type Window = "15m" | "1h" | "4h" | "6h" | "24h";
 export function windowChange(candles: CandleResponse[], hours: number) {
   const sorted = candles
     .filter((row) => Number.isFinite(Date.parse(row.time)))

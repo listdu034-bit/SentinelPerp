@@ -40,12 +40,12 @@ def test_liquidation_queue_sql_matches_init_and_follows_ci_order():
     ordered = ci.split("local ordered=(", 1)[1].split(")", 1)[0].split()
     assert (
         ordered.index("migrate_liquidation_row_queue")
-        == ordered.index("migrate_case_analysis") + 1
+        == ordered.index("migrate_feed_episodes") + 1
     )
     assert ordered[ordered.index("migrate_retire_oi_direction") :][:3] == [
         "migrate_retire_oi_direction",
-        "migrate_case_library",
         "migrate_collection_modes",
+        "migrate_candles_only_mode",
     ]
 
 

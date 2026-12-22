@@ -2,13 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { ColorType, createChart, TickMarkType, type Time, type UTCTimestamp } from "lightweight-charts";
 import { chartColors } from "../colors";
 import { chartTime, compact, price } from "../format";
-import type { Phase } from "../m2";
 import type { CandleResponse } from "../types";
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { MarketCell, StateTag, clockMinute, money } from '../signal/marketCells';
 import { minuteVolumes, qualityPalette, stripColor, tooltipPosition, visibleVolumeMaximum } from '../signal/marketChart';
 import { sourceState, type MinuteRow } from '../signal/marketData';
-const EMPTY_PHASES: Phase[] = [];
 const timeSeconds = (time:Time) => typeof time === 'number' ? time : Date.parse(typeof time === 'string' ? time : `${time.year}-${String(time.month).padStart(2,'0')}-${String(time.day).padStart(2,'0')}`) / 1000;
 export const candleTime = (time:Time) => chartTime(timeSeconds(time));
 export function candleTick(time:Time,type:TickMarkType) {
@@ -42,8 +40,6 @@ export function candleSeries(rows: CandleResponse[]) {
 }
 export default function CandleChart({
   rows,
-  phases = EMPTY_PHASES,
-  currentStage,
   quality,
   height = 400,
   unit,
@@ -52,8 +48,6 @@ export default function CandleChart({
   height?: number;
   unit?: '张' | '币';
   rows: CandleResponse[];
-  phases?: Phase[];
-  currentStage?: { time: string; label: string };
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<CandleResponse>();
@@ -166,41 +160,9 @@ export default function CandleChart({
         return {time:candle.time,value:Number.isFinite(row?.volume)?row!.volume:0,color:candle.close>=candle.open?colors.volumeUp:colors.volumeDown};
       }));
     }
-    const markers = new Map<number, string>();
-    for (const phase of phases) {
-      const start = Date.parse(phase.start_time) / 1000;
-      if (
-        !Number.isFinite(start) ||
-        !data.length ||
-        start < Number(data[0].time) ||
-        start > Number(data[data.length - 1].time)
-      )
-        continue;
-      const candle = data.find((row) => Number(row.time) >= start);
-      if (candle) markers.set(Number(candle.time), phase.stage);
-    }
-    if (currentStage) {
-      const observed = Date.parse(currentStage.time) / 1000;
-      const candle = [...data]
-        .reverse()
-        .find((row) => Number(row.time) <= observed);
-      if (candle && observed - Number(candle.time) < 120)
-        markers.set(Number(candle.time), `当前识别：${currentStage.label}`);
-    }
-    series.current?.setMarkers(
-      [...markers]
-        .sort(([a], [b]) => a - b)
-        .map(([time, text]) => ({
-          time: time as UTCTimestamp,
-          position: "aboveBar" as const,
-          shape: "arrowDown" as const,
-          color: colors.accent,
-          text,
-        })),
-    );
     updateViewport.current();
     updateAxis.current();
-  }, [rows, phases, currentStage, quality]);
+  }, [rows, quality]);
   useEffect(()=>{chartRef.current?.applyOptions({height});updateAxis.current();},[height]);
   const selected = hover && rows.find(row=>row.time===hover.time);
   const displayed = selected ?? rows.reduce<CandleResponse | undefined>(

@@ -1,6 +1,4 @@
 import { expect, it } from 'vitest';
-import { sourceNames as analysisSourceNames } from '../analysis';
-import { sourceNames as librarySourceNames } from './library';
 import fixture from '../../e2e/fixtures/pipeline.json';
 import { finalLag, healthCell, pipelineNumber, pipelineSources, pipelineVerdict, referenceBaseNames, sourceNonValid, statusOrder, statusPresentation, storageRowCount, type PipelineStatus } from './pipeline';
 const NOW=Date.parse(fixture.time);
@@ -66,8 +64,6 @@ it('labels and counts the top trader position ratio source',()=>{
   expect(pipelineSources.find(source=>source.key==='tps')).toEqual({
     key:'tps',name:label,column:'top_position_ls_status',valid:['VALID'],
   });
-  expect(analysisSourceNames.top_position_ls).toBe(label);
-  expect(librarySourceNames.top_position_ls_status).toBe(label);
   expect(sourceNonValid('tps',{VALID:1,STALE:1,NULL:1})).toBe(2);
 });
 it('uses 5% strip and 1% heatmap boundaries, without treating null as zero',()=>{

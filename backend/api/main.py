@@ -24,7 +24,6 @@ from backend.api.auth import router as auth_router
 from backend.api.limiter import limiter
 from backend.api.observe import SlowRequestMiddleware
 from backend.api.routes import (
-    analysis_rules,
     candles,
     collection,
     desk,
@@ -32,14 +31,10 @@ from backend.api.routes import (
     funding,
     health,
     instruments,
-    jev_settings,
-    library_cycles,
     liquidations,
     m2,
     mark_index,
     open_interest,
-    opportunity_model,
-    picks,
     quality,
     status,
     trades,
@@ -144,11 +139,7 @@ def create_app(settings=None):
             {
                 "error": {
                     "code": 422,
-                    "message": (
-                        "案例请求参数无效，请检查时间、标题和标签。"
-                        if request.url.path.startswith("/api/library/")
-                        else "Invalid request"
-                    ),
+                    "message": "Invalid request",
                     "details": [
                         {"loc": e["loc"], "msg": e["msg"]} for e in exc.errors()
                     ],
@@ -208,37 +199,12 @@ def create_app(settings=None):
             dependencies=[Depends(current_user)],
         )
     app.include_router(ai_settings.router, prefix="/api", tags=["Settings"])
-    app.include_router(jev_settings.router, prefix="/api", tags=["Settings"])
     app.include_router(exchange.router, prefix="/api", tags=["Exchanges"])
-    app.include_router(
-        analysis_rules.router,
-        prefix="/api",
-        tags=["Analysis rules"],
-        dependencies=[Depends(current_user)],
-    )
     app.include_router(
         m2.router, prefix="/api", tags=["M2"], dependencies=[Depends(current_user)]
     )
     app.include_router(
-        library_cycles.router,
-        prefix="/api",
-        tags=["Cycle library"],
-        dependencies=[Depends(current_user)],
-    )
-    app.include_router(
-        opportunity_model.router,
-        prefix="/api",
-        tags=["Opportunity model"],
-        dependencies=[Depends(current_user)],
-    )
-    app.include_router(
         desk.router, prefix="/api", tags=["Desk"], dependencies=[Depends(current_user)]
-    )
-    app.include_router(
-        picks.router,
-        prefix="/api",
-        tags=["Picks"],
-        dependencies=[Depends(current_user)],
     )
     app.include_router(websocket.router)
     add_pagination(app)

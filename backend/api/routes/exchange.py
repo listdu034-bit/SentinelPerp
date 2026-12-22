@@ -35,11 +35,6 @@ from backend.exchange.key_store import (
     credentials_json,
 )
 from backend.exchange.registry import EXCHANGES, ExchangeAdapter
-from backend.opportunities.exit_signals import (
-    evaluate_live_exit_signals,
-    exit_signal_label,
-    pick_highest_priority_exit,
-)
 from backend.trading.executor import (
     ACTIVE_AUTO_ENV,
     AUTO_PCT_MAX,
@@ -68,8 +63,8 @@ from backend.trading.executor import (
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/exchanges", dependencies=[Depends(current_user)])
-# Consensus scans use feature_hourly. Use a recent window so a late hourly
-# feature row doesn't drop a tracked contract from the comparison.
+# Tracked contracts come from feature_hourly. Use a recent window so a late
+# hourly feature row doesn't drop a tracked contract from the comparison.
 _TRACKED_CONTRACTS = """
     SELECT DISTINCT f.symbol
     FROM feature_hourly f
@@ -588,9 +583,7 @@ async def live_auto_status(
     saved = _store(request).load(adapter.id, "live")
     key_configured = saved is not None
     req_settings = getattr(request.app.state, "settings", None)
-    jev_key_configured = (
-        req_settings.jev_config() is not None if req_settings is not None else False
-    )
+    jev_key_configured = False
     is_binance = bool(getattr(req_settings, "is_binance_venue", False))
     venue = getattr(req_settings, "venue", "okx")
 
@@ -612,14 +605,10 @@ async def live_auto_status(
                 unrealized_pnl = None
 
     live_prices: dict[str, float] = {}
-    live_exits = {}
     if active and not is_binance:
         syms = sorted({t["symbol"] for t in active})
         for row in await db.fetch(JEV_LIVE_PRICES_SQL, syms, now - timedelta(hours=1)):
             live_prices[row["symbol"]] = float(row["price"])
-        long_syms = sorted({t["symbol"] for t in active if t["side"] == "long"})
-        if long_syms:
-            live_exits = await evaluate_live_exit_signals(db, long_syms, now)
 
     positions_out = []
     for trade in active[:JEV_MAX_POSITIONS]:
@@ -635,26 +624,12 @@ async def live_auto_status(
         upl_usdt = _float_or_none(ex_pos.get("upl")) if ex_pos else None
         upl_ratio = _float_or_none(ex_pos.get("upl_ratio")) if ex_pos else None
         opened_at = trade["opened_at"] or trade["created_at"]
-        exit_state = live_exits.get(sym) if side == "long" else None
-        trig = (
-            pick_highest_priority_exit(exit_state.triggers, after=opened_at)
-            if exit_state and opened_at
-            else None
-        )
         trade_map = dict(trade)
         recorded_sig = trade_map.get("exit_signal")
         if recorded_sig:
             exit_status = "triggered"
             exit_sig = recorded_sig
-            exit_sig_label = exit_signal_label(recorded_sig)
-        elif trig is not None:
-            exit_status = "triggered"
-            exit_sig = trig.signal
-            exit_sig_label = trig.label
-        elif exit_state and exit_state.t3_platform_warning:
-            exit_status = "warning"
-            exit_sig = "t3_platform"
-            exit_sig_label = exit_signal_label("t3_platform")
+            exit_sig_label = recorded_sig
         else:
             exit_status = "none"
             exit_sig = None
@@ -691,7 +666,7 @@ async def live_auto_status(
             "sl_px": _float_or_none(r["sl_px"]),
             "exit_reason": r["exit_reason"],
             "exit_signal": dict(r).get("exit_signal"),
-            "exit_signal_label": exit_signal_label(dict(r).get("exit_signal")),
+            "exit_signal_label": dict(r).get("exit_signal"),
             "pnl_usdt": _float_or_none(r["pnl_usdt"]),
             "return_pct": _float_or_none(r["return_pct"]),
             "source": dict(r).get("source") or DEFAULT_ORDER_SOURCE,
@@ -899,11 +874,8 @@ async def save_live_auto_settings(
     if settings.enabled:
         if not settings.allow_long and not settings.allow_short:
             raise HTTPException(400, "请至少开启做多或做空中的一个方向")
-        if (
-            settings.order_source == "jev"
-            and request.app.state.settings.jev_config() is None
-        ):
-            raise HTTPException(400, "请先配置 Jev API Key，或选择规则前 2 来源")
+        if settings.order_source == "jev":
+            raise HTTPException(400, "旧选币规则已移除，无法使用 Jev 下单来源")
         if not currently_armed:
             if settings.confirm != LIVE_ARM_CONFIRM_PHRASE:
                 raise HTTPException(400, f"请输入确认口令：{LIVE_ARM_CONFIRM_PHRASE}")

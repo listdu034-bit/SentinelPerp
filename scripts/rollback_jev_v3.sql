@@ -1,10 +1,6 @@
--- Rollback Jev v3 shadow outcomes and demo order_source setting (decisions 39 & 40).
+-- Rollback demo order_source setting and auto trade source constraint (decisions 39 & 40).
 BEGIN;
 SET LOCAL lock_timeout = '2s';
-
-DROP INDEX IF EXISTS idx_jev_decisions_schema_filled;
-ALTER TABLE jev_decisions
-    DROP COLUMN IF EXISTS v3_outcomes;
 
 DROP INDEX IF EXISTS idx_trade_bot_trades_jev_cooldown;
 DELETE FROM trade_bot_trades WHERE source = 'rule_top2';

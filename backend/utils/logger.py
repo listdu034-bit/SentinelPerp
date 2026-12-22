@@ -75,7 +75,7 @@ def is_polling_access_path(raw_path: str) -> bool:
     path = raw_path.split("?", 1)[0]
     if path in ("/api/desk", "/api/v1/market", "/health"):
         return True
-    if path.startswith(("/api/desk/live/", "/api/desk/chart/", "/api/picks/")):
+    if path.startswith(("/api/desk/live/", "/api/desk/chart/")):
         return True
     if path == "/api/status" or path.startswith("/api/status/"):
         return True

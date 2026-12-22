@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import MockAdapter from 'axios-mock-adapter';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { m2Http } from '../m2';
 import type { MinuteRow } from '../signal/marketData';
 const fixture=vi.hoisted(()=>({width:1440,exchange:'OKX',rows:[] as MinuteRow[],rolling:vi.fn(),minutes:vi.fn(),chart:vi.fn()}));
 vi.mock('../signal/layout',()=>({useContainerWidth:()=>({containerRef:()=>{},width:fixture.width})}));
@@ -20,7 +18,6 @@ import Market from './Market';
 const now=Date.parse('2026-11-14T12:00:00Z');
 const minute=(age:number,final=true):MinuteRow=>({symbol:'BTC-USDT-SWAP',time:new Date(now-age*60000).toISOString(),is_final:final,price_close:100,trade_status:'ZERO',book_status:'VALID',obi_10bps_status:'VALID',oi_status:'VALID',funding_status:'VALID',basis_status:'VALID',liq_status:'NONE_OBSERVED',quality:1,custom_field:'完整保留'});
 function Location(){return <output aria-label="当前路径">{useLocation().pathname}</output>;}
-let mock: MockAdapter;
 function page(symbol = 'BTC-USDT-SWAP') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<QueryClientProvider client={client}>
@@ -29,14 +26,8 @@ function page(symbol = 'BTC-USDT-SWAP') {
     </MemoryRouter>
   </QueryClientProvider>);
 }
-beforeEach(() => {
-  mock = new MockAdapter(m2Http);
-  for (const symbol of ['BTC-USDT-SWAP', 'ETH-USDT-SWAP']) {
-    mock.onGet(`/opportunity-model/phases/${symbol}`).reply(200, { symbol, rows: [] });
-  }
-});
 beforeEach(()=>{vi.spyOn(Date,'now').mockReturnValue(now);fixture.width=1440;fixture.exchange='OKX';fixture.rows=[minute(0,false),minute(1),minute(2)];fixture.rolling.mockClear();fixture.minutes.mockClear();fixture.chart.mockClear();});
-afterEach(()=>{cleanup();mock.restore();vi.restoreAllMocks();});
+afterEach(()=>{cleanup();vi.restoreAllMocks();});
 it.each([[1440,'wide',10,402],[1000,'medium',10,402],[390,'phone',5,300]] as const)('uses container width %s for %s layout',(width,tier,columns,height)=>{
   fixture.width=width;const view=page();expect(view.container.querySelector('.mk-page')?.getAttribute('data-layout')).toBe(tier);
   const table=within(screen.getByRole('region',{name:'分钟结果'})).getByRole('table');
@@ -100,24 +91,10 @@ it('explains candles-only collection when trades and open interest are both unco
   expect(screen.queryByText('参考币：用作大盘背景，不采集逐笔成交（成交量、CVD、买卖比为空）')).toBeNull();
 });
 
-it('shows a dated 60-day phase strip and a text legend on the phone', async () => {
-  fixture.width = 390;
-  const symbol = 'BICO-USDT-SWAP';
-  mock.onGet(`/opportunity-model/phases/${symbol}`).reply(200, {
-    symbol, rows: [{ symbol, bar_open: '2026-11-12T16:00:00Z', phase: 'range' }],
-  });
-  page(symbol);
-  const region = within(screen.getByRole('region', { name: '60 天阶段' }));
-  const latest = await region.findByTitle('2026-11-13 · 未起爆');
-  expect(latest.getAttribute('data-phase')).toBe('range');
-  expect(region.getAllByRole('listitem')).toHaveLength(60);
-  expect(region.getByText('数据不足', { exact: true })).toBeTruthy();
-});
-
-it('shows accumulating empty state when no phase rows exist on fresh start', async () => {
+it('omits removed 60-day phase strip on market detail page', () => {
   page('BTC-USDT-SWAP');
-  const region = within(screen.getByRole('region', { name: '60 天阶段' }));
-  expect(await region.findByText('数据积累中，暂无阶段历史')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: '60 天阶段' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: '60 天阶段' })).toBeNull();
 });
 
 it('uses 币 units instead of 张 across Market header, CurrentMinute, and MarketMinutes on Binance', () => {

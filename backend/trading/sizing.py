@@ -2,7 +2,8 @@
 
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
-from backend.library.bracket import SL, TP
+TP = 0.10
+SL = 0.05
 
 X2_LONG_SL_MULT = Decimal("0.90")
 E1A_SHORT_SL_MULT = Decimal("1.20")

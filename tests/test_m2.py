@@ -1,7 +1,5 @@
-"""Deterministic M2 tests; no billable model calls or production services."""
+"""Deterministic M2 feature tests; no billable model calls or production services."""
 
-import asyncio
-import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -9,19 +7,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 
-from backend.analysis.models import AnalysisRequest
-from backend.analysis.service import FeatureExtractionService
 from backend.api.auth import current_user
 from backend.api.dependencies import get_db
 from backend.api.main import create_app
-from backend.api.routes.m2 import CaseRequest, get_runtime
-from backend.cases.representation import embedding_text, feature_snapshot, valid_vector
-from backend.cases.service import CaseService, EmbeddingService
 from backend.config.settings import Settings
 from backend.features.calculator import calculate_features
 from backend.features.runtime import M2Runtime
@@ -108,106 +100,12 @@ def test_missing_stale_zero_and_candle_gap():
         calculate_features(SYMBOL, NOW, sources(), 0)
 
 
-def test_shared_representation_and_vectors():
-    snapshot = feature_snapshot([feature().model_dump()])
-    assert snapshot["metrics"]["price_change_pct"] == 5
-    assert "symbol" not in embedding_text(snapshot)
-    assert len(valid_vector([1] * 1536)) == 1536
-    for invalid in ([1, 2], [0] * 1536, [float("nan")] * 1536):
-        with pytest.raises(ValueError):
-            valid_vector(invalid)
-
-
-def analysis_output():
-    return dict(
-        summary="Accumulation with uncertain breakout",
-        stages=[
-            dict(
-                stage="accumulation",
-                start_time=NOW,
-                end_time=NOW + timedelta(minutes=1),
-                confidence=0.8,
-                evidence="OI rising",
-            )
-        ],
-        turning_points=[],
-    )
-
-
-def request():
-    return AnalysisRequest(
-        symbol=SYMBOL, start_time=NOW, end_time=NOW + timedelta(minutes=1)
-    )
-
-
 def pool():
     return SimpleNamespace(
         fetch=AsyncMock(return_value=[feature().model_dump()]),
         execute=AsyncMock(),
         fetchval=AsyncMock(return_value=uuid4()),
     )
-
-
-async def test_analysis_persists_result_and_snapshot():
-    db = pool()
-    chain = SimpleNamespace(ainvoke=AsyncMock(return_value=analysis_output()))
-    service = FeatureExtractionService(db, Settings(_env_file=None), chain)
-    await service._run(uuid4(), request())
-    query, _, payload, _owner = db.execute.call_args.args
-    assert "status='completed'" in query
-    assert (
-        json.loads(payload)["feature_snapshot"]["representation"] == "market-window-v1"
-    )
-    assert chain.ainvoke.await_count == 1
-
-
-@pytest.mark.parametrize("failure", ["timeline", "model", "missing", "timeout"])
-async def test_analysis_failure_is_persisted_and_sanitized(failure):
-    db = pool()
-    output = analysis_output()
-    chain = SimpleNamespace(ainvoke=AsyncMock(return_value=output))
-    if failure == "timeline":
-        output["stages"][0]["start_time"] = NOW - timedelta(days=1)
-    elif failure == "model":
-        chain.ainvoke.side_effect = RuntimeError("secret key")
-    elif failure == "missing":
-        db.fetch.return_value = []
-    else:
-        chain.ainvoke.side_effect = TimeoutError("secret")
-    service = FeatureExtractionService(db, Settings(_env_file=None), chain)
-    await service._run(uuid4(), request())
-    assert "status='failed'" in db.execute.call_args.args[0]
-    assert "secret" not in db.execute.call_args.args[2]
-
-
-async def test_analysis_cancelled_work_and_admission_limits():
-    db = pool()
-    db.fetch.side_effect = asyncio.CancelledError()
-    service = FeatureExtractionService(db, Settings(_env_file=None), object())
-    with pytest.raises(asyncio.CancelledError):
-        await service._run(uuid4(), request())
-    assert "status='failed'" in db.execute.call_args.args[0]
-    service.accepting = False
-    with pytest.raises(OverflowError):
-        await service.create(request())
-    service = FeatureExtractionService(db, Settings(_env_file=None))
-    with pytest.raises(RuntimeError):
-        await service.create(request())
-
-
-async def test_embedding_sdk_dimensions_and_validation():
-    client = SimpleNamespace(
-        embeddings=SimpleNamespace(
-            create=AsyncMock(
-                return_value=SimpleNamespace(
-                    data=[SimpleNamespace(embedding=[1] * 1536)]
-                )
-            )
-        )
-    )
-    service = EmbeddingService(Settings(_env_file=None), client)
-    assert len(await service.embed(feature_snapshot([feature().model_dump()]))) == 1536
-    assert client.embeddings.create.call_args.kwargs["dimensions"] == 1536
 
 
 class Connection:
@@ -230,39 +128,6 @@ class Pool:
         yield self.db
 
 
-async def test_case_save_atomic_vector_and_completed_task_requirement():
-    db = Connection()
-    store = Pool(db)
-    store.fetchrow = AsyncMock(
-        return_value=dict(
-            symbol=SYMBOL,
-            result=dict(
-                **json.loads(json.dumps(analysis_output(), default=str)),
-                feature_snapshot=feature_snapshot([feature().model_dump()]),
-            ),
-        )
-    )
-    embeddings = SimpleNamespace(embed=AsyncMock(return_value=np.ones(1536)))
-    service = CaseService(store, embeddings, "test-model")
-    await service.save(CaseRequest(task_id=uuid4(), title="Test"))
-    assert "INSERT INTO feature_cases" in db.fetchrow.call_args.args[0]
-    assert "::text::vector" in db.execute.call_args.args[0]
-    store.fetchrow.return_value = None
-    with pytest.raises(ValueError):
-        await service.save(CaseRequest(task_id=uuid4(), title="Test"))
-
-
-async def test_search_filters_model_representation_container_and_threshold():
-    db = pool()
-    db.fetch.return_value = []
-    service = CaseService(db, None, "test-model")
-    container = uuid4()
-    assert await service.search(np.ones(1536), 5, 0.8, container) == []
-    sql, *args = db.fetch.call_args.args
-    assert "<=>" in sql and "v.model=$2" in sql
-    assert args[1:] == ["test-model", "market-window-v1", container, 0.8, 5]
-
-
 async def test_scheduler_job_registration_and_shutdown():
     runtime = M2Runtime(
         Pool(Connection()),
@@ -276,14 +141,6 @@ async def test_scheduler_job_registration_and_shutdown():
         "integrity",
         "pipeline_hours",
         "hourly",
-        "top_warning",
-        "top_watch",
-        "cycle_watch",
-        "pick_slots",
-        "phase_hourly",
-        "cycle_library",
-        "case_anchors",
-        "cycle_analysis",
     }
     assert set(jobs) == expected
     source = (
@@ -303,14 +160,16 @@ async def test_scheduler_job_registration_and_shutdown():
         "consensus_daily",
         "consensus_backtest",
         "coin_picks",
+        "top_warning",
+        "top_watch",
+        "cycle_watch",
+        "pick_slots",
+        "phase_hourly",
+        "cycle_library",
+        "case_anchors",
+        "cycle_analysis",
     ):
         assert retired not in jobs
-    watch = jobs["top_watch"]
-    assert watch.max_instances == 1 and watch.coalesce
-    assert "second='50'" in str(watch.trigger)
-    cycle_watch = jobs["cycle_watch"]
-    assert cycle_watch.max_instances == 1 and cycle_watch.coalesce
-    assert "second='52'" in str(cycle_watch.trigger)
     hourly = jobs["hourly"]
     assert hourly.max_instances == 1 and hourly.coalesce
     assert hourly.misfire_grace_time == 30
@@ -323,18 +182,6 @@ async def test_scheduler_job_registration_and_shutdown():
     assert "*/5" in str(warm.trigger) and "second='40'" in str(warm.trigger)
     assert warm.next_run_time.second == 40
     assert 0 < (warm.next_run_time - datetime.now(timezone.utc)).total_seconds() <= 60
-    phase = jobs["phase_hourly"]
-    assert phase.max_instances == 1 and phase.coalesce
-    assert phase.misfire_grace_time == 30
-    assert "minute='14'" in str(phase.trigger)
-    assert "second='10'" in str(phase.trigger)
-    assert "minute='16'" in str(jobs["cycle_library"].trigger)
-    case_anchors = jobs["case_anchors"]
-    assert case_anchors.max_instances == 1 and case_anchors.coalesce
-    assert case_anchors.misfire_grace_time == 30
-    assert "minute='18'" in str(case_anchors.trigger)
-    assert "second='0'" in str(case_anchors.trigger)
-    assert '"case_anchors": CASE_ANCHORS_LOCK' in source
     await runtime.close()
 
 
@@ -349,18 +196,12 @@ def api():
     app.dependency_overrides[current_user] = lambda: {"sub": "operator"}
     db = pool()
     db.fetchrow = AsyncMock(return_value=None)
-    runtime = SimpleNamespace(
-        analysis=SimpleNamespace(
-            create=AsyncMock(side_effect=RuntimeError("AI service is not configured"))
-        ),
-        embeddings=SimpleNamespace(configured=lambda: False),
-    )
+    runtime = SimpleNamespace()
 
     async def database():
         yield db
 
     app.dependency_overrides[get_db] = database
-    app.dependency_overrides[get_runtime] = lambda: runtime
     yield TestClient(app), db, runtime
     collector = REGISTRY._names_to_collectors.get("http_requests_inprogress")
     if collector is not None:
@@ -380,9 +221,11 @@ def test_features_api_and_openapi(api):
     ):
         assert client.get(f"/api/features/{SYMBOL}?{query}").status_code == 422
     schema = client.get("/openapi.json").json()
-    assert "/api/analysis/create" in schema["paths"]
-    assert "/api/cases/search" in schema["paths"]
-    assert "AnalysisResult" in schema["components"]["schemas"]
+    assert "/api/features/{symbol}" in schema["paths"]
+    assert "/api/features/{symbol}/rolling" in schema["paths"]
+    assert "MarketFeature1Min" in schema["components"]["schemas"]
+    assert "/api/analysis/create" not in schema["paths"]
+    assert "/api/cases/search" not in schema["paths"]
 
 
 def test_features_api_builds_dynamic_time_bounds(api):
@@ -424,114 +267,10 @@ def test_features_api_builds_dynamic_time_bounds(api):
     ]
 
 
-def test_task_case_search_and_container_api_errors(api):
-    client, _, _ = api
-    assert (
-        client.post(
-            "/api/analysis/create", json=request().model_dump(mode="json")
-        ).status_code
-        == 503
-    )
-    assert client.get(f"/api/analysis/{uuid4()}").status_code == 404
-    assert client.get("/api/analysis/invalid").status_code == 422
-    assert (
-        client.post(
-            "/api/cases", json={"task_id": str(uuid4()), "title": "A"}
-        ).status_code
-        == 503
-    )
-    assert (
-        client.get(
-            f"/api/cases/search?symbol={SYMBOL}&start_time=2026-10-30T12:30:00Z"
-            "&end_time=2026-10-30T12:31:00Z"
-        ).status_code
-        == 503
-    )
-    assert client.post("/api/containers", json={"name": ""}).status_code == 422
-    assert client.delete(f"/api/containers/{uuid4()}").status_code == 404
-    response = client.options(
-        "/api/analysis/create",
-        headers={
-            "Origin": "http://localhost:3000",
-            "Access-Control-Request-Method": "POST",
-        },
-    )
-    assert response.status_code == 200
-
-
 def test_legacy_opportunity_routes_are_gone(api):
     client, _, _ = api
     assert client.get("/api/opportunities").status_code == 404
     assert client.get(f"/api/opportunities/{SYMBOL}").status_code == 404
-
-
-def test_analysis_case_container_and_search_success_paths(api):
-    client, db, runtime = api
-    task_id = uuid4()
-    task = dict(
-        id=task_id,
-        symbol=SYMBOL,
-        start_time=NOW,
-        end_time=NOW + timedelta(minutes=1),
-        status="pending",
-        result=None,
-        error=None,
-        created_at=NOW,
-        updated_at=NOW,
-    )
-    runtime.analysis.create.side_effect = None
-    runtime.analysis.create.return_value = task
-    response = client.post(
-        "/api/analysis/create", json=request().model_dump(mode="json")
-    )
-    assert response.status_code == 202, response.text
-    db.fetchrow.return_value = dict(
-        task, status="completed", result=json.dumps(analysis_output(), default=str)
-    )
-    assert (
-        client.get(f"/api/analysis/{task_id}").json()["result"]["stages"][0]["stage"]
-        == "accumulation"
-    )
-    runtime.embeddings = SimpleNamespace(
-        configured=lambda: True, embed=AsyncMock(return_value=np.ones(1536))
-    )
-    runtime.cases = SimpleNamespace(
-        save=AsyncMock(
-            return_value=dict(
-                id=uuid4(),
-                task_id=task_id,
-                symbol=SYMBOL,
-                title="A",
-                container_id=None,
-                outcome=None,
-                created_at=NOW,
-            )
-        ),
-        search=AsyncMock(return_value=[]),
-    )
-    assert (
-        client.post(
-            "/api/cases", json={"task_id": str(task_id), "title": "A"}
-        ).status_code
-        == 201
-    )
-    response = client.get(
-        f"/api/cases/search?symbol={SYMBOL}&start_time=2026-10-30T12:30:00Z"
-        "&end_time=2026-10-30T12:31:00Z"
-    )
-    assert response.status_code == 200, response.text
-    runtime.cases.search.assert_awaited_once()
-    db.fetchrow.return_value = dict(
-        id=uuid4(), name="Test", description="", created_at=NOW
-    )
-    assert client.post("/api/containers", json={"name": "Test"}).status_code == 201
-    assert (
-        client.put(f"/api/containers/{uuid4()}", json={"name": "Test"}).status_code
-        == 200
-    )
-    assert client.delete(f"/api/containers/{uuid4()}").status_code == 204
-    db.fetchrow.return_value = None
-    assert client.post("/api/containers", json={"name": "Test"}).status_code == 409
 
 
 def test_error_quality_logs_reduce_score():
@@ -544,71 +283,3 @@ def test_error_quality_logs_reduce_score():
 def test_scheduler_requires_pool_capacity():
     with pytest.raises(ValueError, match="db_pool_size >= 3"):
         Settings(_env_file=None, db_pool_size=1, db_pool_min_size=1)
-
-
-async def test_real_langchain_and_openai_sdk_with_mock_transport():
-    import httpx
-    from langchain_openai import ChatOpenAI
-    from openai import AsyncOpenAI
-
-    from backend.analysis.models import AnalysisResult
-    from backend.analysis.service import PROMPT
-
-    calls = []
-
-    def respond(http_request):
-        body = json.loads(http_request.content)
-        calls.append((http_request.url.path, body))
-        if http_request.url.path.endswith("/embeddings"):
-            return httpx.Response(
-                200,
-                json=dict(
-                    object="list",
-                    model="text-embedding-3-small",
-                    data=[dict(object="embedding", index=0, embedding=[1.0] * 1536)],
-                    usage=dict(prompt_tokens=1, total_tokens=1),
-                ),
-            )
-        assert body["response_format"]["type"] == "json_schema"
-        assert body["messages"][0]["role"] == "system"
-        return httpx.Response(
-            200,
-            json=dict(
-                id="chatcmpl-test",
-                object="chat.completion",
-                created=1,
-                model="gpt-4o-mini",
-                choices=[
-                    dict(
-                        index=0,
-                        finish_reason="stop",
-                        message=dict(
-                            role="assistant",
-                            content=json.dumps(analysis_output(), default=str),
-                        ),
-                    )
-                ],
-            ),
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http_client:
-        model = ChatOpenAI(
-            api_key="test-not-real",
-            model="gpt-4o-mini",
-            http_async_client=http_client,
-            max_retries=0,
-        )
-        chain = PROMPT | model.with_structured_output(AnalysisResult)
-        db = pool()
-        service = FeatureExtractionService(db, Settings(_env_file=None), chain)
-        await service._run(uuid4(), request())
-        assert "status='completed'" in db.execute.call_args.args[0]
-        sdk = AsyncOpenAI(
-            api_key="test-not-real", http_client=http_client, max_retries=0
-        )
-        embeddings = EmbeddingService(Settings(_env_file=None), sdk)
-        assert (
-            len(await embeddings.embed(feature_snapshot([feature().model_dump()])))
-            == 1536
-        )
-        assert calls[-1][1]["dimensions"] == 1536

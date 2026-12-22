@@ -8,9 +8,11 @@ import {
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { LiveAutoPosition, PickSlotsResponse } from '../types';
-import { livePhaseLabels } from '../signal/phase';
-import { coin, multiple, starTags, type DeskData, type StarCoin } from './deskData';
+import type { LiveAutoPosition } from '../types';
+import {
+  coin, fundingPercent, multiple, price, signedPercent,
+  type DeskData, type StarCoin,
+} from './deskData';
 import {
   angularDistance,
   buildTorusLinks,
@@ -62,14 +64,13 @@ const FALLBACK_STRANDS = generateHornStrands(TORUS_STRAND_FALLBACK_COUNT);
 const FALLBACK_PRECOMPUTED = precomputeHornStrands(FALLBACK_STRANDS, 20, TORUS_MINOR_RATIO);
 const WEBGL_HIGHLIGHT_HALF_WIDTH = (TORUS_HIGHLIGHT_BUNDLE_COUNT / TORUS_STRAND_COUNT) * Math.PI;
 
-// Canvas 2D fallback buckets (perspective width 0.6->1.2px, alpha 0.05->0.40, pink #ff4f9a highlight)
 const FALLBACK_BUCKET_STYLES: ReadonlyArray<{ stroke: string; width: number }> = [
-  { stroke: 'rgba(184, 181, 224, 0.05)', width: 0.6 }, // 0: far side
-  { stroke: 'rgba(198, 195, 236, 0.13)', width: 0.78 }, // 1: far-mid front
-  { stroke: 'rgba(217, 214, 245, 0.25)', width: 0.98 }, // 2: mid front (#d9d6f5)
-  { stroke: 'rgba(236, 234, 255, 0.39)', width: 1.2 }, // 3: near bright dome / limb
-  { stroke: 'rgba(255, 79, 154, 0.14)', width: 0.7 }, // 4: highlighted back pink
-  { stroke: 'rgba(255, 79, 154, 0.58)', width: 1.2 }, // 5: highlighted front pink (#ff4f9a)
+  { stroke: 'rgba(184, 181, 224, 0.05)', width: 0.6 },
+  { stroke: 'rgba(198, 195, 236, 0.13)', width: 0.78 },
+  { stroke: 'rgba(217, 214, 245, 0.25)', width: 0.98 },
+  { stroke: 'rgba(236, 234, 255, 0.39)', width: 1.2 },
+  { stroke: 'rgba(255, 79, 154, 0.14)', width: 0.7 },
+  { stroke: 'rgba(255, 79, 154, 0.58)', width: 1.2 },
 ];
 
 function isMotionFrozen(reducedMotion: boolean): boolean {
@@ -86,16 +87,18 @@ function isMotionFrozen(reducedMotion: boolean): boolean {
 function formatTooltip(
   item: StarCoin | undefined,
   fallbackSym: string,
-  fallbackPhase?: string,
   linkItem?: TorusLinkItem,
 ): string {
   const head = linkItem?.label ?? coin(item?.symbol ?? fallbackSym);
-  if (!item) {
-    return `${head}${fallbackPhase ? ` · ${fallbackPhase}` : ''}`;
-  }
-  const tags = starTags(item);
-  const tagSegment = linkItem ? '' : ` · ${tags.join(' / ')}`;
-  return `${head} · ${livePhaseLabels[item.live_phase]}${tagSegment} · 1h 成交 ${item.vol_x != null ? multiple(item.vol_x, 1) : '—'}`;
+  if (!item) return head;
+  const parts = [
+    head,
+    `现价 ${price(item.price)}`,
+    `24h ${signedPercent(item.change_24h)}`,
+    `1h 量 ${item.vol_x != null ? multiple(item.vol_x, 1) : '—'}`,
+    `资金费 ${fundingPercent(item.funding, 3)}`,
+  ];
+  return parts.join(' · ');
 }
 
 function strokeFallbackBuckets(
@@ -121,7 +124,6 @@ function strokeFallbackBuckets(
 
 export default function StarMapTorus({
   data,
-  slotsData,
   positions,
   symbol,
   pick,
@@ -131,7 +133,6 @@ export default function StarMapTorus({
   hoveredOrderSymbol,
 }: {
   data?: DeskData;
-  slotsData?: PickSlotsResponse;
   positions?: LiveAutoPosition[];
   symbol?: string;
   pick: (sym: string) => void;
@@ -153,7 +154,6 @@ export default function StarMapTorus({
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion;
 
-  // Interactive 3D drag orbit offsets (smoothly damped, reset on double-click)
   const orbitRef = useRef({
     tiltOffset: 0,
     viewYOffset: 0,
@@ -172,12 +172,9 @@ export default function StarMapTorus({
   const [isDragging, setIsDragging] = useState(false);
   const hasMountedLinksRef = useRef(false);
 
-  const slots = slotsData?.slots;
-  const jevCap = slotsData?.jev_pool_cap ?? 12;
-
   const nodes = useMemo(
-    () => buildTorusNodes(data, slots, positions),
-    [data, slots, positions],
+    () => buildTorusNodes(data, positions),
+    [data, positions],
   );
   const nodeBySymbol = useMemo(() => {
     const map = new Map<string, TorusNode>();
@@ -186,8 +183,8 @@ export default function StarMapTorus({
   }, [nodes]);
 
   const currentLinks = useMemo(
-    () => buildTorusLinks(data, slots, positions, jevCap),
-    [data, slots, positions, jevCap],
+    () => buildTorusLinks(data, positions),
+    [data, positions],
   );
   const linkBySymbol = useMemo(() => {
     const map = new Map<string, TorusLinkItem>();
@@ -199,7 +196,6 @@ export default function StarMapTorus({
 
   const hasStars = Boolean(!status && data?.stars.length);
 
-  // Initialize WebGL renderer & attach webglcontextlost/restored handlers with automatic Canvas-2D fallback.
   useEffect(() => {
     const glCanvas = glCanvasRef.current;
     if (!glCanvas || !hasStars) {
@@ -240,7 +236,6 @@ export default function StarMapTorus({
     };
   }, [hasStars]);
 
-  // Clear anchor telemetry when unmounted or inactive
   useEffect(() => {
     if (!hasStars && anchorRef) {
       anchorRef.current = null;
@@ -268,7 +263,6 @@ export default function StarMapTorus({
     return () => window.clearTimeout(timer);
   }, [linkStates]);
 
-  // Measure live stage & adjacent 2nd order slot card via ResizeObserver + scroll + resize, redrawing immediately in frozen mode.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || !hasStars) return;
@@ -329,7 +323,6 @@ export default function StarMapTorus({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      // Always read the live stage box so canvas buffer & CSS size stay 1:1 uniform (never CSS-stretched).
       const stageEl = stageRef.current;
       const liveRect = stageEl ? stageEl.getBoundingClientRect() : null;
       const measuredW =
@@ -362,7 +355,6 @@ export default function StarMapTorus({
       if (animStartRef.current === null) animStartRef.current = nowMs;
       const elapsed = nowMs - animStartRef.current;
 
-      // Slow spin (1 rev / 120 s) + very slight wobble; fixed static frame when frozen.
       const yaw = frozen
         ? TORUS_FROZEN_YAW_RAD
         : TORUS_FROZEN_YAW_RAD + ((elapsed % TORUS_REV_MS) / TORUS_REV_MS) * Math.PI * 2;
@@ -388,8 +380,6 @@ export default function StarMapTorus({
       const activeViewZ = TORUS_VIEW_Z_RAD;
       const camera = computeCameraMatrix(activeTiltX, activeViewY, activeViewZ);
 
-      // Size torus relative to its panel so it fills the stage cleanly without clipping tentacles.
-      // Keep a minimum hole-safe major radius on compact (390px) panels so the central slit stays crisp and strand-free.
       const isNarrow = width < 520;
       const padPx = isNarrow ? 34 : 68;
       const discW = isNarrow
@@ -403,7 +393,6 @@ export default function StarMapTorus({
         minHoleSafeMajorR,
         Math.min(discW / SILHOUETTE.width, discH / SILHOUETTE.height),
       );
-      // Compensate optical left-bulge of the 35° perspective tilt so the torus reads centred horizontally in the panel.
       const opticalShiftX = 0.24 * baseMajorR;
       const visCx = width * 0.5 + opticalShiftX;
 
@@ -422,10 +411,7 @@ export default function StarMapTorus({
         const ox = visCx - SILHOUETTE.centerX * activeMajorR;
         const oy = activeVisCy - SILHOUETTE.centerY * activeMajorR;
         const list: Array<{ node: TorusNode; proj: TorusProjected }> = nodes.map(node => {
-          const isProminent =
-            node.category === 'held'
-            || node.category === 'pool_long'
-            || node.category === 'pool_short';
+          const isProminent = node.category === 'held';
           const resolvedV = isProminent
             ? resolveNearSidePoloidalAngle(node.u, node.v, yaw, camera)
             : node.v;
@@ -456,9 +442,7 @@ export default function StarMapTorus({
           const dotPad =
             node.category === 'held'
               ? Math.max(4.0, 5.0 * cue.dotScale) + 4
-              : node.category === 'pool_long' || node.category === 'pool_short'
-                ? Math.max(4.0, 4.5 * cue.dotScale) + 3.5
-                : 2.0 * cue.dotScale + 2;
+              : 2.4 * cue.dotScale + 2;
           const topEdge = Math.min(proj.y, proj.tipY ?? proj.y) - dotPad;
           const bottomEdge = Math.max(proj.y, proj.tipY ?? proj.y) + dotPad;
           if (topEdge < minTopEdge) minTopEdge = topEdge;
@@ -531,13 +515,11 @@ export default function StarMapTorus({
       const discTopY = visCy - SILHOUETTE.height * majorR * 0.5;
       projectedRef.current = projectedList;
 
-      // Active highlight coin: hovered node, hovered order card, or selected coin -> pink ~30-strand bundle.
       const effectiveHover = hoveredSymbol ?? hoveredOrderSymbol ?? null;
       const highlightSym = effectiveHover ?? symbol ?? null;
       const highlightNode = highlightSym ? nodeBySymbol.get(highlightSym) : undefined;
       const highlightU = highlightNode ? highlightNode.u : null;
 
-      // 1) Render 2,500 crisp poloidal hair strands on WebGL canvas (or fall back cleanly on context loss)
       let hasWebGL = false;
       const glRenderer = glRendererRef.current;
       if (glRenderer) {
@@ -564,7 +546,6 @@ export default function StarMapTorus({
         }
       }
 
-      // Compute open central slit & silhouette alignment telemetry and expose on stage dataset for CI verification.
       const defaultWeight = Math.exp(-(orb.tiltOffset * orb.tiltOffset + orb.viewYOffset * orb.viewYOffset) * 4);
       const holeCx = originX + SILHOUETTE.holeCenterX * majorR * defaultWeight;
       const holeCy = originY + SILHOUETTE.holeCenterY * majorR * defaultWeight;
@@ -580,7 +561,6 @@ export default function StarMapTorus({
         delete stageRef.current.dataset.alignedSlotTopY;
       }
 
-      // 2) Canvas-2D fallback: 900 horn poloidal strands with normal blending + pink highlight bundle
       if (!hasWebGL) {
         const buckets = bucketCoordsRef.current;
         for (let b = 0; b < buckets.length; b++) buckets[b].length = 0;
@@ -658,16 +638,14 @@ export default function StarMapTorus({
           buckets[bucketIdx].push(px1, py1, px2, py2);
         }
 
-        // Draw back -> front -> pink highlight bundle cleanly (hole shows pure panel bg; no filled blob, no crossing strands).
         strokeFallbackBuckets(ctx, buckets, [0, 1, 2, 3, 4, 5]);
       }
 
-      // 3) Emit live viewport anchor coordinates for cross-panel DeskOrderPulses (zero React re-renders)
       if (anchorRef && stageRef.current) {
         const sRect = stageRef.current.getBoundingClientRect();
         const nodeClients = new Map<string, { x: number; y: number; isFront: boolean }>();
         for (const { node, proj } of projectedList) {
-          if (node.category === 'held' || node.category === 'pool_long' || node.category === 'pool_short') {
+          if (node.category === 'held') {
             nodeClients.set(node.symbol, {
               x: sRect.left + (proj.tipX ?? proj.x),
               y: sRect.top + (proj.tipY ?? proj.y),
@@ -691,7 +669,6 @@ export default function StarMapTorus({
         };
       }
 
-      // 4) Draw depth-scaled curved tentacles (18-60px, candidates/held >=36px) & tip dots
       const enteringBySym = new Map<string, number>();
       if (!frozen) {
         for (const st of linkStates) {
@@ -707,18 +684,16 @@ export default function StarMapTorus({
         const cue = computeDepthCue(proj.depthNorm);
         const isHighlighted = effectiveHover === node.symbol || symbol === node.symbol;
         const isHeld = node.category === 'held';
-        const isCandidate = node.category === 'pool_long' || node.category === 'pool_short';
 
         const dx = tx - proj.x;
         const dy = ty - proj.y;
         const segLen = Math.hypot(dx, dy);
-        // Gentle quadratic outward curve per contract.
         const bendDir = (hashSymbol(node.symbol) & 1) === 0 ? 1 : -1;
         const bend = segLen * 0.16 * bendDir;
         const cpx = segLen > 0.5 ? (proj.x + tx) * 0.5 + (-dy / segLen) * bend : tx;
         const cpy = segLen > 0.5 ? (proj.y + ty) * 0.5 + (dx / segLen) * bend : ty;
 
-        const needleColor = isHighlighted && !isHeld && !isCandidate
+        const needleColor = isHighlighted && !isHeld
           ? TORUS_HIGHLIGHT_COLOR
           : isHeld
             ? (node.ringColor ?? node.color)
@@ -727,25 +702,20 @@ export default function StarMapTorus({
         const farFactor = proj.isFront ? 1.0 : 0.25;
         const depthAlpha = cue.spikeAlpha * farFactor;
 
-        // Curved outward tentacle from surface point -> tip dot
         const baseNeedleAlpha = isHighlighted
           ? 0.94
           : isHeld
             ? 0.86
-            : isCandidate
-              ? 0.82
-              : node.category === 'top_signal'
-                ? 0.74
-                : node.category === 'avoid'
-                  ? 0.66
-                  : 0.58;
+            : node.category === 'flat'
+              ? 0.52
+              : 0.72;
         ctx.save();
         ctx.strokeStyle = needleColor;
         ctx.globalAlpha = Math.max(0.06, baseNeedleAlpha * depthAlpha);
         ctx.lineWidth = (
           isHighlighted
             ? 1.45
-            : isHeld || isCandidate
+            : isHeld
               ? 1.2
               : 0.88
         ) * (0.68 + 0.44 * proj.depthNorm);
@@ -755,16 +725,12 @@ export default function StarMapTorus({
         ctx.stroke();
         ctx.restore();
 
-        // Depth-scaled tip dot (near 1.4x, far 0.6x); candidate/held keep min 4px for clickability.
         const dotR = isHeld
           ? Math.max(4.0, 5.0 * cue.dotScale)
-          : isCandidate
-            ? Math.max(4.0, 4.5 * cue.dotScale)
-            : 2.0 * cue.dotScale;
+          : (node.category === 'flat' ? 2.0 : 2.4) * cue.dotScale;
 
-        // Soft halo for candidate & held tip dots
-        if (isHeld || isCandidate) {
-          const haloR = isHeld ? dotR * 2.9 : dotR * 2.5;
+        if (isHeld) {
+          const haloR = dotR * 2.9;
           const haloColor = node.ringColor ?? node.color;
           const grad = ctx.createRadialGradient(tx, ty, dotR * 0.2, tx, ty, haloR);
           grad.addColorStop(0, haloColor);
@@ -778,7 +744,6 @@ export default function StarMapTorus({
           ctx.restore();
         }
 
-        // Entry pulse ring for newly entered candidates
         const enterAge = enteringBySym.get(node.symbol);
         if (enterAge != null && proj.isFront) {
           const cycleFrac = (enterAge % 600) / 600;
@@ -793,11 +758,10 @@ export default function StarMapTorus({
           ctx.restore();
         }
 
-        // Tip dot core
-        const baseDotAlpha = isHeld || isCandidate ? 0.96 : node.category === 'other' ? 0.85 : 0.92;
+        const baseDotAlpha = isHeld ? 0.96 : node.category === 'flat' ? 0.85 : 0.92;
         ctx.save();
-        ctx.globalAlpha = Math.max(0.14, baseDotAlpha * (isHeld || isCandidate ? (proj.isFront ? 1.0 : 0.42) : depthAlpha));
-        ctx.fillStyle = isHighlighted && !isHeld && !isCandidate ? TORUS_HIGHLIGHT_COLOR : node.color;
+        ctx.globalAlpha = Math.max(0.14, baseDotAlpha * (isHeld ? (proj.isFront ? 1.0 : 0.42) : depthAlpha));
+        ctx.fillStyle = isHighlighted && !isHeld ? TORUS_HIGHLIGHT_COLOR : node.color;
         ctx.beginPath();
         ctx.arc(tx, ty, dotR, 0, Math.PI * 2);
         ctx.fill();
@@ -808,12 +772,6 @@ export default function StarMapTorus({
           ctx.beginPath();
           ctx.arc(tx, ty, dotR + 1.4, 0, Math.PI * 2);
           ctx.stroke();
-        } else if (isCandidate) {
-          ctx.fillStyle = '#E8F1F8';
-          ctx.globalAlpha = proj.isFront ? 0.85 : 0.35;
-          ctx.beginPath();
-          ctx.arc(tx, ty, 1.5, 0, Math.PI * 2);
-          ctx.fill();
         }
 
         if (isHighlighted) {
@@ -947,20 +905,19 @@ export default function StarMapTorus({
   );
 
   const contractCount = data?.header.contracts ?? nodes.length;
-  const candidateCount = slotsData?.total_candidates ?? slots?.length ?? 0;
   const heldCount = positions?.length ?? 0;
 
   const hoveredNode = hoveredSymbol ? nodeBySymbol.get(hoveredSymbol) : undefined;
   const hoveredLink = hoveredSymbol ? linkBySymbol.get(hoveredSymbol) : undefined;
   const srLinks = linkStates.filter(st => st.mode !== 'exit');
-  const canvasAria = `全市场星图：${contractCount} 合约，候选 ${candidateCount}，持仓 ${heldCount}`;
+  const canvasAria = `全市场星图：${contractCount} 合约，持仓 ${heldCount}`;
 
   return (
     <section ref={panelRef} className="dn-panel dn-starmap" aria-label="全市场星图">
       <div className="dn-panel-head">
         <h2>◆ 全市场星图</h2>
         <span className="dn-panel-sub">
-          {contractCount} 合约 · 候选 {candidateCount} · 持仓 {heldCount}
+          {contractCount} 合约 · 持仓 {heldCount}
         </span>
       </div>
       <div className="dn-panel-body dn-starmap-body">
@@ -979,12 +936,7 @@ export default function StarMapTorus({
             >
               {hoveredNode && (
                 <div className="dn-star-tooltip">
-                  {formatTooltip(
-                    hoveredNode.star,
-                    hoveredNode.symbol,
-                    livePhaseLabels[hoveredNode.phase],
-                    hoveredLink,
-                  )}
+                  {formatTooltip(hoveredNode.star, hoveredNode.symbol, hoveredLink)}
                 </div>
               )}
               <canvas
@@ -1011,7 +963,7 @@ export default function StarMapTorus({
                 <div
                   className="dn-sr-only"
                   role="group"
-                  aria-label="星图候选连线"
+                  aria-label="星图持仓合约"
                 >
                   {srLinks.map(st => {
                     const item = st.item;

@@ -31,9 +31,6 @@ async function start(status: Record<string,unknown> = { configured: false, ai_en
     apiMock = new MockAdapter(http);
     queryClient = new QueryClient();
     mock.onGet("/api/settings/ai-config/status").reply(200, status);
-    mock.onGet("/api/settings/jev-config/status").reply(200, {
-        configured: false, masked_api_key: null, base_url: null, model: null,
-    });
     mock.onGet("/api/exchanges").reply(200, exchanges);
     apiMock.onGet("/collection/modes").reply(200, {
         time: "2026-12-20T00:00:00Z",
@@ -198,31 +195,10 @@ it('shows live key rejections, saves/deletes a masked live key, and renders no d
     expect(mock.history.delete).toHaveLength(1);
 });
 
-it('saves and clears Jev API key independently and points live auto controls to Account without demo switch', async () => {
+it('omits removed Jev pick-agent settings section', async () => {
     await start({ configured: true, ai_enabled: true, provider: 'deepseek', model: 'deepseek-v4-pro', base_url: 'https://api.deepseek.com/v1', masked_api_key: '••••deep', embeddings_enabled: false });
-    const jevSection = within(screen.getByRole('region', { name: 'Jev 实盘自动选单配置' }));
-    expect(jevSection.getByText('Jev 未接入')).toBeTruthy();
-    expect(jevSection.getByText('请在「账户」页开启与配置实盘自动交易')).toBeTruthy();
-    expect(jevSection.queryByRole('switch')).toBeNull();
-    expect(jevSection.queryByText(/模拟/)).toBeNull();
-
-    mock.onPost('/api/settings/jev-config').reply(config => {
-        expect(JSON.parse(config.data)).toEqual({ api_key: 'jev-secret-token-9876' });
-        return [200, { configured: true, masked_api_key: '••••9876', base_url: 'https://api.typesafe.ai/v1/systemone', model: 'jev-latest' }];
-    });
-    mock.onDelete('/api/settings/jev-config').reply(204);
-
-    const keyInput = jevSection.getByLabelText('Jev API Key') as HTMLInputElement;
-    fireEvent.change(keyInput, { target: { value: 'jev-secret-token-9876' } });
-    fireEvent.click(jevSection.getByRole('button', { name: '保存 Jev Key' }));
-    expect(await jevSection.findByText('••••9876')).toBeTruthy();
-    expect(jevSection.getByText('Jev 已接入')).toBeTruthy();
-    expect(keyInput.value).toBe('');
-    expect(screen.getByText('••••deep')).toBeTruthy();
-
-    fireEvent.click(jevSection.getByRole('button', { name: '清除 Jev Key' }));
-    fireEvent.click(await screen.findByRole('button', { name: '确认清除' }));
-    expect(await jevSection.findByText('Jev 未接入')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Jev 实盘自动选单配置' })).toBeNull();
+    expect(screen.queryByText('Jev API Key')).toBeNull();
 });
 
 it('renders CollectionModes control section on the Settings page', async () => {

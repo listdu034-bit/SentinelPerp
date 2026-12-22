@@ -12,7 +12,6 @@ body { margin:0; background:var(--ink-0); color:var(--tx-1); font:13px/1.4 var(-
 .ant-table-wrapper .ant-table-thead > tr > th { font-size:11px; padding:5px 10px; color:var(--tx-3); }
 .change-bar { display:inline-block; width:48px; height:4px; background:var(--ink-2); margin-right:8px; vertical-align:middle; border-radius:2px; overflow:hidden; }
 .change-bar span { display:block; height:100%; background:currentColor; }
-.feature-groups { padding:6px 10px 8px; }.feature-groups h3 { margin:8px 0 2px; font-size:11px; font-weight:500; color:var(--tx-3); }.feature-row { display:flex; justify-content:space-between; padding:2px 0; gap:8px; }.feature-row span { color:var(--tx-2); }
 .chart-box { position:relative; isolation:isolate; padding:4px 8px; }.chart-canvas { position:relative; z-index:0; }.chart-legend { position:absolute; z-index:1; top:8px; left:12px; right:12px; pointer-events:none; font:12px/1.5 var(--num); color:var(--tx-1); background:var(--ink-1); }.chart-box .chart-credit { display:block;margin:0;padding:0;font-size:10px;line-height:14px;color:var(--tx-3);text-align:right;white-space:normal;overflow-wrap:anywhere; }.chart-box .chart-credit:hover { color:var(--tx-3); }.query-error { margin-bottom:10px; }
 :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 @media(max-width:1100px) { .ranking-grid { grid-template-columns:1fr; } }
@@ -37,10 +36,6 @@ body { margin:0; background:var(--ink-0); color:var(--tx-1); font:13px/1.4 var(-
 .status-warning { background:var(--warn-bg); color:var(--warn); }
 .status-complete { background:var(--accent-bg); color:var(--accent); }
 .status-neutral { background:var(--ink-2); color:var(--tx-2); }
-.analysis-status { display:inline-flex; align-items:center; gap:6px; }
-.indeterminate { display:inline-block; width:24px; height:3px; background:var(--accent-bg); position:relative; overflow:hidden; }
-.indeterminate::after { content:''; position:absolute; width:10px; height:3px; background:var(--accent); animation:pending-slide 1s ease-in-out infinite alternate; }
-@keyframes pending-slide { to { transform:translateX(14px); } }
 .metric-strip { display:flex; flex-wrap:wrap; gap:10px 28px; padding:10px 14px; margin-bottom:10px; background:var(--ink-1); border:1px solid var(--line); border-radius:4px; }
 .metric-strip>div { display:flex; align-items:baseline; gap:10px; }.metric-strip span { color:var(--tx-3); font-size:12px; }.metric-strip b { font-size:15px; font-weight:500; }
 .quality-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-bottom:10px; }
@@ -48,18 +43,14 @@ body { margin:0; background:var(--ink-0); color:var(--tx-1); font:13px/1.4 var(-
 .panel-toolbar { display:flex; justify-content:space-between; align-items:center; padding:7px 10px; gap:10px; border-bottom:1px solid var(--line); }.panel-toolbar h2 { margin:0; font-size:13px; }
 .severity-filter { width:140px; }.severity-filter .ant-select-selector { background:var(--ink-2) !important; border-color:var(--line-2) !important; }.severity-filter .ant-select-selection-placeholder { color:var(--tx-2); }
 .event-details { white-space:pre-wrap; overflow-wrap:anywhere; margin:8px; }
-.analysis-layout { display:grid; grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr); gap:10px; align-items:start; }.analysis-detail { min-width:0; }.analysis-detail .ant-card-body { padding:12px; }.analysis-detail .ant-typography { overflow-wrap:anywhere; }.analysis-detail h4.ant-typography { font-size:13px; margin:12px 0 8px; }
-.selected-row>td { background:var(--accent-bg) !important; }.analysis-layout .ant-table-row { cursor:pointer; }
+.selected-row>td { background:var(--accent-bg) !important; }
 .settings-page { max-width:1160px; margin:0 auto; min-width:0; }.settings-page .ant-col { min-width:0; }.settings-page .ant-card-body { padding:12px; }.settings-page .ant-form-item { margin-bottom:12px; }.settings-page .ant-space-compact { min-width:0; }.settings-page .ant-space-compact>.ant-input { min-width:0; flex:1; width:0; }.settings-page .ant-descriptions-item-label { white-space:nowrap; color:var(--tx-3); }.settings-page .ant-descriptions-item-content { overflow-wrap:anywhere; min-width:0; }.settings-page .ant-descriptions-view table { table-layout:fixed; width:100%; }
 .panel,.ant-card,.ant-table-wrapper,.ant-space-item { min-width:0; }.panel .ant-table-wrapper { max-width:100%; }.ant-table-content { overscroll-behavior-x:contain; }
-@media(max-width:1000px) { .analysis-layout,.quality-grid { grid-template-columns:minmax(0,1fr); } }
-@media(max-width:600px) { .metric-strip { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }.metric-strip>div { flex-wrap:wrap; gap:4px; }.settings-page .ant-space { max-width:100%; }.settings-page .ant-card-head { padding-inline:12px; }.settings-page .ant-descriptions-item-container { display:flex; flex-wrap:wrap; }.analysis-layout>.panel { overflow:hidden; } }
-@media(prefers-reduced-motion:reduce) { .indeterminate::after { animation:none; transform:translateX(7px); } }
+@media(max-width:1000px) { .quality-grid { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:600px) { .metric-strip { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }.metric-strip>div { flex-wrap:wrap; gap:4px; }.settings-page .ant-space { max-width:100%; }.settings-page .ant-card-head { padding-inline:12px; }.settings-page .ant-descriptions-item-container { display:flex; flex-wrap:wrap; } }
 /* Review 2b */
 .settings-page { max-width:none; margin:0; }
 .phase-accent { background:var(--accent-bg); color:var(--accent); }
-.analysis-detail { font-size:13px; }.analysis-detail .ant-card-body,.analysis-detail .ant-typography,.analysis-detail .ant-timeline-item-content { font-size:13px; }
-.phase-meta { display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; }.phase-entry p { margin:3px 0 0; }.analysis-detail .ant-timeline-item { padding-bottom:12px; }.analysis-detail .ant-timeline-item:last-child { padding-bottom:0; }
 @media(max-width:767px) {
   .compact-contract i { display:none; }
   .mobile-key-table .ant-table-wrapper,.mobile-key-table.ant-table-wrapper { width:100%; }

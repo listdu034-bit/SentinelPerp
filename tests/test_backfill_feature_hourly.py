@@ -23,7 +23,6 @@ def test_ci_does_not_execute_the_feature_hourly_backfill():
     ci = (ROOT / "ci/backend.sh").read_text()
     script = (ROOT / "scripts/backfill_feature_hourly.py").read_text()
     assert "feature_hourly python backfill is operational, not a schema backfill" in ci
-    assert "mover_events python replay is operational, not a schema backfill" in ci
     assert "Non-SQL backfill needs a reviewed runner adapter" in ci
     assert "HOURLY_LOCK" in script
     assert "420215" not in script

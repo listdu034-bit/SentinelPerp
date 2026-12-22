@@ -1,7 +1,6 @@
 """Persist live auto order intent before touching the exchange."""
 
 import hashlib
-import json
 import logging
 import re
 from dataclasses import dataclass
@@ -18,11 +17,6 @@ from backend.exchange.okx_client import (
     OkxUnavailable,
 )
 from backend.exchange.okx_keys import OkxKeys
-from backend.library.bracket import HOLD
-from backend.opportunities.exit_signals import (
-    evaluate_live_exit_signals,
-    pick_highest_priority_exit,
-)
 from backend.trading.sizing import (
     contract_size_notional,
     e1a_short_stop_price,
@@ -31,6 +25,7 @@ from backend.trading.sizing import (
 )
 
 log = logging.getLogger(__name__)
+HOLD = 48
 LIVE_LOCK = 420229
 AUTO_SOURCES = ("jev", "rule_top2")
 DEFAULT_ORDER_SOURCE = "jev"
@@ -66,18 +61,6 @@ ACTIVE_AUTO_ENV = (
 )
 JEV_MAX_POSITIONS = 5
 JEV_COOLDOWN_HOURS = 24
-JEV_DECISION_BY_ID = """
-    SELECT id, decided_at, status, picks, rule_top2_picks, slots_json
-    FROM jev_decisions
-    WHERE id = $1
-"""
-JEV_LATEST_DECISION = """
-    SELECT id, decided_at, status, picks, rule_top2_picks, slots_json
-    FROM jev_decisions
-    WHERE decided_at >= $1
-    ORDER BY decided_at DESC, id DESC
-    LIMIT 1
-"""
 JEV_COOLDOWN_CHECK_ENV = """
     SELECT 1 FROM trade_bot_trades
     WHERE exchange = 'okx' AND env = $4 AND source IN ('jev', 'rule_top2')
@@ -218,18 +201,6 @@ def _is_insufficient_balance_error(exc: OkxError) -> bool:
         return True
     msg = (getattr(exc, "msg", "") or str(exc) or "").lower()
     return "balance is insufficient" in msg
-
-
-def _parse_jev_picks(raw):
-    if raw is None:
-        return []
-    if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-            return parsed if isinstance(parsed, list) else []
-        except ValueError:
-            return []
-    return list(raw) if isinstance(raw, list) else []
 
 
 def day_start(now):
@@ -638,20 +609,8 @@ class AutoTrader:
                 retry_due = confirmed_at is None or now - confirmed_at >= timedelta(
                     minutes=15
                 )
-                trade_map = dict(trade)
-                sig_trigger = None
-                if (
-                    exit_signals
-                    and trade_map.get("source") in AUTO_SOURCES
-                    and trade["side"] == "long"
-                    and trade["symbol"] in exit_signals
-                ):
-                    sig_trigger = pick_highest_priority_exit(
-                        exit_signals[trade["symbol"]].triggers,
-                        after=opened,
-                    )
                 time_due = opened + timedelta(hours=HOLD) <= now
-                if retry_due and (sig_trigger is not None or time_due):
+                if retry_due and time_due:
                     # A full exit can be followed by a new position between polls.
                     if await self._close_from_history(
                         db, client, trade, now, present=True
@@ -662,19 +621,12 @@ class AutoTrader:
                     req_fields = {
                         "close_requested_at": trade["close_requested_at"] or now
                     }
-                    if sig_trigger is not None and not trade_map.get("exit_signal"):
-                        req_fields["exit_signal"] = sig_trigger.signal
-                        req_fields["exit_signal_at"] = sig_trigger.event_at
                     await _update(db, trade_id, **req_fields)
                     try:
                         await client.close_position(trade["symbol"], side)
                     except OkxError:
                         if trade["close_requested_at"] is None:
-                            revert = {"close_requested_at": None}
-                            if "exit_signal" in req_fields:
-                                revert["exit_signal"] = None
-                                revert["exit_signal_at"] = None
-                            await _update(db, trade_id, **revert)
+                            await _update(db, trade_id, close_requested_at=None)
                         await self._record_live_error(db)
                         raise
                     await self._reset_live_errors(db)
@@ -1072,14 +1024,8 @@ class AutoTrader:
             )
         positions = _open_positions(await client.positions())
         self._remember_open_positions(positions)
-        long_syms = [trade["symbol"] for trade in active if trade["side"] == "long"]
-        exit_states = (
-            await evaluate_live_exit_signals(db, long_syms, now) if long_syms else {}
-        )
-        # Never swap an open position; longs use signal + SL + 48h, shorts SL + 48h.
-        await self.reconcile(
-            db, client, active, positions, now, exit_signals=exit_states
-        )
+        # Never swap an open position; open positions use SL + 48h timeout.
+        await self.reconcile(db, client, active, positions, now, exit_signals=None)
         if jev_enabled:
             await self.open_jev_candidates(
                 db,
@@ -1104,30 +1050,11 @@ class AutoTrader:
         account_uid=None,
         saved=None,
     ):
-        """Open up to 5 live picks (rule_top2 or jev) with SL-only X2/E1a exits."""
+        """No signal source; enforce daily-loss guard and open no new orders."""
         self._assert_trading_allowed()
         settings_map = dict(settings)
-        order_source = settings_map.get("order_source") or DEFAULT_ORDER_SOURCE
-        if order_source not in AUTO_SOURCES:
-            order_source = DEFAULT_ORDER_SOURCE
-
-        if decision_id is not None:
-            decision = await db.fetchrow(JEV_DECISION_BY_ID, decision_id)
-        else:
-            decision = await db.fetchrow(
-                JEV_LATEST_DECISION, now - timedelta(minutes=20)
-            )
-        dec_map = dict(decision) if decision is not None else None
-        picks = []
-        if dec_map is not None:
-            if order_source == "jev":
-                if dec_map.get("status") == "ok":
-                    picks = _parse_jev_picks(dec_map.get("picks"))
-            else:
-                picks = _parse_jev_picks(dec_map.get("rule_top2_picks"))
-
         active = await db.fetch(ACTIVE_AUTO_ENV, "live")
-        if not active and not picks:
+        if not active:
             return
         realized = Decimal(
             str(await db.fetchval(TODAY_AUTO_PNL_ENV, day_start(now), "live") or 0)
@@ -1139,114 +1066,7 @@ class AutoTrader:
         daily_pct = _parse_live_daily_loss_pct(settings_map)
         if realized + unrealized <= -daily_pct * equity:
             await disarm_live(db, "daily_stop")
-            return
-        if not picks or dec_map is None:
-            return
-        if saved is None:
-            saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", "live")
-        if saved is None:
-            await disarm_live(db, "key_invalid")
-            return
-        key_cfg = await client.account_config()
-        if validate_live_key_config(saved, key_cfg) is not None:
-            await disarm_live(db, "key_invalid")
-            return
-
-        slot_meta = {
-            (item["symbol"], item.get("direction", "long")): item
-            for item in _parse_jev_picks(dec_map.get("slots_json"))
-            if isinstance(item, dict) and item.get("symbol")
-        }
-
-        taken = {trade["symbol"] for trade in active} | {
-            position["inst_id"] for position in positions
-        }
-        count = len(active)
-        max_pos = _parse_live_max_positions(settings_map)
-
-        dec_id = int(dec_map["id"])
-        dec_at = dec_map["decided_at"]
-        cooldown_hours = _parse_live_cooldown_hours(settings_map)
-        cooldown_cutoff = now - timedelta(hours=cooldown_hours)
-        seen = set()
-        for pick in picks:
-            symbol = pick.get("symbol")
-            side = pick.get("direction", "long")
-            if not symbol or side not in {"long", "short"}:
-                continue
-            duplicate = symbol in seen
-            seen.add(symbol)
-            cooldown_row = await db.fetchval(
-                JEV_COOLDOWN_CHECK_ENV, symbol, side, cooldown_cutoff, "live"
-            )
-            on_cooldown = cooldown_row is not None
-            side_disabled = not bool(
-                settings_map.get("allow_long")
-                if side == "long"
-                else settings_map.get("allow_short")
-            )
-            reason = (
-                "side_disabled"
-                if side_disabled
-                else "full"
-                if count >= max_pos
-                else "already_open"
-                if duplicate or symbol in taken
-                else "cooldown_24h"
-                if on_cooldown
-                else None
-            )
-            cl_ord_id = jev_client_order_id(
-                dec_id, symbol, side, env="live", source=order_source
-            )
-            raw_ref_high = pick.get("ref_high")
-            if raw_ref_high is None:
-                raw_ref_high = (slot_meta.get((symbol, side)) or {}).get("ref_high")
-            ref_high = _decimal(raw_ref_high)
-            trade_id = await db.fetchval(
-                """INSERT INTO trade_bot_trades
-                   (exchange, env, signal_hour, symbol, condition_id, side,
-                    cl_ord_id, status, skip_reason, account_uid, source, decision_id)
-                   VALUES ('okx', 'live', $1, $2, NULL, $3, $4, $5, $6, $7, $8, $9)
-                   ON CONFLICT DO NOTHING RETURNING id""",
-                dec_at,
-                symbol,
-                side,
-                cl_ord_id,
-                "skipped" if reason else "pending",
-                reason,
-                account_uid,
-                order_source,
-                dec_id,
-            )
-            if trade_id is not None and not reason:
-                error_state = {"disarmed": False}
-                retry_id = jev_client_order_id(
-                    dec_id,
-                    symbol,
-                    side,
-                    env="live",
-                    source=order_source,
-                    suffix="|retry1",
-                )
-                opened = await self._submit(
-                    db,
-                    client,
-                    settings_map,
-                    trade_id,
-                    symbol,
-                    side,
-                    cl_ord_id,
-                    now,
-                    ref_high=ref_high,
-                    error_state=error_state,
-                    retry_cl_ord_id=retry_id,
-                )
-                if opened:
-                    count += 1
-                    taken.add(symbol)
-                if error_state["disarmed"]:
-                    break
+        return
 
 
 def exit_reason(trade, history_type, price):

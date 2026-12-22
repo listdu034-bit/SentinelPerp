@@ -11,7 +11,6 @@ import pytest
 from test_m2 import NOW, SYMBOL, sources
 from test_rolling_features import T, history
 
-from backend.analysis.rules import evaluate
 from backend.api.pipeline import hour_snapshot, window_snapshot
 from backend.collector import cryptofeed_wrapper as feeds
 from backend.collector.completeness import Completeness
@@ -187,14 +186,6 @@ def test_cagg_uses_intent_not_valid_count_and_ranking_excludes_reference():
     assert cross_section([summary], [], (15,), T, T + timedelta(days=1)) == []
 
 
-def test_trade_rules_explain_intent_without_changing_other_rules():
-    base = SimpleNamespace(trade_status_24h="NOT_COLLECTED")
-    result = evaluate(base)
-    assert result[2].verdict == "INSUFFICIENT"
-    assert any(c.label == "参考币不采集成交" for c in result[2].conditions)
-    assert any(c.status == "NOT_COLLECTED" for c in result[2].conditions)
-
-
 def test_pipeline_does_not_treat_reference_as_a_gap():
     rows = [
         dict(
@@ -319,58 +310,6 @@ def test_reference_baseline_does_not_require_a_stored_trade():
     assert reference_floors(rows, {SYMBOL}, NOW + timedelta(minutes=1)) == {SYMBOL: NOW}
 
 
-def test_analysis_context_counts_intent_and_does_not_show_a_partial_hour():
-    from backend.analysis.snapshot import chart_quality
-
-    rows = [
-        dict(time=NOW, is_final=True, trade_status="VALID", delta_usd=10),
-        dict(
-            time=NOW + timedelta(minutes=1),
-            is_final=True,
-            trade_status="NOT_COLLECTED",
-            delta_usd=None,
-        ),
-        dict(
-            time=NOW + timedelta(minutes=2),
-            is_final=True,
-            trade_status="VALID",
-            delta_usd=10,
-        ),
-    ]
-    series, quality = chart_quality(rows, NOW + timedelta(minutes=2))
-    assert series[-1].delta_usd is None
-    assert quality.sources["trade"].not_collected == 1
-    assert not any(
-        m.source == "trade" and m.status == "NOT_COLLECTED"
-        for m in quality.non_valid_minutes
-    )
-
-
-def test_legacy_analysis_and_case_windows_do_not_average_partial_trade_inputs():
-    from backend.cases.representation import feature_snapshot
-
-    rows = [
-        dict(
-            trade_status="VALID",
-            buy_sell_ratio=2,
-            liquidation_intensity=3,
-            price_change_pct=1,
-        ),
-        dict(
-            trade_status="NOT_COLLECTED",
-            buy_sell_ratio=None,
-            liquidation_intensity=None,
-            price_change_pct=3,
-        ),
-    ]
-    result = feature_snapshot(rows)
-    assert result["trade_status"] == "NOT_COLLECTED"
-    assert result["metrics"]["buy_sell_ratio"] is None
-    assert result["metrics"]["liquidation_intensity"] is None
-    assert result["metrics"]["price_change_pct"] == 2
-    assert "trade_status" not in feature_snapshot(rows[:1])
-
-
 def test_modes_schema_has_one_source_after_m2_in_bootstrap():
     init = Path("scripts/init_db.sql").read_text()
     assert "CREATE TABLE IF NOT EXISTS collection_modes" not in init
@@ -378,8 +317,7 @@ def test_modes_schema_has_one_source_after_m2_in_bootstrap():
     bootstrap = Path("ci/backend.sh").read_text()
     ordered = bootstrap.split("local ordered=(", 1)[1].split(")", 1)[0].split()
     start = ordered.index("migrate_retire_oi_direction")
-    assert ordered[start : start + 3] == [
+    assert ordered[start : start + 2] == [
         "migrate_retire_oi_direction",
-        "migrate_case_library",
         "migrate_collection_modes",
     ]

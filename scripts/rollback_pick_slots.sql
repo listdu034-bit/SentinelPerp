@@ -1,4 +1,4 @@
--- Rollback 8 live long-entry pick slots, exit observations, Jev log, and demo bot columns.
+-- Rollback demo bot Jev columns and constraints.
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 
@@ -25,9 +25,5 @@ ALTER TABLE trade_bot_settings
 ALTER TABLE trade_bot_settings
     DROP COLUMN IF EXISTS jev_max_positions,
     DROP COLUMN IF EXISTS jev_enabled;
-
-DROP TABLE IF EXISTS jev_decisions;
-DROP TABLE IF EXISTS jev_exit_observations;
-DROP TABLE IF EXISTS pick_slot_events;
 
 COMMIT;

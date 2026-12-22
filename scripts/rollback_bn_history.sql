@@ -40,21 +40,6 @@ BEGIN
                 ALTER COLUMN short_liq_usd SET NOT NULL;
         END IF;
     END IF;
-
-    IF to_regclass('bn.library_cycles') IS NOT NULL THEN
-        DELETE FROM bn.library_cycles
-        WHERE start_at < TIMESTAMPTZ '2026-12-21 09:00:00+00';
-    END IF;
-
-    IF to_regclass('bn.phase_cycles') IS NOT NULL THEN
-        DELETE FROM bn.phase_cycles
-        WHERE launch_bar < TIMESTAMPTZ '2026-12-21 09:00:00+00';
-    END IF;
-
-    IF to_regclass('bn.phase_hours') IS NOT NULL THEN
-        DELETE FROM bn.phase_hours
-        WHERE hour < TIMESTAMPTZ '2026-12-21 09:00:00+00';
-    END IF;
 END
 $rollback_bn_history$;
 
