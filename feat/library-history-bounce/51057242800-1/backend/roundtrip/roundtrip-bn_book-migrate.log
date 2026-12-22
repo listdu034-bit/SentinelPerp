@@ -1,0 +1,19 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_book.sql:77: NOTICE:  relation "bn_book_1m" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_book.sql:84: NOTICE:  table "bn_book_1m" is already a hypertable, skipping
+    create_hypertable     
+--------------------------
+ (28,public,bn_book_1m,f)
+(1 row)
+
+CREATE INDEX
+psql:/task-scripts/migrate_bn_book.sql:86: NOTICE:  relation "idx_bn_book_1m_symbol_time" already exists, skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_bn_book.sql:91: NOTICE:  retention policy already exists for hypertable "bn_book_1m", skipping
+COMMIT
