@@ -79,6 +79,7 @@ def test_polling_access_log_filter_drops_routine_gets_and_keeps_errors_and_write
         ("POST", "/api/settings/ai-config", 200),
         ("DELETE", "/api/settings/ai-config", 204),
         ("GET", "/api/settings/ai-config/status", 200),
+        ("GET", "/api/library/cycles", 200),
         ("GET", "/users/me", 200),
         ("GET", "/api/desk", 302),
     ]

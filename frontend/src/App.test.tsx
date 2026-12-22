@@ -307,14 +307,11 @@ it.each([
   '/opportunity-model',
   '/status',
   '/quality',
-  '/library',
-  '/library/cycles/1',
-  '/library/cases/123',
   '/movers',
   '/picks',
   '/picks/history',
 ])(
-  'redirects removed route %s to /desk with kept-only primary nav',
+  'redirects removed route %s to /desk with kept primary nav',
   async (oldPath) => {
     const client = renderRoute(oldPath);
     try {
@@ -322,15 +319,47 @@ it.each([
       const nav = screen.getByRole('navigation', { name: '主导航' });
       const links = within(nav).getAllByRole('link');
       expect(links.map(link => link.getAttribute('href'))).toEqual([
-        '/desk', '/account', '/settings',
+        '/desk', '/library', '/account', '/settings',
       ]);
-      expect(within(nav).queryByRole('link', { name: '特征库' })).toBeNull();
       expect(within(nav).queryByRole('link', { name: '选币记录' })).toBeNull();
       expect(within(nav).queryByRole('button', { name: '系统' })).toBeNull();
     } finally { client.clear(); }
   },
   30000,
 );
+
+it('renders /library as 特征库 instead of redirecting to /desk', async () => {
+  featureMock.onGet('/library/cycles/stats').reply(200, {
+    total: 0,
+    median_rise_pct: null,
+    median_fall_pct: null,
+    median_hours_up: null,
+    median_hours_down: null,
+    round_trip_pct: null,
+    by_rise: [
+      { bucket: '<50', count: 0, median_fall_pct: null, median_hours_down: null },
+      { bucket: '50–100', count: 0, median_fall_pct: null, median_hours_down: null },
+      { bucket: '>=100', count: 0, median_fall_pct: null, median_hours_down: null },
+    ],
+    by_type: [
+      { type: 'squeeze', count: 0, median_rise_pct: null, median_fall_pct: null, median_hours_down: null, round_trip_pct: null },
+    ],
+    open: { total: 0, topped_over_72h: 0 },
+    stale: 0,
+    as_of: '2026-12-21T12:42:00Z',
+  });
+  featureMock.onGet('/library/cycles').reply(200, { cycles: [], total: 0 });
+  const client = renderRoute('/library');
+  try {
+    expect(await screen.findByRole('heading', { name: '特征库', level: 1 }, { timeout: 15000 })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '全部已完成周期' })).toBeTruthy();
+    const nav = screen.getByRole('navigation', { name: '主导航' });
+    expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
+      '/desk', '/library', '/account', '/settings',
+    ]);
+    expect(within(nav).queryByRole('link', { name: '选币记录' })).toBeNull();
+  } finally { client.clear(); }
+}, 30000);
 
 it('keeps the authenticated session and reports failed logout from the account popover', async () => {
   authMock.onPost('/auth/jwt/logout').reply(503);

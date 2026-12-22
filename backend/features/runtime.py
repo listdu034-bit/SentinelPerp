@@ -6,6 +6,7 @@ import logging
 import math
 from datetime import datetime, timedelta, timezone
 from time import monotonic
+from typing import Any
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
@@ -21,6 +22,17 @@ from backend.features.invalidation import (
     queue_table,
 )
 from backend.features.quality_state import queue_snapshot
+from backend.library.case_anchors import (
+    LOCK as CASE_ANCHORS_LOCK,
+)
+from backend.library.case_anchors import (
+    run_case_anchors_hourly,
+)
+from backend.library.cycle_analysis import run_pending as run_cycle_analysis
+from backend.library.cycles import LOCK as CYCLE_LIBRARY_LOCK
+from backend.library.cycles import run as run_cycle_library
+from backend.opportunities.cycle_watch import LOCK as CYCLE_WATCH_LOCK
+from backend.opportunities.cycle_watch import run as run_cycle_watch
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import reference_floors
@@ -92,6 +104,7 @@ class M2Runtime:
         self.basis_backlog = {}
         self.liquidation_cleanup_cursor = None
         self.liquidation_backlog = {}
+        self._cycle_watch_state: dict[str, Any] = {}
         self._feature_summary_logged_at = None
 
     @property
@@ -146,6 +159,9 @@ class M2Runtime:
                         "integrity": 420212,
                         "pipeline_hours": 420213,
                         "hourly": HOURLY_LOCK,
+                        "cycle_watch": CYCLE_WATCH_LOCK,
+                        "cycle_library": CYCLE_LIBRARY_LOCK,
+                        "case_anchors": CASE_ANCHORS_LOCK,
                     }[name]
                     if not await db.fetchval(
                         "SELECT pg_try_advisory_xact_lock($1)", key
@@ -741,6 +757,67 @@ class M2Runtime:
             monotonic() - began,
         )
 
+    async def cycle_watch_tick(self):
+        async def write(db):
+            await run_cycle_watch(
+                db,
+                datetime.now(timezone.utc),
+                state=self._cycle_watch_state,
+                venue=self._venue,
+            )
+
+        try:
+            await self._job("cycle_watch", write, with_connection=True)
+        except Exception:
+            log.exception("cycle_watch_tick failed")
+
+    async def cycle_library_tick(self):
+        async def write(db):
+            summary = await run_cycle_library(
+                db, datetime.now(timezone.utc), venue=self._venue
+            )
+            log.info(
+                "cycle_library symbols=%(symbols)d cycles=%(cycles)d "
+                "open_profiles=%(open_profiles)d match_seconds=%(match_seconds).3f "
+                "duration_seconds=%(seconds).3f",
+                summary,
+            )
+
+        try:
+            await self._job("cycle_library", write, with_connection=True)
+        except Exception:
+            log.exception("cycle_library failed")
+
+    async def case_anchors_tick(self):
+        async def write(db):
+            now = datetime.now(timezone.utc)
+            summary = await (
+                run_case_anchors_hourly(db, now, venue=self._venue)
+                if self._is_binance_venue
+                else run_case_anchors_hourly(db, now)
+            )
+            log.info(
+                "case_anchors created=%(created)d labeled=%(labeled)d "
+                "scored=%(scored)d",
+                summary,
+            )
+
+        try:
+            await self._job("case_anchors", write, with_connection=True)
+        except Exception:
+            log.exception("case_anchors failed")
+
+    async def cycle_analysis_tick(self):
+        if self.stopping:
+            return
+        task = asyncio.current_task()
+        self.running.add(task)
+        try:
+            async with self.pool.acquire() as db:
+                await run_cycle_analysis(db, self.settings)
+        finally:
+            self.running.discard(task)
+
     async def pipeline_hours_tick(self):
         began = monotonic()
         stats = dict(refreshed=0, skipped=0, failed=0, error=None)
@@ -786,21 +863,28 @@ class M2Runtime:
 
     def start(self):
         if self.settings.m2_scheduler_enabled:
+            periodic = [
+                ("cycle_analysis", self.cycle_analysis_tick, 1, 55),
+                ("cycle_watch", self.cycle_watch_tick, 1, 52),
+            ]
             if not self._is_binance_venue:
-                for identifier, callback, minutes, second in [
+                periodic = [
                     ("features", self.feature_tick, 1, 10),
+                    *periodic,
                     ("integrity", self.integrity_tick, 15, 10),
-                ]:
-                    self.scheduler.add_job(
-                        callback,
-                        "cron",
-                        minute=f"*/{minutes}",
-                        second=second,
-                        id=identifier,
-                        max_instances=1,
-                        coalesce=True,
-                        misfire_grace_time=30,
-                    )
+                ]
+            for identifier, callback, minutes, second in periodic:
+                self.scheduler.add_job(
+                    callback,
+                    "cron",
+                    minute=f"*/{minutes}",
+                    second=second,
+                    id=identifier,
+                    max_instances=1,
+                    coalesce=True,
+                    misfire_grace_time=30,
+                )
+            if not self._is_binance_venue:
                 self.scheduler.add_job(
                     self.hourly_tick,
                     "cron",
@@ -811,6 +895,25 @@ class M2Runtime:
                     coalesce=True,
                     misfire_grace_time=30,
                 )
+            self.scheduler.add_job(
+                self.cycle_library_tick,
+                "cron",
+                minute=16,
+                id="cycle_library",
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=30,
+            )
+            self.scheduler.add_job(
+                self.case_anchors_tick,
+                "cron",
+                minute=18,
+                second=0,
+                id="case_anchors",
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=30,
+            )
             now = datetime.now(timezone.utc)
             first_warm = now.replace(second=40, microsecond=0)
             if first_warm <= now:

@@ -60,9 +60,12 @@ class Settings(BaseSettings):
     integrity_invalidation_max_age_seconds: int = Field(900, gt=0)
     depth_change_min_base_usd: float = Field(1000, gt=0, allow_inf_nan=False)
     feature_concurrency: int = Field(4, ge=1, le=32)
+    analysis_concurrency: int = Field(2, ge=1, le=16)
+    analysis_queue_size: int = Field(100, ge=1, le=1000)
     api_docs_enabled: bool = False
     api_slow_request_seconds: float = Field(2.0, gt=0)
     ai_sync_timeout_seconds: float = Field(60, ge=1, le=60)
+    ai_timeout_seconds: float = Field(120, gt=0, le=600)
     ai_settings_dir: str = "/app/settings"
     settings_encryption_key: SecretStr = SecretStr("")
     openai_key_file: str = "data/openai-key.enc"

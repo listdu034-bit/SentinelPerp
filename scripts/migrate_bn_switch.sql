@@ -192,8 +192,88 @@ SELECT
 WHERE FALSE;
 
 -- =========================================================================
--- 2. Empty copies of derived tables in bn (own indexes & FKs)
+-- 2. Empty copies of derived tables in bn (own sequences, indexes & FKs)
 -- =========================================================================
+
+-- Library cases & cycles (minute snapshot tables inherit bn.market_features_1m columns)
+CREATE TABLE IF NOT EXISTS bn.library_cases (
+    LIKE public.library_cases
+    INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+    INCLUDING CONSTRAINTS INCLUDING INDEXES
+);
+CREATE TABLE IF NOT EXISTS bn.library_case_minutes (
+    LIKE bn.market_features_1m,
+    case_id UUID NOT NULL REFERENCES bn.library_cases(id) ON DELETE CASCADE,
+    PRIMARY KEY (case_id, symbol, time)
+);
+CREATE TABLE IF NOT EXISTS bn.library_case_digests (
+    LIKE public.library_case_digests
+    INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+    INCLUDING CONSTRAINTS INCLUDING INDEXES
+);
+CREATE TABLE IF NOT EXISTS bn.library_case_analyses (
+    LIKE public.library_case_analyses
+    INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+    INCLUDING CONSTRAINTS INCLUDING INDEXES
+);
+CREATE TABLE IF NOT EXISTS bn.library_cycles (
+    LIKE public.library_cycles
+    INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+    INCLUDING CONSTRAINTS INCLUDING INDEXES
+);
+CREATE TABLE IF NOT EXISTS bn.library_cycle_legacy_cases (
+    LIKE public.library_cycle_legacy_cases
+    INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+    INCLUDING CONSTRAINTS INCLUDING INDEXES
+);
+CREATE TABLE IF NOT EXISTS bn.library_cycle_minutes (
+    LIKE bn.market_features_1m,
+    cycle_id BIGINT NOT NULL REFERENCES bn.library_cycles(id) ON DELETE CASCADE,
+    PRIMARY KEY (cycle_id, symbol, time),
+    CHECK (symbol NOT IN ('BTC-USDT-SWAP', 'ETH-USDT-SWAP'))
+);
+CREATE TABLE IF NOT EXISTS bn.library_reference_minutes (
+    LIKE bn.market_features_1m,
+    PRIMARY KEY (symbol, time),
+    CHECK (symbol IN ('BTC-USDT-SWAP', 'ETH-USDT-SWAP'))
+);
+CREATE TABLE IF NOT EXISTS bn.library_cycle_matches (
+    LIKE public.library_cycle_matches
+    INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+    INCLUDING CONSTRAINTS INCLUDING INDEXES
+);
+CREATE TABLE IF NOT EXISTS bn.library_cycle_analyses (
+    LIKE public.library_cycle_analyses
+    INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+    INCLUDING CONSTRAINTS INCLUDING INDEXES
+);
+
+-- Cycle watch & anchors
+CREATE TABLE IF NOT EXISTS bn.cycle_watch_squeeze (
+    LIKE public.cycle_watch_squeeze
+    INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+    INCLUDING CONSTRAINTS INCLUDING INDEXES
+);
+CREATE TABLE IF NOT EXISTS bn.cycle_watch_rocket (
+    LIKE public.cycle_watch_rocket
+    INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+    INCLUDING CONSTRAINTS INCLUDING INDEXES
+);
+CREATE TABLE IF NOT EXISTS bn.cycle_type_events (
+    LIKE public.cycle_type_events
+    INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+    INCLUDING CONSTRAINTS INCLUDING INDEXES
+);
+CREATE TABLE IF NOT EXISTS bn.case_anchors (
+    LIKE public.case_anchors
+    INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+    INCLUDING CONSTRAINTS INCLUDING INDEXES
+);
+CREATE TABLE IF NOT EXISTS bn.case_signals (
+    LIKE public.case_signals
+    INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+    INCLUDING CONSTRAINTS INCLUDING INDEXES
+);
 
 -- Quality, feed episodes, invalidations & repair/CVD tables
 CREATE TABLE IF NOT EXISTS bn.quality_logs (
@@ -324,7 +404,33 @@ SELECT public.add_retention_policy(
 );
 
 -- =========================================================================
--- 3. Intra-bn foreign keys (LIKE ... INCLUDING CONSTRAINTS omits FKs)
+-- 3. Rebind BIGSERIAL defaults to bn-owned sequences (never share public seqs)
+-- =========================================================================
+
+DO $bn_sequences$
+DECLARE
+    tbl TEXT;
+    seq TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'cycle_type_events',
+        'case_anchors',
+        'case_signals'
+    ] LOOP
+        seq := tbl || '_id_seq';
+        EXECUTE format('CREATE SEQUENCE IF NOT EXISTS bn.%I AS bigint', seq);
+        EXECUTE format('ALTER SEQUENCE bn.%I OWNED BY bn.%I.id', seq, tbl);
+        EXECUTE format(
+            'ALTER TABLE bn.%I ALTER COLUMN id SET DEFAULT nextval(%L::regclass)',
+            tbl,
+            'bn.' || seq
+        );
+    END LOOP;
+END
+$bn_sequences$;
+
+-- =========================================================================
+-- 4. Intra-bn foreign keys (LIKE ... INCLUDING CONSTRAINTS omits FKs)
 -- =========================================================================
 
 DO $bn_fks$
@@ -333,6 +439,18 @@ DECLARE
 BEGIN
     FOR fk IN
         SELECT * FROM (VALUES
+            ('library_case_digests', 'library_case_digests_case_id_fkey',
+                'FOREIGN KEY (case_id) REFERENCES bn.library_cases(id) ON DELETE CASCADE'),
+            ('library_case_analyses', 'library_case_analyses_case_id_fkey',
+                'FOREIGN KEY (case_id) REFERENCES bn.library_cases(id) ON DELETE CASCADE'),
+            ('library_cycles', 'library_cycles_linked_cycle_id_fkey',
+                'FOREIGN KEY (linked_cycle_id) REFERENCES bn.library_cycles(id) ON DELETE SET NULL'),
+            ('library_cycle_legacy_cases', 'library_cycle_legacy_cases_cycle_id_fkey',
+                'FOREIGN KEY (cycle_id) REFERENCES bn.library_cycles(id) ON DELETE CASCADE'),
+            ('library_cycle_matches', 'library_cycle_matches_cycle_id_fkey',
+                'FOREIGN KEY (cycle_id) REFERENCES bn.library_cycles(id) ON DELETE CASCADE'),
+            ('library_cycle_analyses', 'library_cycle_analyses_cycle_id_fkey',
+                'FOREIGN KEY (cycle_id) REFERENCES bn.library_cycles(id) ON DELETE CASCADE'),
             ('cvd_backfill_progress', 'cvd_backfill_progress_day_fkey',
                 'FOREIGN KEY (day) REFERENCES bn.cvd_backfill_days(day) ON DELETE CASCADE')
         ) AS t(tbl, conname, def)
@@ -355,7 +473,7 @@ $bn_fks$;
 COMMIT;
 
 -- =========================================================================
--- 4. Continuous aggregate bn.market_features_status_1h (outside BEGIN/COMMIT)
+-- 5. Continuous aggregate bn.market_features_status_1h (outside BEGIN/COMMIT)
 -- =========================================================================
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS bn.market_features_status_1h

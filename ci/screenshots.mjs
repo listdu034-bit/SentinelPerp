@@ -6,9 +6,14 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { deskChartFixture, deskFixture, deskLiveAutoFixture, deskLiveFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
+import { directionalCycles, directionalDetail, directionalOpenCycles, directionalRules, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 import {
   freshDeskChartFixture,
   freshDeskFixture,
+  freshDirectionalCycles,
+  freshDirectionalOpenCycles,
+  freshDirectionalRules,
+  freshDirectionalStats,
   freshLiveAutoFixture,
   freshMarketCandles,
   freshMarketMinutes,
@@ -109,6 +114,7 @@ const deskQualityFixture = {
     cvd: { rows: 0, oldest_day: null },
   },
 };
+const libraryCases = ['bb000000-0000-4000-8000-000000000001', 'bb000000-0000-4000-8000-000000000002'].map(id => ({ id }));
 const collectionModes = await load('collection-modes');
 const screenshotDir = `${output}/screenshots`;
 await mkdir(screenshotDir, { recursive: true });
@@ -208,6 +214,36 @@ try {
         }
         if (path === '/auth/jwt/logout') return route.fulfill({ status: 204 });
         if (path === '/api/v1/collection/modes') return reply(collectionModes);
+        if (path.startsWith('/api/library/cycles/by-case/')) {
+          return path.endsWith(`/${libraryCases[0].id}`)
+            ? reply({ id: 1 })
+            : route.fulfill({ status: 404, json: { detail: 'Cycle not found' } });
+        }
+        if (path === '/api/library/cycles/open') {
+          if (isFresh) return reply(freshDirectionalOpenCycles);
+          const symFilter = (url.searchParams.get('symbol') || '').trim().toUpperCase();
+          const filtered = symFilter
+            ? directionalOpenCycles.cycles.filter(item => item.symbol.toUpperCase().includes(symFilter))
+            : directionalOpenCycles.cycles;
+          return reply({ cycles: filtered, total: filtered.length, as_of: directionalOpenCycles.as_of });
+        }
+        if (path === '/api/library/cycles/rules') return reply(isFresh ? freshDirectionalRules : directionalRules);
+        if (path === '/api/library/cycles') {
+          if (isFresh) return reply(freshDirectionalCycles);
+          const typeFilter = url.searchParams.get('type');
+          const riseFilter = url.searchParams.get('rise_type');
+          const topFilter = url.searchParams.get('top_type');
+          const fallFilter = url.searchParams.get('fall_type');
+          const filtered = directionalCycles.filter(item =>
+            (!typeFilter || item.type === typeFilter)
+            && (!riseFilter || item.rise_type === riseFilter)
+            && (!topFilter || item.top_type === topFilter)
+            && (!fallFilter || item.fall_type === fallFilter)
+          );
+          return reply({ cycles: filtered, total: filtered.length });
+        }
+        if (path === '/api/library/cycles/stats') return reply(isFresh ? freshDirectionalStats : directionalStats);
+        if (path === '/api/library/cycles/1') return reply(directionalDetail);
         if (path === '/api/settings/ai-config/status') return reply({ configured: true, ai_enabled: true, provider: 'deepseek', model: 'deepseek-v4-pro', base_url: 'https://api.deepseek.com/v1', masked_api_key: '••••demo', embeddings_enabled: false });
         if (path === '/api/exchanges' && request.method() === 'GET') return reply(exchangeFixture(evidence.stage !== 'account-empty'));
         if (path === '/api/exchanges/okx/account' && request.method() === 'GET' && url.searchParams.get('env') === 'live') {
@@ -690,8 +726,8 @@ try {
         if (width === 1440) {
           const primaryNav = page.getByRole('navigation', { name: '主导航', exact: true });
           const navHrefs = await primaryNav.locator('a').evaluateAll(els => els.map(el => el.getAttribute('href')));
-          if (navHrefs.join(',') !== '/desk,/account,/settings') {
-            throw new Error(`Desktop primary nav must show only /desk,/account,/settings, got ${navHrefs.join(',')}`);
+          if (navHrefs.join(',') !== '/desk,/library,/account,/settings') {
+            throw new Error(`Desktop primary nav must show only /desk,/library,/account,/settings, got ${navHrefs.join(',')}`);
           }
           if (await primaryNav.getByRole('button', { name: '系统', exact: true }).count() !== 0) {
             throw new Error('Desktop nav must promote 设置 to top level instead of a 系统 dropdown');
@@ -777,7 +813,7 @@ try {
           await page.reload({ waitUntil: 'domcontentloaded' });
           await desk.getByRole('alert').first().waitFor();
           if (width === 1440) {
-            for (const removedRoute of ['/rankings', '/screener', '/opportunities', '/opportunity-model', '/status', '/quality', '/library', '/library/cycles/1', '/library/cases', '/movers', '/picks']) {
+            for (const removedRoute of ['/rankings', '/screener', '/opportunities', '/opportunity-model', '/status', '/quality', '/movers', '/picks']) {
               evidence.stage = `desk-redirect-${removedRoute.slice(1).replace(/\//g, '-')}`;
               await page.goto(origin + removedRoute, { waitUntil: 'domcontentloaded' });
               await page.waitForURL(origin + '/desk');
@@ -824,6 +860,155 @@ try {
         }
       } else {
         manifest.push({ page: 'market', width, applicable: false, reason: 'Market route absent from checkout' });
+      }
+
+      if (width === 1440 || width === 390) {
+        await page.clock.setFixedTime(new Date(profile.now));
+        for (const [scenario, path, ready] of [
+          ['list', '/library', width === 390 ? '.cycle-card' : '.cycle-table-wrap tbody tr'],
+          ['detail', '/library/cycles/1', '.cycle-chart-plot svg'],
+        ]) {
+          evidence.stage = `directional-cycles-${scenario}`;
+          await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
+          await page.locator(ready).first().waitFor();
+          await paint(page);
+          if (scenario === 'list' && await page.locator(ready).count() !== directionalCycles.length) {
+            throw new Error('Unexpected directional cycle count');
+          }
+          if (scenario === 'list') {
+            await page.getByRole('heading', { name: '全部已完成周期' }).waitFor();
+            const riseTable = page.getByRole('table', { name: '按涨幅' });
+            const typeTable = page.getByRole('table', { name: '按类型' });
+            const byRise = await riseTable.boundingBox();
+            const byType = await typeTable.boundingBox();
+            for (const [table, phoneLabels] of [
+              [riseTable, ['涨幅', '个数', '跌幅', '用时']],
+              [typeTable, ['类型', '个数', '涨幅', '跌幅', '用时', '跌回']],
+            ]) {
+              const caption = await table.locator('caption').boundingBox();
+              const header = await table.locator('thead').boundingBox();
+              if (caption.y >= header.y) throw new Error('Cycle statistics caption should appear above rows');
+              if (width === 390) {
+                const headers = await table.locator('thead th').allInnerTexts();
+                if (headers.map(text => text.trim()).join('/') !== phoneLabels.join('/')) {
+                  throw new Error('Cycle statistics should use abbreviated phone headers');
+                }
+                const fits = await table.evaluate(element => element.parentElement.scrollWidth <= element.parentElement.clientWidth
+                  && [...element.querySelectorAll('th, td')].every(cell => getComputedStyle(cell).whiteSpace === 'nowrap'));
+                if (!fits) throw new Error('Cycle statistics should fit without wrapping at 390px');
+              }
+            }
+            if (width === 390 && byType.y < byRise.y + byRise.height) {
+              throw new Error('Cycle statistics tables should stack on phone');
+            }
+            if (width === 1440 && (byType.x <= byRise.x || (await page.locator(ready).first().boundingBox()).y >= 900)) {
+              throw new Error('Cycle statistics should sit side by side above the list');
+            }
+            if (!await page.locator(ready).first().getByText('轧空型', { exact: true }).getAttribute('title')) {
+              throw new Error('Cycle type rule is missing');
+            }
+            await page.locator(ready).first().getByText('F2 阶梯阴跌', { exact: true }).waitFor();
+            await page.locator(ready).nth(2).getByText('仅价格', { exact: true }).waitFor();
+          }
+          if (scenario === 'list' && width === 390) {
+            const card = page.locator(ready).first();
+            await card.getByText('BICO', { exact: true }).waitFor();
+            if ((await card.boundingBox()).height > 85) throw new Error('Directional cycle phone card is too tall');
+          }
+          if (scenario === 'detail') {
+            await page.locator('.cycle-document-title').getByText('轧空型', { exact: true }).waitFor();
+            const strip = page.locator('.cycle-stf-strip');
+            await strip.getByText('S1 慢逼空', { exact: true }).waitFor();
+            await strip.getByText('实时', { exact: true }).waitFor();
+            await strip.getByText('T1 爆空尖顶', { exact: true }).waitFor();
+            await strip.getByText('事后', { exact: true }).waitFor();
+            await strip.getByText('F2 阶梯阴跌', { exact: true }).waitFor();
+            await strip.getByText('反抽 ≥8%', { exact: true }).waitFor();
+            const price = page.locator('.cycle-chart-price .cycle-chart-plot');
+            const volume = page.locator('.cycle-chart-plot').nth(1);
+            if ((await price.boundingBox()).height <= 2 * (await volume.boundingBox()).height) {
+              throw new Error('Price panel must be the tallest');
+            }
+            await price.getByText('见顶', { exact: true }).waitFor();
+            const phaseTable = page.getByRole('table', { name: '阶段数据' });
+            if (await phaseTable.locator('tbody tr').count() !== 5) throw new Error('Expected five phase rows');
+            await page.getByRole('heading', { name: 'AI 分析' }).waitFor();
+            const plot = page.locator(ready).first();
+            await plot.hover({ position: { x: Math.floor((await plot.boundingBox()).width * .65), y: 24 } });
+            await page.getByRole('tooltip').getByText('大户持仓比').waitFor();
+            if (await page.locator('.cycle-crosshair').count() !== 6) throw new Error('Directional crosshair is out of sync');
+            await page.mouse.move(0, 0);
+          }
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+            throw new Error('Directional cycle page horizontal overflow');
+          }
+          const screenshot = `${screenshotDir}/directional-cycles-${scenario}-${width}.png`;
+          await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
+          manifest.push({ page: 'directional-cycles', width, scenario, screenshot });
+        }
+        evidence.stage = 'library-redirects';
+        for (const [path, target] of [
+          ['/library/cases', '/library'],
+          ['/library/cases/new', '/library'],
+          ['/library/new?symbol=BLUR', '/library'],
+          [`/library/cases/${libraryCases[0].id}`, '/library/cycles/1'],
+          [`/library/${libraryCases[0].id}`, '/library/cycles/1'],
+          [`/library/${libraryCases[1].id}`, '/library'],
+          ['/picks', '/desk'],
+          ['/movers', '/desk'],
+        ]) {
+          await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
+          await page.waitForURL(origin + target);
+        }
+        evidence.stage = 'directional-cycles-open';
+        await page.goto(origin + '/library?tab=open', { waitUntil: 'domcontentloaded' });
+        const openReady = width === 390 ? '.cycle-open-card' : '.cycle-table-wrap tbody tr';
+        await page.locator(openReady).first().waitFor();
+        await paint(page);
+        if (await page.locator(openReady).count() !== directionalOpenCycles.cycles.length) {
+          throw new Error('Unexpected open directional cycle count');
+        }
+        const firstOpen = page.locator(openReady).first();
+        await firstOpen.getByText('S1 慢逼空', { exact: true }).waitFor();
+        await firstOpen.getByText('T3 平台破位', { exact: true }).waitFor();
+        await firstOpen.getByText('见顶观察', { exact: true }).waitFor();
+        const openHref = width === 390
+          ? await firstOpen.getAttribute('href')
+          : await firstOpen.getByRole('link', { name: 'BLUR' }).getAttribute('href');
+        if (openHref !== '/markets/BLUR-USDT-SWAP') {
+          throw new Error(`Expected open cycle link to /markets/BLUR-USDT-SWAP, got ${openHref}`);
+        }
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+          throw new Error('Open cycles tab horizontal overflow');
+        }
+        const openShot = `${screenshotDir}/directional-cycles-open-${width}.png`;
+        await page.screenshot({ path: openShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'directional-cycles', width, scenario: 'open', screenshot: openShot });
+
+        evidence.stage = 'directional-cycles-rules';
+        await page.goto(origin + '/library?tab=rules', { waitUntil: 'domcontentloaded' });
+        await page.locator('.cycle-rule-card').first().waitFor();
+        await paint(page);
+        await page.getByText(directionalRules.banner, { exact: true }).waitFor();
+        await page.getByText('规则沿用原阈值，尚未用币安数据验证', { exact: true }).waitFor();
+        await page.getByRole('heading', { name: '涨法 · S1–S5' }).waitFor();
+        await page.getByRole('heading', { name: '见顶 · T1–T5' }).waitFor();
+        await page.getByRole('heading', { name: '下跌 · F1–F5' }).waitFor();
+        if (await page.locator('.cycle-rule-card').count() !== 15) {
+          throw new Error('Expected 15 rule cards on /library?tab=rules');
+        }
+        await page.locator('.cycle-rule-card').first().getByText('事后归类 · 仅看结构，非下单依据', { exact: true }).waitFor();
+        await page.locator('.cycle-rule-card').first().getByText('前瞻实测 · 2026-12-16 起', { exact: true }).waitFor();
+        const s1Link = await page.locator('.cycle-rule-card').first().locator('a.cycle-rule-filter-link').getAttribute('href');
+        if (s1Link !== '/library?rise_type=s1_slow') {
+          throw new Error(`Expected S1 rule link to /library?rise_type=s1_slow, got ${s1Link}`);
+        }
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+          throw new Error('Rules tab horizontal overflow');
+        }
+        const rulesShot = `${screenshotDir}/directional-cycles-rules-${width}.png`;
+        await page.screenshot({ path: rulesShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'directional-cycles', width, scenario: 'rules', screenshot: rulesShot });
       }
 
       if (width === 1440 || width === 390) {
@@ -949,6 +1134,21 @@ try {
         const deskFreshShot = `${screenshotDir}/desk-fresh-${width}.png`;
         await page.screenshot({ path: deskFreshShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'desk', width, scenario: 'fresh', screenshot: deskFreshShot });
+
+        evidence.stage = 'fresh-library';
+        await page.goto(origin + '/library', { waitUntil: 'domcontentloaded' });
+        await page.getByRole('heading', { name: '全部已完成周期', exact: true }).waitFor();
+        await page.getByText('数据积累中，暂无已完成周期。', { exact: true }).waitFor();
+        await paint(page);
+        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+          throw new Error(`Fresh-start Library horizontal overflow at ${width}px`);
+        }
+        const libraryFreshShot = `${screenshotDir}/library-fresh-${width}.png`;
+        await page.screenshot({ path: libraryFreshShot, fullPage: true, animations: 'disabled' });
+        manifest.push({ page: 'library', width, scenario: 'fresh', screenshot: libraryFreshShot });
+
+        await page.getByRole('tab', { name: '规则', exact: true }).click();
+        await page.getByText('规则沿用原阈值，尚未用币安数据验证', { exact: true }).waitFor();
 
         if (hasMarket) {
           evidence.stage = 'fresh-market';

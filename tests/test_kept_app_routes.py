@@ -100,6 +100,11 @@ def test_app_imports_and_registers_kept_routes_only():
         "/api/desk",
         "/api/desk/live/{symbol}",
         "/api/desk/chart/{symbol}",
+        "/api/library/cycles",
+        "/api/library/cycles/stats",
+        "/api/library/cycles/open",
+        "/api/library/cycles/rules",
+        "/api/library/cycles/{cycle_id}",
         "/api/v1/status/pipeline",
         "/api/exchanges",
         "/api/settings/ai-config/status",
@@ -108,7 +113,6 @@ def test_app_imports_and_registers_kept_routes_only():
     ):
         assert kept in paths
     for removed_prefix in (
-        "/api/library/",
         "/api/picks/",
         "/api/analysis",
         "/api/cases",
@@ -122,7 +126,6 @@ def test_app_imports_and_registers_kept_routes_only():
 @pytest.mark.parametrize(
     "path",
     [
-        "/api/library/cycles",
         "/api/picks/slots",
         "/api/analysis/rules",
         "/api/opportunity-model/phases/BTC-USDT-SWAP",

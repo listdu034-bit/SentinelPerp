@@ -89,7 +89,7 @@ def test_venue_guard_constants_disjoint_and_complete():
     assert bn_set.isdisjoint(PUBLIC_ALLOWED_TABLES)
     assert bn_set.isdisjoint(PUBLIC_UNUSED_ROLLUPS)
     assert PUBLIC_ALLOWED_TABLES.isdisjoint(PUBLIC_UNUSED_ROLLUPS)
-    assert len(BN_DERIVED_TABLES) == 13
+    assert len(BN_DERIVED_TABLES) == 28
     for required in (
         "market_features_1m",
         "feature_hourly",
@@ -106,6 +106,21 @@ def test_venue_guard_constants_disjoint_and_complete():
         "mark_index_prices",
         "mark_index_candles",
         "trades",
+        "library_cases",
+        "library_case_minutes",
+        "library_case_digests",
+        "library_case_analyses",
+        "library_cycles",
+        "library_cycle_legacy_cases",
+        "library_cycle_minutes",
+        "library_reference_minutes",
+        "library_cycle_matches",
+        "library_cycle_analyses",
+        "cycle_watch_squeeze",
+        "cycle_watch_rocket",
+        "cycle_type_events",
+        "case_anchors",
+        "case_signals",
         "quality_logs",
         "feed_episodes",
         "feature_invalidations",
@@ -131,12 +146,12 @@ async def test_venue_guard_unit_checks():
 
     bad_resolved = dict.fromkeys(BN_REQUIRED_RELATIONS, "bn")
     bad_resolved["candles"] = "public"
-    bad_resolved["quality_logs"] = None
+    bad_resolved["library_cases"] = None
     with pytest.raises(RuntimeError) as exc_info:
         await verify_binance_venue_schema(_FakeConn(resolved=bad_resolved))
     msg = str(exc_info.value)
     assert "candles->public" in msg
-    assert "quality_logs" in msg
+    assert "library_cases" in msg
 
     with pytest.raises(RuntimeError, match="market_features_status_1h"):
         await verify_binance_venue_schema(_FakeConn(cagg_count=0))
@@ -293,15 +308,24 @@ async def test_bn_switch_migration_guard_parity_fks_sequences_and_rollback():
                 f"Column mismatch for {view}: bn={bn_cols} vs public={pub_cols}"
             )
 
-        # 6. Core bn.market_features_1m keeps Binance metadata columns
+        # 6. Minute-snapshot tables inherit bn.market_features_1m columns
         bn_mf_cols = [
             name
             for name, _ in await _relation_columns(conn, "bn", "market_features_1m")
         ]
         assert "data_source" in bn_mf_cols
         assert "funding_interval_hours" in bn_mf_cols
+        for snap_tbl in (
+            "library_case_minutes",
+            "library_cycle_minutes",
+            "library_reference_minutes",
+        ):
+            snap_cols = {
+                name for name, _ in await _relation_columns(conn, "bn", snap_tbl)
+            }
+            assert set(bn_mf_cols).issubset(snap_cols), snap_tbl
 
-        # 7. Zero non-bn sequences referenced by any bn table default/identity
+        # 7. Every sequence referenced by any bn table default/identity lives in bn
         bn_seq_rows = await conn.fetch(
             "WITH bn_seqs AS ("
             "  SELECT tbl.relname AS table_name, att.attname AS column_name, "
@@ -337,14 +361,54 @@ async def test_bn_switch_migration_guard_parity_fks_sequences_and_rollback():
             "  WHERE tbl_ns.nspname = 'bn'"
             ") SELECT * FROM bn_seqs"
         )
-        assert len(bn_seq_rows) == 0
+        assert len(bn_seq_rows) > 0
+        assert {
+            "cycle_type_events",
+            "case_anchors",
+            "case_signals",
+            "library_cycles",
+            "library_cycle_legacy_cases",
+        } <= {r["table_name"] for r in bn_seq_rows}
         non_bn_seqs = [dict(r) for r in bn_seq_rows if r["seq_schema"] != "bn"]
         assert not non_bn_seqs, (
             f"bn defaults referencing non-bn sequences: {non_bn_seqs}"
         )
 
         # Verify inserting into bn derived tables never touches public and
-        # intra-bn FK cascades cleanly inside bn.
+        # intra-bn FKs cascade cleanly inside bn.
+        now_ts = datetime.now(timezone.utc)
+        bn_cid = await conn.fetchval(
+            "INSERT INTO library_cycles ("
+            "symbol, direction, kind, status, start_at, start_price, "
+            "trigger_at, extreme_at, extreme_price, evaluated_at, sources"
+            ") VALUES ("
+            "'GUARDTST-USDT-SWAP', 'up', 'multi', 'open', $1, 1.0, "
+            "$1, $1, 1.2, $1, ARRAY['detector']"
+            ") RETURNING id",
+            now_ts,
+        )
+        assert bn_cid is not None
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM public.library_cycles "
+                "WHERE symbol = 'GUARDTST-USDT-SWAP'"
+            )
+            == 0
+        )
+        await conn.execute(
+            "INSERT INTO library_cycle_analyses (cycle_id, model, status) "
+            "VALUES ($1, 'deepseek-v4-pro', 'pending')",
+            bn_cid,
+        )
+        await conn.execute("DELETE FROM library_cycles WHERE id = $1", bn_cid)
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM bn.library_cycle_analyses WHERE cycle_id = $1",
+                bn_cid,
+            )
+            == 0
+        )
+
         test_day = datetime(2026, 12, 20, 0, 0, tzinfo=timezone.utc)
         await conn.execute(
             "INSERT INTO cvd_backfill_days (day, completed) VALUES ($1, FALSE)",
@@ -454,6 +518,7 @@ async def test_bn_switch_migration_guard_parity_fks_sequences_and_rollback():
         )
         assert await conn.fetchval("SELECT to_regclass('bn.candles')") is None
         assert await conn.fetchval("SELECT to_regclass('bn.quality_logs')") is None
+        assert await conn.fetchval("SELECT to_regclass('bn.library_cycles')") is None
         assert (
             await conn.fetchval(
                 "SELECT count(*) FROM pg_namespace WHERE nspname = 'bn'"
@@ -469,6 +534,9 @@ async def test_bn_switch_migration_guard_parity_fks_sequences_and_rollback():
     finally:
         await conn.execute("SET search_path TO public")
         await conn.execute(mig)
+        await conn.execute(
+            "DELETE FROM bn.library_cycles WHERE symbol = 'GUARDTST-USDT-SWAP'"
+        )
         await conn.execute(
             "DELETE FROM bn.cvd_backfill_days WHERE day = $1",
             datetime(2026, 12, 20, 0, 0, tzinfo=timezone.utc),
