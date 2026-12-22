@@ -26,6 +26,9 @@ from backend.binance.features import (
 )
 from backend.binance.features_proof import compare_feature_rows
 from backend.config.settings import venue_cache_key
+from backend.storage.collection_modes import (
+    QUERY as _PUBLIC_MODES_BASE_SQL,
+)
 from backend.storage.collection_modes import candles_only, index_by_symbol
 
 log = structlog.get_logger(__name__)
@@ -51,6 +54,8 @@ LS_RATIO_TO_STATUS: Mapping[str, str] = {
 }
 LS_STATUS_COLUMNS = frozenset(LS_RATIO_TO_STATUS.values())
 _TIER_FLIP_STATUSES = frozenset({"VALID", "STALE"})
+VALID_FUNDING_INTERVALS = frozenset({1, 2, 4, 8})
+_CVD_MODE_FLIP_STATUSES = frozenset({None, "INCOMPLETE_DAY"})
 _RECOMPUTE_YIELD_EVERY = 25
 TIER_CHANGE_TOLERANCE = timedelta(minutes=20)
 NEW_ACTIVE_GRACE = timedelta(minutes=10)
@@ -386,6 +391,17 @@ _TIER_CHANGES_SQL = (
     "SELECT DISTINCT symbol FROM public.bn_symbol_tier_changes "
     "WHERE symbol = ANY($1::text[]) "
     "AND changed_at >= $2::timestamptz AND changed_at <= $3::timestamptz"
+)
+
+_FUNDING_INTERVAL_CHANGES_SQL = (
+    "SELECT symbol, funding_interval_changed_at FROM public.bn_symbols "
+    "WHERE symbol = ANY($1::text[]) "
+    "AND funding_interval_changed_at IS NOT NULL "
+    "AND funding_interval_changed_at > $2::timestamptz"
+)
+
+_ALL_COLLECTION_MODES_SQL = _PUBLIC_MODES_BASE_SQL.replace(
+    "FROM collection_modes", "FROM public.collection_modes"
 )
 
 
@@ -785,16 +801,44 @@ async def _check_missing_ratio(
     return _failure_from_row(row)
 
 
+def _row_get(row: Mapping[str, Any], key: str) -> Any:
+    return row[key] if key in row else None
+
+
 def _had_recent_tier_change(
     symbol: str,
     minute: datetime,
+    now_utc: datetime,
     tier_change_symbols: set[str],
     tier_since: datetime | None,
 ) -> bool:
     if symbol in tier_change_symbols:
         return True
     if tier_since is not None:
-        return abs(_as_utc(tier_since) - _as_utc(minute)) <= TIER_CHANGE_TOLERANCE
+        changed = _as_utc(tier_since)
+        m = _as_utc(minute)
+        upper = max(_as_utc(now_utc), m + TIER_CHANGE_TOLERANCE)
+        return (m - TIER_CHANGE_TOLERANCE) <= changed <= upper
+    return False
+
+
+def _had_same_day_mode_change(
+    symbol: str,
+    minute: datetime,
+    modes_by_symbol: Mapping[str, list[dict[str, Any]]],
+) -> bool:
+    rows = modes_by_symbol.get(symbol)
+    if not rows:
+        return False
+    m = _as_utc(minute)
+    day_end = m.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    for row in rows:
+        for field in ("valid_from", "valid_to", "created_at"):
+            ts = _row_get(row, field)
+            if ts is not None:
+                ts_utc = _as_utc(ts)
+                if m < ts_utc < day_end:
+                    return True
     return False
 
 
@@ -804,14 +848,62 @@ def _is_valid_stale_flip(diff: Any) -> bool:
     return {diff.get("stored"), diff.get("recomputed")} == _TIER_FLIP_STATUSES
 
 
+def _is_valid_funding_interval(value: Any) -> bool:
+    return not isinstance(value, bool) and value in VALID_FUNDING_INTERVALS
+
+
+def _is_valid_funding_interval_diff(diff: Any) -> bool:
+    if not isinstance(diff, Mapping):
+        return False
+    return _is_valid_funding_interval(diff.get("stored")) and (
+        _is_valid_funding_interval(diff.get("recomputed"))
+    )
+
+
+def _is_valid_cvd_mode_flip(diff: Any) -> bool:
+    if not isinstance(diff, Mapping):
+        return False
+    return {diff.get("stored"), diff.get("recomputed")} == _CVD_MODE_FLIP_STATUSES
+
+
 def _should_ignore_recompute_diff(
     diffs: Mapping[str, Any],
     *,
     had_recent_tier_change: bool,
+    had_later_funding_interval_change: bool = False,
+    had_same_day_mode_change: bool = False,
 ) -> bool:
-    if not diffs or not had_recent_tier_change:
+    if not diffs:
         return False
     for col, diff in diffs.items():
+        if col == "funding_interval_hours":
+            if not (
+                had_later_funding_interval_change
+                and _is_valid_funding_interval_diff(diff)
+            ):
+                return False
+            continue
+        if col == "cvd_status":
+            if not (had_same_day_mode_change and _is_valid_cvd_mode_flip(diff)):
+                return False
+            continue
+        if col == "cvd":
+            if not had_same_day_mode_change or "cvd_status" not in diffs:
+                return False
+            cvd_status_diff = diffs["cvd_status"]
+            if not _is_valid_cvd_mode_flip(cvd_status_diff) or not isinstance(
+                diff, Mapping
+            ):
+                return False
+            stored_cvd, fresh_cvd = diff.get("stored"), diff.get("recomputed")
+            if cvd_status_diff["stored"] == "INCOMPLETE_DAY":
+                if stored_cvd is not None or fresh_cvd is None:
+                    return False
+            elif fresh_cvd is not None or stored_cvd is None:
+                return False
+            continue
+        if not had_recent_tier_change:
+            return False
         if col in LS_STATUS_COLUMNS:
             if not _is_valid_stale_flip(diff):
                 return False
@@ -866,9 +958,22 @@ async def _check_recompute(
             _TIER_CHANGES_SQL,
             symbols,
             minute - TIER_CHANGE_TOLERANCE,
-            minute + TIER_CHANGE_TOLERANCE,
+            max(scope.now_utc, minute + TIER_CHANGE_TOLERANCE),
         )
         tier_change_symbols = {str(r["symbol"]) for r in tier_rows}
+        interval_rows = await conn.fetch(
+            _FUNDING_INTERVAL_CHANGES_SQL,
+            symbols,
+            minute,
+        )
+        funding_interval_changed_symbols = {
+            str(r["symbol"])
+            for r in interval_rows
+            if (changed_at := _row_get(r, "funding_interval_changed_at")) is not None
+            and _as_utc(changed_at) > minute
+        }
+        mode_rows = await conn.fetch(_ALL_COLLECTION_MODES_SQL)
+        modes_by_symbol = index_by_symbol([dict(r) for r in mode_rows])
 
     diff_symbols: list[str] = []
     for idx, (sym, st) in enumerate(stored.items(), start=1):
@@ -885,7 +990,11 @@ async def _check_recompute(
         if _should_ignore_recompute_diff(
             diffs,
             had_recent_tier_change=_had_recent_tier_change(
-                sym, minute, tier_change_symbols, src.get("tier_since")
+                sym, minute, scope.now_utc, tier_change_symbols, src.get("tier_since")
+            ),
+            had_later_funding_interval_change=sym in funding_interval_changed_symbols,
+            had_same_day_mode_change=_had_same_day_mode_change(
+                sym, minute, modes_by_symbol
             ),
         ):
             continue

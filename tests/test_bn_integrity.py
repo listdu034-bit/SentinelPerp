@@ -55,6 +55,7 @@ from backend.features.models import MarketFeature1Min
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 MIGRATIONS = (
     "migrate_bn_symbols.sql",
+    "migrate_bn_funding_interval_changed_at.sql",
     "migrate_bn_streams.sql",
     "migrate_bn_oi_ratios.sql",
     "migrate_bn_book.sql",
@@ -891,6 +892,340 @@ async def test_tier_change_ls_status_tolerance_rules(monkeypatch):
     )
 
 
+async def test_recompute_metadata_asof_funding_tier_and_collection_mode(monkeypatch):
+    """Verify all three decision-56 recompute allowances and strict rejections."""
+    minute = datetime(2026, 12, 22, 11, 0, tzinfo=timezone.utc)
+    # NOW is 12:02:15 UTC -> minute is 62 min old (inside 15..75 min window)
+    scope = _build_scope(NOW, [], [])
+    old_tier_since = minute - timedelta(days=2)
+
+    async def _run_case(
+        *,
+        symbol: str,
+        stored_row: dict[str, Any],
+        fresh_sources: dict[str, Any],
+        interval_rows: list[dict[str, Any]] | None = None,
+        tier_change_symbols: list[str] | None = None,
+        co_rows: list[dict[str, Any]] | None = None,
+    ) -> tuple[dict[str, Any] | None, list[tuple[str, tuple[Any, ...]]]]:
+        seen_tier_args: list[tuple[str, tuple[Any, ...]]] = []
+
+        def fetch_handler(sql: str, args: tuple[Any, ...]):
+            if "SELECT DISTINCT time FROM bn.market_features_1m" in sql:
+                return [{"time": minute}]
+            if "SELECT * FROM bn.market_features_1m" in sql:
+                return [stored_row]
+            if "FROM public.bn_symbol_tier_changes" in sql:
+                seen_tier_args.append((sql, args))
+                return [{"symbol": s} for s in (tier_change_symbols or ())]
+            raise AssertionError(f"Unexpected SQL: {sql}")
+
+        conn = _FakeConn(
+            sym_rows=list(interval_rows or ()),
+            co_rows=list(co_rows or ()),
+            fetch_handler=fetch_handler,
+        )
+        pool = _FakePool(conn)
+
+        async def fake_load_minute(db, m, *, symbols=None):
+            return {symbol: fresh_sources}
+
+        monkeypatch.setattr(bn_integrity, "load_minute", fake_load_minute)
+        result = await _check_recompute(pool, scope, timeout_seconds=5.0, seed=0)
+        return result, seen_tier_args
+
+    # ------------------------------------------------------------------
+    # 1. INIT funding interval case (4 -> 1 around 08:00 UTC)
+    # ------------------------------------------------------------------
+    init_sym = "INIT-USDT-SWAP"
+    init_stored = build_feature_row(
+        init_sym,
+        minute,
+        {
+            **_real_sources(minute, ratio_tier="fast", tier_since=old_tier_since),
+            "funding_interval_hours": 4,
+        },
+        is_final=True,
+    )
+    init_fresh_src = {
+        **_real_sources(minute, ratio_tier="fast", tier_since=old_tier_since),
+        "funding_interval_hours": 1,
+    }
+    init_fail = {
+        "count": 1,
+        "minute_count": 1,
+        "symbols": [init_sym],
+        "minutes": [minute.isoformat()],
+    }
+
+    # (1a) changed_at AFTER minute -> no failure
+    res, _ = await _run_case(
+        symbol=init_sym,
+        stored_row=init_stored,
+        fresh_sources=init_fresh_src,
+        interval_rows=[
+            {
+                "symbol": init_sym,
+                "funding_interval_changed_at": minute + timedelta(minutes=30),
+            }
+        ],
+    )
+    assert res is None
+
+    # (1b) changed_at BEFORE minute -> failure still reported
+    res, _ = await _run_case(
+        symbol=init_sym,
+        stored_row=init_stored,
+        fresh_sources=init_fresh_src,
+        interval_rows=[
+            {
+                "symbol": init_sym,
+                "funding_interval_changed_at": minute - timedelta(minutes=5),
+            }
+        ],
+    )
+    assert res == init_fail
+
+    # (1c) changed_at == minute -> failure still reported
+    res, _ = await _run_case(
+        symbol=init_sym,
+        stored_row=init_stored,
+        fresh_sources=init_fresh_src,
+        interval_rows=[{"symbol": init_sym, "funding_interval_changed_at": minute}],
+    )
+    assert res == init_fail
+
+    # (1d) changed_at is NULL (no row) -> failure still reported
+    res, _ = await _run_case(
+        symbol=init_sym,
+        stored_row=init_stored,
+        fresh_sources=init_fresh_src,
+        interval_rows=[],
+    )
+    assert res == init_fail
+
+    # (1e) Invalid interval (e.g. 99 or None) even with changed_at > minute -> failure
+    res, _ = await _run_case(
+        symbol=init_sym,
+        stored_row={**init_stored, "funding_interval_hours": 99},
+        fresh_sources=init_fresh_src,
+        interval_rows=[
+            {
+                "symbol": init_sym,
+                "funding_interval_changed_at": minute + timedelta(minutes=30),
+            }
+        ],
+    )
+    assert res == init_fail
+
+    # (1f) Funding interval diff + another column diff -> failure still reported
+    res, _ = await _run_case(
+        symbol=init_sym,
+        stored_row=init_stored,
+        fresh_sources={
+            **_real_sources(
+                minute,
+                ratio_tier="fast",
+                tier_since=old_tier_since,
+                close_price=105.0,
+            ),
+            "funding_interval_hours": 1,
+        },
+        interval_rows=[
+            {
+                "symbol": init_sym,
+                "funding_interval_changed_at": minute + timedelta(minutes=30),
+            }
+        ],
+    )
+    assert res == init_fail
+
+    # ------------------------------------------------------------------
+    # 2. Ratio tier demotion 30 min AFTER minute (outside ±20m, inside [m-20m, now])
+    # ------------------------------------------------------------------
+    tier_sym = "TIER-USDT-SWAP"
+    tier_stored_fast = build_feature_row(
+        tier_sym,
+        minute,
+        _real_sources(
+            minute,
+            ratio_tier="fast",
+            tier_since=old_tier_since,
+            ratio_age_seconds=800,  # > 720s fast limit -> STALE, <= 1020s slow -> VALID
+        ),
+        is_final=True,
+    )
+    demote_time = minute + timedelta(minutes=30)
+    tier_fresh_slow_src = _real_sources(
+        minute,
+        ratio_tier="slow",
+        tier_since=demote_time,
+        ratio_age_seconds=800,
+    )
+    tier_fail = {
+        "count": 1,
+        "minute_count": 1,
+        "symbols": [tier_sym],
+        "minutes": [minute.isoformat()],
+    }
+
+    # (2a) Tier demoted 30m after minute (in bn_symbol_tier_changes) -> no failure
+    res, tier_queries = await _run_case(
+        symbol=tier_sym,
+        stored_row=tier_stored_fast,
+        fresh_sources=tier_fresh_slow_src,
+        tier_change_symbols=[tier_sym],
+    )
+    assert res is None
+    assert len(tier_queries) == 1
+    assert tier_queries[0][1][1] == minute - TIER_CHANGE_TOLERANCE
+    assert tier_queries[0][1][2] == NOW
+
+    # (2b) Even via tier_since alone (30m after minute, <= now) -> no failure
+    res, _ = await _run_case(
+        symbol=tier_sym,
+        stored_row=tier_stored_fast,
+        fresh_sources=tier_fresh_slow_src,
+        tier_change_symbols=[],
+    )
+    assert res is None
+
+    # (2c) Real ratio mismatch with NO tier change -> failure
+    res, _ = await _run_case(
+        symbol=tier_sym,
+        stored_row=tier_stored_fast,
+        fresh_sources=_real_sources(
+            minute,
+            ratio_tier="slow",
+            tier_since=old_tier_since,
+            ratio_age_seconds=800,
+        ),
+        tier_change_symbols=[],
+    )
+    assert res == tier_fail
+
+    # ------------------------------------------------------------------
+    # 3. Collection mode change later on the same UTC day -> cvd_status ignored
+    # ------------------------------------------------------------------
+    mode_sym = "MODE-USDT-SWAP"
+    mode_stored_clean = build_feature_row(
+        mode_sym,
+        minute,
+        _real_sources(minute, ratio_tier="fast", tier_since=old_tier_since),
+        is_final=True,
+    )
+    mode_fresh_incomplete_src = {
+        **_real_sources(minute, ratio_tier="fast", tier_since=old_tier_since),
+        "incomplete_cvd_day": True,
+    }
+    mode_fail = {
+        "count": 1,
+        "minute_count": 1,
+        "symbols": [mode_sym],
+        "minutes": [minute.isoformat()],
+    }
+
+    # (3a) Mode switched full -> candles_only later on same UTC day -> ignored
+    later_same_day = minute + timedelta(minutes=25)
+    res, _ = await _run_case(
+        symbol=mode_sym,
+        stored_row=mode_stored_clean,
+        fresh_sources=mode_fresh_incomplete_src,
+        co_rows=[
+            {
+                "symbol": mode_sym,
+                "mode": "candles_only",
+                "valid_from": later_same_day,
+                "valid_to": None,
+                "created_at": later_same_day - timedelta(minutes=3),
+                "note": "mode-switch",
+            }
+        ],
+    )
+    assert res is None
+
+    # (3b) Pure cvd_status-only diff (cvd already None on both sides) -> ignored
+    res, _ = await _run_case(
+        symbol=mode_sym,
+        stored_row={**mode_stored_clean, "cvd": None, "cvd_status": None},
+        fresh_sources=mode_fresh_incomplete_src,
+        co_rows=[
+            {
+                "symbol": mode_sym,
+                "mode": "candles_only",
+                "valid_from": minute - timedelta(hours=2),
+                "valid_to": later_same_day,
+                "created_at": minute - timedelta(hours=2),
+                "note": "mode-end",
+            }
+        ],
+    )
+    assert res is None
+
+    # (3c) Mode change later same day + other column diff (price_close) -> failure
+    res, _ = await _run_case(
+        symbol=mode_sym,
+        stored_row=mode_stored_clean,
+        fresh_sources={
+            **_real_sources(
+                minute,
+                ratio_tier="fast",
+                tier_since=old_tier_since,
+                close_price=103.0,
+            ),
+            "incomplete_cvd_day": True,
+        },
+        co_rows=[
+            {
+                "symbol": mode_sym,
+                "mode": "candles_only",
+                "valid_from": later_same_day,
+                "valid_to": None,
+                "created_at": later_same_day - timedelta(minutes=3),
+                "note": "mode-switch",
+            }
+        ],
+    )
+    assert res == mode_fail
+
+    # (3d) NO mode change after minute on same UTC day -> failure
+    res, _ = await _run_case(
+        symbol=mode_sym,
+        stored_row=mode_stored_clean,
+        fresh_sources=mode_fresh_incomplete_src,
+        co_rows=[
+            {
+                "symbol": mode_sym,
+                "mode": "candles_only",
+                "valid_from": minute - timedelta(hours=3),
+                "valid_to": minute - timedelta(minutes=10),
+                "created_at": minute - timedelta(hours=3),
+                "note": "earlier-ended",
+            }
+        ],
+    )
+    assert res == mode_fail
+
+    # (3e) Mode change on the NEXT UTC day -> failure
+    next_day = minute.replace(hour=0, minute=0) + timedelta(days=1, minutes=5)
+    res, _ = await _run_case(
+        symbol=mode_sym,
+        stored_row=mode_stored_clean,
+        fresh_sources=mode_fresh_incomplete_src,
+        co_rows=[
+            {
+                "symbol": mode_sym,
+                "mode": "candles_only",
+                "valid_from": next_day,
+                "valid_to": None,
+                "created_at": next_day,
+                "note": "next-day",
+            }
+        ],
+    )
+    assert res == mode_fail
+
+
 async def test_recompute_yields_event_loop_every_25_coins(monkeypatch):
     minute = datetime(2026, 12, 22, 11, 30, tzinfo=timezone.utc)
     scope = _build_scope(NOW, [], [])
@@ -1523,12 +1858,23 @@ async def test_db_integration_recompute_tier_change_tolerance():
         assert within["errors"] == {}
         assert within["failures"] == {}
 
-        # 2) Tier change > 20m away -> NOT ignored
+        # 2a) Tier demotion 25m AFTER minute (<= now, outside old ±20m) -> ignored
         await pool.execute(
             "UPDATE public.bn_symbol_tier_changes SET changed_at = $2::timestamptz "
             "WHERE symbol = $1",
             s_main,
             recompute_min + timedelta(minutes=25),
+        )
+        later_demotion = await run_binance_integrity(pool, now=now, seed=1)
+        assert later_demotion["errors"] == {}
+        assert later_demotion["failures"] == {}
+
+        # 2b) Tier change > 20m BEFORE minute -> NOT ignored
+        await pool.execute(
+            "UPDATE public.bn_symbol_tier_changes SET changed_at = $2::timestamptz "
+            "WHERE symbol = $1",
+            s_main,
+            recompute_min - timedelta(minutes=25),
         )
         outside = await run_binance_integrity(pool, now=now, seed=1)
         assert outside["errors"] == {}
@@ -1736,3 +2082,60 @@ async def test_db_integration_missing_ratio_source_gaps_vs_violations():
                 {"symbol": s_main, "time": slot_1140.isoformat()},
             ],
         }
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_DATABASE_URL"), reason="Requires disposable TimescaleDB"
+)
+async def test_db_integration_recompute_funding_interval_changed_at():
+    """End-to-end DB check of funding_interval_changed_at guard in _check_recompute."""
+    async with _seeded_binance_integrity_db() as env:
+        pool = env["pool"]
+        now = env["now"]
+        recompute_min = env["recompute_min"]
+        s_main = env["s_main"]
+
+        # Simulate INIT: stored minute has interval 4, current bn_symbols has 1
+        await pool.execute(
+            "UPDATE bn.market_features_1m SET funding_interval_hours = 4 "
+            "WHERE symbol = $1 AND time = $2::timestamptz",
+            s_main,
+            recompute_min,
+        )
+        await pool.execute(
+            "UPDATE public.bn_symbols "
+            "SET funding_interval_hours = 1, funding_interval_changed_at = NULL "
+            "WHERE symbol = $1",
+            s_main,
+        )
+
+        # With changed_at NULL -> recompute failure reported
+        res_null = await run_binance_integrity(pool, now=now, seed=1)
+        assert res_null["errors"] == {}
+        assert "recompute" in res_null["failures"]
+        assert s_main in res_null["failures"]["recompute"]["symbols"]
+
+        # With changed_at AFTER recompute_min -> no recompute failure
+        await pool.execute(
+            "UPDATE public.bn_symbols "
+            "SET funding_interval_changed_at = $2::timestamptz "
+            "WHERE symbol = $1",
+            s_main,
+            recompute_min + timedelta(minutes=20),
+        )
+        res_after = await run_binance_integrity(pool, now=now, seed=1)
+        assert res_after["errors"] == {}
+        assert res_after["failures"] == {}
+
+        # With changed_at BEFORE recompute_min -> recompute failure reported
+        await pool.execute(
+            "UPDATE public.bn_symbols "
+            "SET funding_interval_changed_at = $2::timestamptz "
+            "WHERE symbol = $1",
+            s_main,
+            recompute_min - timedelta(minutes=5),
+        )
+        res_before = await run_binance_integrity(pool, now=now, seed=1)
+        assert res_before["errors"] == {}
+        assert "recompute" in res_before["failures"]
+        assert s_main in res_before["failures"]["recompute"]["symbols"]

@@ -181,6 +181,9 @@ async def _isolated_pool():
         await admin.execute(f"CREATE SCHEMA {schema}")
         await admin.execute(f"SET search_path TO {schema}")
         await admin.execute((SCRIPTS / "migrate_bn_symbols.sql").read_text())
+        await admin.execute(
+            (SCRIPTS / "migrate_bn_funding_interval_changed_at.sql").read_text()
+        )
         pool = await asyncpg.create_pool(
             dsn,
             min_size=1,
@@ -756,3 +759,155 @@ async def test_cli_dry_run_writes_nothing_and_apply_writes():
             await empty_pool.close()
         await admin.execute(f"DROP SCHEMA IF EXISTS {empty_schema} CASCADE")
         await admin.close()
+
+
+async def test_funding_interval_changed_at_migration_and_discovery_rules():
+    """Verify migration roundtrip and funding_interval_changed_at update semantics."""
+    dsn = os.environ["TEST_DATABASE_URL"]
+    conn = await asyncpg.connect(dsn)
+    schema = "bn_fi_mig_" + uuid4().hex
+    mig_base = (SCRIPTS / "migrate_bn_symbols.sql").read_text()
+    mig_fi = (SCRIPTS / "migrate_bn_funding_interval_changed_at.sql").read_text()
+    rb_fi = (SCRIPTS / "rollback_bn_funding_interval_changed_at.sql").read_text()
+    try:
+        await conn.execute(f"CREATE SCHEMA {schema}")
+        await conn.execute(f"SET search_path TO {schema}")
+        await conn.execute(mig_base)
+        await conn.execute(mig_fi)
+        await conn.execute(mig_fi)  # idempotent
+        has_col = await conn.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = $1 AND table_name = 'bn_symbols' "
+            "AND column_name = 'funding_interval_changed_at')",
+            schema,
+        )
+        assert has_col is True
+
+        await conn.execute(rb_fi)
+        await conn.execute(rb_fi)  # idempotent rollback
+        has_col_after_rb = await conn.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = $1 AND table_name = 'bn_symbols' "
+            "AND column_name = 'funding_interval_changed_at')",
+            schema,
+        )
+        assert has_col_after_rb is False
+
+        await conn.execute(mig_fi)
+        has_col_reapplied = await conn.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = $1 AND table_name = 'bn_symbols' "
+            "AND column_name = 'funding_interval_changed_at')",
+            schema,
+        )
+        assert has_col_reapplied is True
+    finally:
+        await conn.execute("SET search_path TO public")
+        await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        await conn.close()
+
+    # Discovery semantics: NULL on insert, untouched on heartbeat & other metadata
+    # edits, set to now ONLY when funding_interval_hours changes, then preserved.
+    symbols, funding, tickers, marks, okx_insts, okx_tickers = _fixture(305)
+
+    async def okx_ok():
+        return okx_insts, okx_tickers
+
+    async with _isolated_pool() as (pool, _):
+        # 1) Initial insert: funding_interval_changed_at is NULL
+        t1 = T0
+        await refresh(
+            pool, _mock_client(symbols, funding, tickers, marks), okx_ok, now=t1
+        )
+        async with pool.acquire() as c:
+            row = await c.fetchrow(
+                "SELECT funding_interval_hours, funding_interval_changed_at, "
+                "updated_at FROM bn_symbols WHERE symbol = 'BTC-USDT-SWAP'"
+            )
+        assert row["funding_interval_hours"] == 4
+        assert row["funding_interval_changed_at"] is None
+        assert row["updated_at"] == t1
+
+        # 2) Heartbeat refresh (no interval change): updated_at bumps, changed_at NULL
+        t2 = t1 + timedelta(minutes=5)
+        rep_hb = await refresh(
+            pool, _mock_client(symbols, funding, tickers, marks), okx_ok, now=t2
+        )
+        assert rep_hb.unchanged == 305
+        async with pool.acquire() as c:
+            row = await c.fetchrow(
+                "SELECT funding_interval_hours, funding_interval_changed_at, "
+                "updated_at FROM bn_symbols WHERE symbol = 'BTC-USDT-SWAP'"
+            )
+        assert row["funding_interval_hours"] == 4
+        assert row["funding_interval_changed_at"] is None
+        assert row["updated_at"] == t2
+
+        # 3) Unrelated metadata change (tickSize), same interval: changed_at NULL
+        t3 = t2 + timedelta(minutes=5)
+        symbols_tick = [
+            {
+                **s,
+                "filters": [
+                    {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
+                    {"filterType": "LOT_SIZE", "stepSize": "0.1", "minQty": "1"},
+                    {"filterType": "MIN_NOTIONAL", "notional": "5"},
+                ],
+            }
+            if s["symbol"] == "BTCUSDT"
+            else s
+            for s in symbols
+        ]
+        await refresh(
+            pool,
+            _mock_client(symbols_tick, funding, tickers, marks),
+            okx_ok,
+            now=t3,
+        )
+        async with pool.acquire() as c:
+            row = await c.fetchrow(
+                "SELECT funding_interval_hours, funding_interval_changed_at, "
+                "tick_size, updated_at FROM bn_symbols WHERE symbol = 'BTC-USDT-SWAP'"
+            )
+        assert row["funding_interval_hours"] == 4
+        assert row["tick_size"] == Decimal("0.01")
+        assert row["funding_interval_changed_at"] is None
+        assert row["updated_at"] == t3
+
+        # 4) Interval changes 4 -> 1 (INIT case): changed_at set to t4
+        t4 = t3 + timedelta(minutes=5)
+        funding_1h = [
+            {**f, "fundingIntervalHours": 1} if f["symbol"] == "BTCUSDT" else f
+            for f in funding
+        ]
+        await refresh(
+            pool,
+            _mock_client(symbols_tick, funding_1h, tickers, marks),
+            okx_ok,
+            now=t4,
+        )
+        async with pool.acquire() as c:
+            row = await c.fetchrow(
+                "SELECT funding_interval_hours, funding_interval_changed_at, "
+                "updated_at FROM bn_symbols WHERE symbol = 'BTC-USDT-SWAP'"
+            )
+        assert row["funding_interval_hours"] == 1
+        assert row["funding_interval_changed_at"] == t4
+        assert row["updated_at"] == t4
+
+        # 5) Later heartbeat refresh keeps changed_at == t4 (does not bump to t5)
+        t5 = t4 + timedelta(minutes=5)
+        await refresh(
+            pool,
+            _mock_client(symbols_tick, funding_1h, tickers, marks),
+            okx_ok,
+            now=t5,
+        )
+        async with pool.acquire() as c:
+            row = await c.fetchrow(
+                "SELECT funding_interval_hours, funding_interval_changed_at, "
+                "updated_at FROM bn_symbols WHERE symbol = 'BTC-USDT-SWAP'"
+            )
+        assert row["funding_interval_hours"] == 1
+        assert row["funding_interval_changed_at"] == t4
+        assert row["updated_at"] == t5
