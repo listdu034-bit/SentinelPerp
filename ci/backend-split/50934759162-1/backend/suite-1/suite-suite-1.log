@@ -1,0 +1,1253 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/SentinelPerp/SentinelPerp
+configfile: pyproject.toml
+plugins: asyncio-1.5.0, anyio-4.16.0, langsmith-0.18.2
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 622 items / 3 deselected / 619 selected
+
+tests/test_analysis_explain_view.py ....                                 [  0%]
+tests/test_analysis_snapshot.py .......                                  [  1%]
+tests/test_api.py .................................                      [  7%]
+tests/test_backfill_feature_hourly.py .....                              [  7%]
+tests/test_bn_features_loader.py ..........                              [  9%]
+tests/test_bn_features_proof.py ................                         [ 12%]
+tests/test_bn_history_proof.py ........                                  [ 13%]
+tests/test_bn_history_schema_integration.py .                            [ 13%]
+tests/test_bn_switch_trading_lock.py ....                                [ 14%]
+tests/test_bn_symbols_integration.py ....                                [ 14%]
+tests/test_book_hedge.py .................                               [ 17%]
+tests/test_book_hedge_busy.py .                                          [ 17%]
+tests/test_book_rest_integration.py ...                                  [ 18%]
+tests/test_candle_live_writer.py ...................                     [ 21%]
+tests/test_case_tags.py ...                                              [ 21%]
+tests/test_consensus_bracket.py .............                            [ 23%]
+tests/test_consensus_migration.py ...                                    [ 24%]
+tests/test_cross_section_integration.py .                                [ 24%]
+tests/test_cvd_rollup.py .....                                           [ 25%]
+tests/test_cycle_library.py ...........................                  [ 29%]
+tests/test_cycle_trade.py .........................                      [ 33%]
+tests/test_demo_trading.py ........                                      [ 35%]
+tests/test_desk.py .........                                             [ 36%]
+tests/test_drop_feature_aggregates.py ...                                [ 36%]
+tests/test_drop_feature_aggregates_integration.py .                      [ 37%]
+tests/test_fall_labels.py ...........                                    [ 38%]
+tests/test_feed_episodes_integration.py .                                [ 39%]
+tests/test_integration.py ..                                             [ 39%]
+tests/test_jev_v3.py .................                                   [ 42%]
+tests/test_liquidation_replay.py .......                                 [ 43%]
+tests/test_live_auto.py ................................................ [ 51%]
+..                                                                       [ 51%]
+tests/test_live_risk_settings.py ......                                  [ 52%]
+tests/test_long_short_features.py ..........                             [ 53%]
+tests/test_m2.py .....................                                   [ 57%]
+tests/test_mark_index_candles_integration.py ...                         [ 57%]
+tests/test_migrations_existing.py .....                                  [ 58%]
+tests/test_mover_cases_migration.py .                                    [ 58%]
+tests/test_oi_acceleration_24h.py ...................................... [ 64%]
+........                                                                 [ 66%]
+tests/test_oi_acceleration_24h_integration.py .                          [ 66%]
+tests/test_okx_account.py .......................                        [ 70%]
+tests/test_phase.py ............                                         [ 72%]
+tests/test_phase_hourly.py .............                                 [ 74%]
+tests/test_pick_slots.py ....................                            [ 77%]
+tests/test_quality_overview.py ..............                            [ 79%]
+tests/test_recent_invalidation_lane.py ...........                       [ 81%]
+tests/test_reference_symbols_api.py ..                                   [ 81%]
+tests/test_review1_units.py .....                                        [ 82%]
+tests/test_rolling_features_api.py ................                      [ 85%]
+tests/test_short_slots.py ......                                         [ 86%]
+tests/test_top_warning.py ..........                                     [ 87%]
+tests/test_trade_batch_ingest.py ...............                         [ 90%]
+tests/test_trade_batch_ingest_integration.py ..                          [ 90%]
+tests/test_trade_shards.py .............................                 [ 95%]
+tests/test_writer_overload.py .......                                    [ 96%]
+tests/test_writer_review.py .......................                      [100%]
+
+=============================== warnings summary ===============================
+../../../../../opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/testclient.py:45
+  /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/testclient.py:45: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+tests/test_analysis_snapshot.py::test_bounded_mock_cost_and_single_shared_read
+  tests/test_analysis_snapshot.py:156: PytestWarning: record_property is incompatible with junit_family 'xunit2' (use 'legacy' or 'xunit1')
+    async def test_bounded_mock_cost_and_single_shared_read(read, record_property):
+
+tests/test_analysis_snapshot.py::test_real_shared_helper_keeps_two_queries_and_finality
+  tests/test_analysis_snapshot.py:169: PytestWarning: record_property is incompatible with junit_family 'xunit2' (use 'legacy' or 'xunit1')
+    async def test_real_shared_helper_keeps_two_queries_and_finality(record_property):
+
+tests/test_api.py::test_instrument_search_cache
+tests/test_api.py::test_instrument_search_cache
+  /home/runner/work/SentinelPerp/SentinelPerp/backend/api/routes/instruments.py:55: FastAPIPaginationWarning: Package "sqlalchemy" is installed.
+  
+  It's recommended to use extension "fastapi_pagination.ext.sqlalchemy" instead of default 'paginate' implementation.
+  
+  Otherwise, you can disable this warning by adding the following code to your code:
+  from fastapi_pagination.utils import disable_installed_extensions_check
+  
+  disable_installed_extensions_check()
+    return paginate(rows, params)
+
+tests/test_consensus_bracket.py: 10 warnings
+  /home/runner/work/SentinelPerp/SentinelPerp/tests/test_consensus_bracket.py:37: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    (T + pd.Timedelta(hours=2), "A", 100, np.nan, 1),
+
+tests/test_consensus_bracket.py: 10 warnings
+  /home/runner/work/SentinelPerp/SentinelPerp/tests/test_consensus_bracket.py:38: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    (T + pd.Timedelta(hours=48), "A", close, high, low),
+
+tests/test_consensus_bracket.py: 10 warnings
+  /home/runner/work/SentinelPerp/SentinelPerp/tests/test_consensus_bracket.py:39: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    (T + pd.Timedelta(hours=49), "A", 100, 200, 1),
+
+tests/test_consensus_bracket.py: 624 warnings
+  /home/runner/work/SentinelPerp/SentinelPerp/backend/library/bracket.py:39: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    [hours[pending] + pd.Timedelta(hours=offset), symbols[pending]]
+
+tests/test_consensus_bracket.py::test_stop_before_later_take_profit_wins
+  /home/runner/work/SentinelPerp/SentinelPerp/tests/test_consensus_bracket.py:51: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    (T + pd.Timedelta(hours=1), "A", 99, 102, 94),
+
+tests/test_consensus_bracket.py::test_stop_before_later_take_profit_wins
+  /home/runner/work/SentinelPerp/SentinelPerp/tests/test_consensus_bracket.py:52: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    (T + pd.Timedelta(hours=2), "A", 110, 114, 98),
+
+tests/test_consensus_bracket.py: 562 warnings
+  /home/runner/work/SentinelPerp/SentinelPerp/tests/test_consensus_bracket.py:97: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    T + pd.Timedelta(hours=offset),
+
+tests/test_consensus_bracket.py: 536 warnings
+  /home/runner/work/SentinelPerp/SentinelPerp/tests/test_consensus_bracket.py:64: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    final = hour + pd.Timedelta(hours=HOLD)
+
+tests/test_consensus_bracket.py: 14623 warnings
+  /home/runner/work/SentinelPerp/SentinelPerp/tests/test_consensus_bracket.py:66: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    bar = (hour + pd.Timedelta(hours=offset), symbol)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+==================================== PASSES ====================================
+___________________ test_docs_metrics_cors_health_rate_limit ___________________
+------------------------------ Captured log call -------------------------------
+WARNING  slowapi:extension.py:515 ratelimit 100 per 1 minute (testclient) exceeded at endpoint: /health
+WARNING  slowapi:extension.py:515 ratelimit 100 per 1 minute (testclient) exceeded at endpoint: /health
+_____________________ test_readiness_and_dependency_errors _____________________
+------------------------------ Captured log call -------------------------------
+ERROR    backend.api.main:main.py:166 API request failed
+Traceback (most recent call last):
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py", line 107, in app
+    response = await f(request)
+               ^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/routing.py", line 416, in app
+    solved_result = await solve_dependencies(
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/dependencies/utils.py", line 642, in solve_dependencies
+    solved = await _solve_generator(
+             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/dependencies/utils.py", line 556, in _solve_generator
+    return await stack.enter_async_context(cm)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/contextlib.py", line 659, in enter_async_context
+    result = await _enter(cm)
+             ^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/contextlib.py", line 210, in __aenter__
+    return await anext(self.gen)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_api.py", line 250, in failing_db
+    raise RedisConnectionError("secret connection string")
+redis.exceptions.ConnectionError: secret connection string
+___________________ test_websocket_multi_symbol_and_cleanup ____________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:26:43 [info     ] ws_closed                      code=1000 duration_seconds=0.0007316549999814015 endpoint=trades reason=client_disconnect
+__________________________ test_redis_resubscription ___________________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:26:43 [info     ] ws_producer_redis_error        error_type=ConnectionError
+__________ test_arguments_default_to_dry_run_and_reject_partial_hours __________
+----------------------------- Captured stderr call -----------------------------
+usage: __main__.py [-h] [--apply] [--start START] [--end END]
+__main__.py: error: start must be an hour boundary
+usage: __main__.py [-h] [--apply] [--start START] [--end END]
+__main__.py: error: timestamp must be timezone-aware
+usage: __main__.py [-h] [--apply] [--start START] [--end END]
+__main__.py: error: start must precede end
+_______ test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail ________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:26:48 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=0
+2026-12-22 00:26:50 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=305
+2026-12-22 00:26:52 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=305
+2026-12-22 00:26:54 [warning  ] binance_discovery_okx_failed   error='OKX timeout' error_type=RuntimeError
+2026-12-22 00:26:55 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=False okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=305
+2026-12-22 00:26:57 [warning  ] binance_discovery_empty_premium_index
+2026-12-22 00:26:57 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=305
+2026-12-22 00:26:59 [warning  ] binance_discovery_low_funding_info_coverage active_count=306 covered=10 new_unknown_funding=1
+2026-12-22 00:26:59 [info     ] binance_symbols_refreshed      active=306 added=1 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=296 unchanged=305
+2026-12-22 00:27:01 [info     ] binance_symbols_refreshed      active=306 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=296 unchanged=305
+2026-12-22 00:27:03 [error    ] binance_discovery_aborted_short_ticker_24h active_count=305 covered=10
+2026-12-22 00:27:05 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=11 okx_available=True okx_matched=104 okx_price_failures=0 promoted=1 relisted=0 removed=0 slow=294 unchanged=304
+2026-12-22 00:27:07 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=1 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=304
+2026-12-22 00:27:10 [info     ] binance_symbols_refreshed      active=303 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=102 okx_price_failures=0 promoted=0 relisted=0 removed=2 slow=293 unchanged=303
+2026-12-22 00:27:12 [info     ] binance_symbols_refreshed      active=303 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=102 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=293 unchanged=303
+2026-12-22 00:27:14 [info     ] binance_symbols_refreshed      active=304 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=103 okx_price_failures=0 promoted=0 relisted=1 removed=0 slow=294 unchanged=303
+------------------------------ Captured log call -------------------------------
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+_________________ test_discovery_transaction_rollback_on_error _________________
+------------------------------ Captured log call -------------------------------
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+_______________ test_cli_dry_run_writes_nothing_and_apply_writes _______________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:27:20 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=True excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=0
+2026-12-22 00:27:23 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=False excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=0
+2026-12-22 00:27:25 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=True excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=0
+------------------------------ Captured log call -------------------------------
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+_____________ test_received_headers_with_slow_body_does_not_hedge ______________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:27:25 [warning  ] book_sweep_incomplete          after_close=0 band_invalid={} close=1800000000 diagnostics={'close': 1800000000, 'hedges': {'books': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}, 'books-full': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}}, 'pending_writes': 0, 'loop_lag_max_seconds': 0.0, 'forgiven_count': 0, 'forgiven_seconds': 0.0, 'max_in_flight': {'cold': 0, 'hot': 1, 'full': 0}, 'endpoints': {'books': {'timings': {'dispatch_delay': {'count': 1, 'p50_seconds': 0.00017216000003372756, 'p95_seconds': 0.00017216000003372756, 'max_seconds': 0.00017216000003372756, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'headers': {'count': 1, 'p50_seconds': 0.00010445800000979943, 'p95_seconds': 0.00010445800000979943, 'max_seconds': 0.00010445800000979943, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'body': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'enqueue_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'publish_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'admission_wait': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'http_incomplete': {'count': 1, 'p50_seconds': 0.00028065399999377405, 'p95_seconds': 0.00028065399999377405, 'max_seconds': 0.00028065399999377405, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}}, 'reasons': {'deadline': 1}, 'writes_waited_backpressure': 0, 'write_failures': 0}, 'books-full': {'timings': {'dispatch_delay': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'headers': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'body': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'enqueue_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'publish_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'admission_wait': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'http_incomplete': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}}, 'reasons': {}, 'writes_waited_backpressure': 0, 'write_failures': 0}}} endpoint_failures={'books': {}, 'books-full': {}} endpoint_rate_limits={'books': 0, 'books-full': 0} endpoint_requests={'books': 1} failure_reasons={'deadline': 1} failures=1 fetched_write_pending=0 forgiven_count=0 forgiven_seconds=0.0 hedges={'books': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}, 'books-full': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}} last_depth_sources={} last_sweep_seconds=7.000010013580322 loop_lag_max_seconds=0.0 max_in_flight={'cold': 0, 'hot': 1, 'full': 0} minutes_missed=0 missing=1 not_covered_10bps=['BTC-USDT-SWAP'] not_covered_10bps_count=1 not_reached=0 phase_seconds={'hot': 7.000010013580322} rate_limits=0 rows=0 rows_before_close=0 sweeps=1 write_admissions_pending=0 write_pending=0
+_________ test_all_stall_budget_pacing_and_no_postclose_start[False-3] _________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:27:25 [warning  ] book_sweep_incomplete          after_close=0 band_invalid={} close=1800000000 diagnostics={'close': 1800000000, 'hedges': {'books': {'started': 3, 'won': 0, 'original_won_after_hedge': 0, 'failed': 3, 'rows_saved': 0, 'original_timeouts': 16}, 'books-full': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}}, 'pending_writes': 0, 'loop_lag_max_seconds': 0.0, 'forgiven_count': 1, 'forgiven_seconds': 13.933354377746582, 'max_in_flight': {'cold': 16, 'hot': 16, 'full': 0}, 'endpoints': {'books': {'timings': {'dispatch_delay': {'count': 51, 'p50_seconds': 5.472300006204023e-05, 'p95_seconds': 0.0001263309999330886, 'max_seconds': 0.0006134169999540973, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'headers': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'body': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'enqueue_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'publish_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'admission_wait': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'http_incomplete': {'count': 51, 'p50_seconds': 0.0036525169999777063, 'p95_seconds': 0.00784179499999027, 'max_seconds': 0.008278303999986747, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}}, 'reasons': {'timeout': 19, 'deadline': 36, 'not_reached': 4}, 'writes_waited_backpressure': 0, 'write_failures': 0}, 'books-full': {'timings': {'dispatch_delay': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'headers': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'body': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'enqueue_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'publish_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'admission_wait': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'http_incomplete': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}}, 'reasons': {}, 'writes_waited_backpressure': 0, 'write_failures': 0}}} endpoint_failures={'books': {'timeout': 19}, 'books-full': {}} endpoint_rate_limits={'books': 0, 'books-full': 0} endpoint_requests={'books': 51} failure_reasons={'timeout': 19, 'deadline': 36, 'not_reached': 4} failures=40 fetched_write_pending=0 forgiven_count=1 forgiven_seconds=13.933354377746582 hedges={'books': {'started': 3, 'won': 0, 'original_won_after_hedge': 0, 'failed': 3, 'rows_saved': 0, 'original_timeouts': 16}, 'books-full': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}} last_depth_sources={} last_sweep_seconds=29.000010013580322 loop_lag_max_seconds=0.0 max_in_flight={'cold': 16, 'hot': 16, 'full': 0} minutes_missed=0 missing=40 not_covered_10bps=['BTC-USDT-SWAP', 'ETH-USDT-SWAP', 'S0-USDT-SWAP', 'S1-USDT-SWAP', 'S10-USDT-SWAP', 'S11-USDT-SWAP', 'S12-USDT-SWAP', 'S13-USDT-SWAP', 'S14-USDT-SWAP', 'S15-USDT-SWAP', 'S16-USDT-SWAP', 'S17-USDT-SWAP', 'S18-USDT-SWAP', 'S19-USDT-SWAP', 'S2-USDT-SWAP', 'S20-USDT-SWAP', 'S21-USDT-SWAP', 'S22-USDT-SWAP', 'S23-USDT-SWAP', 'S24-USDT-SWAP', 'S25-USDT-SWAP', 'S26-USDT-SWAP', 'S27-USDT-SWAP', 'S28-USDT-SWAP', 'S29-USDT-SWAP', 'S3-USDT-SWAP', 'S30-USDT-SWAP', 'S31-USDT-SWAP', 'S32-USDT-SWAP', 'S33-USDT-SWAP', 'S34-USDT-SWAP', 'S35-USDT-SWAP', 'S36-USDT-SWAP', 'S37-USDT-SWAP', 'S4-USDT-SWAP', 'S5-USDT-SWAP', 'S6-USDT-SWAP', 'S7-USDT-SWAP', 'S8-USDT-SWAP', 'S9-USDT-SWAP'] not_covered_10bps_count=40 not_reached=4 phase_seconds={'cold': 16.200018882751465, 'hot': 7.5} rate_limits=0 rows=0 rows_before_close=0 sweeps=1 write_admissions_pending=0 write_pending=0
+________ test_all_stall_budget_pacing_and_no_postclose_start[False-30] _________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:27:25 [warning  ] book_sweep_incomplete          after_close=0 band_invalid={} close=1800000000 diagnostics={'close': 1800000000, 'hedges': {'books': {'started': 30, 'won': 0, 'original_won_after_hedge': 0, 'failed': 16, 'rows_saved': 0, 'original_timeouts': 16}, 'books-full': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}}, 'pending_writes': 0, 'loop_lag_max_seconds': 0.0, 'forgiven_count': 1, 'forgiven_seconds': 13.933354377746582, 'max_in_flight': {'cold': 16, 'hot': 16, 'full': 0}, 'endpoints': {'books': {'timings': {'dispatch_delay': {'count': 78, 'p50_seconds': 5.1707999887185e-05, 'p95_seconds': 0.00017571499995483464, 'max_seconds': 0.0004143749999911961, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'headers': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'body': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'enqueue_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'publish_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'admission_wait': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'http_incomplete': {'count': 78, 'p50_seconds': 0.003850234999958957, 'p95_seconds': 0.008330422999961229, 'max_seconds': 0.009362892000012835, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}}, 'reasons': {'timeout': 32, 'deadline': 36, 'not_reached': 4}, 'writes_waited_backpressure': 0, 'write_failures': 0}, 'books-full': {'timings': {'dispatch_delay': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'headers': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'body': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'enqueue_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'publish_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'admission_wait': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'http_incomplete': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}}, 'reasons': {}, 'writes_waited_backpressure': 0, 'write_failures': 0}}} endpoint_failures={'books': {'timeout': 32}, 'books-full': {}} endpoint_rate_limits={'books': 0, 'books-full': 0} endpoint_requests={'books': 78} failure_reasons={'timeout': 32, 'deadline': 36, 'not_reached': 4} failures=40 fetched_write_pending=0 forgiven_count=1 forgiven_seconds=13.933354377746582 hedges={'books': {'started': 30, 'won': 0, 'original_won_after_hedge': 0, 'failed': 16, 'rows_saved': 0, 'original_timeouts': 16}, 'books-full': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}} last_depth_sources={} last_sweep_seconds=29.000010013580322 loop_lag_max_seconds=0.0 max_in_flight={'cold': 16, 'hot': 16, 'full': 0} minutes_missed=0 missing=40 not_covered_10bps=['BTC-USDT-SWAP', 'ETH-USDT-SWAP', 'S0-USDT-SWAP', 'S1-USDT-SWAP', 'S10-USDT-SWAP', 'S11-USDT-SWAP', 'S12-USDT-SWAP', 'S13-USDT-SWAP', 'S14-USDT-SWAP', 'S15-USDT-SWAP', 'S16-USDT-SWAP', 'S17-USDT-SWAP', 'S18-USDT-SWAP', 'S19-USDT-SWAP', 'S2-USDT-SWAP', 'S20-USDT-SWAP', 'S21-USDT-SWAP', 'S22-USDT-SWAP', 'S23-USDT-SWAP', 'S24-USDT-SWAP', 'S25-USDT-SWAP', 'S26-USDT-SWAP', 'S27-USDT-SWAP', 'S28-USDT-SWAP', 'S29-USDT-SWAP', 'S3-USDT-SWAP', 'S30-USDT-SWAP', 'S31-USDT-SWAP', 'S32-USDT-SWAP', 'S33-USDT-SWAP', 'S34-USDT-SWAP', 'S35-USDT-SWAP', 'S36-USDT-SWAP', 'S37-USDT-SWAP', 'S4-USDT-SWAP', 'S5-USDT-SWAP', 'S6-USDT-SWAP', 'S7-USDT-SWAP', 'S8-USDT-SWAP', 'S9-USDT-SWAP'] not_covered_10bps_count=40 not_reached=4 phase_seconds={'cold': 17.06669569015503, 'hot': 7.5} rate_limits=0 rows=0 rows_before_close=0 sweeps=1 write_admissions_pending=0 write_pending=0
+_________ test_all_stall_budget_pacing_and_no_postclose_start[True-2] __________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:27:25 [warning  ] book_sweep_incomplete          after_close=0 band_invalid={} close=1800000000 diagnostics={'close': 1800000000, 'hedges': {'books': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}, 'books-full': {'started': 2, 'won': 0, 'original_won_after_hedge': 0, 'failed': 2, 'rows_saved': 0, 'original_timeouts': 2}}, 'pending_writes': 0, 'loop_lag_max_seconds': 0.0, 'forgiven_count': 1, 'forgiven_seconds': 12.800010204315186, 'max_in_flight': {'cold': 0, 'hot': 0, 'full': 2}, 'endpoints': {'books': {'timings': {'dispatch_delay': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'headers': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'body': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'enqueue_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'publish_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'admission_wait': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'http_incomplete': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}}, 'reasons': {}, 'writes_waited_backpressure': 0, 'write_failures': 0}, 'books-full': {'timings': {'dispatch_delay': {'count': 6, 'p50_seconds': 5.640500000936299e-05, 'p95_seconds': 0.00014813300003879704, 'max_seconds': 0.00014813300003879704, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'headers': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'body': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'enqueue_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'publish_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'admission_wait': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'http_incomplete': {'count': 6, 'p50_seconds': 0.00031916199998249795, 'p95_seconds': 0.00043569800004661374, 'max_seconds': 0.00043569800004661374, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}}, 'reasons': {'timeout': 4, 'deadline': 4, 'not_reached': 36}, 'writes_waited_backpressure': 0, 'write_failures': 0}}} endpoint_failures={'books': {}, 'books-full': {'timeout': 4}} endpoint_rate_limits={'books': 0, 'books-full': 0} endpoint_requests={'books-full': 6} failure_reasons={'timeout': 4, 'deadline': 4, 'not_reached': 36} failures=40 fetched_write_pending=0 forgiven_count=1 forgiven_seconds=12.800010204315186 hedges={'books': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}, 'books-full': {'started': 2, 'won': 0, 'original_won_after_hedge': 0, 'failed': 2, 'rows_saved': 0, 'original_timeouts': 2}} last_depth_sources={} last_sweep_seconds=29.000010013580322 loop_lag_max_seconds=0.0 max_in_flight={'cold': 0, 'hot': 0, 'full': 2} minutes_missed=0 missing=40 not_covered_10bps=['BTC-USDT-SWAP', 'ETH-USDT-SWAP', 'S0-USDT-SWAP', 'S1-USDT-SWAP', 'S10-USDT-SWAP', 'S11-USDT-SWAP', 'S12-USDT-SWAP', 'S13-USDT-SWAP', 'S14-USDT-SWAP', 'S15-USDT-SWAP', 'S16-USDT-SWAP', 'S17-USDT-SWAP', 'S18-USDT-SWAP', 'S19-USDT-SWAP', 'S2-USDT-SWAP', 'S20-USDT-SWAP', 'S21-USDT-SWAP', 'S22-USDT-SWAP', 'S23-USDT-SWAP', 'S24-USDT-SWAP', 'S25-USDT-SWAP', 'S26-USDT-SWAP', 'S27-USDT-SWAP', 'S28-USDT-SWAP', 'S29-USDT-SWAP', 'S3-USDT-SWAP', 'S30-USDT-SWAP', 'S31-USDT-SWAP', 'S32-USDT-SWAP', 'S33-USDT-SWAP', 'S34-USDT-SWAP', 'S35-USDT-SWAP', 'S36-USDT-SWAP', 'S37-USDT-SWAP', 'S4-USDT-SWAP', 'S5-USDT-SWAP', 'S6-USDT-SWAP', 'S7-USDT-SWAP', 'S8-USDT-SWAP', 'S9-USDT-SWAP'] not_covered_10bps_count=40 not_reached=36 phase_seconds={'full': 18.600029945373535} rate_limits=0 rows=0 rows_before_close=0 sweeps=1 write_admissions_pending=0 write_pending=0
+_________ test_book_upgrade_old_writer_lock_timeout_and_real_lookbacks _________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:28:43 [warning  ] book_sweep_incomplete          after_close=2 band_invalid={} close=1797898740.0 diagnostics={'close': 1797898740.0, 'hedges': {'books': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}, 'books-full': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}}, 'pending_writes': 0, 'loop_lag_max_seconds': 0.0, 'forgiven_count': 0, 'forgiven_seconds': 0.0, 'max_in_flight': {'cold': 0, 'hot': 1, 'full': 0}, 'endpoints': {'books': {'timings': {'dispatch_delay': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'headers': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'body': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'enqueue_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'publish_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'admission_wait': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'http_incomplete': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}}, 'reasons': {'after_close': 2}, 'writes_waited_backpressure': 0, 'write_failures': 0}, 'books-full': {'timings': {'dispatch_delay': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'headers': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'body': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'enqueue_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'publish_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'admission_wait': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'http_incomplete': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}}, 'reasons': {}, 'writes_waited_backpressure': 0, 'write_failures': 0}}} endpoint_failures={'books': {'after_close': 2}, 'books-full': {}} endpoint_rate_limits={'books': 0, 'books-full': 0} endpoint_requests={'books': 2} failure_reasons={'after_close': 2} failures=1 fetched_write_pending=0 forgiven_count=0 forgiven_seconds=0.0 hedges={'books': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}, 'books-full': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}} last_depth_sources={} last_sweep_seconds=0.0 loop_lag_max_seconds=0.0 max_in_flight={'cold': 0, 'hot': 1, 'full': 0} minutes_missed=0 missing=1 not_covered_10bps=['ETH-USDT-SWAP'] not_covered_10bps_count=1 not_reached=0 phase_seconds={'hot': 0} rate_limits=0 rows=0 rows_before_close=0 sweeps=1 write_admissions_pending=0 write_pending=0
+BOOK_REST_MIGRATION {"calculator": {"actual_source_timestamps_preserved": true, "legacy_previous_minute_read": true, "rest_current_minute_read": true, "rest_next_minute_not_carried": true, "rest_previous_minute_excluded": true}, "connection_reusable_after_rollback": true, "lock_timeout_seconds": 2.004935815999943, "main_revision": "b4e097e19a01488f0218a655f645434817284022", "migration_seconds": 0.003908547999913026, "old_rows_unchanged_and_null": true, "old_writer_errors": 0, "old_writer_rows": 3, "repeat_seconds": 0.0011395620000484996, "timeout_left_no_column_or_queued_lock": true}
+_______ test_persistent_flush_failure_drops_three_attempts_and_unblocks ________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:28:44 [warning  ] mark_index_candles_live_flush_failed attempt=1 error='commit timed out' reason=timeout rows=1
+2026-12-22 00:28:44 [warning  ] mark_index_candles_live_flush_failed attempt=2 error='commit timed out' reason=timeout rows=1
+2026-12-22 00:28:44 [warning  ] mark_index_candles_live_flush_failed attempt=3 error='commit timed out' reason=timeout rows=1
+2026-12-22 00:28:44 [error    ] mark_index_candles_live_batch_dropped rows=1
+___________ test_transient_flush_failure_retries_and_next_pass_runs ____________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:28:44 [warning  ] mark_index_candles_live_flush_failed attempt=1 error='commit timed out' reason=timeout rows=1
+___________ test_run_restarts_writer_bug_without_cancelling_siblings ___________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:28:44 [error    ] mark_index_candles_live_writer_restarting
+Traceback (most recent call last):
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/tasks.py", line 520, in wait_for
+    return await fut
+           ^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/queues.py", line 158, in get
+    await getter
+asyncio.exceptions.CancelledError
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 576, in live_writer
+    event = await asyncio.wait_for(
+            ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/tasks.py", line 519, in wait_for
+    async with timeouts.timeout(timeout):
+               ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/timeouts.py", line 115, in __aexit__
+    raise TimeoutError from exc_val
+TimeoutError
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 662, in supervise
+    await self.live_writer()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 580, in live_writer
+    await flush()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 528, in flush
+    await self.persist(batch)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_candle_live_writer.py", line 413, in persist
+    raise ValueError("unexpected bug")
+ValueError: unexpected bug
+____________ test_unexpected_writer_cancellation_restarts_in_place _____________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:28:44 [error    ] mark_index_candles_live_writer_restarting
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 662, in supervise
+    await self.live_writer()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 569, in live_writer
+    event = await self.live_queue.get()
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/queues.py", line 158, in get
+    await getter
+asyncio.exceptions.CancelledError
+___________ test_bug_during_duplicate_flush_preserves_dequeued_event ___________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:28:44 [error    ] mark_index_candles_live_writer_restarting
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 662, in supervise
+    await self.live_writer()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 591, in live_writer
+    await flush()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 528, in flush
+    await self.persist(batch)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_candle_live_writer.py", line 478, in persist
+    raise ValueError("unexpected bug")
+ValueError: unexpected bug
+_____________ test_writer_task_cancelled_before_entry_is_restarted _____________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:28:44 [error    ] mark_index_candles_live_writer_task_restarting
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 640, in check_live_writer
+    self.live_writer_task.result()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 658, in supervise
+    async def supervise():
+asyncio.exceptions.CancelledError
+______________ test_shutdown_during_retry_finishes_accepted_batch ______________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:28:44 [warning  ] mark_index_candles_live_flush_failed attempt=1 error='commit timed out' reason=timeout rows=3
+________ test_bug_during_final_shutdown_flush_preserves_stop_and_batch _________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:28:44 [error    ] mark_index_candles_live_writer_restarting
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 662, in supervise
+    await self.live_writer()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 600, in live_writer
+    await flush()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 528, in flush
+    await self.persist(batch)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_candle_live_writer.py", line 570, in persist
+    raise ValueError("unexpected final flush bug")
+ValueError: unexpected final flush bug
+___________ test_repair_writer_backfill_and_failed_repair_are_atomic ___________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:28:51 [warning  ] trade_repair_failed            attempt=1 error='abort repair after rollup' minute='2026-12-22 00:18:00+00:00' symbol=REPAIR-USDT-SWAP
+_________ test_close_with_failed_trigger_lookup_is_retried_by_backfill _________
+------------------------------ Captured log call -------------------------------
+ERROR    backend.trading.executor:executor.py:699 live_trade_bot trigger lookup failed id=1
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/trading/executor.py", line 695, in _close_from_history
+    trigger_fields = await self._trigger_fields(
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/trading/executor.py", line 566, in _trigger_fields
+    rows = await client.algo_history(trade["symbol"])
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+backend.exchange.okx_client.OkxUnavailable: mock timeout
+________ test_auto_trader_reconciles_ambiguous_placement_without_retry _________
+------------------------------ Captured log call -------------------------------
+WARNING  backend.trading.executor:executor.py:982 live_trade_bot awaiting order reconciliation id=1
+________________ test_high_water_is_pruned_when_a_symbol_leaves ________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:29:12 [warning  ] collector_symbols_cache_failed error_type=AttributeError
+2026-12-22 00:29:12 [info     ] subscriptions_started          instruments=1
+_______ test_live_key_check_failure_disarms_and_opens_nothing[bad_cfg0] ________
+------------------------------ Captured log call -------------------------------
+WARNING  backend.trading.executor:executor.py:461 live_trade_bot disarmed reason=key_invalid
+_______ test_live_key_check_failure_disarms_and_opens_nothing[bad_cfg1] ________
+------------------------------ Captured log call -------------------------------
+WARNING  backend.trading.executor:executor.py:461 live_trade_bot disarmed reason=key_invalid
+_______ test_live_key_check_failure_disarms_and_opens_nothing[bad_cfg2] ________
+------------------------------ Captured log call -------------------------------
+WARNING  backend.trading.executor:executor.py:461 live_trade_bot disarmed reason=key_invalid
+_______ test_live_key_check_failure_disarms_and_opens_nothing[bad_cfg3] ________
+------------------------------ Captured log call -------------------------------
+WARNING  backend.trading.executor:executor.py:461 live_trade_bot disarmed reason=key_invalid
+_________ test_live_daily_stop_counts_auto_unrealized_and_fails_closed _________
+------------------------------ Captured log call -------------------------------
+WARNING  backend.trading.executor:executor.py:461 live_trade_bot disarmed reason=daily_stop
+______ test_live_consecutive_errors_disarm_breaks_loop_and_success_resets ______
+------------------------------ Captured log call -------------------------------
+WARNING  backend.trading.executor:executor.py:461 live_trade_bot disarmed reason=exchange_errors
+WARNING  backend.trading.executor:executor.py:461 live_trade_bot disarmed reason=exchange_errors
+______ test_runtime_live_exit_obs_chooser_cadence_and_isolated_live_tick _______
+------------------------------ Captured log call -------------------------------
+ERROR    backend.features.runtime:runtime.py:1036 pick_slots live_trader tick failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/features/runtime.py", line 1034, in pick_slots_tick
+    await self.trader.tick_jev(self.pool, decision_id=live_dec_id)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_live_auto.py", line 708, in fake_tick_jev
+    raise RuntimeError("boom live")
+RuntimeError: boom live
+______ test_executor_equal_split_fails_closed_when_total_eq_non_positive _______
+------------------------------ Captured log call -------------------------------
+WARNING  backend.trading.executor:executor.py:982 live_trade_bot awaiting order reconciliation id=402
+_______ test_executor_uses_configured_daily_loss_pct_and_cooldown_hours ________
+------------------------------ Captured log call -------------------------------
+WARNING  backend.trading.executor:executor.py:461 live_trade_bot disarmed reason=daily_stop
+__________ test_analysis_failure_is_persisted_and_sanitized[timeline] __________
+------------------------------ Captured log call -------------------------------
+ERROR    backend.analysis.service:service.py:409 Analysis failed for task 4a18b632-4b2e-4e70-85b1-a49641a4118c
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/analysis/service.py", line 387, in _run
+    raise ValueError("Invalid stage timeline")
+ValueError: Invalid stage timeline
+___________ test_analysis_failure_is_persisted_and_sanitized[model] ____________
+------------------------------ Captured log call -------------------------------
+ERROR    backend.analysis.service:service.py:409 Analysis failed for task ed9672d0-a3a9-44d3-9aa6-787442dd4c3f
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/analysis/service.py", line 363, in _run
+    output = await chain.ainvoke(inputs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+RuntimeError: secret key
+__________ test_analysis_failure_is_persisted_and_sanitized[missing] ___________
+------------------------------ Captured log call -------------------------------
+ERROR    backend.analysis.service:service.py:409 Analysis failed for task 8fb68d0e-c66c-45a5-8e15-13d2a180bbca
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/analysis/service.py", line 335, in _run
+    raise ValueError("No feature observations")
+ValueError: No feature observations
+__________ test_analysis_failure_is_persisted_and_sanitized[timeout] ___________
+------------------------------ Captured log call -------------------------------
+ERROR    backend.analysis.service:service.py:409 Analysis failed for task 8d908a45-5260-48a6-9b02-17286e2f09ce
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/analysis/service.py", line 363, in _run
+    output = await chain.ainvoke(inputs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+TimeoutError: secret
+_________________ test_scheduler_job_registration_and_shutdown _________________
+------------------------------ Captured log call -------------------------------
+ERROR    backend.analysis.service:service.py:303 Analysis task recovery failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/analysis/service.py", line 285, in _recover
+    rows = await self.pool.fetch(
+                 ^^^^^^^^^^^^^^^
+AttributeError: 'Pool' object has no attribute 'fetch'
+________________ test_unique_migration_with_old_writer_running _________________
+----------------------------- Captured stdout call -----------------------------
+LIVE_WRITER_MIGRATION {'writer_rows': 200, 'writer_errors': 0, 'lock_wait_observed': True, 'migration_ms': 13.81576699998277, 'max_insert_ms': 11.120030000029146}
+_ test_failed_validation_leaves_slot_empty[withdraw-400-\u8fd9\u4e2a\u5bc6\u94a5\u5e26\u63d0\u73b0\u6743\u9650\uff0c\u4e0d\u80fd\u4fdd\u5b58\u3002] _
+------------------------------ Captured log call -------------------------------
+DEBUG    asyncio:selector_events.py:64 Using selector: EpollSelector
+INFO     httpx:_client.py:1025 HTTP Request: PUT http://testserver/api/exchanges/okx/keys/live "HTTP/1.1 400 Bad Request"
+DEBUG    asyncio:selector_events.py:64 Using selector: EpollSelector
+INFO     httpx:_client.py:1025 HTTP Request: GET http://testserver/api/exchanges "HTTP/1.1 200 OK"
+_ test_failed_validation_leaves_slot_empty[auth-400-OKX \u62d2\u7edd\u4e86\u8fd9\u4e2a\u5bc6\u94a5\uff1aInvalid key] _
+------------------------------ Captured log call -------------------------------
+DEBUG    asyncio:selector_events.py:64 Using selector: EpollSelector
+INFO     httpx:_client.py:1025 HTTP Request: PUT http://testserver/api/exchanges/okx/keys/live "HTTP/1.1 400 Bad Request"
+DEBUG    asyncio:selector_events.py:64 Using selector: EpollSelector
+INFO     httpx:_client.py:1025 HTTP Request: GET http://testserver/api/exchanges "HTTP/1.1 200 OK"
+_ test_failed_validation_leaves_slot_empty[network-502-\u65e0\u6cd5\u8bfb\u53d6 OKX \u54cd\u5e94] _
+------------------------------ Captured log call -------------------------------
+DEBUG    asyncio:selector_events.py:64 Using selector: EpollSelector
+INFO     httpx:_client.py:1025 HTTP Request: PUT http://testserver/api/exchanges/okx/keys/live "HTTP/1.1 502 Bad Gateway"
+DEBUG    asyncio:selector_events.py:64 Using selector: EpollSelector
+INFO     httpx:_client.py:1025 HTTP Request: GET http://testserver/api/exchanges "HTTP/1.1 200 OK"
+_________ test_reconcile_exit_signal_double_close_guard_and_t3_warning _________
+------------------------------ Captured log call -------------------------------
+ERROR    backend.trading.executor:executor.py:699 live_trade_bot trigger lookup failed id=501
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/trading/executor.py", line 695, in _close_from_history
+    trigger_fields = await self._trigger_fields(
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/trading/executor.py", line 564, in _trigger_fields
+    rows = await client.algo_history(trade["symbol"], ord_type="conditional")
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: test_reconcile_exit_signal_double_close_guard_and_t3_warning.<locals>.FakeClient.algo_history() got an unexpected keyword argument 'ord_type'
+________ test_redis_failure_never_breaks_completed_integrity_job[lpush] ________
+------------------------------ Captured log call -------------------------------
+ERROR    backend.features.runtime:runtime.py:770 Cannot persist integrity run history
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/features/runtime.py", line 763, in _record_integrity_run
+    await redis.lpush(
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+redis.exceptions.RedisError: unavailable
+________ test_redis_failure_never_breaks_completed_integrity_job[ltrim] ________
+------------------------------ Captured log call -------------------------------
+ERROR    backend.features.runtime:runtime.py:770 Cannot persist integrity run history
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/features/runtime.py", line 767, in _record_integrity_run
+    await redis.ltrim("integrity:runs", 0, 95)
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+redis.exceptions.RedisError: unavailable
+___________ test_queue_timeout_records_unknown_queue_instead_of_zero ___________
+------------------------------ Captured log call -------------------------------
+ERROR    backend.features.runtime:runtime.py:753 Cannot snapshot integrity recompute queues
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/features/runtime.py", line 751, in _record_integrity_run
+    queue = await queue_snapshot(db)
+            ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/features/quality_state.py", line 34, in queue_snapshot
+    result[name] = dict(await db.fetchrow(sql, timeout=1))
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+TimeoutError
+_______ test_recent_lane_wins_over_startup_and_history_with_a_tight_cap ________
+------------------------------ Captured log call -------------------------------
+INFO     backend.features.runtime:runtime.py:669 feature_tick_summary duration_seconds=0.001 scheduled=1 completed=1 budget_exhausted=False startup_cursor=2026-11-16 12:00:00+00:00 dirty_recent_rows=1 dirty_history_rows=0 basis_queue_size=None basis_oldest_pending_since=None basis_cleanup_deleted=None basis_cleanup_no_feature=None basis_cleanup_not_in_catalog=None liquidation_dirty_rows=0 liquidation_queue_size=None liquidation_oldest_pending_since=None liquidation_cleanup_deleted=None liquidation_cleanup_no_feature=None liquidation_cleanup_not_in_catalog=None cvd_markers=0 cvd_rows=0 cvd_duration_seconds=0.000 cvd_remaining=None cvd_oldest_day=None cvd_newest_day_remaining=None
+______ test_both_lanes_ack_their_own_tables_and_failed_work_is_not_acked _______
+------------------------------ Captured log call -------------------------------
+ERROR    backend.features.runtime:runtime.py:589 Feature calculation failed for BTC-USDT-SWAP at 2026-11-17 11:50:00+00:00
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/features/runtime.py", line 585, in worker
+    await self.calculator.calculate(symbol, minute, catalog[symbol])
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2302, in _execute_mock_call
+    result = await effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_recent_invalidation_lane.py", line 142, in calculate
+    raise ValueError("source unavailable")
+ValueError: source unavailable
+______________ test_missing_candle_exhausts_three_separate_sweeps ______________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:29:34 [warning  ] candle_gap_unavailable         minutes=1 symbol=BTC-USDT-SWAP
+__________________________ test_seed_outcomes[error] ___________________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:29:37 [warning  ] trade_dedup_seed_failed        error_type=RuntimeError
+_________________________ test_seed_outcomes[timeout] __________________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:29:37 [warning  ] trade_dedup_seed_failed        error_type=TimeoutError
+__________________________ test_main_channels[inline] __________________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:29:38 [info     ] subscriptions_started          instruments=4
+_________________________ test_main_channels[separate] _________________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:29:38 [info     ] subscriptions_started          instruments=4
+_________________ test_same_index_waits_to_subscribe[release] __________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:29:38 [info     ] subscriptions_started          instruments=3
+2026-12-22 00:29:38 [info     ] subscriptions_started          instruments=3
+__________________ test_same_index_waits_to_subscribe[expiry] __________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:29:38 [info     ] subscriptions_started          instruments=3
+2026-12-22 00:29:38 [info     ] subscriptions_started          instruments=3
+______________ test_owner_survives_transient_renewal_failures[1] _______________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:29:38 [warning  ] trade_shard_owner_refresh_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/trades.py", line 48, in run
+    await self.refresh(reacquire=False)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/storage/lease.py", line 41, in refresh
+    await redis.eval(
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+TimeoutError
+______________ test_owner_survives_transient_renewal_failures[2] _______________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:29:38 [warning  ] trade_shard_owner_refresh_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/trades.py", line 48, in run
+    await self.refresh(reacquire=False)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/storage/lease.py", line 41, in refresh
+    await redis.eval(
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+TimeoutError
+2026-12-22 00:29:38 [warning  ] trade_shard_owner_refresh_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/trades.py", line 48, in run
+    await self.refresh(reacquire=False)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/storage/lease.py", line 41, in refresh
+    await redis.eval(
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+TimeoutError
+_____________ test_owner_stops_when_renewal_failures_outlast_lease _____________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:29:38 [warning  ] trade_shard_owner_refresh_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/trades.py", line 48, in run
+    await self.refresh(reacquire=False)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/storage/lease.py", line 41, in refresh
+    await redis.eval(
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+TimeoutError
+2026-12-22 00:29:38 [warning  ] trade_shard_owner_refresh_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/trades.py", line 48, in run
+    await self.refresh(reacquire=False)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/storage/lease.py", line 41, in refresh
+    await redis.eval(
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+TimeoutError
+2026-12-22 00:29:38 [warning  ] trade_shard_owner_refresh_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/trades.py", line 48, in run
+    await self.refresh(reacquire=False)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/storage/lease.py", line 41, in refresh
+    await redis.eval(
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+TimeoutError
+2026-12-22 00:29:38 [warning  ] trade_shard_owner_refresh_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/trades.py", line 48, in run
+    await self.refresh(reacquire=False)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/storage/lease.py", line 41, in refresh
+    await redis.eval(
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+TimeoutError
+2026-12-22 00:29:38 [warning  ] trade_shard_owner_refresh_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/trades.py", line 48, in run
+    await self.refresh(reacquire=False)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/storage/lease.py", line 41, in refresh
+    await redis.eval(
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+TimeoutError
+2026-12-22 00:29:38 [warning  ] trade_shard_owner_refresh_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/trades.py", line 48, in run
+    await self.refresh(reacquire=False)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/storage/lease.py", line 41, in refresh
+    await redis.eval(
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2291, in _execute_mock_call
+    raise effect
+TimeoutError
+___________________ test_symbol_and_reference_mode_switches ____________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-22 00:29:38 [info     ] subscriptions_started          instruments=2
+2026-12-22 00:29:38 [info     ] subscriptions_started          instruments=1
+2026-12-22 00:29:38 [info     ] subscriptions_started          instruments=3
+2026-12-22 00:29:38 [info     ] subscriptions_started          instruments=0
+2026-12-22 00:29:38 [info     ] subscriptions_started          instruments=3
+2026-12-22 00:29:38 [info     ] subscriptions_started          instruments=0
+- generated xml file: /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/backend-part/suite-1/suite-1/junit.xml -
+=========================== short test summary info ============================
+PASSED tests/test_analysis_explain_view.py::test_blur_view_formats_condition_values_thresholds_and_summary
+PASSED tests/test_analysis_explain_view.py::test_zero_and_none_observed_are_not_gaps
+PASSED tests/test_analysis_explain_view.py::test_current_prompt_has_a_separate_cache_key_and_stores_exact_view
+PASSED tests/test_analysis_explain_view.py::test_screenshot_input_fixture_matches_model_view
+PASSED tests/test_analysis_snapshot.py::test_fingerprint_changes_with_value_or_status
+PASSED tests/test_analysis_snapshot.py::test_explicit_finality_time_validation_and_no_data
+PASSED tests/test_analysis_snapshot.py::test_latest_final_search_skips_nonfinal_and_synthetic_rows
+PASSED tests/test_analysis_snapshot.py::test_quality_valid_zero_none_observed_and_null_hours
+PASSED tests/test_analysis_snapshot.py::test_bounded_mock_cost_and_single_shared_read
+PASSED tests/test_analysis_snapshot.py::test_real_shared_helper_keeps_two_queries_and_finality
+PASSED tests/test_analysis_snapshot.py::test_future_minute_is_rejected
+PASSED tests/test_api.py::test_trade_pagination_time_filters_and_serialization
+PASSED tests/test_api.py::test_reject_invalid_ranges_and_pagination[size=1001]
+PASSED tests/test_api.py::test_reject_invalid_ranges_and_pagination[limit=0]
+PASSED tests/test_api.py::test_reject_invalid_ranges_and_pagination[page=0]
+PASSED tests/test_api.py::test_reject_invalid_ranges_and_pagination[start_time=2026-11-01T00:00:00]
+PASSED tests/test_api.py::test_reject_invalid_ranges_and_pagination[start_time=2026-11-02T00:00:00Z&end_time=2026-11-01T00:00:00Z]
+PASSED tests/test_api.py::test_candle_table_routing[1m-candles]
+PASSED tests/test_api.py::test_candle_table_routing[5m-candles_5m]
+PASSED tests/test_api.py::test_candle_table_routing[1h-candles_1h]
+PASSED tests/test_api.py::test_candle_table_routing[1d-candles_1d]
+PASSED tests/test_api.py::test_other_histories[funding-extra0]
+PASSED tests/test_api.py::test_other_histories[open-interest-extra1]
+PASSED tests/test_api.py::test_other_histories[liquidations-extra2]
+PASSED tests/test_api.py::test_quality_filters_and_summary
+PASSED tests/test_api.py::test_instrument_search_cache
+PASSED tests/test_api.py::test_docs_metrics_cors_health_rate_limit
+PASSED tests/test_api.py::test_readiness_and_dependency_errors
+PASSED tests/test_api.py::test_status_cache_and_score
+PASSED tests/test_api.py::test_status_timeout_returns_partial_status
+PASSED tests/test_api.py::test_market_top_twenty
+PASSED tests/test_api.py::test_websocket_multi_symbol_and_cleanup
+PASSED tests/test_api.py::test_websocket_reject_invalid_symbol_and_origin
+PASSED tests/test_api.py::test_heartbeat_timeout
+PASSED tests/test_api.py::test_redis_resubscription
+PASSED tests/test_api.py::test_market_http_paths_share_snapshot[/api/v1/market]
+PASSED tests/test_api.py::test_market_http_paths_share_snapshot[/api/v1/market/snapshot]
+PASSED tests/test_api.py::test_mark_index_history_nullable_index_and_auth
+PASSED tests/test_api.py::test_integrity_incidents_are_separate_from_symbol_quality
+PASSED tests/test_api.py::test_pipeline_route_and_auth
+PASSED tests/test_api.py::test_quality_logs_new_filters_keep_legacy_contract[False]
+PASSED tests/test_api.py::test_quality_logs_new_filters_keep_legacy_contract[True]
+PASSED tests/test_api.py::test_quality_overview_route_requires_auth_and_uses_v1_contract
+PASSED tests/test_api.py::test_quality_overview_route_returns_the_liquidation_queue
+PASSED tests/test_backfill_feature_hourly.py::test_ci_does_not_execute_the_feature_hourly_backfill
+PASSED tests/test_backfill_feature_hourly.py::test_window_stops_at_the_current_hour_and_chunks_by_utc_day
+PASSED tests/test_backfill_feature_hourly.py::test_arguments_default_to_dry_run_and_reject_partial_hours
+PASSED tests/test_backfill_feature_hourly.py::test_dry_run_writes_nothing_and_apply_is_idempotent
+PASSED tests/test_backfill_feature_hourly.py::test_start_and_end_limit_the_chunks
+PASSED tests/test_bn_features_loader.py::test_okx_default_calculate_features_bit_identical_and_ls_max_age
+PASSED tests/test_bn_features_loader.py::test_ratio_tier_since_grace_window_and_null_fallback
+PASSED tests/test_bn_features_loader.py::test_load_minute_selects_and_returns_tier_since
+PASSED tests/test_bn_features_loader.py::test_compute_and_store_minute_explicit_final_flag
+PASSED tests/test_bn_features_loader.py::test_top_account_ls_not_collected_preserves_flags_coverage_quality
+PASSED tests/test_bn_features_loader.py::test_liquidation_side_convention_sell_is_long_buy_is_short
+PASSED tests/test_bn_features_loader.py::test_extra_columns_and_upsert_sql_exclude_okx_columns
+PASSED tests/test_bn_features_loader.py::test_floor_minute_and_ceil_minute
+PASSED tests/test_bn_features_loader.py::test_verify_bn_schema_success_and_failure
+PASSED tests/test_bn_features_loader.py::test_load_minute_validation_and_upsert_empty
+PASSED tests/test_bn_features_proof.py::test_module_has_no_okx_compare_or_binance_collector_imports
+PASSED tests/test_bn_features_proof.py::test_compare_feature_rows_identical_and_revision_count_ignored
+PASSED tests/test_bn_features_proof.py::test_compare_feature_rows_float_tolerance_and_zero_boundary
+PASSED tests/test_bn_features_proof.py::test_compare_feature_rows_detects_none_and_extra_column_diffs[price_close-None-100.0]
+PASSED tests/test_bn_features_proof.py::test_compare_feature_rows_detects_none_and_extra_column_diffs[price_close-100.0-None]
+PASSED tests/test_bn_features_proof.py::test_compare_feature_rows_detects_none_and_extra_column_diffs[trade_status-VALID-MISSING]
+PASSED tests/test_bn_features_proof.py::test_compare_feature_rows_detects_none_and_extra_column_diffs[data_source-live-backfill]
+PASSED tests/test_bn_features_proof.py::test_compare_feature_rows_detects_none_and_extra_column_diffs[data_source-None-live]
+PASSED tests/test_bn_features_proof.py::test_compare_feature_rows_detects_none_and_extra_column_diffs[funding_interval_hours-8-4]
+PASSED tests/test_bn_features_proof.py::test_compare_feature_rows_detects_none_and_extra_column_diffs[funding_interval_hours-None-8]
+PASSED tests/test_bn_features_proof.py::test_audit_floor_handles_fresh_deploy_and_retention_truncation
+PASSED tests/test_bn_features_proof.py::test_audit_final_minutes_empty_and_nonpositive_n
+PASSED tests/test_bn_features_proof.py::test_audit_final_minutes_exact_match_seeded_readonly
+PASSED tests/test_bn_features_proof.py::test_audit_final_minutes_counts_column_and_missing_symbol_diffs
+PASSED tests/test_bn_features_proof.py::test_audit_final_minutes_applies_retention_floor_when_truncated
+PASSED tests/test_bn_features_proof.py::test_audit_final_minutes_tier_since_rule_zero_differences
+PASSED tests/test_bn_history_proof.py::test_ast_import_and_source_hygiene
+PASSED tests/test_bn_history_proof.py::test_coverage_report_per_month_and_missing_files
+PASSED tests/test_bn_history_proof.py::test_coverage_report_empty_window_and_progress_only_month
+PASSED tests/test_bn_history_proof.py::test_spot_audit_archive_nonpositive_and_empty_table
+PASSED tests/test_bn_history_proof.py::test_spot_audit_archive_seeded_deterministic_exact_and_readonly
+PASSED tests/test_bn_history_proof.py::test_spot_audit_archive_fewer_minutes_than_n_and_mismatches
+PASSED tests/test_bn_history_proof.py::test_compare_overlap_rows_exact_match_and_distributions
+PASSED tests/test_bn_history_proof.py::test_compare_overlap_rows_mismatches_zero_strictness_and_non_valid
+PASSED tests/test_bn_history_schema_integration.py::test_bn_history_schema_migrate_constraints_and_rollback
+PASSED tests/test_bn_switch_trading_lock.py::test_layer1_okx_client_blocks_all_writes_but_allows_reads
+PASSED tests/test_bn_switch_trading_lock.py::test_layer2_executor_refuses_every_order_path_even_when_db_armed
+PASSED tests/test_bn_switch_trading_lock.py::test_layer2_runtime_pick_slots_skips_trader_on_binance
+PASSED tests/test_bn_switch_trading_lock.py::test_layer3_exchange_api_refuses_arm_allows_stop_and_reads_without_binance_prices
+PASSED tests/test_bn_symbols_integration.py::test_bn_symbols_migration_roundtrip
+PASSED tests/test_bn_symbols_integration.py::test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail
+PASSED tests/test_bn_symbols_integration.py::test_discovery_transaction_rollback_on_error
+PASSED tests/test_bn_symbols_integration.py::test_cli_dry_run_writes_nothing_and_apply_writes
+PASSED tests/test_book_hedge.py::test_seven_second_original_hedge_wins_and_really_saves_row
+PASSED tests/test_book_hedge.py::test_both_valid_only_first_wins[2-0.2-hedge]
+PASSED tests/test_book_hedge.py::test_both_valid_only_first_wins[1.2-0.5-original]
+PASSED tests/test_book_hedge.py::test_postclose_hedge_is_rejected_original_can_still_win
+PASSED tests/test_book_hedge.py::test_received_headers_with_slow_body_does_not_hedge
+PASSED tests/test_book_hedge.py::test_all_stall_budget_pacing_and_no_postclose_start[False-3]
+PASSED tests/test_book_hedge.py::test_all_stall_budget_pacing_and_no_postclose_start[False-30]
+PASSED tests/test_book_hedge.py::test_all_stall_budget_pacing_and_no_postclose_start[True-2]
+PASSED tests/test_book_hedge.py::test_full_threshold_is_two_point_five_seconds
+PASSED tests/test_book_hedge.py::test_fifteen_second_timeout_retry_cannot_hedge_twice
+PASSED tests/test_book_hedge.py::test_disabled_and_no_stalls_match_main_schedule_and_counters
+PASSED tests/test_book_hedge.py::test_idle_gaps_between_cold_full_and_hot_forgive_no_debt
+PASSED tests/test_book_hedge.py::test_cold_loop_stall_forgives_one_slot_debt
+PASSED tests/test_book_hedge.py::test_retry_after_full_queue_empties_forgives_no_debt
+PASSED tests/test_book_hedge.py::test_default_settings_and_shared_pacer_guard
+PASSED tests/test_book_hedge.py::test_hedges_use_a_separate_reusable_tcp_pool
+PASSED tests/test_book_hedge.py::test_eager_original_is_drained_after_owner_cancel
+PASSED tests/test_book_hedge_busy.py::test_busy_loop_enabled_matches_disabled_without_dispatcher_handoff
+PASSED tests/test_book_rest_integration.py::test_book_upgrade_old_writer_lock_timeout_and_real_lookbacks
+PASSED tests/test_book_rest_integration.py::test_band_invalid_raw_rows_are_durable[bids0-asks0-level_count]
+PASSED tests/test_book_rest_integration.py::test_band_invalid_raw_rows_are_durable[bids1-asks1-nonfinite]
+PASSED tests/test_candle_live_writer.py::test_shutdown_flush_and_duplicate_keys_stay_sequential
+PASSED tests/test_candle_live_writer.py::test_periodic_flush_while_pass_still_fetching
+PASSED tests/test_candle_live_writer.py::test_shutdown_during_commit_finishes_accepted_events
+PASSED tests/test_candle_live_writer.py::test_bounded_handoff_backpressure_and_cancel_flush
+PASSED tests/test_candle_live_writer.py::test_persistent_flush_failure_drops_three_attempts_and_unblocks
+PASSED tests/test_candle_live_writer.py::test_status_timing_http_excludes_pacer_and_is_bounded
+PASSED tests/test_candle_live_writer.py::test_persist_clock_includes_transaction_exit_commit
+PASSED tests/test_candle_live_writer.py::test_cancelled_pacer_wait_is_not_http_time
+PASSED tests/test_candle_live_writer.py::test_overdue_writer_drains_backlog_in_one_batch
+PASSED tests/test_candle_live_writer.py::test_pass_returns_and_next_pass_fetches_while_writer_is_behind
+PASSED tests/test_candle_live_writer.py::test_late_pass_and_skipped_slot_counters
+PASSED tests/test_candle_live_writer.py::test_transient_flush_failure_retries_and_next_pass_runs
+PASSED tests/test_candle_live_writer.py::test_run_shutdown_drains_writer_even_between_passes
+PASSED tests/test_candle_live_writer.py::test_run_restarts_writer_bug_without_cancelling_siblings
+PASSED tests/test_candle_live_writer.py::test_unexpected_writer_cancellation_restarts_in_place
+PASSED tests/test_candle_live_writer.py::test_bug_during_duplicate_flush_preserves_dequeued_event
+PASSED tests/test_candle_live_writer.py::test_writer_task_cancelled_before_entry_is_restarted
+PASSED tests/test_candle_live_writer.py::test_shutdown_during_retry_finishes_accepted_batch
+PASSED tests/test_candle_live_writer.py::test_bug_during_final_shutdown_flush_preserves_stop_and_batch
+PASSED tests/test_case_tags.py::test_version_is_the_v1_string
+PASSED tests/test_case_tags.py::test_each_rule_at_above_and_below_its_threshold
+PASSED tests/test_case_tags.py::test_fired_tags_record_metric_ids_and_do_not_treat_null_as_zero
+PASSED tests/test_consensus_bracket.py::test_bracket_at_exact_horizon[1-111-98-100-tp-0.097]
+PASSED tests/test_consensus_bracket.py::test_bracket_at_exact_horizon[-1-102-89-100-tp-0.097]
+PASSED tests/test_consensus_bracket.py::test_bracket_at_exact_horizon[1-102-94-100-sl--0.053000000000000005]
+PASSED tests/test_consensus_bracket.py::test_bracket_at_exact_horizon[-1-106-98-100-sl--0.053000000000000005]
+PASSED tests/test_consensus_bracket.py::test_bracket_at_exact_horizon[1-111-94-100-sl--0.053000000000000005]
+PASSED tests/test_consensus_bracket.py::test_bracket_at_exact_horizon[-1-106-89-100-sl--0.053000000000000005]
+PASSED tests/test_consensus_bracket.py::test_bracket_at_exact_horizon[1-102-98-102-time-0.017]
+PASSED tests/test_consensus_bracket.py::test_bracket_at_exact_horizon[-1-102-98-98-time-0.017]
+PASSED tests/test_consensus_bracket.py::test_bracket_at_exact_horizon[1-102-98-nan--nan]
+PASSED tests/test_consensus_bracket.py::test_bracket_at_exact_horizon[1-112-nan-102-time-0.017]
+PASSED tests/test_consensus_bracket.py::test_stop_before_later_take_profit_wins
+PASSED tests/test_consensus_bracket.py::test_vectorized_bracket_matches_sparse_reference[1]
+PASSED tests/test_consensus_bracket.py::test_vectorized_bracket_matches_sparse_reference[-1]
+PASSED tests/test_consensus_migration.py::test_consensus_sql_matches_init_and_follows_ci_order
+PASSED tests/test_consensus_migration.py::test_consensus_signals_sql_matches_init_and_rolls_back
+PASSED tests/test_consensus_migration.py::test_consensus_bracket_sql_matches_init_and_rolls_back
+PASSED tests/test_cross_section_integration.py::test_random_sql_groups_match_rolling_and_full_finality
+PASSED tests/test_cvd_rollup.py::test_duplicates_late_boundaries_rollback_backfill_and_lock_order
+PASSED tests/test_cvd_rollup.py::test_repair_writer_backfill_and_failed_repair_are_atomic
+PASSED tests/test_cvd_rollup.py::test_calculator_exact_cached_readiness_and_rollback
+PASSED tests/test_cvd_rollup.py::test_backfill_today_first_resume_and_publish_whole_days
+PASSED tests/test_cvd_rollup.py::test_yesterday_alone_cannot_publish_over_incomplete_today
+PASSED tests/test_cycle_library.py::test_cycle_end_rule[tail0-complete-30-31-31]
+PASSED tests/test_cycle_library.py::test_cycle_end_rule[tail1-complete-30-31-31]
+PASSED tests/test_cycle_library.py::test_cycle_end_rule[tail2-open-30-102-None]
+PASSED tests/test_cycle_library.py::test_cycle_end_rule[tail3-open-102-103-None]
+PASSED tests/test_cycle_library.py::test_cycle_end_rule[tail4-abandoned-30-31-750]
+PASSED tests/test_cycle_library.py::test_cycle_end_rule[tail5-abandoned-30-31-750]
+PASSED tests/test_cycle_library.py::test_down_launch_is_ignored
+PASSED tests/test_cycle_library.py::test_resume_keeps_post_top_trough
+PASSED tests/test_cycle_library.py::test_phase_bounds
+PASSED tests/test_cycle_library.py::test_open_profile_ends_at_evaluated_hour_even_without_a_post_top_low
+PASSED tests/test_cycle_library.py::test_pump_window_covers_zero_length_rise
+PASSED tests/test_cycle_library.py::test_pump_window_when_start_equals_top
+PASSED tests/test_cycle_library.py::test_cycle_pump_refresh_write_batch_locks
+PASSED tests/test_cycle_library.py::test_cycle_minute_column_parity
+PASSED tests/test_cycle_library.py::test_stats_route_sets_readonly_timeout
+PASSED tests/test_cycle_library.py::test_cycle_stats_and_type_filter
+PASSED tests/test_cycle_library.py::test_reconcile_dry_run_documents_and_analysis_queue
+PASSED tests/test_cycle_library.py::test_analysis_tick_drains_sequentially_until_time_budget
+PASSED tests/test_cycle_library.py::test_hourly_completion_enqueues_once
+PASSED tests/test_cycle_library.py::test_backfill_resumes_after_failed_batch
+PASSED tests/test_cycle_library.py::test_percentile_ranks_use_midpoints_for_ties
+PASSED tests/test_cycle_library.py::test_features_reads_pump_instead_of_rise
+PASSED tests/test_cycle_library.py::test_nearest_filters_overlap_and_missing_features_and_breaks_ties_by_id
+PASSED tests/test_cycle_library.py::test_open_cycle_matching_job_at_ci_scale
+PASSED tests/test_cycle_library.py::test_pump_window_for_zero_and_short_rise_cycles
+PASSED tests/test_cycle_library.py::test_cycle_pump_refresh_dry_run_apply_and_resume
+PASSED tests/test_cycle_library.py::test_pump_start_equals_top_and_mixed_minute_hourly_oi
+PASSED tests/test_cycle_trade.py::test_cycles_sql_includes_stale_and_omits_posthoc_columns
+PASSED tests/test_cycle_trade.py::test_hourly_publish_delay_13m_rule
+PASSED tests/test_cycle_trade.py::test_primary_anchor_three_closed_hours_and_second_wave
+PASSED tests/test_cycle_trade.py::test_primary_anchor_staircase_second_high_resets_clock
+PASSED tests/test_cycle_trade.py::test_primary_anchor_never_reached
+PASSED tests/test_cycle_trade.py::test_secondary_anchor_starts_at_trigger_plus_1h16m
+PASSED tests/test_cycle_trade.py::test_features_at_t_coin_oi_and_no_future_rows_used
+PASSED tests/test_cycle_trade.py::test_outcome_math_and_new_high_10_boundary
+PASSED tests/test_cycle_trade.py::test_funding_sum_settlements_and_sensitivity
+PASSED tests/test_cycle_trade.py::test_fill_rules_e2_plus_18m_and_minute_plus_5m
+PASSED tests/test_cycle_trade.py::test_bracket_first_touch_sl_tp_both_in_one_bar_and_time_exit
+PASSED tests/test_cycle_trade.py::test_exit_path_coverage_95_pct_threshold
+PASSED tests/test_cycle_trade.py::test_e1_top_watch_publish_delay_and_e3_coin_oi_1h16m
+PASSED tests/test_cycle_trade.py::test_pool_cutoff_requires_7d_plus_16m_and_overlap_exclusion
+PASSED tests/test_cycle_trade.py::test_part_b_matcher_small_pool_skip_and_models
+PASSED tests/test_cycle_trade.py::test_f1_library_filter_and_small_pool_fallback
+PASSED tests/test_cycle_trade.py::test_twelve_variant_grid_fixed_peers_forced_close_and_btc_eth_excluded
+PASSED tests/test_cycle_trade.py::test_cluster_bootstrap_pools_trades_across_days
+PASSED tests/test_cycle_trade.py::test_holdout_three_tier_verdict_and_f1_f0_pairing
+PASSED tests/test_cycle_trade.py::test_e1_live_audit_and_late_liquidations
+PASSED tests/test_cycle_trade.py::test_gap_skipping_anchors_outcomes_and_trades
+PASSED tests/test_cycle_trade.py::test_merge_minute_rows_dedups_and_prefers_primary
+PASSED tests/test_cycle_trade.py::test_throttled_reader_cycle_first_chunk_cache_and_max_queries
+PASSED tests/test_cycle_trade.py::test_lru_cache_cap_eviction_and_cache_size_invariance
+PASSED tests/test_cycle_trade.py::test_render_report_includes_audit_sections_and_unreliable_e1
+PASSED tests/test_demo_trading.py::test_tick_rounding_is_outward[long-expected0]
+PASSED tests/test_demo_trading.py::test_tick_rounding_is_outward[short-expected1]
+PASSED tests/test_demo_trading.py::test_contract_size_rounds_down_and_enforces_minimum
+PASSED tests/test_demo_trading.py::test_prefer_linked_algo_over_price_and_time_match
+PASSED tests/test_demo_trading.py::test_close_with_failed_trigger_lookup_is_retried_by_backfill
+PASSED tests/test_demo_trading.py::test_algo_falls_back_when_history_and_entry_ids_differ[tp]
+PASSED tests/test_demo_trading.py::test_algo_falls_back_when_history_and_entry_ids_differ[sl]
+PASSED tests/test_demo_trading.py::test_auto_trader_reconciles_ambiguous_placement_without_retry
+PASSED tests/test_desk.py::test_desk_http
+PASSED tests/test_desk.py::test_is_hint_avoid_edges
+PASSED tests/test_desk.py::test_star_color_priority
+PASSED tests/test_desk.py::test_choose_default_symbol
+PASSED tests/test_desk.py::test_desk_old_cache_with_rank_and_ranks_deserializes_and_no_read_latest_up
+PASSED tests/test_desk.py::test_build_feed_ordering_kinds_and_short_sign
+PASSED tests/test_desk.py::test_build_heat_rows_bounds
+PASSED tests/test_desk.py::test_derive_bot_header_status_three_states
+PASSED tests/test_desk.py::test_desk_queries
+PASSED tests/test_drop_feature_aggregates.py::test_rollback_contains_the_three_complete_legacy_aggregate_definitions
+PASSED tests/test_drop_feature_aggregates.py::test_drop_is_narrow_and_ci_discovers_its_matching_rollback
+PASSED tests/test_drop_feature_aggregates.py::test_pause_wait_remove_and_drop_are_six_ordered_independent_transactions
+PASSED tests/test_drop_feature_aggregates_integration.py::test_drop_roundtrip_preserves_other_aggregates_and_matches_fresh_schema
+PASSED tests/test_fall_labels.py::test_classify_f1_waterfall_and_coin_oi_metrics
+PASSED tests/test_fall_labels.py::test_classify_f2_stairstep_by_duration_and_by_nonsqueeze_bounce
+PASSED tests/test_fall_labels.py::test_classify_f3_squeeze_bounce_and_precedence_over_f1_f2
+PASSED tests/test_fall_labels.py::test_classify_f4_sideways_and_f5_other
+PASSED tests/test_fall_labels.py::test_bounce_window_strictly_trough_to_peak_excludes_subsequent_drop
+PASSED tests/test_fall_labels.py::test_dynamic_price_only_fallback_skips_f3
+PASSED tests/test_fall_labels.py::test_skip_when_low_at_missing_or_not_after_extreme_at
+PASSED tests/test_fall_labels.py::test_select_cycle_s_t_deterministic_priority_and_tiebreakers
+PASSED tests/test_fall_labels.py::test_compute_and_store_fall_label_sets_timeout_and_skips_when_already_set
+PASSED tests/test_fall_labels.py::test_migration_mirrored_verbatim_in_init_db
+PASSED tests/test_fall_labels.py::test_finish_snapshot_backfill_and_api_stf_integration
+PASSED tests/test_feed_episodes_integration.py::test_insert_feed_episode_round_trips_and_repeats_are_noops
+PASSED tests/test_integration.py::test_database_retention_durable_dedup_and_latest
+PASSED tests/test_integration.py::test_real_redis_trade_stream_is_complete_ordered_and_latest_coalesced
+PASSED tests/test_jev_v3.py::test_jev_v3_request_both_directions_no_tp10_and_strict_gates
+PASSED tests/test_jev_v3.py::test_rule_top2_priority_both_short_first_and_one_per_symbol
+PASSED tests/test_jev_v3.py::test_record_jev_decision_saves_rule_and_random_picks_on_no_key
+PASSED tests/test_jev_v3.py::test_v3_shadow_uses_x2_and_e1a_and_scoreboard_excludes_v2
+PASSED tests/test_jev_v3.py::test_sl_only_rounding_and_okx_place_order_body
+PASSED tests/test_jev_v3.py::test_okx_client_sl_only_place_order_and_conditional_algo_history
+PASSED tests/test_jev_v3.py::test_executor_order_source_routing_short_above_ref_high_and_signal_exits
+PASSED tests/test_jev_v3.py::test_runtime_obs_syms_only_long_and_counts_both_auto_sources
+PASSED tests/test_jev_v3.py::test_exchange_bot_jev_route_removed_returns_404
+PASSED tests/test_jev_v3.py::test_jev_v3_migration_verbatim_in_init_db
+PASSED tests/test_jev_v3.py::test_jev_v3_migration_idempotent_and_rollback
+PASSED tests/test_jev_v3.py::test_v3_scoreboard_dedup_consecutive_repeats_and_old_row_fallback
+PASSED tests/test_jev_v3.py::test_v3_scoreboard_dedup_cooldown_and_open_trade_gate
+PASSED tests/test_jev_v3.py::test_v3_scoreboard_dedup_arms_directions_and_t4_both_independent
+PASSED tests/test_jev_v3.py::test_v3_scoreboard_dedup_censored_first_pick_blocks_repeats_48h
+PASSED tests/test_jev_v3.py::test_v3_scoreboard_dedup_skipped_does_not_block_or_inflate_raw_n
+PASSED tests/test_jev_v3.py::test_v3_scoreboard_sample_insufficient_requires_n30_and_10_days
+PASSED tests/test_liquidation_replay.py::test_liquidation_replay_seconds_defaults_to_ten_minutes
+PASSED tests/test_liquidation_replay.py::test_old_ws_liquidation_is_stored_and_not_quality_checked
+PASSED tests/test_liquidation_replay.py::test_high_water_allows_same_timestamp_and_flags_beyond_tolerance
+PASSED tests/test_liquidation_replay.py::test_rest_backfill_does_not_move_the_ws_high_water
+PASSED tests/test_liquidation_replay.py::test_replay_counter_rolls_last_minute_into_pipeline_status
+PASSED tests/test_liquidation_replay.py::test_feed_connections_pass_through_pipeline_status
+PASSED tests/test_liquidation_replay.py::test_high_water_is_pruned_when_a_symbol_leaves
+PASSED tests/test_live_auto.py::test_live_lock_constant_and_okx_adapter_write_allowlist
+PASSED tests/test_live_auto.py::test_contract_size_notional_cap_and_min_size
+PASSED tests/test_live_auto.py::test_live_disarmed_no_okx_calls_and_disarmed_active_reconciles
+PASSED tests/test_live_auto.py::test_live_armed_side_filter_equal_split_min_size_and_always_set_leverage
+PASSED tests/test_live_auto.py::test_live_key_check_failure_disarms_and_opens_nothing[bad_cfg0]
+PASSED tests/test_live_auto.py::test_live_key_check_failure_disarms_and_opens_nothing[bad_cfg1]
+PASSED tests/test_live_auto.py::test_live_key_check_failure_disarms_and_opens_nothing[bad_cfg2]
+PASSED tests/test_live_auto.py::test_live_key_check_failure_disarms_and_opens_nothing[bad_cfg3]
+PASSED tests/test_live_auto.py::test_live_daily_stop_counts_auto_unrealized_and_fails_closed
+PASSED tests/test_live_auto.py::test_live_consecutive_errors_disarm_breaks_loop_and_success_resets
+PASSED tests/test_live_auto.py::test_runtime_live_exit_obs_chooser_cadence_and_isolated_live_tick
+PASSED tests/test_live_auto.py::test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm
+PASSED tests/test_live_auto.py::test_live_auto_migration_verbatim_in_init_db
+PASSED tests/test_live_auto.py::test_live_auto_migration_roundtrip_and_check_constraint
+PASSED tests/test_live_auto.py::test_live_auto_sizing_and_set_leverage_1x_to_20x[10000.0-10000.0-1-expected_size0]
+PASSED tests/test_live_auto.py::test_live_auto_sizing_and_set_leverage_1x_to_20x[10000.0-10000.0-2-expected_size1]
+PASSED tests/test_live_auto.py::test_live_auto_sizing_and_set_leverage_1x_to_20x[10000.0-10000.0-3-expected_size2]
+PASSED tests/test_live_auto.py::test_live_auto_sizing_and_set_leverage_1x_to_20x[10000.0-10000.0-20-expected_size3]
+PASSED tests/test_live_auto.py::test_live_auto_sizing_and_set_leverage_1x_to_20x[1000.0-1000.0-1-expected_size4]
+PASSED tests/test_live_auto.py::test_live_auto_sizing_and_set_leverage_1x_to_20x[1000.0-1000.0-5-expected_size5]
+PASSED tests/test_live_auto.py::test_live_auto_sizing_and_set_leverage_1x_to_20x[120.0-120.0-1-expected_size6]
+PASSED tests/test_live_auto.py::test_live_auto_sizing_and_set_leverage_1x_to_20x[120.0-120.0-5-expected_size7]
+PASSED tests/test_live_auto.py::test_live_auto_sizing_and_set_leverage_1x_to_20x[92.0-92.0-1-expected_size8]
+PASSED tests/test_live_auto.py::test_live_auto_sizing_and_set_leverage_1x_to_20x[92.0-92.0-5-expected_size9]
+PASSED tests/test_live_auto.py::test_live_auto_insufficient_margin_skips_before_exchange_write
+PASSED tests/test_live_auto.py::test_live_auto_invalid_leverage_refused[0]
+PASSED tests/test_live_auto.py::test_live_auto_invalid_leverage_refused[21]
+PASSED tests/test_live_auto.py::test_live_auto_invalid_leverage_refused[-1]
+PASSED tests/test_live_auto.py::test_live_auto_invalid_leverage_refused[1.5]
+PASSED tests/test_live_auto.py::test_live_auto_invalid_leverage_refused[2]
+PASSED tests/test_live_auto.py::test_live_auto_invalid_leverage_refused[True]
+PASSED tests/test_live_auto.py::test_live_auto_invalid_leverage_refused[False]
+PASSED tests/test_live_auto.py::test_live_auto_invalid_leverage_refused[None]
+PASSED tests/test_live_auto.py::test_okx_client_set_leverage_sends_requested_lever
+PASSED tests/test_live_auto.py::test_live_auto_leverage_migration_verbatim_in_init_db
+PASSED tests/test_live_auto.py::test_live_auto_leverage_migration_roundtrip_and_check_constraint
+PASSED tests/test_live_auto.py::test_executor_equal_split_uncapped_ignores_pct_and_handles_fifth_slot[1000.0-1000.0-pct0-1-expected_size0]
+PASSED tests/test_live_auto.py::test_executor_equal_split_uncapped_ignores_pct_and_handles_fifth_slot[120.0-120.0-pct1-1-expected_size1]
+PASSED tests/test_live_auto.py::test_executor_equal_split_uncapped_ignores_pct_and_handles_fifth_slot[92.0-92.0-pct2-1-expected_size2]
+PASSED tests/test_live_auto.py::test_executor_equal_split_uncapped_ignores_pct_and_handles_fifth_slot[92.0-92.0-pct3-1-expected_size3]
+PASSED tests/test_live_auto.py::test_executor_equal_split_uncapped_ignores_pct_and_handles_fifth_slot[92.0-18.0-pct4-20-expected_size4]
+PASSED tests/test_live_auto.py::test_executor_equal_split_fails_closed_when_total_eq_non_positive
+PASSED tests/test_live_auto.py::test_live_auto_per_contract_leverage_clamp_no_error_no_disarm
+PASSED tests/test_live_auto.py::test_live_auto_five_positions_cap_opens_fifth_skips_sixth
+PASSED tests/test_live_auto.py::test_chooser_five_position_cadence_and_open_positions_available
+PASSED tests/test_live_auto.py::test_live_auto_20x_migration_verbatim_in_init_db_and_ci_order
+PASSED tests/test_live_auto.py::test_live_auto_20x_migration_roundtrip_and_check_constraints
+PASSED tests/test_live_auto.py::test_live_invariants_cl_ord_id_byte_identity_and_minute_reconcile
+PASSED tests/test_live_auto.py::test_live_auto_performance_aggregate_and_cache
+PASSED tests/test_live_auto.py::test_live_auto_performance_zero_closed_and_total_pct_guard
+PASSED tests/test_live_risk_settings.py::test_live_risk_settings_migration_verbatim_in_init_db_and_ci
+PASSED tests/test_live_risk_settings.py::test_live_risk_settings_migration_roundtrip_and_check_constraints
+PASSED tests/test_live_risk_settings.py::test_executor_side_leverage_inst_clamp_and_equal_split_by_setting
+PASSED tests/test_live_risk_settings.py::test_executor_uses_configured_daily_loss_pct_and_cooldown_hours
+PASSED tests/test_live_risk_settings.py::test_runtime_uses_jev_max_positions_setting_for_chooser_and_open_slots
+PASSED tests/test_live_risk_settings.py::test_api_risk_param_clamps_and_confirm_only_on_risk_increases_while_armed
+PASSED tests/test_long_short_features.py::test_freshness_boundaries_and_independent_metrics[600-VALID-all_accounts-account_ls]
+PASSED tests/test_long_short_features.py::test_freshness_boundaries_and_independent_metrics[600-VALID-top_accounts-top_account_ls]
+PASSED tests/test_long_short_features.py::test_freshness_boundaries_and_independent_metrics[600-VALID-top_positions-top_position_ls]
+PASSED tests/test_long_short_features.py::test_freshness_boundaries_and_independent_metrics[601-STALE-all_accounts-account_ls]
+PASSED tests/test_long_short_features.py::test_freshness_boundaries_and_independent_metrics[601-STALE-top_accounts-top_account_ls]
+PASSED tests/test_long_short_features.py::test_freshness_boundaries_and_independent_metrics[601-STALE-top_positions-top_position_ls]
+PASSED tests/test_long_short_features.py::test_missing_and_old_schema_api_defaults
+PASSED tests/test_long_short_features.py::test_position_ratio_is_not_collected_in_candles_only_mode
+PASSED tests/test_long_short_features.py::test_delayed_observation_invalidation_range_and_normal_noop
+PASSED tests/test_long_short_features.py::test_delayed_observations_coalesce_and_normal_batch_has_no_statement
+PASSED tests/test_m2.py::test_seven_categories_contract_units_and_quality
+PASSED tests/test_m2.py::test_missing_stale_zero_and_candle_gap
+PASSED tests/test_m2.py::test_shared_representation_and_vectors
+PASSED tests/test_m2.py::test_analysis_persists_result_and_snapshot
+PASSED tests/test_m2.py::test_analysis_failure_is_persisted_and_sanitized[timeline]
+PASSED tests/test_m2.py::test_analysis_failure_is_persisted_and_sanitized[model]
+PASSED tests/test_m2.py::test_analysis_failure_is_persisted_and_sanitized[missing]
+PASSED tests/test_m2.py::test_analysis_failure_is_persisted_and_sanitized[timeout]
+PASSED tests/test_m2.py::test_analysis_cancelled_work_and_admission_limits
+PASSED tests/test_m2.py::test_embedding_sdk_dimensions_and_validation
+PASSED tests/test_m2.py::test_case_save_atomic_vector_and_completed_task_requirement
+PASSED tests/test_m2.py::test_search_filters_model_representation_container_and_threshold
+PASSED tests/test_m2.py::test_scheduler_job_registration_and_shutdown
+PASSED tests/test_m2.py::test_features_api_and_openapi
+PASSED tests/test_m2.py::test_features_api_builds_dynamic_time_bounds
+PASSED tests/test_m2.py::test_task_case_search_and_container_api_errors
+PASSED tests/test_m2.py::test_legacy_opportunity_routes_are_gone
+PASSED tests/test_m2.py::test_analysis_case_container_and_search_success_paths
+PASSED tests/test_m2.py::test_error_quality_logs_reduce_score
+PASSED tests/test_m2.py::test_scheduler_requires_pool_capacity
+PASSED tests/test_m2.py::test_real_langchain_and_openai_sdk_with_mock_transport
+PASSED tests/test_mark_index_candles_integration.py::test_online_migration_revision_and_no_invalidation
+PASSED tests/test_mark_index_candles_integration.py::test_gap_query_listing_floor_and_empty_exclusion
+PASSED tests/test_mark_index_candles_integration.py::test_count_first_gaps_equal_old_query_across_boundaries
+PASSED tests/test_migrations_existing.py::test_all_migrations_preserve_existing_rows_and_first_replays
+PASSED tests/test_migrations_existing.py::test_unique_migration_refuses_existing_duplicates_without_deleting
+PASSED tests/test_migrations_existing.py::test_first_upgrade_from_legacy_schema_with_rows_and_no_new_objects
+PASSED tests/test_migrations_existing.py::test_pending_since_migration_is_fast_additive_and_old_writes_work
+PASSED tests/test_migrations_existing.py::test_unique_migration_with_old_writer_running
+PASSED tests/test_mover_cases_migration.py::test_mover_case_columns_are_idempotent_and_ordered_after_both_tables
+PASSED tests/test_oi_acceleration_24h.py::test_hand_computed_log_changes[values0-8.701137698962965]
+PASSED tests/test_oi_acceleration_24h.py::test_hand_computed_log_changes[values1--8.701137698962965]
+PASSED tests/test_oi_acceleration_24h.py::test_hand_computed_log_changes[values2-0]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[ABSENT-ENDPOINT_MISSING-0]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[ABSENT-ENDPOINT_MISSING--720]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[ABSENT-ENDPOINT_MISSING--1440]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[STALE-ENDPOINT_STALE-0]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[STALE-ENDPOINT_STALE--720]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[STALE-ENDPOINT_STALE--1440]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[None-ENDPOINT_INVALID-0]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[None-ENDPOINT_INVALID--720]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[None-ENDPOINT_INVALID--1440]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[INVALID-ENDPOINT_INVALID-0]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[INVALID-ENDPOINT_INVALID--720]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[INVALID-ENDPOINT_INVALID--1440]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[MISSING-ENDPOINT_INVALID-0]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[MISSING-ENDPOINT_INVALID--720]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[MISSING-ENDPOINT_INVALID--1440]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[NAN-ENDPOINT_INVALID-0]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[NAN-ENDPOINT_INVALID--720]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[NAN-ENDPOINT_INVALID--1440]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[INF-ENDPOINT_INVALID-0]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[INF-ENDPOINT_INVALID--720]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[INF-ENDPOINT_INVALID--1440]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[NULL_OI-ENDPOINT_INVALID-0]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[NULL_OI-ENDPOINT_INVALID--720]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[NULL_OI-ENDPOINT_INVALID--1440]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[ZERO-ZERO_BASE-0]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[ZERO-ZERO_BASE--720]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[ZERO-ZERO_BASE--1440]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[NEGATIVE-ZERO_BASE-0]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[NEGATIVE-ZERO_BASE--720]
+PASSED tests/test_oi_acceleration_24h.py::test_status_from_every_endpoint[NEGATIVE-ZERO_BASE--1440]
+PASSED tests/test_oi_acceleration_24h.py::test_mixed_endpoint_precedence[0]
+PASSED tests/test_oi_acceleration_24h.py::test_mixed_endpoint_precedence[1]
+PASSED tests/test_oi_acceleration_24h.py::test_mixed_endpoint_precedence[2]
+PASSED tests/test_oi_acceleration_24h.py::test_exact_half_endpoints_no_lookahead_and_finality
+PASSED tests/test_oi_acceleration_24h.py::test_only_explicit_24h_selection_emits_fields[windows0-False]
+PASSED tests/test_oi_acceleration_24h.py::test_only_explicit_24h_selection_emits_fields[windows1-False]
+PASSED tests/test_oi_acceleration_24h.py::test_only_explicit_24h_selection_emits_fields[windows2-True]
+PASSED tests/test_oi_acceleration_24h.py::test_only_explicit_24h_selection_emits_fields[windows3-True]
+PASSED tests/test_oi_acceleration_24h.py::test_extreme_positive_double_values_do_not_overflow_ratios
+PASSED tests/test_oi_acceleration_24h.py::test_api_selection_preserves_one_sql_statement[None-True]
+PASSED tests/test_oi_acceleration_24h.py::test_api_selection_preserves_one_sql_statement[24h-True]
+PASSED tests/test_oi_acceleration_24h.py::test_api_selection_preserves_one_sql_statement[1h,6h-False]
+PASSED tests/test_oi_acceleration_24h.py::test_api_selection_preserves_one_sql_statement[72h-False]
+PASSED tests/test_oi_acceleration_24h_integration.py::test_random_double_oi_matches_sql_ln_with_absolute_1e_9_tolerance
+PASSED tests/test_okx_account.py::test_signing
+PASSED tests/test_okx_account.py::test_write_allowlist_and_live_refusal
+PASSED tests/test_okx_account.py::test_post_signature_exact_order_and_safe_rejection[0-None]
+PASSED tests/test_okx_account.py::test_post_signature_exact_order_and_safe_rejection[0-long]
+PASSED tests/test_okx_account.py::test_post_signature_exact_order_and_safe_rejection[1-None]
+PASSED tests/test_okx_account.py::test_post_signature_exact_order_and_safe_rejection[1-long]
+PASSED tests/test_okx_account.py::test_order_formats_small_ticks_and_exponent_form_size
+PASSED tests/test_okx_account.py::test_key_store_shares_ai_cipher
+PASSED tests/test_okx_account.py::test_key_guards_and_missing_account
+PASSED tests/test_okx_account.py::test_demo_bot_routes_removed_return_404
+PASSED tests/test_okx_account.py::test_exchange_list_and_unavailable_adapters
+PASSED tests/test_okx_account.py::test_registered_adapter_uses_same_routes_and_separate_cache
+PASSED tests/test_okx_account.py::test_failed_validation_leaves_slot_empty[withdraw-400-\u8fd9\u4e2a\u5bc6\u94a5\u5e26\u63d0\u73b0\u6743\u9650\uff0c\u4e0d\u80fd\u4fdd\u5b58\u3002]
+PASSED tests/test_okx_account.py::test_failed_validation_leaves_slot_empty[auth-400-OKX \u62d2\u7edd\u4e86\u8fd9\u4e2a\u5bc6\u94a5\uff1aInvalid key]
+PASSED tests/test_okx_account.py::test_failed_validation_leaves_slot_empty[network-502-\u65e0\u6cd5\u8bfb\u53d6 OKX \u54cd\u5e94]
+PASSED tests/test_okx_account.py::test_account_mapping_cache_failure_and_delete
+PASSED tests/test_okx_account.py::test_fills_follows_after_cursor_and_caps_at_five_pages
+PASSED tests/test_okx_account.py::test_live_key_requires_permissions_and_bound_ip[config0-\u5b9e\u76d8\u5bc6\u94a5\u5fc5\u987b\u7ed1\u5b9a\u670d\u52a1\u5668\u51fa\u53e3 IP\uff0c\u8bf7\u5728 OKX \u7ed1\u5b9a\u540e\u91cd\u8bd5\u3002]
+PASSED tests/test_okx_account.py::test_live_key_requires_permissions_and_bound_ip[config1-\u8bfb\u4e0d\u5230\u8fd9\u4e2a\u5bc6\u94a5\u7684\u6743\u9650\uff0c\u65e0\u6cd5\u786e\u8ba4\u5b89\u5168\uff0c\u672a\u4fdd\u5b58\u3002]
+PASSED tests/test_okx_account.py::test_live_key_requires_permissions_and_bound_ip[config2-\u8bfb\u4e0d\u5230\u8fd9\u4e2a\u5bc6\u94a5\u7684\u6743\u9650\uff0c\u65e0\u6cd5\u786e\u8ba4\u5b89\u5168\uff0c\u672a\u4fdd\u5b58\u3002]
+PASSED tests/test_okx_account.py::test_contracts_and_account_caches_on_live_slot
+PASSED tests/test_okx_account.py::test_net_position_reports_operable_direction[2-long]
+PASSED tests/test_okx_account.py::test_net_position_reports_operable_direction[-2-short]
+PASSED tests/test_phase.py::test_transitions[tail0-expected0]
+PASSED tests/test_phase.py::test_transitions[tail1-expected1]
+PASSED tests/test_phase.py::test_transitions[tail2-expected2]
+PASSED tests/test_phase.py::test_transitions[tail3-expected3]
+PASSED tests/test_phase.py::test_range_without_oi_and_missing_input
+PASSED tests/test_phase.py::test_cycle_joint_numbers_and_warmup_walk
+PASSED tests/test_phase.py::test_timing_and_rubik_paging
+PASSED tests/test_phase.py::test_hourly_funding_pages_cover_14_days_and_drop_partial_oldest
+PASSED tests/test_phase.py::test_locked_slot_does_not_start_run
+PASSED tests/test_phase.py::test_history_candle_cursor
+PASSED tests/test_phase.py::test_cycle_derivation_and_snapshots
+PASSED tests/test_phase.py::test_next_base_and_above_preserve_confirmed_phases
+PASSED tests/test_phase_hourly.py::test_hourly_transition_parity[tail0]
+PASSED tests/test_phase_hourly.py::test_hourly_transition_parity[tail1]
+PASSED tests/test_phase_hourly.py::test_hourly_transition_parity[tail2]
+PASSED tests/test_phase_hourly.py::test_hourly_transition_parity[tail3]
+PASSED tests/test_phase_hourly.py::test_hourly_edges_and_gap_with_real_windows
+PASSED tests/test_phase_hourly.py::test_first_ready_hour_above_threshold_is_not_a_launch
+PASSED tests/test_phase_hourly.py::test_60_day_series_with_outage_still_launches_and_closes
+PASSED tests/test_phase_hourly.py::test_price_window_expires_during_outage_while_active_cycle_survives
+PASSED tests/test_phase_hourly.py::test_funding_uses_hourly_rate_and_time_bounded_mean
+PASSED tests/test_phase_hourly.py::test_prune_deleted_hours_sql_bounds_feature_hourly
+PASSED tests/test_phase_hourly.py::test_hourly_writer_live_history_and_cycles_http
+PASSED tests/test_phase_hourly.py::test_hourly_phase_runtime_289_by_60_days
+PASSED tests/test_phase_hourly.py::test_production_shaped_full_fill_with_outage
+PASSED tests/test_pick_slots.py::test_migration_mirrored_verbatim_and_rollback_present
+PASSED tests/test_pick_slots.py::test_hard_bans_long_and_short_and_active_exit_signal_entry_ban
+PASSED tests/test_pick_slots.py::test_build_candidates_rise_types_only_and_s4_gates
+PASSED tests/test_pick_slots.py::test_candidate_ordering_tier_rise_and_first_at_tiebreak
+PASSED tests/test_pick_slots.py::test_slot_to_item_sample_badge_threshold
+PASSED tests/test_pick_slots.py::test_jev_v3_request_and_parse_gate
+PASSED tests/test_pick_slots.py::test_null_chooser_and_jev_chooser_errors_timeout_and_breaker
+PASSED tests/test_pick_slots.py::test_exit_signal_precedence_and_stale_signal_guard
+PASSED tests/test_pick_slots.py::test_three_shadow_counterfactuals_causal_exit_bar_and_uncapped
+PASSED tests/test_pick_slots.py::test_reconcile_exit_signal_double_close_guard_and_t3_warning
+PASSED tests/test_pick_slots.py::test_pick_slots_tick_never_holds_db_lock_during_jev_http
+PASSED tests/test_pick_slots.py::test_auto_trader_live_long_and_short_max_two_and_cooldown
+PASSED tests/test_pick_slots.py::test_jev_key_store_isolation_and_routes_masking_no_store
+PASSED tests/test_pick_slots.py::test_partial_null_price_minute_falls_back_to_prev_valid
+PASSED tests/test_pick_slots.py::test_force_custom_plan_executed_in_slots_chooser_and_exit_signals
+PASSED tests/test_pick_slots.py::test_slot_x2_migration_mirror_rollback_and_sql_casts
+PASSED tests/test_pick_slots.py::test_simulate_long_x2_sl_before_top_exit_same_minute_and_carry_sign
+PASSED tests/test_pick_slots.py::test_simulate_long_x2_top_exit_timing_negative_funding_and_no_lookahead
+PASSED tests/test_pick_slots.py::test_simulate_long_x2_time_exit_no_tp_and_coverage_censoring
+PASSED tests/test_pick_slots.py::test_compute_long_x2_alt_baseline
+PASSED tests/test_quality_overview.py::test_integrity_tick_records_every_run_and_trims_to_96[pass]
+PASSED tests/test_quality_overview.py::test_integrity_tick_records_every_run_and_trims_to_96[fail]
+PASSED tests/test_quality_overview.py::test_integrity_tick_records_every_run_and_trims_to_96[error]
+PASSED tests/test_quality_overview.py::test_redis_failure_never_breaks_completed_integrity_job[lpush]
+PASSED tests/test_quality_overview.py::test_redis_failure_never_breaks_completed_integrity_job[ltrim]
+PASSED tests/test_quality_overview.py::test_queue_timeout_records_unknown_queue_instead_of_zero
+PASSED tests/test_quality_overview.py::test_overview_silence_late_split_union_suppression_and_hour_cache
+PASSED tests/test_quality_overview.py::test_history_failure_is_unknown_while_live_queue_and_events_survive
+PASSED tests/test_quality_overview.py::test_hour_timeout_keeps_finished_cache_and_other_parts
+PASSED tests/test_quality_overview.py::test_queue_and_whole_budget_timeout_return_null_parts
+PASSED tests/test_quality_overview.py::test_overview_reads_recorded_history_newest_first
+PASSED tests/test_quality_overview.py::test_degraded_overview_is_not_cached_and_next_request_recovers[history]
+PASSED tests/test_quality_overview.py::test_degraded_overview_is_not_cached_and_next_request_recovers[queue]
+PASSED tests/test_quality_overview.py::test_degraded_overview_is_not_cached_and_next_request_recovers[events]
+PASSED tests/test_recent_invalidation_lane.py::test_inclusive_split_assigns_boundary_only_to_recent[first0-last0-None-recent0]
+PASSED tests/test_recent_invalidation_lane.py::test_inclusive_split_assigns_boundary_only_to_recent[first1-last1-history1-None]
+PASSED tests/test_recent_invalidation_lane.py::test_inclusive_split_assigns_boundary_only_to_recent[first2-last2-history2-recent2]
+PASSED tests/test_recent_invalidation_lane.py::test_invalidate_splits_one_bulk_upsert_per_table_and_keeps_intersection
+PASSED tests/test_recent_invalidation_lane.py::test_acknowledgement_is_whitelisted_and_lane_specific[feature_invalidations]
+PASSED tests/test_recent_invalidation_lane.py::test_acknowledgement_is_whitelisted_and_lane_specific[feature_invalidations_recent]
+PASSED tests/test_recent_invalidation_lane.py::test_recent_lane_wins_over_startup_and_history_with_a_tight_cap
+PASSED tests/test_recent_invalidation_lane.py::test_both_lanes_ack_their_own_tables_and_failed_work_is_not_acked
+PASSED tests/test_recent_invalidation_lane.py::test_queue_readers_include_both_lanes_and_decode_recent_json
+PASSED tests/test_recent_invalidation_lane.py::test_old_integrity_run_without_recent_queue_still_validates
+PASSED tests/test_recent_invalidation_lane.py::test_minute_read_feature_has_no_other_feature_row_dependency
+PASSED tests/test_reference_symbols_api.py::test_mode_put_get_idempotence_effective_minute_and_auth
+PASSED tests/test_reference_symbols_api.py::test_put_candles_only_shows_the_mode_after_it_is_effective
+PASSED tests/test_review1_units.py::test_collection_floor_caches_missing_and_known_and_observes_first_trade
+PASSED tests/test_review1_units.py::test_missing_candle_exhausts_three_separate_sweeps
+PASSED tests/test_review1_units.py::test_transient_empty_history_floor_expires_and_listing_time_wins
+PASSED tests/test_review1_units.py::test_candle_retry_memory_bound_is_one_byte_per_symbol_minute
+PASSED tests/test_review1_units.py::test_liquidation_path_does_not_depend_on_okx_host
+PASSED tests/test_rolling_features_api.py::test_default_windows_one_query_and_oldest_endpoint
+PASSED tests/test_rolling_features_api.py::test_requested_windows_empty_history_and_inclusive_range
+PASSED tests/test_rolling_features_api.py::test_bad_range_or_windows_do_not_query[changes0]
+PASSED tests/test_rolling_features_api.py::test_bad_range_or_windows_do_not_query[changes1]
+PASSED tests/test_rolling_features_api.py::test_bad_range_or_windows_do_not_query[changes2]
+PASSED tests/test_rolling_features_api.py::test_bad_range_or_windows_do_not_query[changes3]
+PASSED tests/test_rolling_features_api.py::test_bad_range_or_windows_do_not_query[changes4]
+PASSED tests/test_rolling_features_api.py::test_bad_range_or_windows_do_not_query[changes5]
+PASSED tests/test_rolling_features_api.py::test_bad_range_or_windows_do_not_query[changes6]
+PASSED tests/test_rolling_features_api.py::test_bad_range_or_windows_do_not_query[changes7]
+PASSED tests/test_rolling_features_api.py::test_exact_24h_range_accepted
+PASSED tests/test_rolling_features_api.py::test_existing_auth_applies
+PASSED tests/test_rolling_features_api.py::test_route_passes_explicit_aware_now
+PASSED tests/test_rolling_features_api.py::test_route_uses_configured_depth_base[1000-VALID]
+PASSED tests/test_rolling_features_api.py::test_route_uses_configured_depth_base[1500-LOW_BASE]
+PASSED tests/test_rolling_features_api.py::test_reference_minute_suppresses_trade_window_but_keeps_other_groups
+PASSED tests/test_short_slots.py::test_short_eligibility_gates_and_no_live_ls_recheck
+PASSED tests/test_short_slots.py::test_t4_banned_from_long_and_uncapped_short_confirmation
+PASSED tests/test_short_slots.py::test_t4_newest_first_ordering_long_order_unchanged_and_jev_signal_age_h
+PASSED tests/test_short_slots.py::test_jev_v3_includes_both_long_and_short_slots_with_fixed_directions
+PASSED tests/test_short_slots.py::test_api_picks_slots_exposes_candidate_pool_from_redis
+PASSED tests/test_short_slots.py::test_runtime_jev_v3_passes_full_unified_pool_and_triggers_on_any_change
+PASSED tests/test_top_warning.py::test_close_timestamp_and_inclusive_thresholds
+PASSED tests/test_top_warning.py::test_independent_window_coverage_and_current_values
+PASSED tests/test_top_warning.py::test_pump_excludes_current_low_and_requires_listing_age
+PASSED tests/test_top_warning.py::test_mocked_okx_backfill_batches_and_filters
+PASSED tests/test_top_warning.py::test_daily_skips_ratio_requests_without_a_pump
+PASSED tests/test_top_warning.py::test_backfill_skips_prelisting_windows_but_reports_missing_candles[60]
+PASSED tests/test_top_warning.py::test_backfill_skips_prelisting_windows_but_reports_missing_candles[98]
+PASSED tests/test_top_warning.py::test_live_history_cache_per_hour
+PASSED tests/test_top_warning.py::test_reference_high_pure_meme_and_eden
+PASSED tests/test_top_warning.py::test_top_warning_read_history_sql_has_lower_bounds
+PASSED tests/test_trade_batch_ingest.py::test_dedup_classification_eviction_and_commit_attribution
+PASSED tests/test_trade_batch_ingest.py::test_commit_rejects_out_of_order_admissions
+PASSED tests/test_trade_batch_ingest.py::test_forget_does_not_restore_pruned_state_on_commit
+PASSED tests/test_trade_batch_ingest.py::test_seed_outcomes[success]
+PASSED tests/test_trade_batch_ingest.py::test_seed_outcomes[error]
+PASSED tests/test_trade_batch_ingest.py::test_seed_outcomes[timeout]
+PASSED tests/test_trade_batch_ingest.py::test_batch_failure_surfaces_and_never_publishes_failed_writes[writer]
+PASSED tests/test_trade_batch_ingest.py::test_batch_failure_surfaces_and_never_publishes_failed_writes[post_commit]
+PASSED tests/test_trade_batch_ingest.py::test_full_queue_wait_raises_when_writer_dies
+PASSED tests/test_trade_batch_ingest.py::test_feed_cancellation_finishes_a_blocked_admission_in_order
+PASSED tests/test_trade_batch_ingest.py::test_backpressure_counts_writer_and_post_commit_rows_through_close
+PASSED tests/test_trade_batch_ingest.py::test_writer_flushes_trickle_at_first_row_deadline_and_ready_rows_at_size[legacy]
+PASSED tests/test_trade_batch_ingest.py::test_writer_flushes_trickle_at_first_row_deadline_and_ready_rows_at_size[batch]
+PASSED tests/test_trade_batch_ingest.py::test_reference_index_matches_historical_scan
+PASSED tests/test_trade_batch_ingest.py::test_trade_insert_parameters_match_generic_serialization
+PASSED tests/test_trade_batch_ingest_integration.py::test_recorded_callbacks_have_equivalent_durable_and_published_results[new_event_loop-asyncio]
+PASSED tests/test_trade_batch_ingest_integration.py::test_recorded_callbacks_have_equivalent_durable_and_published_results[new_event_loop-uvloop]
+PASSED tests/test_trade_shards.py::test_partition_is_disjoint_and_stable[1]
+PASSED tests/test_trade_shards.py::test_partition_is_disjoint_and_stable[2]
+PASSED tests/test_trade_shards.py::test_partition_is_disjoint_and_stable[3]
+PASSED tests/test_trade_shards.py::test_partition_is_disjoint_and_stable[4]
+PASSED tests/test_trade_shards.py::test_partition_is_disjoint_and_stable[5]
+PASSED tests/test_trade_shards.py::test_partition_is_disjoint_and_stable[6]
+PASSED tests/test_trade_shards.py::test_partition_is_disjoint_and_stable[7]
+PASSED tests/test_trade_shards.py::test_partition_is_disjoint_and_stable[8]
+PASSED tests/test_trade_shards.py::test_invalid_trade_settings[kwargs0]
+PASSED tests/test_trade_shards.py::test_invalid_trade_settings[kwargs1]
+PASSED tests/test_trade_shards.py::test_invalid_trade_settings[kwargs2]
+PASSED tests/test_trade_shards.py::test_refuses_bad_shard_start[inline-0]
+PASSED tests/test_trade_shards.py::test_refuses_bad_shard_start[separate-None]
+PASSED tests/test_trade_shards.py::test_refuses_bad_shard_start[separate--1]
+PASSED tests/test_trade_shards.py::test_refuses_bad_shard_start[separate-2]
+PASSED tests/test_trade_shards.py::test_main_channels[inline]
+PASSED tests/test_trade_shards.py::test_main_channels[separate]
+PASSED tests/test_trade_shards.py::test_same_index_waits_to_subscribe[release]
+PASSED tests/test_trade_shards.py::test_same_index_waits_to_subscribe[expiry]
+PASSED tests/test_trade_shards.py::test_owner_survives_transient_renewal_failures[1]
+PASSED tests/test_trade_shards.py::test_owner_survives_transient_renewal_failures[2]
+PASSED tests/test_trade_shards.py::test_owner_stops_when_renewal_failures_outlast_lease
+PASSED tests/test_trade_shards.py::test_owner_stops_on_rejected_renewal_before_local_deadline
+PASSED tests/test_trade_shards.py::test_symbol_and_reference_mode_switches
+PASSED tests/test_trade_shards.py::test_shard_pressure_hysteresis_and_api_status
+PASSED tests/test_trade_shards.py::test_shard_without_lease_refuses_to_subscribe
+PASSED tests/test_trade_shards.py::test_stall_process_name_is_the_shard_or_the_collector
+PASSED tests/test_trade_shards.py::test_shard_status_publishes_feed_connections
+PASSED tests/test_trade_shards.py::test_missing_floor_is_retried_and_found_floor_stays_cached
+PASSED tests/test_writer_overload.py::test_invalidation_two_bounded_statements_many_symbols
+PASSED tests/test_writer_overload.py::test_background_hysteresis_and_prices_still_run
+PASSED tests/test_writer_overload.py::test_candle_and_repair_wait_before_rest
+PASSED tests/test_writer_overload.py::test_flush_deadline_with_new_default
+PASSED tests/test_writer_overload.py::test_insert_chunks_stay_under_asyncpg_bind_limit
+PASSED tests/test_writer_overload.py::test_socket_buffers_are_bounded
+PASSED tests/test_writer_overload.py::test_trade_repair_waits_before_database_and_rest
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[False-False-False-False]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[False-False-False-True]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[False-False-True-False]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[False-False-True-True]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[False-True-False-False]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[False-True-False-True]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[False-True-True-False]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[False-True-True-True]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[True-False-False-False]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[True-False-False-True]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[True-False-True-False]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[True-False-True-True]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[True-True-False-False]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[True-True-False-True]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[True-True-True-False]
+PASSED tests/test_writer_review.py::test_only_enabled_owners_are_scheduled[True-True-True-True]
+PASSED tests/test_writer_review.py::test_recent_off_still_runs_history_only
+PASSED tests/test_writer_review.py::test_disabled_loops_do_no_work_even_when_called_directly
+PASSED tests/test_writer_review.py::test_pending_writes_alone_pause_and_resume_with_hysteresis
+PASSED tests/test_writer_review.py::test_live_only_collector_process_keeps_discovery_and_liquidation
+PASSED tests/test_writer_review.py::test_switch_environment_defaults_and_independence[TRADE_REPAIR_ENABLED-trade_repair_enabled]
+PASSED tests/test_writer_review.py::test_switch_environment_defaults_and_independence[CANDLE_REPAIR_ENABLED-candle_repair_enabled]
+PASSED tests/test_writer_review.py::test_switch_environment_defaults_and_independence[MARK_INDEX_ENABLED-mark_index_enabled]
+======== 619 passed, 3 deselected, 16382 warnings in 186.43s (0:03:06) =========
+### suite-1 test results
+
+| Report | Pass | Fail | Error | Skip |
+|---|---:|---:|---:|---:|
+| /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/backend-part/suite-1/suite-1/junit.xml | 619 | 0 | 0 | 0 |
+
