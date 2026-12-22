@@ -76,6 +76,105 @@ def test_resume_keeps_post_top_trough():
     assert complete.status == "complete" and complete.end_at == prefix[-2]["hour"]
 
 
+def test_detect_use_base_trigger_false_blocks_fight_recross_and_keeps_daily_pump():
+    """FIGHT-like 1.29x->1.30x 30d-base recross during a fall is blocked when
+    use_base_trigger=False while real 24h-low pumps still fire and keep base30.
+    """
+    baseline = [bar(i, 0.0220) for i in range(620)]
+    falling = [
+        bar(620, 0.0365),
+        bar(621, 0.0330),
+        bar(622, 0.0305),
+        bar(623, 0.0298),
+        bar(624, 0.0295, high=0.0327, low=0.0285),
+        bar(625, 0.0286, low=0.0285),  # ~1.29x base30 -> prior_base=False
+        bar(626, 0.0286, low=0.0285),  # ~1.29x base30
+        bar(627, 0.0293, low=0.0288),  # ~1.32x base30 recross; 1.028x 24h low (<1.20x)
+        bar(628, 0.0280, low=0.0278),
+    ]
+    fight_rows = baseline + falling
+    window_start = START + 625 * HOUR
+
+    # Default (OKX: use_base_trigger=True) still triggers on the base recross
+    with_base = list(detect("FIGHT-USDT-SWAP", fight_rows, start=window_start))
+    assert len(with_base) == 1
+    assert with_base[0].trigger_at == START + 627 * HOUR
+    assert with_base[0].base30 is not None
+
+    # Binance (use_base_trigger=False) blocks the FIGHT recross fake cycle
+    without_base = list(
+        detect(
+            "FIGHT-USDT-SWAP",
+            fight_rows,
+            start=window_start,
+            use_base_trigger=False,
+        )
+    )
+    assert without_base == []
+
+    # A genuine 24h-low pump (+25% off 0.0278) still triggers and records base30
+    real_pump = [bar(629, 0.0282), bar(630, 0.0350), bar(631, 0.0380)]
+    detected = list(
+        detect(
+            "FIGHT-USDT-SWAP",
+            fight_rows + real_pump,
+            start=window_start,
+            use_base_trigger=False,
+        )
+    )
+    assert len(detected) == 1
+    assert detected[0].trigger_at == START + 630 * HOUR
+    assert detected[0].base30 is not None
+    assert detected[0].base30 == pytest.approx(0.0222, rel=0.05)
+
+
+async def test_cycles_run_passes_use_base_trigger_by_venue(monkeypatch):
+    from backend.library import cycles as cycles_mod
+
+    seen: list[tuple[str, bool]] = []
+
+    def spy_detect(
+        symbol,
+        rows,
+        *,
+        start=None,
+        existing=(),
+        complete_from=None,
+        use_base_trigger=True,
+    ):
+        seen.append((symbol, use_base_trigger))
+        return iter(())
+
+    monkeypatch.setattr(cycles_mod, "detect", spy_detect)
+    monkeypatch.setattr(cycles_mod, "minute_columns", AsyncMock(return_value=[]))
+    monkeypatch.setattr(cycles_mod, "append_snapshots", AsyncMock(return_value=0))
+    monkeypatch.setattr(cycles_mod, "record_matches", AsyncMock())
+
+    hour_row = {
+        "symbol": "FIGHT-USDT-SWAP",
+        "hour": START + 10 * HOUR,
+        "close": 1.0,
+        "high": 1.0,
+        "low": 1.0,
+    }
+
+    async def fake_fetch(sql, *args):
+        if "SELECT DISTINCT symbol FROM feature_hourly" in sql:
+            return [{"symbol": "FIGHT-USDT-SWAP"}]
+        if "FROM library_cycles" in sql:
+            return []
+        if "FROM feature_hourly" in sql:
+            return [hour_row]
+        return []
+
+    fake_db = SimpleNamespace(fetch=fake_fetch)
+    now = START + 20 * HOUR + 16 * MINUTE
+
+    await run(fake_db, now, venue="binance")
+    await run(fake_db, now, venue="okx")
+    assert seen == [("FIGHT-USDT-SWAP", False), ("FIGHT-USDT-SWAP", True)]
+
+
 def test_phase_bounds():
     cycle = {
         "start_at": START,

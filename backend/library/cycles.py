@@ -359,6 +359,7 @@ async def run(db, now, *, venue: str = "okx"):
                 start=start,
                 existing=existing.get(symbol, ()),
                 complete_from=complete,
+                use_base_trigger=(venue != "binance"),
             ):
                 if min_trigger_at is not None and cycle.trigger_at < min_trigger_at:
                     continue
