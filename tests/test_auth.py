@@ -69,7 +69,6 @@ def login(client):
     [
         "/users/me",
         "/api/v1/status",
-        "/api/opportunity-model/phases/BTC-USDT-SWAP",
         "/metrics",
     ],
 )
@@ -253,7 +252,6 @@ def test_all_registered_business_routes_reject_anonymous(auth_api):
             checked.add((method, route.path))
     assert checked
     assert ("GET", "/api/v1/status") in checked
-    assert ("GET", "/api/opportunity-model/phases/{symbol}") in checked
     assert ("GET", "/metrics") in checked
     assert ("GET", "/users/me") in checked
     assert ("POST", "/auth/jwt/logout") in checked

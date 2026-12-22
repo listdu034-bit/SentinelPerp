@@ -206,54 +206,6 @@ async def test_requires_authentication():
             ).status_code == 401
 
 
-async def test_claude_analysis_uses_saved_protocol():
-    from backend.analysis.service import claude_analysis
-
-    def handler(request):
-        assert str(request.url) == "https://gateway.example/v1/messages"
-        body = json.loads(request.content)
-        assert body["model"] == "custom-model"
-        assert body["tool_choice"]["name"] == "analysis_result"
-        assert body["messages"][0]["role"] == "user"
-        return httpx.Response(
-            200,
-            json={
-                "content": [
-                    {
-                        "type": "tool_use",
-                        "name": "analysis_result",
-                        "input": {
-                            "summary": "Test",
-                            "stages": [
-                                {
-                                    "stage": "unknown",
-                                    "start_time": "2026-01-01T00:00:00Z",
-                                    "end_time": "2026-01-02T00:00:00Z",
-                                    "confidence": 0.5,
-                                    "evidence": "Mock data",
-                                }
-                            ],
-                            "turning_points": [],
-                        },
-                    }
-                ]
-            },
-        )
-
-    with transport_client(handler):
-        result = await claude_analysis(
-            config("claude", base_url="https://gateway.example"),
-            {
-                "symbol": "BTC-USDT-SWAP",
-                "start": "2026-01-01",
-                "end": "2026-01-02",
-                "observations": "[]",
-            },
-            15,
-        )
-        assert result.summary == "Test"
-
-
 @pytest.mark.parametrize("legacy_name", ["openai-key.enc", "openai_key.enc"])
 def test_production_environment_key_migration(tmp_path, legacy_name):
     from cryptography.fernet import Fernet

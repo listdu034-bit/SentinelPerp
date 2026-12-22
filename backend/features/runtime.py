@@ -9,11 +9,8 @@ from time import monotonic
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-from backend.analysis.explain import ExplanationService
-from backend.analysis.service import FeatureExtractionService
 from backend.api.pipeline import RECENT_SQL, warm_hours
 from backend.api.schemas import PipelineStatusResponse
-from backend.cases.service import CaseService, EmbeddingService
 from backend.features.calculator import MarketFeatureCalculator
 from backend.features.cvd import refresh_query as cvd_refresh_query
 from backend.features.hourly import HOURLY_LOCK, complete_window, upsert_hours
@@ -24,45 +21,9 @@ from backend.features.invalidation import (
     queue_table,
 )
 from backend.features.quality_state import queue_snapshot
-from backend.library.case_anchors import LOCK as CASE_ANCHORS_LOCK
-from backend.library.case_anchors import run_case_anchors_hourly
-from backend.library.cycle_analysis import run_pending as run_cycle_analysis
-from backend.library.cycles import LOCK as CYCLE_LIBRARY_LOCK
-from backend.library.cycles import run as run_cycle_library
-from backend.opportunities.chooser import (
-    DEFAULT_MAX_POSITIONS,
-    LATEST_DECISION_SQL,
-    OPEN_SHADOW_DECISIONS_SQL,
-    CircuitBreaker,
-    _parse_pick_list,
-    fill_jev_decision_outcomes,
-    make_chooser,
-    record_jev_decision,
-    should_run_chooser,
-)
-from backend.opportunities.cycle_watch import LOCK as CYCLE_WATCH_LOCK
-from backend.opportunities.cycle_watch import run as run_cycle_watch
-from backend.opportunities.exit_signals import (
-    evaluate_live_exit_signals,
-    record_live_exit_observations,
-)
-from backend.opportunities.phase_hourly import LOCK as PHASE_HOURLY_LOCK
-from backend.opportunities.phase_hourly import run as run_phase
-from backend.opportunities.slots import LOCK as PICK_SLOTS_LOCK
-from backend.opportunities.slots import (
-    NotListedEnv,
-    filter_jev_candidates,
-    publish_slots_redis,
-    run_slots_db_tick,
-)
-from backend.opportunities.top_warning_live import LOCK as TOP_WARNING_LOCK
-from backend.opportunities.top_warning_live import run as run_top_warning
-from backend.opportunities.top_watch import LOCK as TOP_WATCH_LOCK
-from backend.opportunities.top_watch import run as run_top_watch
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import reference_floors
-from backend.trading.executor import THIN_BOOK_EXCLUDE_MINUTES, AutoTrader
 
 log = logging.getLogger(__name__)
 BASIS_CLEANUP_BATCH = 100
@@ -116,12 +77,7 @@ class M2Runtime:
     def __init__(self, pool, discovery, settings, redis=None):
         self.redis = redis
         self.pool, self.discovery, self.settings = pool, discovery, settings
-        self.trader = AutoTrader(settings)
         self.calculator = MarketFeatureCalculator(pool)
-        self.analysis = FeatureExtractionService(pool, settings)
-        self.explanations = ExplanationService(pool, settings, self.analysis.semaphore)
-        self.embeddings = EmbeddingService(settings)
-        self.cases = CaseService(pool, self.embeddings, settings.openai_embedding_model)
         self.scheduler = AsyncIOScheduler(timezone="UTC")
         self.running = set()
         self.stopping = False
@@ -136,9 +92,6 @@ class M2Runtime:
         self.basis_backlog = {}
         self.liquidation_cleanup_cursor = None
         self.liquidation_backlog = {}
-        self._cycle_watch_state = {}
-        self._pick_slots_state = {}
-        self._jev_breaker = CircuitBreaker()
         self._feature_summary_logged_at = None
 
     @property
@@ -193,13 +146,6 @@ class M2Runtime:
                         "integrity": 420212,
                         "pipeline_hours": 420213,
                         "hourly": HOURLY_LOCK,
-                        "top_warning": TOP_WARNING_LOCK,
-                        "top_watch": TOP_WATCH_LOCK,
-                        "cycle_watch": CYCLE_WATCH_LOCK,
-                        "pick_slots": PICK_SLOTS_LOCK,
-                        "phase_hourly": PHASE_HOURLY_LOCK,
-                        "cycle_library": CYCLE_LIBRARY_LOCK,
-                        "case_anchors": CASE_ANCHORS_LOCK,
                     }[name]
                     if not await db.fetchval(
                         "SELECT pg_try_advisory_xact_lock($1)", key
@@ -795,310 +741,6 @@ class M2Runtime:
             monotonic() - began,
         )
 
-    async def top_warning_tick(self):
-        async def write(db):
-            await run_top_warning(db, datetime.now(timezone.utc), venue=self._venue)
-
-        try:
-            await self._job("top_warning", write, with_connection=True)
-        except Exception:
-            log.exception("top_warning_tick failed")
-
-    async def top_watch_tick(self):
-        async def write(db):
-            await run_top_watch(db, datetime.now(timezone.utc))
-
-        try:
-            await self._job("top_watch", write, with_connection=True)
-        except Exception:
-            log.exception("top_watch_tick failed")
-
-    async def cycle_watch_tick(self):
-        async def write(db):
-            await run_cycle_watch(
-                db,
-                datetime.now(timezone.utc),
-                state=self._cycle_watch_state,
-                venue=self._venue,
-            )
-
-        try:
-            await self._job("cycle_watch", write, with_connection=True)
-        except Exception:
-            log.exception("cycle_watch_tick failed")
-
-    async def pick_slots_tick(self):
-        now = datetime.now(timezone.utc)
-        tick_info = None
-        last_decided_at = None
-        open_live_count = 0
-        held_syms: set[str] = set()
-        thin_book_keys: set[tuple[str, str]] = set()
-        live_armed = False
-        live_max_positions = DEFAULT_MAX_POSITIONS
-
-        async def write(db):
-            nonlocal tick_info, last_decided_at, open_live_count, live_armed
-            nonlocal live_max_positions, held_syms, thin_book_keys
-            if self._is_binance_venue:
-                tick_info = await run_slots_db_tick(
-                    db,
-                    now,
-                    state=self._pick_slots_state,
-                    venue=self._venue,
-                )
-            else:
-                tick_info = await run_slots_db_tick(
-                    db,
-                    now,
-                    state=self._pick_slots_state,
-                )
-            open_auto_rows = []
-            if not self._is_binance_venue:
-                trade_rows = await db.fetch(
-                    "SELECT symbol, side, status, skip_reason FROM trade_bot_trades "
-                    "WHERE exchange = 'okx' AND env = 'live' "
-                    "AND ("
-                    "(source IN ('jev', 'rule_top2') "
-                    "AND status IN ('pending', 'open')) "
-                    "OR (status = 'skipped' AND skip_reason = 'thin_book' "
-                    "AND created_at >= $1)"
-                    ")",
-                    now - timedelta(minutes=THIN_BOOK_EXCLUDE_MINUTES),
-                )
-                open_auto_rows = [
-                    r for r in trade_rows if dict(r).get("skip_reason") != "thin_book"
-                ]
-                open_live_count = len(open_auto_rows)
-                held_syms = {
-                    r["symbol"] for r in open_auto_rows if dict(r).get("symbol")
-                }
-                thin_book_keys = {
-                    (r["symbol"], r["side"])
-                    for r in trade_rows
-                    if dict(r).get("skip_reason") == "thin_book"
-                    and dict(r).get("symbol")
-                    and dict(r).get("side") in {"long", "short"}
-                }
-                live_row = await db.fetchrow(
-                    "SELECT jev_enabled, jev_max_positions FROM trade_bot_settings "
-                    "WHERE exchange = 'okx' AND env = 'live'"
-                )
-                live_map = dict(live_row) if live_row else {}
-                live_armed = bool(live_map.get("jev_enabled"))
-                raw_max = live_map.get("jev_max_positions")
-                if raw_max is not None:
-                    live_max_positions = min(
-                        DEFAULT_MAX_POSITIONS, max(1, int(raw_max))
-                    )
-            obs_syms = {
-                r["symbol"]
-                for r in open_auto_rows
-                if dict(r).get("side", "long") == "long"
-            }
-            shadow_rows = await db.fetch(
-                OPEN_SHADOW_DECISIONS_SQL, now - timedelta(hours=50)
-            )
-            for sr in shadow_rows:
-                for col in ("picks", "random_picks", "rule_top2_picks"):
-                    for item in _parse_pick_list(sr[col]):
-                        if (
-                            item.get("symbol")
-                            and item.get("direction", "long") == "long"
-                        ):
-                            obs_syms.add(item["symbol"])
-            if obs_syms:
-                live_exits = await evaluate_live_exit_signals(db, list(obs_syms), now)
-                await record_live_exit_observations(db, live_exits)
-            await fill_jev_decision_outcomes(db, now)
-            latest = await db.fetchrow(LATEST_DECISION_SQL)
-            if latest is not None:
-                last_decided_at = latest["decided_at"]
-
-        try:
-            await self._job("pick_slots", write, with_connection=True)
-        except Exception:
-            log.exception("pick_slots_tick failed")
-            return
-        if tick_info is None or self.stopping:
-            return
-
-        slots = tick_info["slots"]
-        filter_env: NotListedEnv | None = (
-            "live" if (live_armed and not self._is_binance_venue) else None
-        )
-        tradable: set[str] | None = None
-        if filter_env is not None and not self._is_binance_venue:
-            tradable_fn = getattr(self.trader, "tradable_symbols", None)
-            if callable(tradable_fn):
-                tradable = await tradable_fn(None, filter_env)
-
-        if not self._is_binance_venue:
-            known_pos_fn = getattr(self.trader, "known_open_position_symbols", None)
-            if callable(known_pos_fn):
-                held_syms |= set(known_pos_fn() or ())
-
-        # Exclude held, thin-book (30m, by (symbol, side)), and unlisted BEFORE cap-12.
-        jev_candidates, visible_keys, not_listed_syms = filter_jev_candidates(
-            slots,
-            tradable,
-            exclude_symbols=held_syms,
-            exclude_keys=thin_book_keys,
-        )
-        active_not_listed_env: NotListedEnv | None = (
-            filter_env if tradable is not None else None
-        )
-        curr_jev_keys = {s.key for s in jev_candidates}
-        has_prev_jev = "prev_jev_top_keys" in self._pick_slots_state
-        prev_jev_keys = set(self._pick_slots_state.get("prev_jev_top_keys") or ())
-        prev_held_syms = set(self._pick_slots_state.get("prev_held_syms") or ())
-        prev_thin_keys = set(self._pick_slots_state.get("prev_thin_book_keys") or ())
-        held_left_jev = any(sym in held_syms for sym, _ in prev_jev_keys)
-        held_shrank = bool(prev_held_syms - held_syms)
-        thin_changed = has_prev_jev and (thin_book_keys != prev_thin_keys)
-        if tradable is not None or has_prev_jev:
-            jev_added = bool(curr_jev_keys - prev_jev_keys)
-        else:
-            jev_added = bool(tick_info["membership_changed"])
-        membership_changed = jev_added or held_left_jev or held_shrank or thin_changed
-        self._pick_slots_state["prev_jev_top_keys"] = curr_jev_keys
-        self._pick_slots_state["prev_held_syms"] = set(held_syms)
-        self._pick_slots_state["prev_thin_book_keys"] = set(thin_book_keys)
-
-        try:
-            await publish_slots_redis(
-                self.redis,
-                slots,
-                updated_at=tick_info["updated_at"],
-                sample_n=tick_info["sample_n"],
-                short_sample_n=tick_info.get("short_sample_n", 0),
-                visible_keys=visible_keys,
-                not_listed_env=active_not_listed_env,
-                not_listed_symbols=not_listed_syms,
-                held_symbols=held_syms,
-                thin_book_keys=thin_book_keys,
-                venue=self._venue,
-            )
-        except Exception:
-            log.exception("pick_slots Redis publish failed")
-
-        # Jev v3 evaluates the filtered top-12 tradable candidates (fixed side).
-        chooser_open_count = open_live_count
-        trigger = should_run_chooser(
-            slots=jev_candidates,
-            membership_changed=membership_changed,
-            last_decided_at=last_decided_at,
-            open_positions_count=chooser_open_count,
-            max_positions=live_max_positions,
-            now=now,
-        )
-        decision_id = None
-        has_decision_picks = False
-        if trigger is not None and not self.stopping:
-            task = asyncio.current_task()
-            self.running.add(task)
-            try:
-                chooser = make_chooser(
-                    self.settings.jev_config(), breaker=self._jev_breaker
-                )
-                # HTTP call runs strictly outside any DB transaction or advisory lock.
-                result = await chooser.choose(
-                    jev_candidates,
-                    open_positions_count=chooser_open_count,
-                    max_positions=live_max_positions,
-                    now=now,
-                )
-                async with self.pool.acquire() as db:
-                    decision_id, _, rule_top2 = await record_jev_decision(
-                        db,
-                        decided_at=now,
-                        trigger_reason=trigger,
-                        slots=jev_candidates,
-                        result=result,
-                    )
-                has_decision_picks = bool(result.picks or rule_top2)
-            except Exception:
-                log.exception("pick_slots chooser failed")
-            finally:
-                self.running.discard(task)
-
-        live_dec_id = decision_id if (decision_id and has_decision_picks) else None
-        if (
-            not self._is_binance_venue
-            and (live_dec_id is not None or open_live_count > 0 or now.minute % 5 == 0)
-            and not self.stopping
-        ):
-            task = asyncio.current_task()
-            self.running.add(task)
-            try:
-                await self.trader.tick_jev(self.pool, decision_id=live_dec_id)
-            except Exception:
-                log.exception("pick_slots live_trader tick failed")
-            finally:
-                self.running.discard(task)
-
-    async def phase_tick(self):
-        async def write(db):
-            summary = await run_phase(db, datetime.now(timezone.utc))
-            if summary is not None:
-                log.info(
-                    "phase_hourly symbols=%(symbols)d rows=%(rows_written)d "
-                    "cycles=%(cycles)d duration_seconds=%(seconds).3f",
-                    summary,
-                )
-
-        try:
-            await self._job("phase_hourly", write, with_connection=True)
-        except Exception:
-            log.exception("phase_hourly failed")
-
-    async def cycle_library_tick(self):
-        async def write(db):
-            summary = await run_cycle_library(
-                db, datetime.now(timezone.utc), venue=self._venue
-            )
-            log.info(
-                "cycle_library symbols=%(symbols)d cycles=%(cycles)d "
-                "open_profiles=%(open_profiles)d match_seconds=%(match_seconds).3f "
-                "duration_seconds=%(seconds).3f",
-                summary,
-            )
-
-        try:
-            await self._job("cycle_library", write, with_connection=True)
-        except Exception:
-            log.exception("cycle_library failed")
-
-    async def case_anchors_tick(self):
-        async def write(db):
-            now = datetime.now(timezone.utc)
-            summary = await (
-                run_case_anchors_hourly(db, now, venue=self._venue)
-                if self._is_binance_venue
-                else run_case_anchors_hourly(db, now)
-            )
-            log.info(
-                "case_anchors created=%(created)d labeled=%(labeled)d "
-                "scored=%(scored)d",
-                summary,
-            )
-
-        try:
-            await self._job("case_anchors", write, with_connection=True)
-        except Exception:
-            log.exception("case_anchors failed")
-
-    async def cycle_analysis_tick(self):
-        if self.stopping:
-            return
-        task = asyncio.current_task()
-        self.running.add(task)
-        try:
-            async with self.pool.acquire() as db:
-                await run_cycle_analysis(db, self.settings)
-        finally:
-            self.running.discard(task)
-
     async def pipeline_hours_tick(self):
         began = monotonic()
         stats = dict(refreshed=0, skipped=0, failed=0, error=None)
@@ -1143,34 +785,22 @@ class M2Runtime:
                 )
 
     def start(self):
-        self.analysis.start()
-        self.explanations.start()
         if self.settings.m2_scheduler_enabled:
-            periodic = [
-                ("cycle_analysis", self.cycle_analysis_tick, 1, 55),
-                ("top_warning", self.top_warning_tick, 1, 45),
-                ("top_watch", self.top_watch_tick, 1, 50),
-                ("cycle_watch", self.cycle_watch_tick, 1, 52),
-                ("pick_slots", self.pick_slots_tick, 1, 54),
-            ]
             if not self._is_binance_venue:
-                periodic = [
+                for identifier, callback, minutes, second in [
                     ("features", self.feature_tick, 1, 10),
-                    *periodic,
                     ("integrity", self.integrity_tick, 15, 10),
-                ]
-            for identifier, callback, minutes, second in periodic:
-                self.scheduler.add_job(
-                    callback,
-                    "cron",
-                    minute=f"*/{minutes}",
-                    second=second,
-                    id=identifier,
-                    max_instances=1,
-                    coalesce=True,
-                    misfire_grace_time=30,
-                )
-            if not self._is_binance_venue:
+                ]:
+                    self.scheduler.add_job(
+                        callback,
+                        "cron",
+                        minute=f"*/{minutes}",
+                        second=second,
+                        id=identifier,
+                        max_instances=1,
+                        coalesce=True,
+                        misfire_grace_time=30,
+                    )
                 self.scheduler.add_job(
                     self.hourly_tick,
                     "cron",
@@ -1181,35 +811,6 @@ class M2Runtime:
                     coalesce=True,
                     misfire_grace_time=30,
                 )
-            self.scheduler.add_job(
-                self.phase_tick,
-                "cron",
-                minute=14,
-                second=10,
-                id="phase_hourly",
-                max_instances=1,
-                coalesce=True,
-                misfire_grace_time=30,
-            )
-            self.scheduler.add_job(
-                self.cycle_library_tick,
-                "cron",
-                minute=16,
-                id="cycle_library",
-                max_instances=1,
-                coalesce=True,
-                misfire_grace_time=30,
-            )
-            self.scheduler.add_job(
-                self.case_anchors_tick,
-                "cron",
-                minute=18,
-                second=0,
-                id="case_anchors",
-                max_instances=1,
-                coalesce=True,
-                misfire_grace_time=30,
-            )
             now = datetime.now(timezone.utc)
             first_warm = now.replace(second=40, microsecond=0)
             if first_warm <= now:
@@ -1236,6 +837,3 @@ class M2Runtime:
         await asyncio.gather(*list(self.running), return_exceptions=True)
         if self.scheduler.running:
             self.scheduler.shutdown(wait=False)
-        await self.explanations.close()
-        await self.analysis.close()
-        await self.embeddings.close()

@@ -6,36 +6,25 @@ import { authHttp } from '../auth';
 import type {
   LiveAutoPerformance,
   LiveAutoStatusResponse,
-  PickSlotItem,
-  PickSlotsResponse,
 } from '../types';
 import { CollectionModes, useCollectionModes } from '../signal/CollectionModes';
-import type { OpenCycle } from '../signal/directionalCycles';
-import { DeskChartPanel, PhasePortraitPanel, useDeskChart } from './DeskChart';
+import { DeskChartPanel, useDeskChart } from './DeskChart';
 import StarMapTorus, { type TorusAnchorTelemetry } from './StarMapTorus';
 import DeskOrderPulses from './DeskOrderPulses';
 import DeskSystemHealth from './DeskSystemHealth';
 import {
-  beijing, beijingClock, botChipState, buildTickerItems, coin,
-  deskLivePositions, deskLiveState, feedKindMeta,
-  feedTime, formatAge, formatFreshStartNotice,
-  FRESH_START_FULL_HOURS, FRESH_START_PHASE_HOURS, FRESH_START_SHORT_HOURS,
-  heatCellColor, isDeskTradingDisabled, isFreshStartAccumulating,
-  lagClock, lagSource, lagTone, price, resolveCoin, signedPercent, utcClock,
-  type Bar, type DeskData, type FeedItem, type HeatRow,
+  beijing, beijingClock, botChipState, coin,
+  deskLivePositions, deskLiveState, formatAge, formatFreshStartNotice,
+  FRESH_START_FULL_HOURS, fundingPercent, heatCellColor, isDeskTradingDisabled,
+  isFreshStartAccumulating, lagClock, lagSource, lagTone, multiple, price,
+  resolveCoin, retTone, signedPercent, sortMarketStars, utcClock,
+  type Bar, type DeskData, type HeatRow, type MarketSortKey, type StarCoin,
 } from './deskData';
-import { retTone } from './picksData';
 import {
-  DEFAULT_JEV_POOL_CAP, elapsedMinutesSince, formatHeldMinutes, formatProbPct,
-  formatUsdtSigned, isCandidateJevVisible, slotCaseChip,
-  slotSourceKey, slotSourceLabel, slotTooltip, usePickSlots,
-} from './slotsData';
-import {
-  buildPositionProgress, disarmReasonLabel, formatPerfMetaLine, formatPerfPct,
-  formatPerfUsdt, formatPerfWinRate, liveSubLabel, normalizeLiveClosed,
-  normalizeLivePosition, perfSignedTone, resolveMaxPositions,
-  useLiveAutoBotStatus, useOpenCyclesForPositions,
-  type NormalizedOrderPosition,
+  disarmReasonLabel, formatHeldMinutes, formatPerfMetaLine, formatPerfPct,
+  formatPerfUsdt, formatPerfWinRate, formatUsdtSigned, liveSubLabel,
+  normalizeLiveClosed, normalizeLivePosition, perfSignedTone,
+  resolveMaxPositions, useLiveAutoBotStatus,
 } from './orderProgress';
 import './desk.css';
 
@@ -136,30 +125,6 @@ function DeskHeader({
       <h1 className="dn-title">交易台</h1>
     </div>
     <div className="dn-counters">
-      <div className="dn-counter" title="特征库进行中上涨周期">
-        <div className="dn-counter-label">上涨周期</div>
-        <div className="dn-counter-value dn-counter-green">{header?.open_up_cycles ?? '—'}</div>
-      </div>
-      <div className="dn-counter">
-        <div className="dn-counter-label">逼空中</div>
-        <div className="dn-counter-value dn-counter-red">{header?.squeeze_count ?? '—'}</div>
-      </div>
-      <div className="dn-counter">
-        <div className="dn-counter-label">空头拥挤</div>
-        <div className="dn-counter-value dn-counter-amber">{header?.fall_squeeze_count ?? '—'}</div>
-      </div>
-      <div className="dn-counter" title="已过顶且资金费 ≤ −0.10%、散户多空比 ≥ 1.2（描述性提醒）">
-        <div className="dn-counter-label">别碰</div>
-        <div className="dn-counter-value dn-counter-violet">{header?.avoid_count ?? '—'}</div>
-      </div>
-      <div className="dn-counter">
-        <div className="dn-counter-label">红灯亮</div>
-        <div className="dn-counter-value dn-counter-amber">{header?.lit_count ?? '—'}</div>
-      </div>
-      <div className="dn-counter">
-        <div className="dn-counter-label">见顶观察(24h)</div>
-        <div className="dn-counter-value dn-counter-yellow">{header?.top_watch_24h_count ?? '—'}</div>
-      </div>
       <div className="dn-counter" title="最新分钟数据距现在的时间（正常 2–3 分钟）">
         <div className="dn-counter-label">采集延迟</div>
         <div className={`dn-counter-value${lagClass ? ` ${lagClass}` : ''}`}>{lagClock(lagAt, nowMs)}</div>
@@ -179,164 +144,6 @@ function DeskHeader({
   </div>;
 }
 
-function LiveTicker({
-  feed, reducedMotion, accumulating,
-}: {
-  feed: FeedItem[];
-  reducedMotion: boolean;
-  accumulating?: boolean;
-}) {
-  const items = useMemo(() => buildTickerItems(feed), [feed]);
-  return <div className="dn-ticker" role="region" aria-label="实时信号滚动条">
-    <div className="dn-live-badge"><span className="dn-live-dot" aria-hidden="true">●</span> LIVE</div>
-    <div className="dn-ticker-viewport">
-      {items.length > 0 ? (
-        <div className="dn-tape">
-          {items.map(entry => (
-            <span key={entry.id} className="dn-tape-item" style={{ color: entry.color }}>{entry.text}</span>
-          ))}
-          {!reducedMotion && items.map(entry => (
-            <span key={`dup-${entry.id}`} className="dn-tape-item" style={{ color: entry.color }} aria-hidden="true">
-              {entry.text}
-            </span>
-          ))}
-        </div>
-      ) : (
-        <div className="dn-tape-empty">{accumulating ? '数据积累中 · 暂无信号记录' : '近 7 天暂无信号记录'}</div>
-      )}
-    </div>
-  </div>;
-}
-
-function CandidatePoolPanel({
-  data, isError, symbol, pick, nowMs, maxPositions, accumulating, tradingDisabled,
-}: {
-  data?: PickSlotsResponse;
-  isError: boolean;
-  symbol?: string;
-  pick: (sym: string) => void;
-  nowMs: number;
-  maxPositions: number;
-  accumulating?: boolean;
-  tradingDisabled?: boolean;
-}) {
-  const jevCap = data?.jev_pool_cap ?? DEFAULT_JEV_POOL_CAP;
-  const slots = data?.slots ?? [];
-  const totalCount = data?.total_candidates ?? slots.length;
-  const longCount = slots.filter(slot => slot.direction === 'long').length;
-  const shortCount = slots.filter(slot => slot.direction === 'short').length;
-
-  return <section className="dn-panel dn-picks" aria-label="选币">
-    <div className="dn-panel-head">
-      <h2>◆ 候选池 <span className="dn-panel-head-sub">· {totalCount} · Jev 前 {jevCap}</span></h2>
-      <span className="dn-panel-sub">多 {longCount} · 空 {shortCount}</span>
-    </div>
-    <div className="dn-panel-body dn-picks-body">
-      {isError ? (
-        <p className="dn-empty" role="alert">候选池加载失败</p>
-      ) : !data ? (
-        <p className="dn-empty" role="status">加载候选池…</p>
-      ) : slots.length === 0 ? (
-        <p className="dn-empty">{accumulating ? '积累中 · 暂无符合规则的币' : '暂无符合规则的币'}</p>
-      ) : (
-        <div className="dn-slots-list">
-          {slots.map((slot, index) => {
-            const rank = slot.slot_index || index + 1;
-            const isShort = slot.direction === 'short';
-            const jevVisible = isCandidateJevVisible(slot, index, jevCap);
-            const srcKey = slotSourceKey(slot.source);
-            const caseChip = slotCaseChip(slot);
-            const jevProb = slot.jev_tp_prob ?? slot.jev_prob;
-            const tip = slotTooltip(slot);
-            const held = formatHeldMinutes(elapsedMinutesSince(slot.entered_at, nowMs));
-            return (
-              <button
-                type="button"
-                key={`${rank}-${slot.symbol}-${slot.direction}`}
-                className={`dn-slot-row ${isShort ? 'is-short-slot' : 'is-long-slot'}${slot.jev_chosen ? ' is-jev' : ''}${!jevVisible ? ' is-beyond-jev' : ''}`}
-                aria-pressed={slot.symbol === symbol}
-                title={tip || undefined}
-                onClick={() => pick(slot.symbol)}
-              >
-                <span
-                  className={`dn-ladder-badge ${isShort ? 'is-short' : 'is-long'}`}
-                  aria-label={`${isShort ? '空' : '多'} #${rank}`}
-                >
-                  <span className="dn-sr-only">#</span>
-                  {rank}
-                </span>
-                <span className="dn-ladder-main">
-                  <span className="dn-pick-top">
-                    <span className="dn-pick-id">
-                      <span className="dn-pick-sym">{coin(slot.symbol)}</span>
-                      {slot.jev_chosen && (
-                        <span
-                          className="dn-jev-star"
-                          title={`Jev 选中 · 净正概率 ${formatProbPct(slot.jev_tp_prob)}`}
-                        >
-                          ★ {formatProbPct(jevProb)}
-                        </span>
-                      )}
-                      {slot.held ? (
-                        <span className="dn-jev-unseen">已持仓</span>
-                      ) : slot.thin_book ? (
-                        <span className="dn-jev-unseen">盘口太薄</span>
-                      ) : slot.not_listed ? (
-                        <span className="dn-jev-unseen">账户无此合约</span>
-                      ) : !jevVisible ? (
-                        <span className="dn-jev-unseen">Jev 未看</span>
-                      ) : null}
-                    </span>
-                    <span className="dn-pick-meta">
-                      <span className="dn-pool-px">{price(slot.current_price)}</span>
-                      <span className={`dn-pick-ret ${retTone(slot.ret_since_entry)}`}>
-                        {signedPercent(slot.ret_since_entry)}
-                      </span>
-                      <span className="dn-pick-age">{held}</span>
-                    </span>
-                  </span>
-                  <span className="dn-pick-tags">
-                    {slot.rule_tags.map(tag => (
-                      <span
-                        key={tag}
-                        className={`dn-pick-tag${isShort ? ' is-short-tag' : ' is-long-tag'}`}
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                    <span className={`dn-slot-source is-source-${srcKey}`}>
-                      {slotSourceLabel(srcKey)}
-                    </span>
-                    {caseChip && (
-                      <span className={`dn-slot-case-chip ${caseChip.tone}`}>
-                        {caseChip.label}
-                      </span>
-                    )}
-                    {isShort && slot.stop_price != null && (
-                      <span className="dn-pool-stop">止损 {price(slot.stop_price)}</span>
-                    )}
-                    {slot.badge && (
-                      <span className="dn-slot-badge">{slot.badge}</span>
-                    )}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-      <div className="dn-picks-foot">
-        <span className="dn-panel-sub">
-          {tradingDisabled
-            ? '仅供观察 · 交易已停用'
-            : `Jev 从全部候选中选 ≤${maxPositions} 个下单`}
-        </span>
-        <Link className="dn-picks-more" to="/picks">候选池与计分板 →</Link>
-      </div>
-    </div>
-  </section>;
-}
-
 function formatClosedReason(
   reason: string | null | undefined,
   signalLabel: string | null | undefined,
@@ -352,103 +159,6 @@ function formatClosedReason(
   if (reason === 'liquidation') return '强平';
   if (reason === 'manual') return '手动';
   return reason ?? '—';
-}
-
-function formatPositionExitStatus(
-  status: 'none' | 'warning' | 'triggered' | undefined,
-  signalLabel: string | null | undefined,
-  signal: string | null | undefined,
-): { text: string; tone: string } {
-  const label = signalLabel || signal || '见顶';
-  if (status === 'triggered') return { text: `触发：${label}`, tone: 'is-triggered' };
-  if (status === 'warning') return { text: `警告：${label}`, tone: 'is-warning' };
-  return { text: '离场信号：无', tone: 'is-clear' };
-}
-
-function RuleProgressBar({
-  pos,
-  cycle,
-  poolSlot,
-  loading,
-  isError,
-}: {
-  pos: NormalizedOrderPosition;
-  cycle?: OpenCycle;
-  poolSlot?: PickSlotItem;
-  loading: boolean;
-  isError: boolean;
-}) {
-  const model = buildPositionProgress(pos, cycle, poolSlot);
-  const showCycleLoading = pos.side === 'long' && loading && !cycle;
-  const showCycleError = pos.side === 'long' && isError && !cycle;
-
-  return (
-    <div className={`dn-prog-wrap is-${model.side}`}>
-      {showCycleLoading ? (
-        <div className="dn-prog is-skeleton" aria-label="阶段数据加载中">
-          <div className="dn-prog-track" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
-            {[0, 1, 2, 3].map(idx => (
-              <span key={idx} className="dn-prog-seg is-skeleton" />
-            ))}
-          </div>
-          <div className="dn-prog-fallback">加载阶段数据…</div>
-        </div>
-      ) : showCycleError ? (
-        <div className="dn-prog-fallback">阶段数据加载失败</div>
-      ) : (
-        <div
-          className={`dn-prog is-${model.side}`}
-          role="progressbar"
-          aria-label={model.ariaLabel}
-          aria-valuemin={1}
-          aria-valuemax={model.stops.length}
-          aria-valuenow={model.activeIndex + 1}
-        >
-          <div
-            className="dn-prog-track"
-            style={{ gridTemplateColumns: `repeat(${model.stops.length}, minmax(0, 1fr))` }}
-          >
-            {model.stops.map(stop => (
-              <span
-                key={stop.key}
-                className={`dn-prog-seg is-${stop.state}${stop.isExitEnd ? ' is-exit-end' : ''}${stop.key === 'warn' && stop.state === 'current' ? ' is-warn' : ''}`}
-              >
-                {stop.state === 'current' && <span className="dn-prog-dot" aria-hidden="true" />}
-              </span>
-            ))}
-          </div>
-          <div
-            className={`dn-prog-labels${model.stops.length === 2 ? ' is-two' : ''}`}
-          >
-            {model.stops.map(stop => (
-              <div
-                key={stop.key}
-                className={`dn-prog-stop is-${stop.state}${stop.isExitEnd ? ' is-exit-end' : ''}`}
-              >
-                <span className="dn-prog-stop-title">{stop.title}</span>
-              </div>
-            ))}
-          </div>
-          {model.noCycleNote && (
-            <div className="dn-prog-fallback">{model.noCycleNote}</div>
-          )}
-        </div>
-      )}
-      <div className="dn-prog-meta">
-        <div className="dn-prog-meta-line">
-          <span className="dn-hold-text">{model.heldText}</span>
-          <span aria-hidden="true">·</span>
-          <span className="dn-prog-sl">{model.slLine}</span>
-        </div>
-        <span className="dn-hold-meter" aria-hidden="true">
-          <span
-            className="dn-hold-meter-fill"
-            style={{ width: `${Math.round(model.heldRatio * 100)}%` }}
-          />
-        </span>
-      </div>
-    </div>
-  );
 }
 
 function LiveHeroPerfBody({
@@ -513,13 +223,12 @@ function LiveHeroPanel({
   live?: LiveAutoStatusResponse;
   liveError: boolean;
 }) {
-  const maxSlots = resolveMaxPositions(live);
   const tradingDisabled = isDeskTradingDisabled(live);
   const disabledReason = live?.trading_disabled_reason?.trim() || '当前数据源为币安，OKX 下单已停用';
   const perf = tradingDisabled ? null : (live?.performance ?? null);
   return <section className="dn-panel dn-hero" aria-label="实盘绩效">
     <div className="dn-panel-head">
-      <h2>◆ 实盘 <span className="dn-panel-head-sub">· Jev {maxSlots} 仓</span></h2>
+      <h2>◆ 实盘</h2>
       <span className={`dn-acct-chip is-live${tradingDisabled ? ' is-disabled' : ''}`}>
         {tradingDisabled ? '交易已停用' : '实盘'}
       </span>
@@ -558,10 +267,6 @@ function LiveHeroPanel({
 function OrdersPanel({
   live,
   liveError,
-  slots,
-  openCycles,
-  openCyclesLoading,
-  openCyclesError,
   symbol,
   pick,
   nowMs,
@@ -569,10 +274,6 @@ function OrdersPanel({
 }: {
   live?: LiveAutoStatusResponse;
   liveError: boolean;
-  slots?: PickSlotItem[];
-  openCycles?: OpenCycle[];
-  openCyclesLoading: boolean;
-  openCyclesError: boolean;
   symbol?: string;
   pick: (sym: string) => void;
   nowMs: number;
@@ -585,25 +286,9 @@ function OrdersPanel({
   const closed = (tradingDisabled ? [] : (live?.closed_trades ?? [])).map(normalizeLiveClosed);
   const slotCount = Math.max(maxSlots, positions.length);
 
-  const cycleBySymbol = useMemo(() => {
-    const map = new Map<string, OpenCycle>();
-    for (const c of openCycles ?? []) {
-      if (!map.has(c.symbol)) map.set(c.symbol, c);
-    }
-    return map;
-  }, [openCycles]);
-
-  const slotByKey = useMemo(() => {
-    const map = new Map<string, PickSlotItem>();
-    for (const item of slots ?? []) {
-      map.set(`${item.symbol}:${item.direction}`, item);
-    }
-    return map;
-  }, [slots]);
-
   return <section className="dn-panel dn-orders" aria-label="下单">
     <div className="dn-panel-head">
-      <h2>◆ 持仓 <span className="dn-panel-head-sub">· Jev {maxSlots} 仓</span></h2>
+      <h2>◆ 持仓</h2>
       <span className="dn-panel-sub">
         {live ? `${positions.length}/${maxSlots} 持仓` : '实盘自动交易'}
       </span>
@@ -632,7 +317,7 @@ function OrdersPanel({
             <span className="dn-empty-sub">
               {tradingDisabled
                 ? disabledReason
-                : `Jev 从候选池前 12 中选 ≤${maxSlots} 个下单 · 实盘`}
+                : `最多 ${maxSlots} 仓 · 实盘`}
             </span>
           </div>
         ) : (
@@ -652,11 +337,6 @@ function OrdersPanel({
                   </div>
                 );
               }
-              const exitBadge = formatPositionExitStatus(
-                pos.exitStatus,
-                pos.exitSignalLabel,
-                pos.exitSignal,
-              );
               return (
                 <button
                   type="button"
@@ -666,7 +346,6 @@ function OrdersPanel({
                   data-order-slot-index={idx}
                   data-order-symbol={pos.symbol}
                   data-order-side={pos.side}
-                  data-order-exit={pos.exitStatus ?? 'none'}
                   aria-pressed={pos.symbol === symbol}
                   onClick={() => pick(pos.symbol)}
                   onMouseEnter={() => onHoverOrder?.(pos.symbol)}
@@ -683,7 +362,6 @@ function OrdersPanel({
                       <span className="dn-order-status">{pos.status === 'open' ? '持仓中' : '挂单中'}</span>
                     </span>
                     <span className="dn-pick-meta">
-                      <span className={`dn-exit-pill ${exitBadge.tone}`}>{exitBadge.text}</span>
                       <span>{formatHeldMinutes(pos.heldMinutes)}</span>
                     </span>
                   </div>
@@ -696,13 +374,6 @@ function OrdersPanel({
                     </span>
                     <span className="dn-muted">SL {price(pos.slPx)}</span>
                   </div>
-                  <RuleProgressBar
-                    pos={pos}
-                    cycle={cycleBySymbol.get(pos.symbol)}
-                    poolSlot={slotByKey.get(`${pos.symbol}:${pos.side}`)}
-                    loading={openCyclesLoading}
-                    isError={openCyclesError}
-                  />
                 </button>
               );
             })}
@@ -723,7 +394,7 @@ function OrdersPanel({
                   <span className={`dn-pick-dir ${tr.side === 'long' ? 'is-long' : 'is-short'}`}>
                     {tr.side === 'long' ? '多' : '空'}
                   </span>
-                  <span className="dn-feed-sym">{coin(tr.symbol)}</span>
+                  <span className="dn-closed-sym">{coin(tr.symbol)}</span>
                   <span className="dn-muted">
                     {formatClosedReason(tr.exitReason, tr.exitSignalLabel, tr.exitSignal)}
                   </span>
@@ -739,65 +410,146 @@ function OrdersPanel({
   </section>;
 }
 
-function FeedPanel({
-  feed, symbol, pick, nowMs, status, accumulating,
+const MARKET_SORTS: ReadonlyArray<{ key: MarketSortKey; label: string }> = [
+  { key: 'change_desc', label: '24h 涨' },
+  { key: 'change_asc', label: '24h 跌' },
+  { key: 'vol_desc', label: '1h 放量' },
+];
+
+const INITIAL_MARKET_ROWS = 50;
+
+function MarketOverviewPanel({
+  stars,
+  totalContracts,
+  symbol,
+  pick,
+  status,
 }: {
-  feed: FeedItem[];
+  stars: StarCoin[];
+  totalContracts?: number;
   symbol?: string;
   pick: (sym: string) => void;
-  nowMs: number;
   status?: string;
-  accumulating?: boolean;
 }) {
-  return <section className="dn-panel dn-feed" aria-label="信号流">
+  const [sortKey, setSortKey] = useState<MarketSortKey>('change_desc');
+  const [query, setQuery] = useState('');
+  const [showAll, setShowAll] = useState(false);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toUpperCase();
+    const base = q
+      ? stars.filter(item => coin(item.symbol).toUpperCase().includes(q) || item.symbol.toUpperCase().includes(q))
+      : stars;
+    return sortMarketStars(base, sortKey);
+  }, [stars, sortKey, query]);
+
+  const visible = query.trim() || showAll ? filtered : filtered.slice(0, INITIAL_MARKET_ROWS);
+  const count = totalContracts ?? stars.length;
+
+  return <section className="dn-panel dn-markets" aria-label="行情">
     <div className="dn-panel-head">
-      <h2>◆ 信号流</h2>
-      <span className="dn-live-dot dn-down">● LIVE</span>
+      <h2>◆ 行情 <span className="dn-panel-head-sub">· {count}</span></h2>
+      <span className="dn-panel-sub">价格 · 24h 涨跌幅</span>
     </div>
-    <div className="dn-panel-body dn-feed-body">
+    <div className="dn-panel-body dn-markets-body">
       {status ? (
         <p className="dn-empty" role={status.includes('失败') ? 'alert' : 'status'}>{status}</p>
-      ) : !feed.length ? (
-        <p className="dn-empty">{accumulating ? '积累中 · 暂无信号记录' : '近 7 天暂无信号记录'}</p>
+      ) : stars.length === 0 ? (
+        <p className="dn-empty">暂无行情数据</p>
       ) : (
-        <div className="dn-feed-list">
-          {feed.map(item => {
-            const meta = feedKindMeta[item.kind];
-            return (
-              <button
-                type="button"
-                key={item.id}
-                className="dn-feed-row"
-                aria-pressed={item.symbol === symbol}
-                onClick={() => pick(item.symbol)}
-              >
-                <span className="dn-feed-time">{feedTime(item.time, nowMs)}</span>
-                <span className="dn-feed-sym">{coin(item.symbol)}</span>
-                <span className="dn-feed-kind" style={{ color: meta.color }}>{meta.label}</span>
-                <span className="dn-feed-fact" title={item.fact}>{item.fact}</span>
-              </button>
-            );
-          })}
-        </div>
+        <>
+          <div className="dn-markets-controls">
+            <input
+              type="search"
+              className="dn-markets-search"
+              aria-label="筛选行情合约"
+              placeholder="筛选币种…"
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+            />
+            <div className="dn-markets-sorts" role="group" aria-label="行情排序">
+              {MARKET_SORTS.map(opt => (
+                <button
+                  type="button"
+                  key={opt.key}
+                  className="dn-sort-btn"
+                  aria-pressed={sortKey === opt.key}
+                  onClick={() => setSortKey(opt.key)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {visible.length === 0 ? (
+            <p className="dn-empty">无匹配合约</p>
+          ) : (
+            <div className="dn-markets-list">
+              {visible.map(item => {
+                const name = coin(item.symbol);
+                const selected = item.symbol === symbol;
+                return (
+                  <div
+                    key={item.symbol}
+                    className={`dn-market-row${selected ? ' is-selected' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      className="dn-market-pick"
+                      aria-pressed={selected}
+                      onClick={() => pick(item.symbol)}
+                    >
+                      <span className="dn-market-top">
+                        <span className="dn-market-sym">{name}</span>
+                        <span className="dn-market-px">{price(item.price)}</span>
+                        <span className={`dn-market-chg ${retTone(item.change_24h)}`}>
+                          {signedPercent(item.change_24h)}
+                        </span>
+                      </span>
+                      <span className="dn-market-sub">
+                        <span>1h 量 {item.vol_x != null ? multiple(item.vol_x, 1) : '—'}</span>
+                        <span>资金费 {fundingPercent(item.funding, 3)}</span>
+                      </span>
+                    </button>
+                    <Link
+                      className="dn-market-link"
+                      to={`/markets/${encodeURIComponent(item.symbol)}`}
+                      aria-label={`查看 ${name} 详情`}
+                    >
+                      详情
+                    </Link>
+                  </div>
+                );
+              })}
+              {!query.trim() && !showAll && filtered.length > INITIAL_MARKET_ROWS && (
+                <button
+                  type="button"
+                  className="dn-markets-more"
+                  onClick={() => setShowAll(true)}
+                >
+                  展开全部 {filtered.length} 个合约
+                </button>
+              )}
+            </div>
+          )}
+        </>
       )}
     </div>
   </section>;
 }
 
 function HeatPanel({
-  heat, mode, heatEnd, symbol, pick, status,
+  heat, heatEnd, symbol, pick, status,
 }: {
   heat: HeatRow[];
-  mode?: 'squeeze' | 'top_liq';
   heatEnd?: string;
   symbol?: string;
   pick: (sym: string) => void;
   status?: string;
 }) {
-  const sub = mode === 'squeeze' ? '逼空中的币' : '30 分钟爆仓前 16';
   return <section className="dn-panel dn-heat" aria-label="爆仓热力">
     <div className="dn-panel-head">
-      <h2>◆ 爆仓热力 <span className="dn-panel-head-sub">· {sub} · 30 分钟</span></h2>
+      <h2>◆ 爆仓热力 <span className="dn-panel-head-sub">· 30 分钟爆仓前 16 · 30 分钟</span></h2>
       <span className="dn-panel-sub">每格 1 分钟</span>
     </div>
     <div className="dn-panel-body dn-heat-body">
@@ -860,7 +612,6 @@ export default function Desk() {
     refetchIntervalInBackground: false,
     retry: false,
   });
-  const slotsQuery = usePickSlots();
   const liveAutoQuery = useLiveAutoBotStatus();
   const deskLive = useMemo(
     () => deskLiveState(liveAutoQuery.data),
@@ -868,8 +619,6 @@ export default function Desk() {
   );
   const deskPositions = deskLivePositions(deskLive);
   const maxPositions = resolveMaxPositions(deskLive);
-  const hasOpenOrderPositions = deskPositions.length > 0;
-  const openCyclesQuery = useOpenCyclesForPositions(hasOpenOrderPositions);
 
   const selected = resolveCoin(data, selection);
   const symbol = selected?.symbol;
@@ -888,8 +637,6 @@ export default function Desk() {
 
   const freshNotice = formatFreshStartNotice(data?.header, nowMs);
   const venueAccumulating = isFreshStartAccumulating(data?.header, FRESH_START_FULL_HOURS);
-  const phaseAccumulating = isFreshStartAccumulating(data?.header, FRESH_START_PHASE_HOURS);
-  const shortAccumulating = isFreshStartAccumulating(data?.header, FRESH_START_SHORT_HOURS);
 
   return <div className={`desk-page desk-neon${reducedMotion ? ' is-reduced-motion' : ''}`}>
     <DeskHeader data={data} nowMs={nowMs} />
@@ -900,7 +647,6 @@ export default function Desk() {
         {venueAccumulating && <span className="dn-venue-pill">积累中</span>}
       </div>
     )}
-    <LiveTicker feed={data?.feed ?? []} reducedMotion={reducedMotion} accumulating={shortAccumulating} />
     {isError && <div className="dn-alert" role="alert">交易台数据加载失败</div>}
     <div ref={gridRef} className="dn-grid">
       <LiveHeroPanel
@@ -908,10 +654,8 @@ export default function Desk() {
         liveError={liveAutoQuery.isError}
       />
       <DeskChartPanel symbol={symbol} bar={bar} setBar={setBar} query={chartQuery} deskStatus={status} />
-      <PhasePortraitPanel symbol={symbol} query={chartQuery} deskStatus={status} accumulating={phaseAccumulating} />
       <StarMapTorus
         data={data}
-        slotsData={slotsQuery.data}
         positions={deskPositions}
         symbol={symbol}
         pick={setSelection}
@@ -923,24 +667,17 @@ export default function Desk() {
       <OrdersPanel
         live={deskLive}
         liveError={liveAutoQuery.isError}
-        slots={slotsQuery.data?.slots}
-        openCycles={openCyclesQuery.data?.cycles}
-        openCyclesLoading={openCyclesQuery.isLoading}
-        openCyclesError={openCyclesQuery.isError}
         symbol={symbol}
         pick={setSelection}
         nowMs={nowMs}
         onHoverOrder={setHoveredOrderSymbol}
       />
-      <CandidatePoolPanel
-        data={slotsQuery.data}
-        isError={slotsQuery.isError}
+      <MarketOverviewPanel
+        stars={data?.stars ?? []}
+        totalContracts={data?.header.contracts}
         symbol={symbol}
         pick={setSelection}
-        nowMs={nowMs}
-        maxPositions={maxPositions}
-        accumulating={shortAccumulating}
-        tradingDisabled={tradingDisabled}
+        status={status}
       />
       <DeskOrderPulses
         gridRef={gridRef}
@@ -950,8 +687,7 @@ export default function Desk() {
         reducedMotion={reducedMotion}
         ordersKey={ordersKey}
       />
-      <HeatPanel heat={data?.heat ?? []} mode={data?.heat_mode} heatEnd={data?.heat_end} symbol={symbol} pick={setSelection} status={status} />
-      <FeedPanel feed={data?.feed ?? []} symbol={symbol} pick={setSelection} nowMs={nowMs} status={status} accumulating={shortAccumulating} />
+      <HeatPanel heat={data?.heat ?? []} heatEnd={data?.heat_end} symbol={symbol} pick={setSelection} status={status} />
     </div>
   </div>;
 }

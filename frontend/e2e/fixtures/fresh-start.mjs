@@ -1,5 +1,3 @@
-import { directionalRules } from './directional-cycles.mjs';
-
 export const freshTime = '2026-12-21T12:42:00Z';
 export const freshDataSince = '2026-12-21T08:42:00Z';
 export const freshTradingDisabledReason = '当前数据源为币安，OKX 下单已停用';
@@ -36,23 +34,14 @@ const freshCoins = [
 
 const freshStars = freshCoins.map(([name, px], i) => ({
   symbol: `${name}-USDT-SWAP`,
-  live_phase: i % 3 === 0 ? 'unknown' : 'range',
-  color_band: 'other',
   vol_x: null,
-  rank: null,
   price: px,
   change_24h: null,
-  cycle_rise: null,
-  oi_coins_multiple: null,
   ls: 1.0 + ((i % 5) - 2) * 0.06,
   tp: 1.0 + ((i % 5) - 2) * 0.05,
   funding: 0.0001,
   oi: 1_500_000 + i * 250_000,
   oi_coins: (1_500_000 + i * 250_000) / px,
-  squeeze_funding_bps: null,
-  top_watch_at: null,
-  is_lit: false,
-  has_open_cycle: false,
 }));
 
 export const freshDeskFixture = {
@@ -66,12 +55,6 @@ export const freshDeskFixture = {
     trading_disabled_reason: freshTradingDisabledReason,
     contracts: 512,
     latest_final_minute: stamp(-7 * 60_000),
-    open_up_cycles: 0,
-    squeeze_count: 0,
-    fall_squeeze_count: 0,
-    avoid_count: 0,
-    lit_count: 0,
-    top_watch_24h_count: 0,
     bot_enabled: false,
     bot_paused: true,
     bot_state: 'paused',
@@ -93,19 +76,9 @@ export const freshDeskFixture = {
   default_symbol: '1000PEPE-USDT-SWAP',
   stars: freshStars,
   extra_coins: {},
-  feed: [],
   heat_mode: 'top_liq',
   heat_end: stamp(-120_000),
   heat: [],
-  paper: {
-    top_watch: {
-      window_days: 30, n: 0, settled: 0, win: 0, lose: 0, neither: 0, mean_short_return_24h: null,
-    },
-    rocket: {
-      window_days: 60, n: 0, settled: 0, blocked_n: 0,
-      mean_x1: null, mean_x2: null, mean_rand_x1: null, mean_rand_x2: null, win_share_x1: null,
-    },
-  },
 };
 
 export function freshDeskChartFixture(sym, bar = '1H') {
@@ -132,9 +105,7 @@ export function freshDeskChartFixture(sym, bar = '1H') {
   return {
     symbol: sym,
     bar,
-    watch_line: null,
     buckets,
-    phase_portrait: null,
   };
 }
 
@@ -224,100 +195,6 @@ export const freshQualityFixture = {
   degraded: false,
 };
 
-const emptyV3Arm = {
-  n: 0,
-  raw_n: 0,
-  days: 0,
-  wins: 0,
-  win_rate: null,
-  mean_net: null,
-  mean_alt_net: null,
-  mean_excess: null,
-  censored: 0,
-  skipped: 0,
-  sample_insufficient: true,
-  badge: '样本不足',
-};
-
-export const freshPickSlotsFixture = {
-  generated_at: freshTime,
-  venue: 'binance',
-  trading_disabled: true,
-  updated_at: stamp(-30_000),
-  max_slots: null,
-  max_short: null,
-  jev_pool_cap: 12,
-  total_candidates: 0,
-  sample_n: { long: 0, short: 0 },
-  slots: [],
-  jev: {
-    configured: true,
-    status: 'ok',
-    decided_at: null,
-    model_id: 'jev-latest',
-    picks: [],
-    scoreboard: {
-      n: 0,
-      tp10: 0,
-      hit_rate: null,
-      avg_ret_24h: null,
-      gate_hit_rate: 0.38,
-      gate_min_n: 30,
-      gate_passed: false,
-      random_n: 0,
-      random_hit_rate: null,
-      random_avg_ret_24h: null,
-      rule_top2_n: 0,
-      rule_top2_hit_rate: null,
-      rule_top2_avg_ret_24h: null,
-      v3: {
-        schema_version: 'v3',
-        min_n: 30,
-        min_days: 10,
-        long: {
-          jev: emptyV3Arm,
-          rule_top2: emptyV3Arm,
-          random2: emptyV3Arm,
-        },
-        short: {
-          jev: emptyV3Arm,
-          rule_top2: emptyV3Arm,
-          random2: emptyV3Arm,
-          t4_both: emptyV3Arm,
-        },
-      },
-    },
-  },
-};
-
-export const freshPaperShortFixture = {
-  review_date: '2027-01-25',
-  min_n: 30,
-  groups: [
-    { key: 't4', label: 'T4 多头拥挤 (主)', n: 0, win_rate: null, mean_net: null, mean_excess: null, censored: 0, skipped: 0, pending: 0, sample_insufficient: true, badge: '样本不足' },
-    { key: 't2_e1a', label: 'T2 空头拥挤 (对照 · E1a)', n: 0, win_rate: null, mean_net: null, mean_excess: null, censored: 0, skipped: 0, pending: 0, sample_insufficient: true, badge: '样本不足' },
-    { key: 't2_e1b', label: 'T2 空头拥挤 (对照 · E1b)', n: 0, win_rate: null, mean_net: null, mean_excess: null, censored: 0, skipped: 0, pending: 0, sample_insufficient: true, badge: '样本不足' },
-  ],
-};
-
-const emptyCaseBasis = {
-  matured_fires_n: 0,
-  win_rate: null,
-  mean_net: null,
-  mean_excess: null,
-  sample_insufficient: true,
-  badge: '样本不足',
-};
-
-export const freshCaseSignalsFixture = {
-  review_date: '2027-01-25',
-  min_n: 30,
-  k: 15,
-  min_pool_cycles: 30,
-  long: { side: 'long', scored_n: 0, fires_n: 0, live_1m: emptyCaseBasis, hourly_backfill: emptyCaseBasis },
-  short: { side: 'short', scored_n: 0, fires_n: 0, live_1m: emptyCaseBasis, hourly_backfill: emptyCaseBasis },
-};
-
 export const freshLiveAutoFixture = {
   venue: 'binance',
   trading_disabled: true,
@@ -343,7 +220,7 @@ export const freshLiveAutoFixture = {
   disarmed_at: null,
   last_run: null,
   key_configured: true,
-  jev_key_configured: true,
+  jev_key_configured: false,
   open_count: 3,
   today_realized: 58.2,
   unrealized_pnl: 73.4,
@@ -424,9 +301,9 @@ export const freshLiveAutoFixture = {
       entry_px: 0.301,
       exit_px: 0.3185,
       sl_px: 0.271,
-      exit_reason: 'signal',
-      exit_signal: 't1_blowoff',
-      exit_signal_label: 'T1 爆空尖顶',
+      exit_reason: 'tp',
+      exit_signal: null,
+      exit_signal_label: null,
       pnl_usdt: 42.8,
       return_pct: 0.058,
       source: 'jev',
@@ -440,70 +317,14 @@ export const freshLiveAutoFixture = {
       entry_px: 23.9,
       exit_px: 23.18,
       sl_px: 26.3,
-      exit_reason: 'signal',
-      exit_signal: 't4_long_crowd',
-      exit_signal_label: 'T4 多头拥挤',
+      exit_reason: 'sl',
+      exit_signal: null,
+      exit_signal_label: null,
       pnl_usdt: 15.4,
       return_pct: 0.03,
       source: 'jev',
     },
   ],
-};
-
-export const freshDirectionalStats = {
-  total: 0,
-  median_rise_pct: null,
-  median_fall_pct: null,
-  median_hours_up: null,
-  median_hours_down: null,
-  round_trip_pct: null,
-  by_rise: [
-    { bucket: '<50', count: 0, median_fall_pct: null, median_hours_down: null },
-    { bucket: '50–100', count: 0, median_fall_pct: null, median_hours_down: null },
-    { bucket: '>=100', count: 0, median_fall_pct: null, median_hours_down: null },
-  ],
-  by_type: [
-    { type: 'squeeze', count: 0, median_rise_pct: null, median_fall_pct: null, median_hours_down: null, round_trip_pct: null },
-    { type: 'new_money', count: 0, median_rise_pct: null, median_fall_pct: null, median_hours_down: null, round_trip_pct: null },
-    { type: 'other', count: 0, median_rise_pct: null, median_fall_pct: null, median_hours_down: null, round_trip_pct: null },
-  ],
-  open: { total: 0, topped_over_72h: 0 },
-  stale: 0,
-  as_of: freshTime,
-};
-
-export const freshDirectionalCycles = { cycles: [], total: 0 };
-export const freshDirectionalOpenCycles = { cycles: [], total: 0, as_of: freshTime };
-
-export const freshDirectionalRules = {
-  ...directionalRules,
-  venue: 'binance',
-  as_of: freshTime,
-  denominators: {
-    ...directionalRules.denominators,
-    st_full: 0,
-    st_insufficient: 0,
-    st_unlabeled: 0,
-    fall_labeled: 0,
-    fall_unlabeled: 0,
-  },
-  sections: directionalRules.sections.map(section => ({
-    ...section,
-    denominator: 0,
-    excluded_insufficient: 0,
-    rules: section.rules.map(rule => ({
-      ...rule,
-      hindsight: {
-        n: 0,
-        share_pct: null,
-        median_rise_pct: null,
-        median_fall_pct: null,
-        median_hours_up: null,
-        median_hours_down: null,
-        round_trip_pct: null,
-      },
-    })),
-  })),
 };
 
 export function freshMarketCandles(symbol, interval = '1m') {
@@ -651,8 +472,4 @@ export function freshMarketRolling(symbol, time) {
     short_liq_usd_72h: null,
     liq_status_72h: 'INSUFFICIENT_HISTORY',
   }];
-}
-
-export function freshPhaseHistory(symbol) {
-  return { symbol, rows: [] };
 }

@@ -60,21 +60,14 @@ class Settings(BaseSettings):
     integrity_invalidation_max_age_seconds: int = Field(900, gt=0)
     depth_change_min_base_usd: float = Field(1000, gt=0, allow_inf_nan=False)
     feature_concurrency: int = Field(4, ge=1, le=32)
-    analysis_concurrency: int = Field(2, ge=1, le=16)
-    analysis_queue_size: int = Field(100, ge=1, le=1000)
     api_docs_enabled: bool = False
     api_slow_request_seconds: float = Field(2.0, gt=0)
     ai_sync_timeout_seconds: float = Field(60, ge=1, le=60)
-    ai_timeout_seconds: float = Field(120, gt=0, le=600)
     ai_settings_dir: str = "/app/settings"
     settings_encryption_key: SecretStr = SecretStr("")
     openai_key_file: str = "data/openai-key.enc"
     openai_api_key: SecretStr = SecretStr("")
     openai_analysis_model: str = "gpt-4o-mini"
-    openai_embedding_model: str = "text-embedding-3-small"
-    jev_api_key: SecretStr = SecretStr("")
-    jev_base_url: str = "https://api.typesafe.ai"
-    jev_model: str = "jev-latest"
     log_level: str = "INFO"
     venue: Literal["okx", "binance"] = "okx"
     okx_market_filter: str = "*-USDT-SWAP"
@@ -185,30 +178,6 @@ class Settings(BaseSettings):
         key = key.get_secret_value() if isinstance(key, SecretStr) else key
         if key:
             return AIConfig(api_key=key, model=self.openai_analysis_model)
-        return None
-
-    def jev_store(self):
-        from backend.config.jev_key_store import JevKeyStore
-
-        return JevKeyStore(self.ai_store())
-
-    def jev_config(self):
-        from backend.config.jev_key_store import JevConfig
-
-        store = self.jev_store()
-        if store.disabled_path.exists():
-            return None
-        config = store.load()
-        if config is not None:
-            return config
-        key = self.jev_api_key
-        key = key.get_secret_value() if isinstance(key, SecretStr) else key
-        if key:
-            return JevConfig(
-                api_key=key,
-                base_url=self.jev_base_url,
-                model=self.jev_model,
-            )
         return None
 
     @model_validator(mode="after")

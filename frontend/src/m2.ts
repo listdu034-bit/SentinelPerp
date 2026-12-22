@@ -1,81 +1,11 @@
-import { AI_SYNC_TIMEOUT_MS } from "./timeouts";
-import {phaseLabel} from './labels';
 import axios from "axios";
 import { authenticated } from "./session";
 
-import { mockRequest } from "./m2Mock";
-export const analysisDurations = {
-  "15m": 15 * 60000,
-  "1h": 3600000,
-  "4h": 4 * 3600000,
-  "6h": 6 * 3600000,
-  "24h": 24 * 3600000,
-} as const;
-export type Window = keyof typeof analysisDurations;
-export interface Phase {
-  stage: string;
-  start_time: string;
-  end_time: string;
-  description: string;
-  confidence?: number;
-}
-export interface TurningPoint {
-  time: string;
-  description: string;
-  kind: string;
-}
-export interface AnalysisResult {
-  summary: string;
-  stages: {
-    stage: string;
-    start_time: string;
-    end_time: string;
-    confidence: number;
-    evidence: string;
-  }[];
-  turning_points: { time: string; kind: string; reason: string }[];
-}
-export interface AnalysisTask {
-  id: string;
-  symbol: string;
-  start_time: string;
-  end_time: string;
-  status: "pending" | "running" | "completed" | "failed";
-  created_at: string;
-  updated_at: string;
-  result: AnalysisResult | null;
-  error: string | null;
-}
-export interface Analysis extends Omit<AnalysisTask, "result"> {
-  timeframe: string;
-  result?: { summary: string; phases: Phase[]; turning_points: TurningPoint[] };
-}
-export interface Case {
-  id: string;
-  symbol: string;
-  title: string;
-  similarity: number;
-  outcome: "success" | "failure" | null;
-  analysis: AnalysisResult;
-  container_id: string | null;
-}
-export type Feature = {
-  time: string;
-  symbol: string;
-  [name: string]: string | number | boolean | null;
-};
-export interface SaveCase {
-  task_id: string;
-  title: string;
-  outcome: "success" | "failure" | null;
-  rating?: number;
-  tags?: string[];
-}
-export const demoMode = import.meta.env.VITE_M2_MOCK === "true";
 export const m2Http = authenticated(axios.create({
   baseURL: import.meta.env.VITE_M2_API_BASE_URL || "/api",
   timeout: 15000,
 }));
+
 export async function request<T>(
   method: "get" | "post",
   path: string,
@@ -83,7 +13,6 @@ export async function request<T>(
   signal?: AbortSignal,
   timeout?: number,
 ): Promise<T> {
-  if (demoMode) return mockRequest(method, path, data) as Promise<T>;
   return (
     await m2Http.request<T>({
       method,
@@ -93,47 +22,4 @@ export async function request<T>(
       timeout,
     })
   ).data;
-}
-export const stageName = phaseLabel;
-export function phases(result: AnalysisResult): Phase[] {
-  return result.stages.map((stage) => ({
-    ...stage,
-    stage: stageName(stage.stage),
-    description: stage.evidence,
-  }));
-}
-export function analysisView(task: AnalysisTask): Analysis {
-  const hours =
-    (Date.parse(task.end_time) - Date.parse(task.start_time)) / 3600000;
-  return {
-    ...task,
-    timeframe: hours >= 1 ? `${hours}h` : `${hours * 60}m`,
-    result: task.result
-      ? {
-          summary: task.result.summary,
-          phases: phases(task.result),
-          turning_points: task.result.turning_points.map((point) => ({
-            ...point,
-            description: point.reason,
-          })),
-        }
-      : undefined,
-  };
-}
-export function analysisWindow(
-  symbol: string,
-  timeframe: Window,
-  now = Date.now(),
-) {
-  const end = Math.floor(now / 60000) * 60000;
-  return {
-    symbol,
-    start_time: new Date(end - analysisDurations[timeframe]).toISOString(),
-    end_time: new Date(end).toISOString(),
-  };
-}
-export function saveCase(values: SaveCase) {
-  // Rating/tags are not accepted by the current backend (extra=forbid).
-  const { rating, tags, ...body } = values;
-  return request<{ id: string }>("post", "/cases", demoMode ? values : body, undefined, AI_SYNC_TIMEOUT_MS);
 }

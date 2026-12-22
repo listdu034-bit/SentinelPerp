@@ -8,7 +8,7 @@ import type {
   LiveAutoSafeLeverage,
   LiveAutoStatusResponse,
 } from '../types';
-import { formatUsdtSigned } from '../pages/slotsData';
+import { formatUsdtSigned } from '../pages/orderProgress';
 import './liveAutoCard.css';
 
 export const LIVE_AUTO_ENDPOINT = '/api/exchanges/okx/bot/live-auto';
@@ -84,7 +84,7 @@ function rulesText(
   dailyLossPctInt: number,
   cooldownHours: number,
 ): string {
-  return `每仓保证金 = 总权益 ÷ ${maxPositions}（余额不足按可用）· 做多 ${longLev} 倍 / 做空 ${shortLev} 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 ${maxPositions} 仓 · 日亏 ${dailyLossPctInt}% 自动停（含浮亏）· 冷却 ${cooldownHours}h · 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h`;
+  return `每仓保证金 = 总权益 ÷ ${maxPositions}（余额不足按可用）· 做多 ${longLev} 倍 / 做空 ${shortLev} 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 ${maxPositions} 仓 · 日亏 ${dailyLossPctInt}% 自动停（含浮亏）· 冷却 ${cooldownHours}h · 做多止损 -10% + 48h · 做空止损 前高或 +20% + 48h`;
 }
 
 const DISARM_LABELS: Record<string, string> = {
@@ -99,7 +99,7 @@ const EXIT_REASON_LABELS: Record<string, string> = {
   sl: '止损',
   tp: '止盈',
   time: '48h 到期',
-  signal: '见顶信号',
+  signal: '离场信号',
   manual: '手动平仓',
   liquidation: '强平',
   unknown: '未知',

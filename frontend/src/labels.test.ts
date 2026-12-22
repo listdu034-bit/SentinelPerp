@@ -1,7 +1,6 @@
 import {expect,it} from 'vitest';
 import {streamLabel,dataTypeLabel,issueLabel,issueLabels,severityLabel,turningLabel} from './labels';
 import {bytes,shortTime} from './format';
-import {remaining} from './components/Expiry';
 it('translates every emitted quality issue and preserves unknown backend values',()=>{
   for(const issue of ['latency','out_of_order','staleness','gap','validation']) expect(issueLabel(issue)).not.toBe(issue);
   expect(Object.keys(issueLabels)).toHaveLength(8);
@@ -10,14 +9,12 @@ it('translates every emitted quality issue and preserves unknown backend values'
   expect(severityLabel('error')).toBe('错误');
   expect(issueLabel('future_issue')).toBe('future_issue');
 });
-it('formats storage, local compact timestamps and expiry without fabricating missing data',()=>{
+it('formats storage and local compact timestamps without fabricating missing data',()=>{
   expect(bytes(24576)).toBe('24.0 KB');
   expect(bytes(1048576)).toBe('1.0 MB');
   expect(bytes(1073741824)).toBe('1.0 GB');
   expect(bytes(null)).toBe('—');
   expect(shortTime('invalid')).toBe('—');
-  expect(remaining('2026-01-01T00:01:01Z',Date.parse('2026-01-01T00:00:00Z'))).toBe('1:01');
-  expect(remaining('2026-01-01T00:00:00Z',Date.parse('2026-01-01T00:01:00Z'))).toBe('已过期');
 });
 it('translates unavailable status windows and formats zero storage without decimals',async()=>{
  const {qualityWindowLabel}=await import('./labels');

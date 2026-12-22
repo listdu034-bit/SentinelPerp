@@ -55,7 +55,6 @@ beforeEach(() => {
   setToken("test-token");
   authMock = new MockAdapter(authHttp);
   featureMock = new MockAdapter(m2Http);
-  featureMock.onGet("/analysis").reply(200, []);
   featureMock.onGet("/features/BTC-USDT-SWAP").reply(200, []);
   authMock.onGet("/users/me").reply(200, {
     username: "operator",
@@ -65,19 +64,12 @@ beforeEach(() => {
     generated_at: "2026-12-15T14:35:12Z",
     market_minute_at: "2026-12-15T14:34:00Z",
     slow_cached_at: "2026-12-15T14:34:50Z",
+    default_symbol: null,
     header: {
       contracts: 0, latest_final_minute: "2026-12-15T14:32:00Z",
-      open_up_cycles: 0, squeeze_count: 0, fall_squeeze_count: 0,
-      avoid_count: 0, lit_count: 0, top_watch_24h_count: 0,
       bot_enabled: false, bot_paused: true,
     },
-    stars: [], feed: [], heat: [], heat_mode: "top_liq",
-  });
-  authMock.onGet("/api/picks/slots").reply(200, {
-    updated_at: "2026-12-15T14:34:00Z",
-    slots: [], long_count: 0, short_count: 0, total_candidates: 0,
-    jev_pool_cap: 12,
-    sample_n: { long: 0, short: 0 },
+    stars: [], heat: [], heat_mode: "top_liq", heat_end: "2026-12-15T14:32:00Z",
   });
   authMock.onGet("/api/exchanges/okx/bot/live-auto").reply(200, {
     armed: false, allow_long: false, allow_short: false,
@@ -247,9 +239,6 @@ it("settings saves, verifies, clears secret and deletes configuration", async ()
   authMock.onGet(`${endpoint}/status`).reply(200, {
     configured: false, masked_api_key: null, ai_enabled: false,
   });
-  authMock.onGet('/api/settings/jev-config/status').reply(200, {
-    configured: false, masked_api_key: null, base_url: null, model: null,
-  });
   authMock.onPost(endpoint).reply(200, {
     configured: true, masked_api_key: "sk-***aaa", ai_enabled: true,
     provider: "openai", model: "gpt-4o-mini", base_url: "https://api.openai.com/v1",
@@ -286,6 +275,8 @@ it("settings saves, verifies, clears secret and deletes configuration", async ()
 
 it('places mobile navigation and account in a drawer and closes it after navigation', async () => {
   viewportWidth = 390;
+  authMock.onGet('/api/settings/ai-config/status').reply(200, { configured: false, ai_enabled: false });
+  authMock.onGet('/api/exchanges').reply(200, []);
   const mock = new MockAdapter(http);
   mock.onGet('/collection/modes').reply(200,{time:new Date().toISOString(),reference_symbols:[],history:[]});
   mock.onGet("/quality/overview").reply(200, qualityFixture);
@@ -302,39 +293,44 @@ it('places mobile navigation and account in a drawer and closes it after navigat
     const drawer = await screen.findByRole('dialog');
     expect(within(drawer).getByText('operator')).toBeTruthy();
     expect(within(drawer).getByRole('button', {name:'退出登录'})).toBeTruthy();
-    fireEvent.click(within(drawer).getByRole('link', {name:'特征库'}));
-    expect(await screen.findByRole('heading', {name:'特征库',level:1})).toBeTruthy();
+    fireEvent.click(within(drawer).getByRole('link', {name:'设置'}));
+    expect(await screen.findByRole('heading', {name:'设置',level:1})).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   } finally { client.clear(); mock.restore(); }
 }, 30000);
 
 
-it.each(['/rankings', '/screener', '/opportunities', '/opportunity-model', '/status', '/quality'])(
-  'redirects removed route %s to /desk with updated primary nav',
+it.each([
+  '/rankings',
+  '/screener',
+  '/opportunities',
+  '/opportunity-model',
+  '/status',
+  '/quality',
+  '/library',
+  '/library/cycles/1',
+  '/library/cases/123',
+  '/movers',
+  '/picks',
+  '/picks/history',
+])(
+  'redirects removed route %s to /desk with kept-only primary nav',
   async (oldPath) => {
     const client = renderRoute(oldPath);
     try {
       expect(await screen.findByRole('heading', { name: '交易台', level: 1 }, { timeout: 15000 })).toBeTruthy();
-      const links = within(screen.getByRole('navigation', { name: '主导航' })).getAllByRole('link');
+      const nav = screen.getByRole('navigation', { name: '主导航' });
+      const links = within(nav).getAllByRole('link');
       expect(links.map(link => link.getAttribute('href'))).toEqual([
-        '/desk', '/library', '/picks', '/account', '/settings',
+        '/desk', '/account', '/settings',
       ]);
-      expect(within(screen.getByRole('navigation', { name: '主导航' })).queryByRole('button', { name: '系统' })).toBeNull();
+      expect(within(nav).queryByRole('link', { name: '特征库' })).toBeNull();
+      expect(within(nav).queryByRole('link', { name: '选币记录' })).toBeNull();
+      expect(within(nav).queryByRole('button', { name: '系统' })).toBeNull();
     } finally { client.clear(); }
   },
   30000,
 );
-
-it('redirects /movers to /library?tab=open', async () => {
-  featureMock.onGet('/library/cycles/open').reply(200, { cycles: [], total: 0, as_of: '2026-12-17T08:00:00Z' });
-  const client = renderRoute('/movers');
-  try {
-    const openTab = await screen.findByRole('tab', { name: '进行中' }, { timeout: 15000 });
-    expect(openTab.getAttribute('aria-selected')).toBe('true');
-    expect(await screen.findByText('当前没有进行中的上涨周期。')).toBeTruthy();
-    expect(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('link', { name: '特征库' }).getAttribute('aria-current')).toBe('page');
-  } finally { client.clear(); }
-}, 30000);
 
 it('keeps the authenticated session and reports failed logout from the account popover', async () => {
   authMock.onPost('/auth/jwt/logout').reply(503);

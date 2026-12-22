@@ -8,11 +8,11 @@ const chart = vi.hoisted(() => {
     getVisibleRange:vi.fn(()=>null as {from:number;to:number}|null),height:vi.fn(()=>26),
     subscribeVisibleTimeRangeChange:vi.fn(),unsubscribeVisibleTimeRangeChange:vi.fn() };
   return { scale, crosshair: undefined as undefined | ((event: {time?: number;point?:{x:number;y:number}}) => void),
-    options: undefined as any, setData: vi.fn(), histograms:[] as ReturnType<typeof vi.fn>[], markers:vi.fn(), removeSeries:vi.fn(), remove: vi.fn() };
+    options: undefined as any, setData: vi.fn(), histograms:[] as ReturnType<typeof vi.fn>[], removeSeries:vi.fn(), remove: vi.fn() };
 });
 vi.mock('lightweight-charts', () => ({ ColorType: { Solid: 'solid' }, TickMarkType:{Year:0,Month:1,DayOfMonth:2,Time:3,TimeWithSeconds:4},createChart: (_container: unknown, options: unknown) => {
   chart.options = options;
-  return { addCandlestickSeries: () => ({setData: chart.setData, setMarkers: chart.markers}),
+  return { addCandlestickSeries: () => ({setData: chart.setData}),
     addHistogramSeries: () => {const setData=vi.fn();chart.histograms.push(setData);return {setData};}, priceScale: () => ({applyOptions: vi.fn()}),
     timeScale: () => chart.scale, subscribeCrosshairMove: (fn: typeof chart.crosshair) => {chart.crosshair = fn;},
     applyOptions:vi.fn(),removeSeries:chart.removeSeries,unsubscribeCrosshairMove: vi.fn(), remove: chart.remove };
@@ -54,24 +54,16 @@ it('fits sparse history but keeps dense history at readable candle spacing',()=>
   width.mockRestore();
 });
 
-it('quality is optional: only 1m gets a separate strip, while phases/currentStage still create markers',()=>{
+it('quality is optional: only 1m gets a separate strip',()=>{
   const quality=rows.map(row=>({symbol:row.symbol,time:row.time,is_final:true,trade_status:'VALID',book_status:'VALID',oi_status:'VALID',basis_status:'VALID',volume_usd:120}));
-  const view=render(<CandleChart rows={rows} quality={quality} currentStage={{time:rows[0].time,label:'观察'}}/>);
+  const view=render(<CandleChart rows={rows} quality={quality}/>);
   expect(chart.histograms).toHaveLength(2);
   expect(chart.histograms[0].mock.calls.at(-1)?.[0][0].value).toBe(120);
   expect(chart.histograms[1].mock.calls.at(-1)?.[0].every((bar:{value:number})=>bar.value===1)).toBe(true);
-  expect(chart.markers).toHaveBeenLastCalledWith(expect.arrayContaining([expect.objectContaining({text:'当前识别：观察'})]));
   view.rerender(<CandleChart rows={rows.map(row=>({...row,interval:'5m'}))} quality={quality}/>);
   expect(chart.removeSeries).toHaveBeenCalledTimes(1);
   expect(chart.histograms).toHaveLength(2);
   expect(chart.histograms[0].mock.calls.at(-1)?.[0][0].value).toBe(10);
-});
-
-it('legacy phase markers remain available without the quality prop',()=>{
-  render(<CandleChart rows={rows} phases={[{stage:'积累',start_time:rows[1].time,end_time:rows[0].time,description:'阶段'}]}/>);
-  expect(chart.histograms).toHaveLength(1);
-  expect(chart.markers).toHaveBeenLastCalledWith(expect.arrayContaining([expect.objectContaining({text:'积累'})]));
-  expect(screen.getByRole('status')).toBeTruthy();
 });
 
 it('crosshair quality popover uses source states and unobserved liquidation copy',()=>{

@@ -11,7 +11,6 @@ import { CurrentMinute, RollingCard } from '../signal/MarketCards';
 import { MarketMinutes } from '../signal/MarketMinutes';
 import { clockMinute, MarketCell } from '../signal/marketCells';
 import { marketTier, newestFinal, newestFirst, useMinuteRows } from '../signal/marketData';
-import { PhaseStrip } from '../signal/PhaseView';
 import { MarketSearch } from '../signal/MarketSearch';
 import type { CandleResponse, Interval } from '../types';
 import '../signal/collectionModes.css';
@@ -67,7 +66,6 @@ export default function Market() {
     {current?.trade_status==='NOT_COLLECTED'&&current.oi_status==='NOT_COLLECTED'?<p className="sg-muted cm-note">仅 K 线：只采集 1 分钟 K 线，其余来源为未采集，不计为缺失</p>:current?.trade_status==='NOT_COLLECTED'?<p className="sg-muted cm-note">参考币：用作大盘背景，不采集逐笔成交（成交量、CVD、买卖比为空）</p>:null}
 
     {!/^[A-Z0-9]+-USDT-SWAP$/.test(symbol)&&<p className="mk-error" role="alert">请输入有效合约代码，例如 BTC-USDT-SWAP。</p>}
-    <PhaseStrip symbol={symbol} />
     <Notice query={candles}/><Notice query={hourly}/><Notice query={features}/>
     {tier==='measuring'?<p role="status">加载合约布局…</p>:<div className="mk-grid">
       <section className="sg-panel mk-chart-panel" aria-label="K 线"><div className="mk-chart-toolbar"><ToggleGroup.Root className="sg-windows" type="single" aria-label="K 线周期" value={interval} onValueChange={next=>{if(next)setIntervalValue(next as Interval);}}>{(['1m','5m','1h','1d'] as const).map(value=><ToggleGroup.Item key={value} value={value}>{value}</ToggleGroup.Item>)}</ToggleGroup.Root><span>空心为涨 · 实心为跌 · 本地时间</span><div className="mk-strip-legend" aria-label="分钟质量图例"><span><i className="mk-strip-complete"/>完整</span><span><i className="mk-strip-partial"/>不全</span><span><i className="mk-strip-missing"/>缺失</span><span><i className="mk-strip-pending"/>未 final</span></div></div>

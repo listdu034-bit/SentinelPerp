@@ -4,7 +4,6 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 import asyncpg
 import pytest
@@ -17,16 +16,11 @@ from backend.api.dependencies import get_db, get_redis
 from backend.api.pipeline import CACHE_KEY
 from backend.api.routes import desk
 from backend.api.schemas import PipelineStatusResponse
-from backend.opportunities.cycle_watch_read import ActiveSqueeze, RocketSignal
-from backend.opportunities.phase_read import LIVE_MINUTE_SQL
-from backend.opportunities.top_warning_read import Lit
-from backend.opportunities.top_watch_read import Signal as TopWatchSignal
 
 START = datetime(2026, 12, 13, 2, tzinfo=timezone.utc)
 NOW = START + timedelta(hours=3)
 SYMBOL = "DESKTEST-USDT-SWAP"
-LIT_SYMBOL = "DESKLIT-USDT-SWAP"
-CLOSED_SQ_SYMBOL = "DESKCLOSED-USDT-SWAP"
+OTHER_SYMBOL = "DESKOTHER-USDT-SWAP"
 
 
 class MemoryCache:
@@ -54,10 +48,6 @@ def _empty_desk_response(
         header=desk.Header(
             contracts=0,
             latest_final_minute=None,
-            open_up_cycles=0,
-            squeeze_count=0,
-            lit_count=0,
-            top_watch_24h_count=0,
             bot_enabled=running,
             bot_paused=not running,
             bot_state=bot_state,
@@ -68,32 +58,9 @@ def _empty_desk_response(
         default_symbol=None,
         stars=[],
         extra_coins={},
-        feed=[],
         heat_mode="top_liq",
         heat_end=now - timedelta(minutes=3),
         heat=[],
-        paper=desk.PaperResults(
-            top_watch=desk.TopWatchPaper(
-                window_days=30,
-                n=0,
-                settled=0,
-                win=0,
-                lose=0,
-                neither=0,
-                mean_short_return_24h=None,
-            ),
-            rocket=desk.RocketPaper(
-                window_days=60,
-                n=0,
-                settled=0,
-                blocked_n=0,
-                mean_x1=None,
-                mean_x2=None,
-                mean_rand_x1=None,
-                mean_rand_x2=None,
-                win_share_x1=None,
-            ),
-        ),
     )
 
 
@@ -109,17 +76,11 @@ def test_desk_http(monkeypatch):
         seen_calls.append(now)
         return _empty_desk_response(now)
 
-    async def warnings(db, now, *, include_history):
-        assert not include_history
-        return SimpleNamespace(lit=[], watch=[])
-
-    async def chart(db, symbol, bar, now, watch_line):
+    async def chart(db, symbol, bar, now):
         return desk.ChartResponse(
             symbol=symbol,
             bar=bar,
             buckets=[],
-            watch_line=watch_line,
-            phase_portrait=None,
         )
 
     live_calls = []
@@ -136,7 +97,6 @@ def test_desk_http(monkeypatch):
         )
 
     monkeypatch.setattr(desk, "read_desk", snapshot)
-    monkeypatch.setattr(desk, "read_top_warnings", warnings)
     monkeypatch.setattr(desk, "read_chart", chart)
     monkeypatch.setattr(desk, "read_live_coin", live_probe)
 
@@ -156,7 +116,8 @@ def test_desk_http(monkeypatch):
         assert body["header"]["bot_directions"] is None
         assert body["header"]["bot_disarm_reason"] is None
         assert body["stars"] == []
-        assert body["feed"] == []
+        assert "feed" not in body
+        assert "paper" not in body
         assert client.get("/api/desk").json() == body
         assert len(seen_calls) == 1
         assert client.get(path, params={"bar": "1m"}).status_code == 422
@@ -164,7 +125,8 @@ def test_desk_http(monkeypatch):
         assert response.status_code == 200
         assert response.json()["bar"] == "4H"
         assert response.json()["buckets"] == []
-        assert response.json()["phase_portrait"] is None
+        assert "phase_portrait" not in response.json()
+        assert "watch_line" not in response.json()
         assert client.get("/api/desk/live/bad").status_code == 422
         assert client.get("/api/desk/live/UNKNOWN-USDT-SWAP").status_code == 404
         live_res = client.get("/api/desk/live/BTC-USDT-SWAP")
@@ -175,513 +137,22 @@ def test_desk_http(monkeypatch):
         assert client.get("/api/desk/live/BTC-USDT-SWAP").json() == live_res.json()
         assert live_calls == ["BTC-USDT-SWAP"]
         assert cache.ttls == {
-            "api:desk:v14": 10,
-            "api:desk:chart:v4:UNKNOWN-USDT-SWAP:4H": 60,
+            "api:desk:v15": 10,
+            "api:desk:chart:v5:UNKNOWN-USDT-SWAP:4H": 60,
             "api:desk:live:v1:BTC-USDT-SWAP": 2,
         }
 
 
-def test_is_hint_avoid_edges():
-    assert desk.is_hint_avoid(
-        "ALT-USDT-SWAP", is_past_top=True, funding=-0.0010, ls=1.2
-    )
-    assert desk.is_hint_avoid(
-        "ALT-USDT-SWAP", is_past_top=True, funding=-0.0025, ls=1.85
-    )
-    assert not desk.is_hint_avoid(
-        "ALT-USDT-SWAP", is_past_top=False, funding=-0.0025, ls=1.85
-    )
-    assert not desk.is_hint_avoid(
-        "ALT-USDT-SWAP", is_past_top=True, funding=-0.00099, ls=1.85
-    )
-    assert not desk.is_hint_avoid(
-        "ALT-USDT-SWAP", is_past_top=True, funding=-0.0015, ls=1.19
-    )
-    assert not desk.is_hint_avoid(
-        "ALT-USDT-SWAP", is_past_top=True, funding=None, ls=1.5
-    )
-    assert not desk.is_hint_avoid(
-        "ALT-USDT-SWAP", is_past_top=True, funding=-0.0015, ls=None
-    )
-    assert not desk.is_hint_avoid(
-        "BTC-USDT-SWAP", is_past_top=True, funding=-0.0025, ls=1.85
-    )
-    assert not desk.is_hint_avoid(
-        "ETH-USDT-SWAP", is_past_top=True, funding=-0.0025, ls=1.85
-    )
-
-
-def test_star_color_priority():
-    assert (
-        desk.star_color_band(
-            is_lit=True,
-            is_pump_squeeze=True,
-            is_avoid=True,
-            is_fall_squeeze=True,
-            has_top_watch_24h=True,
-            live_phase="rally",
-        )
-        == "lit"
-    )
-    assert (
-        desk.star_color_band(
-            is_lit=False,
-            top_type="t1_blowoff",
-            is_pump_squeeze=True,
-            is_avoid=False,
-            is_fall_squeeze=True,
-            has_top_watch_24h=True,
-            live_phase="rally",
-        )
-        == "top_signal"
-    )
-    # Lit and avoid keep precedence over top_signal.
-    assert (
-        desk.star_color_band(
-            is_lit=True,
-            top_type="t1_blowoff",
-            is_pump_squeeze=False,
-            is_avoid=False,
-            is_fall_squeeze=False,
-            has_top_watch_24h=False,
-            live_phase="rally",
-        )
-        == "lit"
-    )
-    assert (
-        desk.star_color_band(
-            is_lit=False,
-            top_type="t2_post_short",
-            is_pump_squeeze=False,
-            is_avoid=True,
-            is_fall_squeeze=True,
-            has_top_watch_24h=False,
-            live_phase="decline",
-        )
-        == "avoid"
-    )
-    assert (
-        desk.star_color_band(
-            is_lit=False,
-            is_pump_squeeze=True,
-            is_avoid=True,
-            is_fall_squeeze=True,
-            has_top_watch_24h=True,
-            live_phase="launch",
-        )
-        == "squeeze"
-    )
-    assert (
-        desk.star_color_band(
-            is_lit=False,
-            is_pump_squeeze=True,
-            pump_squeeze_type="s2_rocket",
-            is_avoid=True,
-            is_fall_squeeze=True,
-            has_top_watch_24h=True,
-            live_phase="launch",
-        )
-        == "squeeze_rocket"
-    )
-    assert (
-        desk.star_color_band(
-            is_lit=False,
-            is_pump_squeeze=True,
-            pump_squeeze_type="s3_retail_long",
-            is_avoid=True,
-            is_fall_squeeze=True,
-            has_top_watch_24h=True,
-            live_phase="launch",
-        )
-        == "squeeze_s3"
-    )
-    assert (
-        desk.star_color_band(
-            is_lit=False,
-            is_pump_squeeze=False,
-            is_avoid=True,
-            is_fall_squeeze=True,
-            has_top_watch_24h=True,
-            live_phase="decline",
-        )
-        == "avoid"
-    )
-    assert (
-        desk.star_color_band(
-            is_lit=False,
-            is_pump_squeeze=False,
-            is_avoid=False,
-            is_fall_squeeze=True,
-            has_top_watch_24h=True,
-            live_phase="rally",
-        )
-        == "squeeze_fall"
-    )
-    assert (
-        desk.star_color_band(
-            is_lit=False,
-            is_pump_squeeze=False,
-            is_fall_squeeze=False,
-            has_top_watch_24h=True,
-            live_phase="rally",
-        )
-        == "top_watch"
-    )
-    assert (
-        desk.star_color_band(
-            is_lit=False,
-            is_pump_squeeze=False,
-            is_fall_squeeze=False,
-            has_top_watch_24h=False,
-            live_phase="launch",
-        )
-        == "rally"
-    )
-    assert (
-        desk.star_color_band(
-            is_lit=False,
-            is_pump_squeeze=False,
-            is_fall_squeeze=False,
-            has_top_watch_24h=False,
-            live_phase="rally",
-        )
-        == "rally"
-    )
-    for phase in ("range", "pullback", "decline", "ended", "unknown"):
-        assert (
-            desk.star_color_band(
-                is_lit=False,
-                is_pump_squeeze=False,
-                is_fall_squeeze=False,
-                has_top_watch_24h=False,
-                live_phase=phase,
-            )
-            == "other"
-        )
-
-
 def test_choose_default_symbol():
-    lit_item = Lit(
-        symbol="LIT-USDT-SWAP",
-        date="2026-12-13",
-        close=1.0,
-        lit_at=NOW,
-        first=True,
-        rise=1.2,
-        ls_min=0.3,
-        ls=1.1,
-        ls_multiple=3.6,
-        tp_max=1.6,
-        tp=1.0,
-        tp_drop=0.375,
-        since=0.0,
-    )
-    sq_a = ActiveSqueeze(
-        id=1,
-        symbol="SQA-USDT-SWAP",
-        cycle_id=10,
-        kind="pump",
-        on_at=NOW,
-        funding_bps=-12.0,
-        retail_ls=1.1,
-        basis_bps=-5.0,
-    )
-    sq_b = ActiveSqueeze(
-        id=2,
-        symbol="SQB-USDT-SWAP",
-        cycle_id=11,
-        kind="pump",
-        on_at=NOW,
-        funding_bps=-45.0,
-        retail_ls=1.3,
-        basis_bps=-15.0,
-    )
-    sq_fall = ActiveSqueeze(
-        id=3,
-        symbol="FALL-USDT-SWAP",
-        cycle_id=12,
-        kind="fall",
-        on_at=NOW,
-        funding_bps=-60.0,
-        retail_ls=1.4,
-        basis_bps=-20.0,
-    )
-    stars = [desk.StarCoin(symbol="STAR-USDT-SWAP")]
-    avoid_stars = [
-        desk.StarCoin(symbol="AVOID1-USDT-SWAP", hint_avoid=True, funding=-0.0012),
-        desk.StarCoin(symbol="AVOID2-USDT-SWAP", hint_avoid=True, funding=-0.0035),
-    ]
-    assert (
-        desk.choose_default_symbol(
-            lit=[lit_item],
-            pump_squeeze=[sq_a, sq_b],
-            avoid_coins=avoid_stars,
-            fall_squeeze=[sq_fall],
-            stars=avoid_stars + stars,
-        )
-        == "LIT-USDT-SWAP"
-    )
-    assert (
-        desk.choose_default_symbol(
-            lit=[],
-            pump_squeeze=[sq_a, sq_b],
-            avoid_coins=avoid_stars,
-            fall_squeeze=[sq_fall],
-            stars=avoid_stars + stars,
-        )
-        == "SQB-USDT-SWAP"
-    )
-    assert (
-        desk.choose_default_symbol(
-            lit=[],
-            pump_squeeze=[],
-            avoid_coins=avoid_stars,
-            fall_squeeze=[sq_fall],
-            stars=avoid_stars + stars,
-        )
-        == "AVOID2-USDT-SWAP"
-    )
-    assert (
-        desk.choose_default_symbol(
-            lit=[],
-            pump_squeeze=[],
-            fall_squeeze=[sq_fall],
-            stars=stars,
-        )
-        == "FALL-USDT-SWAP"
-    )
-    # Up model stopped: fallback goes straight from fall_squeeze to stars.
-    assert (
-        desk.choose_default_symbol(
-            lit=[], pump_squeeze=[], fall_squeeze=[], stars=stars
-        )
-        == "STAR-USDT-SWAP"
-    )
-    assert (
-        desk.choose_default_symbol(lit=[], pump_squeeze=[], fall_squeeze=[], stars=[])
-        is None
-    )
+    btc = desk.StarCoin(symbol="BTC-USDT-SWAP", vol_x=1.2)
+    high_vol = desk.StarCoin(symbol="HIGH-USDT-SWAP", vol_x=5.0)
+    low_vol = desk.StarCoin(symbol="LOW-USDT-SWAP", vol_x=2.0)
+    no_vol = desk.StarCoin(symbol="NOVOL-USDT-SWAP")
 
-
-def test_desk_old_cache_with_rank_and_ranks_deserializes_and_no_read_latest_up():
-    # Advisor check 2: cached payloads from before the deploy with `rank` / `ranks`
-    # MUST deserialize cleanly without raising validation errors.
-    coin = desk.StarCoin.model_validate({"symbol": "OLD-USDT-SWAP", "rank": 3})
-    assert coin.symbol == "OLD-USDT-SWAP"
-    assert coin.rank == 3
-    coin_new = desk.StarCoin.model_validate({"symbol": "NEW-USDT-SWAP"})
-    assert coin_new.rank is None
-
-    old_slow_json = json.dumps(
-        {
-            "cached_at": NOW.isoformat(),
-            "hourly_ctx": {},
-            "open_cycles": {},
-            "top_watch": {
-                "signals": [],
-                "tally": {
-                    "n": 0,
-                    "resolved": 0,
-                    "win": 0,
-                    "lose": 0,
-                    "neither": 0,
-                    "mean_short_return_24h": None,
-                },
-            },
-            "rockets": [],
-            "rocket_tally": {
-                "n": 0,
-                "scored": 0,
-                "mean_x1": None,
-                "mean_x2": None,
-                "mean_rand_x1": None,
-                "mean_rand_x2": None,
-                "win_share_x1": None,
-            },
-            "rocket_blocked_tally": {
-                "n": 0,
-                "scored": 0,
-                "mean_x1": None,
-                "mean_x2": None,
-                "mean_rand_x1": None,
-                "mean_rand_x2": None,
-                "win_share_x1": None,
-            },
-            "ranks": [{"symbol": "UP1-USDT-SWAP", "rank": 1}],
-            "phase_base": [],
-        }
-    )
-    parsed = desk.SlowSnapshot.model_validate_json(old_slow_json)
-    assert parsed.ranks[0].symbol == "UP1-USDT-SWAP"
-    assert parsed.ranks[0].rank == 1
-    assert not hasattr(desk, "read_latest_up")
-
-
-def test_build_feed_ordering_kinds_and_short_sign():
-    warning_events = [
-        {
-            "symbol": "A-USDT-SWAP",
-            "lit_at": NOW - timedelta(hours=4),
-            "cleared_at": NOW - timedelta(hours=3),
-            "price": 1.0,
-            "ls": 1.2,
-            "tp": 0.9,
-            "ls_min": 0.4,
-            "tp_max": 1.5,
-        }
-    ]
-    tw_signals = [
-        TopWatchSignal(
-            id=1,
-            symbol="B-USDT-SWAP",
-            signal_at=NOW - timedelta(hours=2),
-            price=1.0,
-            climax_at=NOW - timedelta(hours=2, minutes=10),
-            rise=0.8,
-            vol_x=15.0,
-            sl60=2000,
-            ll60=100,
-            buy5=100,
-            sell5=200,
-            obi5=-0.1,
-            long5=10,
-            short5=20,
-            high_since_start=1.1,
-            resolved_at=NOW - timedelta(hours=1),
-            result="win",
-            ret_24h=-0.12,
-            max_up=0.02,
-            max_down=-0.15,
-        ),
-        TopWatchSignal(
-            id=2,
-            symbol="OLD-USDT-SWAP",
-            signal_at=NOW - timedelta(days=8),
-            price=1.0,
-            climax_at=NOW - timedelta(days=8),
-            rise=0.5,
-            vol_x=10.0,
-            sl60=1000,
-            ll60=100,
-            buy5=100,
-            sell5=100,
-            obi5=0.0,
-            long5=0,
-            short5=0,
-            high_since_start=1.0,
-            resolved_at=None,
-            result=None,
-            ret_24h=None,
-            max_up=None,
-            max_down=None,
-        ),
-    ]
-    squeeze_events = [
-        {
-            "id": 7,
-            "symbol": "C-USDT-SWAP",
-            "cycle_id": 70,
-            "on_at": NOW - timedelta(hours=5),
-            "off_at": NOW - timedelta(minutes=30),
-            "funding_bps_on": -35.0,
-            "retail_ls_on": 1.4,
-            "basis_bps_on": -12.0,
-            "funding_bps_last": -2.0,
-            "retail_ls_last": 1.1,
-            "basis_bps_last": -1.0,
-        }
-    ]
-    rockets = [
-        RocketSignal(
-            id=10,
-            cycle_id=100,
-            symbol="D-USDT-SWAP",
-            anchor_at=NOW - timedelta(minutes=20),
-            fill_at=None,
-            price=None,
-            rise_pct=65.0,
-            hours_up=12.0,
-            funding_bps=-10.0,
-            retail_ls=1.2,
-            oi_change_pct=30.0,
-            blocked=True,
-            status="pending",
-            x1_ret=None,
-            x1_exit_at=None,
-            x1_reason=None,
-            x1_censored=False,
-            x2_ret=None,
-            x2_censored=False,
-            max_up_72h=None,
-            max_down_72h=None,
-            rand_x1_ret=None,
-            rand_x2_ret=None,
-            rand_forced=None,
-            scored_at=None,
-        ),
-        RocketSignal(
-            id=11,
-            cycle_id=101,
-            symbol="E-USDT-SWAP",
-            anchor_at=NOW - timedelta(days=3),
-            fill_at=NOW - timedelta(days=3),
-            price=2.0,
-            rise_pct=88.0,
-            hours_up=10.0,
-            funding_bps=1.0,
-            retail_ls=0.9,
-            oi_change_pct=25.0,
-            blocked=False,
-            status="scored",
-            x1_ret=0.145,
-            x1_exit_at=NOW - timedelta(minutes=15),
-            x1_reason="time",
-            x1_censored=False,
-            x2_ret=0.11,
-            x2_censored=False,
-            max_up_72h=0.05,
-            max_down_72h=-0.2,
-            rand_x1_ret=0.02,
-            rand_x2_ret=0.01,
-            rand_forced=0,
-            scored_at=NOW - timedelta(minutes=15),
-        ),
-    ]
-    liq_bursts = [
-        {
-            "time": NOW - timedelta(minutes=5),
-            "symbol": "C-USDT-SWAP",
-            "short_liq": 2100.0,
-            "long_liq": 100.0,
-        }
-    ]
-    feed = desk._build_feed(
-        now=NOW,
-        warning_events=warning_events,
-        top_watch_signals=tw_signals,
-        squeeze_events=squeeze_events,
-        rockets=rockets,
-        liq_bursts=liq_bursts,
-    )
-    assert [item.time for item in feed] == sorted(
-        (item.time for item in feed), reverse=True
-    )
-    kinds = {item.kind for item in feed}
-    assert kinds == {
-        "liq_burst",
-        "rocket",
-        "rocket_blocked",
-        "squeeze_off",
-        "squeeze_on",
-        "top_watch",
-        "cleared",
-        "lit",
-    }
-    assert all(item.symbol != "OLD-USDT-SWAP" for item in feed)
-    tw_row = next(item for item in feed if item.kind == "top_watch")
-    assert "+12.0%" in tw_row.fact
-    rk_blocked = next(item for item in feed if item.kind == "rocket_blocked")
-    assert "拦截" in rk_blocked.fact
+    assert desk.choose_default_symbol([low_vol, btc, high_vol]) == "BTC-USDT-SWAP"
+    assert desk.choose_default_symbol([low_vol, high_vol, no_vol]) == "HIGH-USDT-SWAP"
+    assert desk.choose_default_symbol([no_vol]) == "NOVOL-USDT-SWAP"
+    assert desk.choose_default_symbol([]) is None
 
 
 def test_build_heat_rows_bounds():
@@ -842,7 +313,7 @@ async def seed_features(db):
         NOW,
         SYMBOL,
         heat_end,
-        LIT_SYMBOL,
+        OTHER_SYMBOL,
     )
     await db.execute(
         """
@@ -856,31 +327,9 @@ async def seed_features(db):
         """,
         NOW - timedelta(minutes=1),
     )
-    await db.execute(
-        """
-        UPDATE market_features_1m
-        SET account_ls_ratio = CASE symbol
-                WHEN 'DESKFIXTURE3-USDT-SWAP' THEN 1.4
-                ELSE 1.6 END,
-            account_ls_status = CASE symbol
-                WHEN 'DESKFIXTURE5-USDT-SWAP' THEN 'STALE'
-                ELSE 'VALID' END,
-            funding_rate = CASE symbol
-                WHEN 'DESKFIXTURE3-USDT-SWAP' THEN -0.0015
-                ELSE -0.0020 END,
-            funding_status = 'VALID'
-        WHERE time = $1
-          AND symbol IN (
-              'DESKFIXTURE3-USDT-SWAP',
-              'DESKFIXTURE4-USDT-SWAP',
-              'DESKFIXTURE5-USDT-SWAP'
-          )
-        """,
-        NOW - timedelta(minutes=1),
-    )
 
 
-async def seed_hourly_and_cycles(db):
+async def seed_hourly_and_bot(db):
     end_hour = NOW.replace(minute=0, second=0, microsecond=0)
     # 24h prior price = 12 (cur 24 => +100%), 7d median vol = 100, latest = 300.
     rows = [
@@ -913,146 +362,6 @@ async def seed_hourly_and_cycles(db):
             oi,
             fund,
         )
-    cycle_id = await db.fetchval(
-        """
-        INSERT INTO library_cycles
-          (symbol, direction, kind, status, start_at, start_price,
-           trigger_at, extreme_at, extreme_price, move_pct, sources)
-        VALUES ($1, 'up', 'fast', 'open', $2, 12.0, $3, $4, 24.0, 1.0,
-                ARRAY['detector'])
-        RETURNING id
-        """,
-        SYMBOL,
-        START,
-        START + timedelta(hours=1),
-        START + timedelta(hours=1),
-    )
-    return cycle_id
-
-
-async def seed_market_signals(db, cycle_id):
-    bar = NOW - timedelta(hours=1)
-    await db.execute(
-        """
-        INSERT INTO top_warning_live
-          (symbol, state, price, low30, ls, ls_min, tp, tp_max, minute_at, updated_at)
-        VALUES
-          ($1, 'pump', 24, 9, 0.327, 0.226, 1.427, 1.5, $2, $2),
-          ($3, 'lit', 5.5, 2.0, 1.4, 0.4, 0.7, 1.5, $2, $2),
-          ('DESKFIXTURE2-USDT-SWAP', 'past_top', 10, 4, 1.5, 0.4, 0.7, 1.5, $2, $2),
-          ('DESKFIXTURE3-USDT-SWAP', 'past_top', 10, 4, 1.4, 0.4, 0.7, 1.5, $2, $2),
-          ('DESKFIXTURE4-USDT-SWAP', 'past_top', 10, 4, 1.6, 0.4, 0.7, 1.5, $4, $4),
-          ('DESKFIXTURE5-USDT-SWAP', 'past_top', 10, 4, 1.6, 0.4, 0.7, 1.5, $2, $2),
-          ('BTC-USDT-SWAP', 'past_top', 100, 40, 1.6, 0.4, 0.7, 1.5, $2, $2)
-        """,
-        SYMBOL,
-        NOW,
-        LIT_SYMBOL,
-        NOW - timedelta(minutes=6),
-    )
-    await db.execute(
-        """
-        INSERT INTO top_warning_events
-          (symbol, lit_at, cleared_at, price, ls, tp, low30, ls_min, tp_max)
-        VALUES ($1, $2, NULL, 5.5, 1.4, 0.7, 2.0, 0.4, 1.5),
-               ($3, $4, $5, 10.0, 1.2, 0.8, 4.0, 0.5, 1.4)
-        """,
-        LIT_SYMBOL,
-        NOW - timedelta(minutes=25),
-        "DESKCLEARED-USDT-SWAP",
-        NOW - timedelta(hours=4),
-        NOW - timedelta(hours=3),
-    )
-    await db.execute(
-        """
-        INSERT INTO phase_hours
-          (hour, symbol, status, phase, fetched_at, launch_bar, base,
-           peak_close, base_next, above, fund_1d, fund_14d)
-        VALUES ($1, $2, 'ready', 'rally', $3, $1, 23, 56, 23, true, .0001, .0002),
-               ($1, 'DESKFIXTURE1-USDT-SWAP', 'ready', 'range', $3,
-                NULL, NULL, NULL, 7, false, NULL, NULL)
-        """,
-        bar,
-        SYMBOL,
-        NOW,
-    )
-    await db.execute("UPDATE opportunity_models SET active=false WHERE kind='up'")
-    await db.execute(
-        """
-        INSERT INTO opportunity_models
-          (version, kind, label, features, weights, intercept, mean, sd, trained_from,
-           trained_until, calibration, metrics, active)
-        VALUES ('desk-fixture', 'up', 'Desk', '[]', '[]', 0, '[]', '[]', $1, $1, '{}',
-                '{"precision":{"10":{"rate":0.12,"base":0.021}}}', true)
-        """,
-        START,
-    )
-    await db.execute(
-        """
-        INSERT INTO opportunity_predictions
-          (hour, symbol, model_version, kind, rank, score, eligible, already_moving)
-        VALUES ($1, 'DESKFIXTURE1-USDT-SWAP', 'desk-fixture', 'up', 1, 0.7, true, false)
-        """,
-        START,
-    )
-    await db.execute(
-        """
-        INSERT INTO cycle_watch_squeeze
-          (cycle_id, kind, symbol, on_at, off_at, funding_bps_on, retail_ls_on,
-           basis_bps_on, funding_bps_last, retail_ls_last, basis_bps_last, updated_at)
-        VALUES
-          ($1, 'pump', $2, $3, NULL, -41.0, 1.37, -10.0, -41.0, 1.37, -10.0, $4),
-          ($1 + 1000, 'pump', $5, $6, $7, -25.0, 1.1, -5.0, -3.0, 1.0, -1.0, $4),
-          ($1 + 1001, 'fall', 'DESKFIXTURE2-USDT-SWAP', $3, NULL, -50.0, 1.4, -12.0,
-           -55.0, 1.5, -14.0, $4)
-        """,
-        cycle_id,
-        SYMBOL,
-        NOW - timedelta(hours=1),
-        NOW,
-        CLOSED_SQ_SYMBOL,
-        NOW - timedelta(hours=6),
-        NOW - timedelta(hours=2),
-    )
-    await db.execute(
-        """
-        INSERT INTO cycle_watch_rocket
-          (cycle_id, symbol, anchor_at, fill_at, price, start_at, start_price,
-           running_high, high_hour, rise_pct, hours_up, base30, funding_bps,
-           retail_ls, oi_change_pct, blocked, status, x1_ret, x1_reason,
-           x2_ret, rand_x1_ret, rand_x2_ret, scored_at)
-        VALUES
-          ($1, $2, $3, NULL, NULL, $4, 12.0, 24.0, $5, 100.0, 12.0, 10.0, -41.0,
-           1.37, 40.0, true, 'pending', NULL, NULL, NULL, NULL, NULL, NULL),
-          ($1 + 2000, 'DESKROCKET-USDT-SWAP', $6, $6, 2.0, $6, 1.0, 2.0, $6,
-           80.0, 14.0, 1.0, 2.0, 0.9, 30.0, false, 'scored', 0.14, 'time',
-           0.11, 0.02, 0.01, $7)
-        """,
-        cycle_id,
-        SYMBOL,
-        NOW - timedelta(minutes=20),
-        START,
-        START + timedelta(hours=1),
-        NOW - timedelta(days=4),
-        NOW - timedelta(minutes=15),
-    )
-    await db.execute(
-        """
-        INSERT INTO top_watch_signals
-          (symbol, signal_at, price, climax_at, rise, vol_x, sl60, ll60,
-           buy5, sell5, obi5, long5, short5, high_since_start,
-           resolved_at, result, ret_24h, max_up, max_down)
-        VALUES
-          ($1, $2, 24.0, $2, 0.9, 25.0, 5000, 100, 100, 200, -0.2, 10, 50, 25.0,
-           NULL, NULL, NULL, NULL, NULL),
-          ('DESKTW-USDT-SWAP', $3, 10.0, $3, 0.6, 12.0, 3000, 100, 100, 200, -0.1,
-           10, 20, 10.5, $4, 'win', -0.15, 0.02, -0.20)
-        """,
-        SYMBOL,
-        NOW - timedelta(hours=2),
-        NOW - timedelta(days=2),
-        NOW - timedelta(days=1),
-    )
     await db.execute(
         """
         INSERT INTO trade_bot_settings (
@@ -1077,8 +386,7 @@ async def test_desk_queries(monkeypatch):
     await tx.start()
     try:
         await seed_features(db)
-        cycle_id = await seed_hourly_and_cycles(db)
-        await seed_market_signals(db, cycle_id)
+        await seed_hourly_and_bot(db)
         await db.execute(
             """
             INSERT INTO trades
@@ -1125,105 +433,31 @@ async def test_desk_queries(monkeypatch):
         assert data.slow_cached_at == NOW
         assert data.heat_end == NOW
         assert data.header.contracts == 291
-        assert data.header.open_up_cycles >= 1
-        assert data.header.squeeze_count == 1
-        assert data.header.fall_squeeze_count == 1
-        assert data.header.avoid_count == 1
-        assert data.header.lit_count == 1
-        assert data.header.top_watch_24h_count == 1
         assert data.header.bot_state == "running"
         assert data.header.bot_directions == "多空"
         assert data.header.bot_disarm_reason is None
         assert data.header.bot_paused is False
         assert data.header.bot_enabled is True
-        assert data.default_symbol == LIT_SYMBOL
+        assert data.default_symbol == "BTC-USDT-SWAP"
 
         stars = {row.symbol: row for row in data.stars}
         sym_star = stars[SYMBOL]
-        assert sym_star.color_band == "squeeze"
-        assert sym_star.squeeze_kind == "pump"
-        assert sym_star.live_phase == "ended"
-        assert sym_star.squeeze_funding_bps == pytest.approx(-41.0)
-        assert sym_star.pump_funding_bps == pytest.approx(-15.0)
         # Reads provisional newest minute (-0.0030 at NOW) instead of older final.
         assert sym_star.funding == pytest.approx(-0.0030)
         assert sym_star.change_24h == pytest.approx(1.0)
-        assert sym_star.cycle_rise == pytest.approx(1.0)
-        from backend.opportunities.reference_high import read_reference_highs
-
-        refs = await read_reference_highs(db, NOW, [SYMBOL, "DESKFIXTURE3-USDT-SWAP"])
-        assert refs[SYMBOL].source == "cycle"
-        # Unpublished minute price_high (25) beats stale library_cycles.top_price (24).
-        assert refs[SYMBOL].high == pytest.approx(25.0)
-        assert sym_star.high_source == "cycle"
-        assert sym_star.drawdown_from_high == pytest.approx(
-            sym_star.price / refs[SYMBOL].high - 1.0
-        )
-        f3 = stars["DESKFIXTURE3-USDT-SWAP"]
-        assert f3.high_source == "low30"
-        assert f3.drawdown_from_high == pytest.approx(
-            f3.price / refs["DESKFIXTURE3-USDT-SWAP"].high - 1.0
-        )
-        # cur_oi_coins = 480 / 24 = 20, start_oi_coins = 120 / 12 = 10 => 2.0x
-        assert sym_star.oi_coins_multiple == pytest.approx(2.0)
         assert sym_star.vol_x == pytest.approx(3.0)
-        assert sym_star.top_watch_at is not None
-        assert stars[LIT_SYMBOL].color_band == "lit"
-        assert stars[LIT_SYMBOL].is_lit is True
-        assert stars["DESKFIXTURE2-USDT-SWAP"].color_band == "squeeze_fall"
-        assert stars["DESKFIXTURE2-USDT-SWAP"].squeeze_kind == "fall"
-        assert stars["DESKFIXTURE2-USDT-SWAP"].is_past_top is True
-        assert stars["DESKFIXTURE2-USDT-SWAP"].hint_avoid is False
-        assert stars["DESKFIXTURE3-USDT-SWAP"].is_past_top is True
-        assert stars["DESKFIXTURE3-USDT-SWAP"].hint_avoid is True
-        assert stars["DESKFIXTURE3-USDT-SWAP"].color_band == "avoid"
-        assert stars["DESKFIXTURE4-USDT-SWAP"].is_past_top is False
-        assert stars["DESKFIXTURE4-USDT-SWAP"].hint_avoid is False
-        assert stars["DESKFIXTURE5-USDT-SWAP"].is_past_top is True
-        assert stars["DESKFIXTURE5-USDT-SWAP"].ls is None
-        assert stars["DESKFIXTURE5-USDT-SWAP"].hint_avoid is False
-        assert stars["BTC-USDT-SWAP"].is_past_top is True
-        assert stars["BTC-USDT-SWAP"].hint_avoid is False
-        assert stars["DESKFIXTURE1-USDT-SWAP"].live_phase == "launch"
-        assert stars["DESKFIXTURE1-USDT-SWAP"].color_band == "rally"
+        assert sym_star.price == pytest.approx(24.0)
+        assert sym_star.oi == pytest.approx(480.0)
+        assert sym_star.oi_coins == pytest.approx(20.0)
+        assert sym_star.ls is None
+        assert sym_star.tp == pytest.approx(0.8)
 
-        # Arbitrary feed symbol not in stats is present in extra_coins for selection.
-        assert CLOSED_SQ_SYMBOL in data.extra_coins
-
-        feed_kinds = {item.kind for item in data.feed}
-        assert {
-            "lit",
-            "cleared",
-            "top_watch",
-            "squeeze_on",
-            "squeeze_off",
-            "fall_on",
-            "rocket",
-            "rocket_blocked",
-            "liq_burst",
-        } <= feed_kinds
-        assert [item.time for item in data.feed] == sorted(
-            (item.time for item in data.feed), reverse=True
-        )
-
-        # Heat orders pump squeezes first then fall squeezes (deduped).
-        assert data.heat_mode == "squeeze"
-        assert [row.symbol for row in data.heat] == [SYMBOL, "DESKFIXTURE2-USDT-SWAP"]
+        # Heat uses top_liq single-CTE query.
+        assert data.heat_mode == "top_liq"
+        assert [row.symbol for row in data.heat] == [SYMBOL]
         assert len(data.heat[0].cells) == 30
         assert data.heat[0].cells[-1] == pytest.approx(1600.0)
         assert data.heat[0].total == pytest.approx(1600.0)
-
-        # Paper results: top_watch short return NOT double-negated (-(-0.15) == +0.15).
-        assert data.paper.top_watch.window_days == 30
-        assert data.paper.top_watch.n == 2
-        assert data.paper.top_watch.settled == 1
-        assert data.paper.top_watch.win == 1
-        assert data.paper.top_watch.mean_short_return_24h == pytest.approx(0.15)
-        assert data.paper.rocket.window_days == 60
-        assert data.paper.rocket.n == 1
-        assert data.paper.rocket.settled == 1
-        assert data.paper.rocket.blocked_n == 1
-        assert data.paper.rocket.mean_x1 == pytest.approx(0.14)
 
         class FixedTime(datetime):
             @classmethod
@@ -1240,7 +474,7 @@ async def test_desk_queries(monkeypatch):
         ) as client:
             response = await client.get("/api/desk")
             assert response.status_code == 200
-            assert response.json()["default_symbol"] == LIT_SYMBOL
+            assert response.json()["default_symbol"] == "BTC-USDT-SWAP"
 
             live_sym = await client.get(f"/api/desk/live/{SYMBOL}")
             assert live_sym.status_code == 200
@@ -1256,10 +490,10 @@ async def test_desk_queries(monkeypatch):
             assert "oi" not in live_body
 
             # Illiquid coin with no trade in 15m falls back to latest 1m close.
-            live_lit = await client.get(f"/api/desk/live/{LIT_SYMBOL}")
-            assert live_lit.status_code == 200
-            assert live_lit.json()["price"] == pytest.approx(5.5)
-            assert live_lit.json()["price_source"] == "minute"
+            live_other = await client.get(f"/api/desk/live/{OTHER_SYMBOL}")
+            assert live_other.status_code == 200
+            assert live_other.json()["price"] == pytest.approx(5.5)
+            assert live_other.json()["price_source"] == "minute"
 
             # Unknown symbol returns 404.
             missing = await client.get("/api/desk/live/NOPE-USDT-SWAP")
@@ -1269,10 +503,8 @@ async def test_desk_queries(monkeypatch):
         assert stats_map[SYMBOL].price == 24
         assert stats_map[SYMBOL].funding == pytest.approx(-0.0030)
         assert stats_map[SYMBOL].ls is None
-        assert not await db.fetch(LIVE_MINUTE_SQL, NOW + timedelta(minutes=6))
 
-        chart = await desk.read_chart(db, SYMBOL, "1H", NOW, 18)
-        assert chart.watch_line == 18
+        chart = await desk.read_chart(db, SYMBOL, "1H", NOW)
         assert [row.close for row in chart.buckets] == [13, None, 24]
         assert [row.oi for row in chart.buckets] == [200, None, 480]
         assert chart.buckets[0].oi_coins == pytest.approx(200 / 13)
@@ -1283,50 +515,19 @@ async def test_desk_queries(monkeypatch):
             14,
             8,
         )
-        assert chart.phase_portrait is not None
-        assert chart.phase_portrait.status == "open"
-        assert [pt.segment for pt in chart.phase_portrait.points] == [
-            "pre",
-            "rise",
-            "after_top",
-        ]
 
-        coarse_4h = await desk.read_chart(db, SYMBOL, "4H", NOW, None)
+        coarse_4h = await desk.read_chart(db, SYMBOL, "4H", NOW)
         assert len(coarse_4h.buckets) <= 2
         assert coarse_4h.buckets[-1].close == 24
 
-        daily = await desk.read_chart(db, SYMBOL, "1D", NOW, None)
+        daily = await desk.read_chart(db, SYMBOL, "1D", NOW)
         assert daily.buckets
         assert daily.buckets[-1].close == 23
         assert daily.buckets[-1].oi_coins == pytest.approx(460 / 23)
 
-        empty = await desk.read_chart(db, "UNKNOWN-USDT-SWAP", "1H", NOW, None)
+        empty = await desk.read_chart(db, "UNKNOWN-USDT-SWAP", "1H", NOW)
         assert not empty.buckets
-        assert empty.phase_portrait is None
 
-        # When no active squeeze exists, heat falls back to top_liq single-CTE query.
-        # Also verify active cycle_type_events flow into StarCoin with T1 > T4
-        # precedence and no star-map color for S4.
-        await db.execute(
-            """INSERT INTO cycle_type_events
-               (symbol, cycle_id, kind, type, first_at, price_at,
-                ref_high, ref_high_at, entry_bar_time, metrics)
-               VALUES
-               ($1, 9901, 'top', 't4_long_crowd', $2, 23.0, 25.0, $3, $4,
-                '{"elapsed_h":2.0,"ls_at_h":1.4}'::jsonb),
-               ($1, 9901, 'top', 't1_blowoff', $2, 22.0, 25.0, $3, $4,
-                '{"elapsed_h":2.0,"vol_ratio":4.1}'::jsonb),
-               ('DESKFIXTURE1-USDT-SWAP', 9902, 'rise', 's4_build', $2, 2.0,
-                2.1, $3, $4, '{"hours_up":10,"oi_chg_pct":28}'::jsonb)""",
-            SYMBOL,
-            NOW - timedelta(minutes=5),
-            NOW - timedelta(hours=2),
-            NOW - timedelta(minutes=4),
-        )
-        await db.execute(
-            "UPDATE cycle_watch_squeeze SET off_at = $1 WHERE off_at IS NULL",
-            NOW - timedelta(minutes=1),
-        )
         await db.execute(
             "UPDATE trade_bot_settings SET jev_enabled = false, "
             "disarm_reason = 'daily_stop' WHERE exchange = 'okx' AND env = 'live'"
@@ -1339,13 +540,6 @@ async def test_desk_queries(monkeypatch):
         assert fallback.heat_mode == "top_liq"
         assert [row.symbol for row in fallback.heat] == [SYMBOL]
         assert fallback.heat[0].total == pytest.approx(1600.0)
-        fb_stars = {row.symbol: row for row in fallback.stars}
-        assert fb_stars[SYMBOL].top_type == "t1_blowoff"
-        assert fb_stars[SYMBOL].top_metrics == {"elapsed_h": 2.0, "vol_ratio": 4.1}
-        assert fb_stars[SYMBOL].color_band == "top_signal"
-        assert fb_stars["DESKFIXTURE1-USDT-SWAP"].rise_type == "s4_build"
-        assert fb_stars["DESKFIXTURE1-USDT-SWAP"].top_type is None
-        assert fb_stars["DESKFIXTURE1-USDT-SWAP"].color_band == "rally"
 
         artifacts = os.environ.get("CI_ARTIFACTS")
         if artifacts:
@@ -1357,7 +551,6 @@ async def test_desk_queries(monkeypatch):
             plans = {}
             for name, sql, args in (
                 ("latest_minute", desk.MINUTE_STATS_SQL, (NOW,)),
-                ("phase_live_minute", LIVE_MINUTE_SQL, (NOW,)),
                 (
                     "hourly_context",
                     desk.HOURLY_CONTEXT_SQL,

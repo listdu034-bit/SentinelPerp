@@ -17,30 +17,33 @@ function RouteContent() { const {pathname}=useLocation();return pathname === '/d
 function show(path = '/settings', child = <RouteContent />) {
   return render(<MemoryRouter initialEntries={[path]}><Shell username="operator" loggingOut={false} logoutError="" onLogout={vi.fn()}>{child}</Shell></MemoryRouter>);
 }
-it('orders top-level primary links with 设置 promoted out of the retired system menu', () => {
+it('shows only kept top-level primary links (/desk, /account, /settings) without retired analysis links', () => {
   show('/settings');
   const nav = screen.getByRole('navigation', {name:'主导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/desk', '/library', '/picks', '/account', '/settings',
+    '/desk', '/account', '/settings',
+  ]);
+  expect(within(nav).getAllByRole('link').map(link => link.textContent)).toEqual([
+    '交易台', '账户', '设置',
   ]);
   expect(within(nav).queryByRole('button', {name:'系统'})).toBeNull();
-  expect(within(nav).getByRole('link', {name:'特征库'}).getAttribute('href')).toBe('/library');
-  expect(within(nav).getByRole('link', {name:'选币记录'}).getAttribute('href')).toBe('/picks');
+  expect(within(nav).queryByRole('link', {name:'特征库'})).toBeNull();
+  expect(within(nav).queryByRole('link', {name:'选币记录'})).toBeNull();
   expect(within(nav).getByRole('link', {name:'设置'}).getAttribute('aria-current')).toBe('page');
   expect(screen.getByRole('heading', {level:1}).textContent).toBe('设置');
 });
-it('activates the picks link in primary nav and leaves its title to the page', () => {
-  show('/picks', <h1>选币记录</h1>);
+it('activates the account link in primary nav and leaves its title to the page', () => {
+  show('/account', <h1>账户</h1>);
   expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
-  expect(screen.getByRole('heading', {level:1}).textContent).toBe('选币记录');
-  expect(screen.getByRole('link', {name:'选币记录'}).getAttribute('aria-current')).toBe('page');
+  expect(screen.getByRole('heading', {level:1}).textContent).toBe('账户');
+  expect(screen.getByRole('link', {name:'账户'}).getAttribute('aria-current')).toBe('page');
 });
 it('leaves the market detail title to the page without listing it in primary nav', () => {
   show('/markets/ETH-USDT-SWAP', <h1>ETH-USDT-SWAP</h1>);
   expect(screen.getAllByRole('heading', {level:1})).toHaveLength(1);
   expect(screen.queryByRole('link', {name:'合约'})).toBeNull();
 });
-it('uses the narrow sheet below 900 without retired status/quality links and closes after navigation', async () => {
+it('uses the narrow sheet below 900 with kept pages only and closes after navigation', async () => {
   width = 899;
   show('/settings');
   expect(screen.queryByRole('navigation', {name:'主导航'})).toBeNull();
@@ -50,17 +53,20 @@ it('uses the narrow sheet below 900 without retired status/quality links and clo
   const sheet = await screen.findByRole('dialog');
   const nav = within(sheet).getByRole('navigation', {name:'移动导航'});
   expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-    '/desk', '/library', '/picks', '/account', '/settings',
+    '/desk', '/account', '/settings',
   ]);
-  for (const group of ['市场','分析','交易','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
+  for (const group of ['市场','交易','系统']) expect(within(sheet).getByRole('heading', {name:group})).toBeTruthy();
+  expect(within(sheet).queryByRole('heading', {name:'分析'})).toBeNull();
+  expect(within(nav).queryByRole('link', {name:'特征库'})).toBeNull();
+  expect(within(nav).queryByRole('link', {name:'选币记录'})).toBeNull();
   expect(within(sheet).getByRole('button', {name:'退出登录'})).toBeTruthy();
   fireEvent.keyDown(sheet, {key:'Escape'});
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   fireEvent.click(trigger);
   const reopened = await screen.findByRole('dialog');
-  fireEvent.click(within(reopened).getByRole('link', {name:'特征库'}));
+  fireEvent.click(within(reopened).getByRole('link', {name:'交易台'}));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(screen.getByRole('heading', {level:1}).textContent).toBe('特征库');
+  expect(screen.getByRole('heading', {level:1}).textContent).toBe('交易台');
 });
 it('links MissingPage back to /desk', () => {
   render(<MemoryRouter><MissingPage /></MemoryRouter>);

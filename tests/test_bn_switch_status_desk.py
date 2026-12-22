@@ -17,14 +17,10 @@ from fastapi.testclient import TestClient
 
 from backend.api import pipeline, quality_overview
 from backend.api.dependencies import get_db, get_redis
-from backend.api.routes import desk, library_cycles, picks, quality, status
+from backend.api.routes import desk, quality, status
 from backend.api.schemas import PipelineStatusResponse
 from backend.binance.features import LIVE_HOURLY_START, LIVE_MINUTE_START
 from backend.features.quality_state import QUEUE_QUERIES
-from backend.opportunities.cycle_watch_read import RocketTally
-from backend.opportunities.slots import PICK_SLOTS_REDIS_KEY
-from backend.opportunities.top_watch_read import Tally as TopWatchTally
-from backend.opportunities.top_watch_read import TopWatch
 
 NOW = datetime(2026, 12, 21, 14, 12, 0, tzinfo=timezone.utc)
 FINAL = NOW - timedelta(minutes=7)
@@ -470,55 +466,7 @@ async def test_read_desk_binance_metadata_and_fresh_start_empty_data(monkeypatch
     async def _fake_pipeline(db, redis, now, *, venue="okx"):
         return PipelineStatusResponse(time=now, venue=venue)
 
-    async def _fake_warnings(db, now, *, include_history):
-        return SimpleNamespace(lit=[], watch=[], history=[])
-
-    async def _fake_phase_rows(db, now):
-        return []
-
-    async def _fake_attach_live(db, rows, now):
-        return None
-
-    async def _fake_rockets(db, now):
-        empty = RocketTally(
-            n=0,
-            scored=0,
-            mean_x1=None,
-            mean_x2=None,
-            mean_rand_x1=None,
-            mean_rand_x2=None,
-            win_share_x1=None,
-        )
-        return [], empty, empty
-
-    async def _fake_top_watch(db, now):
-        return TopWatch(
-            signals=[],
-            tally=TopWatchTally(
-                n=0,
-                resolved=0,
-                win=0,
-                lose=0,
-                neither=0,
-                mean_short_return_24h=None,
-            ),
-        )
-
-    async def _fake_empty_list(*args, **kwargs):
-        return []
-
-    async def _fake_empty_dict(*args, **kwargs):
-        return {}
-
     monkeypatch.setattr(desk, "pipeline_status", _fake_pipeline)
-    monkeypatch.setattr(desk, "read_top_warnings", _fake_warnings)
-    monkeypatch.setattr(desk, "latest_phase_rows", _fake_phase_rows)
-    monkeypatch.setattr(desk, "attach_live", _fake_attach_live)
-    monkeypatch.setattr(desk, "read_rockets", _fake_rockets)
-    monkeypatch.setattr(desk, "read_top_watch", _fake_top_watch)
-    monkeypatch.setattr(desk, "read_active_squeeze", _fake_empty_list)
-    monkeypatch.setattr(desk, "read_active_cycle_types", _fake_empty_list)
-    monkeypatch.setattr(desk, "read_open_cycle_highs", _fake_empty_dict)
 
     class _EmptyDB:
         def __init__(self, bot_row=None, first_hour=None):
@@ -563,10 +511,9 @@ async def test_read_desk_binance_metadata_and_fresh_start_empty_data(monkeypatch
     assert res.header.bot_directions is None
     assert res.header.bot_disarm_reason is None
     assert res.stars == []
-    assert res.feed == []
     assert res.heat == []
     assert res.default_symbol is None
-    assert "binance:api:desk:slow:v2" in redis.values
+    assert "binance:api:desk:slow:v3" in redis.values
 
     # OKX defaults keep optional metadata None, unprefixed cache key, and live bot state
     redis_okx = FakeRedis()
@@ -579,7 +526,7 @@ async def test_read_desk_binance_metadata_and_fresh_start_empty_data(monkeypatch
     assert res_okx.header.bot_enabled is True
     assert res_okx.header.bot_paused is False
     assert res_okx.header.bot_directions == "多空"
-    assert "api:desk:slow:v2" in redis_okx.values
+    assert "api:desk:slow:v3" in redis_okx.values
 
     # Pre-publish first_hour == LIVE_HOURLY_START still reports LIVE_MINUTE_START
     redis_live_only = FakeRedis()
@@ -645,91 +592,65 @@ async def test_quality_overview_binance_skips_okx_integrity_and_prefixes_keys():
     assert any(k.startswith("binance:api:quality:hour:") for k in written)
 
 
-def test_picks_library_quality_routes_use_venue_prefixed_redis_keys(monkeypatch):
+def test_desk_and_quality_routes_use_venue_prefixed_redis_keys(monkeypatch):
     app = FastAPI()
-    app.state.settings = SimpleNamespace(venue="binance", jev_config=lambda: None)
-    app.include_router(picks.router, prefix="/api")
-    app.include_router(library_cycles.router, prefix="/api")
+    app.state.settings = SimpleNamespace(venue="binance")
+    app.include_router(desk.router, prefix="/api")
     app.include_router(quality.router, prefix="/api/v1")
 
     redis = FakeRedis()
-    db = SimpleNamespace(
-        fetchrow=AsyncMock(return_value=None), fetch=AsyncMock(return_value=[])
-    )
-    app.dependency_overrides[get_db] = lambda: db
+    empty_queue = {
+        "feature": {
+            "symbols": 0,
+            "minutes": 0,
+            "oldest_minute": None,
+            "oldest_pending_since": None,
+        },
+        "basis": {"rows": 0, "oldest": None},
+        "cvd": {"rows": 0, "oldest_day": None},
+        "liquidation": {"rows": 0, "oldest_pending_since": None},
+    }
+
+    class _DB:
+        @asynccontextmanager
+        async def transaction(self, **kwargs):
+            yield self
+
+        async def execute(self, sql, *args, **kwargs):
+            return None
+
+        async def fetchrow(self, sql, *args, **kwargs):
+            for k, q in QUEUE_QUERIES.items():
+                if sql == q:
+                    return empty_queue[k]
+            return None
+
+        async def fetchval(self, sql, *args, **kwargs):
+            return 0
+
+        async def fetch(self, sql, *args, **kwargs):
+            return []
+
+    app.dependency_overrides[get_db] = lambda: _DB()
     app.dependency_overrides[get_redis] = lambda: redis
 
-    monkeypatch.setattr(
-        picks,
-        "read_paper_short_summary",
-        AsyncMock(
-            return_value=picks.PaperShortSummary(
-                review_date="2026-12-21", min_n=10, groups=[]
-            )
-        ),
-    )
-    monkeypatch.setattr(
-        picks,
-        "read_case_signals_summary",
-        AsyncMock(
-            return_value=picks.CaseSignalsSummary(
-                review_date="2026-12-21",
-                min_n=10,
-                k=5,
-                min_pool_cycles=5,
-                long={
-                    "side": "long",
-                    "scored_n": 0,
-                    "fires_n": 0,
-                    "live_1m": {"matured_fires_n": 0, "sample_insufficient": True},
-                    "hourly_backfill": {
-                        "matured_fires_n": 0,
-                        "sample_insufficient": True,
-                    },
-                },
-                short={
-                    "side": "short",
-                    "scored_n": 0,
-                    "fires_n": 0,
-                    "live_1m": {"matured_fires_n": 0, "sample_insufficient": True},
-                    "hourly_backfill": {
-                        "matured_fires_n": 0,
-                        "sample_insufficient": True,
-                    },
-                },
-            )
-        ),
-    )
-    monkeypatch.setattr(
-        picks, "read_jev_scoreboard", AsyncMock(return_value=picks.ShadowScoreboard())
-    )
-    monkeypatch.setattr(
-        library_cycles,
-        "read_open_cycles",
-        AsyncMock(return_value={"cycles": [], "total": 0}),
-    )
-    monkeypatch.setattr(
-        library_cycles, "read_library_rules", AsyncMock(return_value={"rules": []})
-    )
+    async def _fake_pipeline(db, r, now, *, venue="okx"):
+        return PipelineStatusResponse(time=now, venue=venue)
+
+    monkeypatch.setattr(desk, "pipeline_status", _fake_pipeline)
 
     with TestClient(app) as client:
-        assert client.get("/api/picks/paper-short").status_code == 200
-        assert client.get("/api/picks/case-signals").status_code == 200
-        slots_resp = client.get("/api/picks/slots")
-        assert slots_resp.status_code == 200
-        assert slots_resp.json()["venue"] == "binance"
-        assert slots_resp.json()["trading_disabled"] is True
-        assert client.get("/api/library/cycles/open").status_code == 200
-        rules_resp = client.get("/api/library/cycles/rules")
-        assert rules_resp.status_code == 200
-        assert rules_resp.json()["venue"] == "binance"
+        desk_resp = client.get("/api/desk")
+        assert desk_resp.status_code == 200
+        assert desk_resp.json()["header"]["venue"] == "binance"
+        qual_resp = client.get("/api/v1/quality/overview")
+        assert qual_resp.status_code == 200
 
-    assert f"binance:{picks.PAPER_SHORT_CACHE_KEY}" in redis.values
-    assert f"binance:{picks.CASE_SIGNALS_CACHE_KEY}" in redis.values
-    assert f"binance:{picks.SLOTS_CACHE_KEY}" in redis.values
-    assert f"binance:{PICK_SLOTS_REDIS_KEY}" in redis.get_calls
-    assert f"binance:{library_cycles.OPEN_CYCLES_CACHE_KEY}" in redis.values
-    assert f"binance:{library_cycles.LIBRARY_RULES_CACHE_KEY}" in redis.values
+    assert f"binance:{desk.DESK_CACHE_KEY}" in redis.values
+    assert f"binance:{desk.DESK_SLOW_CACHE_KEY}" in redis.values
+    assert "binance:api:quality:overview:v2" in redis.values
+    assert desk.DESK_CACHE_KEY not in redis.values
+    assert "api:quality:overview:v2" not in redis.values
 
 
 async def test_websocket_market_passes_venue_to_market_snapshot(monkeypatch):

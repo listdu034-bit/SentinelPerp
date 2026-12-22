@@ -38,9 +38,7 @@ function evalCubic(
   };
 }
 
-export function orderConduitColor(side: string | null, exitStatus: string | null): string {
-  if (exitStatus === 'triggered') return '#FF3B6B';
-  if (exitStatus === 'warning') return '#FFB020';
+export function orderConduitColor(side: string | null): string {
   if (side === 'short') return '#FF3B6B';
   return '#39FF88';
 }
@@ -180,8 +178,7 @@ export default function DeskOrderPulses({
 
       const sym = el.dataset.orderSymbol ?? '';
       const side = el.dataset.orderSide ?? null;
-      const exitStatus = el.dataset.orderExit ?? null;
-      const color = orderConduitColor(side, exitStatus);
+      const color = orderConduitColor(side);
 
       const start = resolveConduitStartPoint(
         sym ? telemetry.nodeClientBySymbol.get(sym) : undefined,

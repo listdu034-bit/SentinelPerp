@@ -15,7 +15,6 @@ from backend.api.routes.desk import (
     _read_slow_snapshot,
     read_desk,
 )
-from backend.api.routes.library_cycles import STATS, list_cycles
 from backend.config.settings import Settings
 from backend.features.cross_section import (
     POINT_QUERY,
@@ -25,7 +24,6 @@ from backend.features.cross_section import (
     settle_from,
 )
 from backend.features.rolling_read import read_rolling
-from backend.library.open_cycles import read_open_cycles
 
 log = logging.getLogger(__name__)
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -246,47 +244,6 @@ async def test_bn_switch_512_coins_72h_load_timings():
             end_time - timedelta(hours=1),
         )
 
-        # Seed realistic open & complete cycles, events, warnings & phases
-        for i in range(10):
-            cid = await conn.fetchval(
-                "INSERT INTO bn.library_cycles ("
-                "symbol, direction, kind, status, start_at, start_price, "
-                "trigger_at, extreme_at, extreme_price, move_pct, sources"
-                ") VALUES ("
-                "$1,'up','fast','open',$2,100.0,$3,$4,135.0,0.35,ARRAY['detector']"
-                ") RETURNING id",
-                symbols[i],
-                end_time - timedelta(hours=24),
-                end_time - timedelta(hours=18),
-                end_time - timedelta(hours=4),
-            )
-            await conn.execute(
-                "INSERT INTO bn.cycle_type_events ("
-                "symbol, cycle_id, kind, type, first_at, price_at, "
-                "ref_high, ref_high_at, entry_bar_time"
-                ") VALUES ($1,$2,'rise','s2_rocket',$3,120.0,135.0,$4,$3)",
-                symbols[i],
-                cid,
-                end_time - timedelta(hours=12),
-                end_time - timedelta(hours=4),
-            )
-        for i in range(10, 30):
-            await conn.execute(
-                "INSERT INTO bn.library_cycles ("
-                "symbol, direction, kind, status, start_at, start_price, "
-                "trigger_at, extreme_at, extreme_price, low_at, low_price, "
-                "end_at, end_reason, move_pct, fall_pct, hours_up, hours_down, sources"
-                ") VALUES ("
-                "$1,'up','fast','complete',$2,100.0,$3,$4,140.0,$5,102.0,"
-                "$5,'round_trip',0.40,27.1,10.0,14.0,ARRAY['detector']"
-                ")",
-                symbols[i],
-                end_time - timedelta(hours=48),
-                end_time - timedelta(hours=42),
-                end_time - timedelta(hours=32),
-                end_time - timedelta(hours=18),
-            )
-
         # Refresh continuous aggregate bn.market_features_status_1h & update stats
         await conn.execute(
             "CALL public.refresh_continuous_aggregate("
@@ -296,8 +253,6 @@ async def test_bn_switch_512_coins_72h_load_timings():
         )
         await conn.execute("ANALYZE bn.market_features_1m")
         await conn.execute("ANALYZE bn.feature_hourly")
-        await conn.execute("ANALYZE bn.library_cycles")
-        await conn.execute("ANALYZE bn.cycle_type_events")
         pop_elapsed = perf_counter() - t_pop
 
         timings: dict[str, float] = {}
@@ -308,7 +263,6 @@ async def test_bn_switch_512_coins_72h_load_timings():
         slow = await _read_slow_snapshot(conn, redis, now, venue="binance")
         timings["desk_slow_snapshot_s"] = perf_counter() - t0
         assert len(slow.hourly_ctx) == NUM_COINS
-        assert len(slow.open_cycles) == 10
         assert timings["desk_slow_snapshot_s"] < 2.0, timings
 
         # 2. Desk fast path (warm slow cache; timeout 4.0s -> budget < 2.0s)
@@ -354,27 +308,6 @@ async def test_bn_switch_512_coins_72h_load_timings():
         assert len(cs_results) == NUM_COINS
         assert timings["cross_section_512_s"] < 15.0, timings
 
-        # 5. Cycle queries (open <2s/4s, stats <2.5s/5s, list <15s/30s)
-        t0 = perf_counter()
-        open_payload = await read_open_cycles(conn, now)
-        timings["cycles_open_s"] = perf_counter() - t0
-        assert open_payload["total"] == 10
-        assert timings["cycles_open_s"] < 2.0, timings
-
-        t0 = perf_counter()
-        async with conn.transaction(readonly=True):
-            await conn.execute("SET LOCAL statement_timeout = '5s'")
-            stats_raw = await conn.fetchval(STATS)
-        timings["cycles_stats_s"] = perf_counter() - t0
-        assert stats_raw is not None
-        assert timings["cycles_stats_s"] < 2.5, timings
-
-        t0 = perf_counter()
-        listed = await list_cycles(conn, limit=50)
-        timings["cycles_list_s"] = perf_counter() - t0
-        assert listed["total"] == 20
-        assert timings["cycles_list_s"] < 15.0, timings
-
         summary = ", ".join(f"{k}={v * 1000:.1f}ms" for k, v in timings.items())
         log.info("512-coin x 72h load test (populate=%.2fs): %s", pop_elapsed, summary)
         print(f"512-coin x 72h load test (populate={pop_elapsed:.2f}s): {summary}")
@@ -405,12 +338,6 @@ async def test_bn_switch_512_coins_72h_load_timings():
                 )
             await conn.execute(
                 "DELETE FROM bn.feature_hourly WHERE symbol LIKE 'LD%-USDT-SWAP'"
-            )
-            await conn.execute(
-                "DELETE FROM bn.cycle_type_events WHERE symbol LIKE 'LD%-USDT-SWAP'"
-            )
-            await conn.execute(
-                "DELETE FROM bn.library_cycles WHERE symbol LIKE 'LD%-USDT-SWAP'"
             )
         except Exception:
             if body_ok:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -12,39 +11,17 @@ from types import SimpleNamespace
 import pytest
 
 from backend.config.key_store import KeyStore
-from backend.exchange.key_store import ExchangeKeyStore, SavedExchangeKeys
 from backend.exchange.okx_client import OkxError
 from backend.trading import executor, sizing
 
 T0 = datetime(2026, 12, 20, 2, 0, tzinfo=UTC)
-KEYS = {
-    "api_key": "live-key-1234",
-    "secret_key": "live-secret-5678",
-    "passphrase": "live-pass-9012",
-}
 
 
 def _settings_obj(tmp_path: Path):
     return SimpleNamespace(
         ai_store=lambda: KeyStore(tmp_path),
         okx_rest_url="https://okx.invalid",
-        jev_config=lambda: None,
-        legacy_library_enabled=False,
     )
-
-
-def _save_live_key(tmp_path: Path) -> SavedExchangeKeys:
-    store = ExchangeKeyStore(KeyStore(tmp_path))
-    record = SavedExchangeKeys(
-        keys=KEYS,
-        perm="read_only,trade",
-        ip="203.0.113.9",
-        label="live-headroom-test",
-        uid="999001",
-        saved_at=T0,
-    )
-    store.save("okx", "live", record)
-    return record
 
 
 def _live_settings(**overrides) -> dict:
@@ -197,7 +174,6 @@ async def test_headroom_caps_fifth_slot_and_preserves_equal_split_when_ample(
 async def test_retry_once_at_95pct_on_insufficient_balance_and_sl_uses_filled_size(
     tmp_path: Path, monkeypatch, code, msg
 ):
-    saved = _save_live_key(tmp_path)
     trader = executor.AutoTrader(_settings_obj(tmp_path))
     trader.catalog = _catalog("RIVER-USDT-SWAP", lot="1", min_sz="1")
     trader.catalog_until = 9e18
@@ -250,47 +226,15 @@ async def test_retry_once_at_95pct_on_insufficient_balance_and_sl_uses_filled_si
             }
 
     class FakeDB:
-        async def fetchrow(self, sql, *args):
-            if "FROM jev_decisions" in sql:
-                return {
-                    "id": 44,
-                    "decided_at": T0,
-                    "status": "ok",
-                    "picks": json.dumps(
-                        [{"symbol": "RIVER-USDT-SWAP", "direction": "long"}]
-                    ),
-                    "rule_top2_picks": "[]",
-                    "slots_json": "[]",
-                }
-            return None
-
-        async def fetch(self, sql, *args):
-            return []
-
         async def fetchval(self, sql, *args):
             nonlocal error_increments
             if "consecutive_errors + 1" in sql:
                 error_increments += 1
                 return error_increments
-            if "coalesce(sum(pnl_usdt)" in sql:
-                return Decimal("0")
-            if "INSERT INTO trade_bot_trades" in sql:
-                return 701
             return None
 
         async def execute(self, sql, *args):
             return None
-
-    await trader.open_jev_candidates(
-        FakeDB(),
-        RetryClient(),
-        _live_settings(auto_leverage=5),
-        44,
-        [],
-        T0,
-        account_uid="999001",
-        saved=saved,
-    )
 
     first_id = executor.jev_client_order_id(
         44, "RIVER-USDT-SWAP", "long", env="live", source="jev"
@@ -298,6 +242,18 @@ async def test_retry_once_at_95pct_on_insufficient_balance_and_sl_uses_filled_si
     retry_id = executor.jev_client_order_id(
         44, "RIVER-USDT-SWAP", "long", env="live", source="jev", suffix="|retry1"
     )
+    ok = await trader._submit(
+        FakeDB(),
+        RetryClient(),
+        _live_settings(auto_leverage=5),
+        701,
+        "RIVER-USDT-SWAP",
+        "long",
+        first_id,
+        T0,
+        retry_cl_ord_id=retry_id,
+    )
+    assert ok is True
     # 1000 / 5 = 200 margin * 5x = 1000 notional / px 10 = 100 contracts -> retry = 95
     assert len(place_calls) == 2
     assert place_calls[0][3] == Decimal("100")

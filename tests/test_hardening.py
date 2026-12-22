@@ -4,20 +4,13 @@ import asyncio
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
-from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from backend.api.main import create_app
-from backend.cases.service import CaseService, EmbeddingService
 from backend.config.settings import Settings
-from tests.test_m2 import NOW, SYMBOL, feature, feature_snapshot, request
-from tests.test_m2 import api as m2_api
-
-api = m2_api
 
 
 def test_docs_disabled_by_default():
@@ -31,84 +24,6 @@ def test_docs_disabled_by_default():
 def test_sync_budget_bounds(budget):
     with pytest.raises(ValidationError):
         Settings(_env_file=None, ai_sync_timeout_seconds=budget)
-
-
-def test_analysis_list_order_limit_and_bad_rows(api, caplog):
-    client, db, _ = api
-    newer, older = uuid4(), uuid4()
-    task = dict(
-        request().model_dump(),
-        status="pending",
-        created_at=NOW,
-        updated_at=NOW,
-        result=None,
-        error=None,
-    )
-    db.fetch.return_value = [
-        dict(task, id=newer),
-        dict(task, id=uuid4(), result="secret invalid json"),
-        dict(task, id=older),
-    ]
-    response = client.get("/api/analysis?limit=2")
-    assert response.status_code == 200
-    assert [row["id"] for row in response.json()] == [str(newer), str(older)]
-    sql, limit = db.fetch.call_args.args
-    assert "ORDER BY created_at DESC" in sql and limit == 2
-    assert "Skipping invalid" in caplog.text
-    assert "secret" not in caplog.text
-    for limit in (1, 100, 500):
-        assert client.get(f"/api/analysis?limit={limit}").status_code == 200
-    for limit in (0, 501):
-        assert client.get(f"/api/analysis?limit={limit}").status_code == 422
-
-
-def test_legacy_opportunity_routes_are_not_registered(api):
-    client, _, _ = api
-    assert client.get("/api/opportunities").status_code == 404
-    assert client.get(f"/api/opportunities/{SYMBOL}").status_code == 404
-    assert client.get("/api/opportunities/invalid").status_code == 404
-
-
-async def test_embedding_deadline_cancels_before_case_write(monkeypatch):
-    import backend.cases.service as module
-
-    real_timeout = asyncio.timeout
-    monkeypatch.setattr(module.asyncio, "timeout", lambda _: real_timeout(0.01))
-
-    async def slow(**kwargs):
-        await asyncio.sleep(10)
-
-    client = SimpleNamespace(embeddings=SimpleNamespace(create=slow))
-    embeddings = EmbeddingService(Settings(_env_file=None), client)
-    store = SimpleNamespace(
-        fetchrow=AsyncMock(
-            return_value=dict(
-                symbol=SYMBOL,
-                result=dict(
-                    feature_snapshot=feature_snapshot([feature().model_dump()])
-                ),
-            )
-        ),
-        acquire=AsyncMock(),
-    )
-    service = CaseService(store, embeddings, "test")
-    from backend.api.routes.m2 import CaseRequest
-
-    with pytest.raises(TimeoutError):
-        await service.save(CaseRequest(task_id=uuid4(), title="Timeout"))
-    store.acquire.assert_not_called()
-
-
-def test_case_api_timeout_errors(api):
-    client, _, runtime = api
-    runtime.embeddings = SimpleNamespace(
-        configured=lambda: True, embed=AsyncMock(side_effect=TimeoutError)
-    )
-    runtime.cases = SimpleNamespace(save=AsyncMock(side_effect=TimeoutError))
-    response = client.post("/api/cases", json=dict(task_id=str(uuid4()), title="A"))
-    assert response.status_code == 504 and "timed out" in response.text
-    response = client.get("/api/cases/search", params=request().model_dump(mode="json"))
-    assert response.status_code == 504 and "timed out" in response.text
 
 
 @pytest.mark.parametrize("provider", ["openai", "claude"])

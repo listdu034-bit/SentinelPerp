@@ -1,7 +1,0 @@
-BEGIN;
-SET LOCAL lock_timeout = '2s';
-
-ALTER TABLE phase_days
-    ADD COLUMN IF NOT EXISTS base_next DOUBLE PRECISION,
-    ADD COLUMN IF NOT EXISTS above BOOLEAN;
-COMMIT;

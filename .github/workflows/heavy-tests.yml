@@ -2,7 +2,7 @@ name: Heavy tests (hosted runners only)
 
 on:
   push:
-    branches: ['feat/**', 'fix/**', 'ci/**']
+    branches: ['feat/**', 'fix/**', 'ci/**', 'chore/**']
   workflow_dispatch:
     inputs:
       BASE_REF:

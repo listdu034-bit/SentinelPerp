@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, expect, it } from 'vitest';
 beforeAll(() => { global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }; });
 import MockAdapter from 'axios-mock-adapter';
 import { m2Http } from './m2';
 import { barWidth, cellState, compareRows, crossSectionOptions, metrics, minuteIso, p95, summary, type CrossSectionRow } from './screener';
-import { mockRequest } from './m2Mock';
 import { fundingMetric } from './signal/Inspector';
 const price = metrics('1h')[0];
 const row = (symbol: string, value: number | null, status = 'VALID'): CrossSectionRow => ({ symbol, time: '2026-11-14T05:00:00Z', is_final: true, [price.key]: value, [price.status]: status });
@@ -73,18 +72,6 @@ it('requests exact latest/historical window parameters and only polls latest', a
     await crossSectionOptions(time, '72h').queryFn({ signal });
     expect(mock.history.get[2].params.windows).toBe('72h,24h');
   } finally { mock.restore(); }
-});
-describe('demo contract', () => {
-  it.each(['1h,24h', '24h', '72h,24h'])('returns selected windows and covers statuses for %s', async windows => {
-    const data = await mockRequest('get', '/features/cross-section', { windows, time: '2026-11-14T06:00:00Z' }) as CrossSectionRow[];
-    expect(data.some(r => !r.is_final)).toBe(true);
-    expect(data.every(r => r.time === '2026-11-14T06:00:00Z')).toBe(true);
-    const focus = windows.split(',')[0];
-    expect(new Set(data.map(r => r[`price_change_pct_${focus}_status`]))).toEqual(new Set(['VALID', 'ENDPOINT_MISSING', 'ENDPOINT_STALE', 'ENDPOINT_INVALID', 'ZERO_BASE']));
-    expect('volume_usd_1h' in data[0]).toBe(windows.startsWith('1h'));
-    expect(data[0][`price_change_pct_${focus}`]).toBe(0);
-    expect(data[0].oi_acceleration_24h).toBe(0);
-  });
 });
 
 it('keeps the latest successful rows visible while a background refetch is pending', async () => {

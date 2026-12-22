@@ -101,7 +101,7 @@ it('renders off state, dual long/short leverage sliders, three risk steppers, li
   ).toBeTruthy();
   expect(
     within(card).getByText(
-      '每仓保证金 = 总权益 ÷ 5（余额不足按可用）· 做多 1 倍 / 做空 1 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 5 仓 · 日亏 3% 自动停（含浮亏）· 冷却 24h · 做多止损 -10% + 见顶信号 + 48h · 做空止损 前高或 +20% + 48h',
+      '每仓保证金 = 总权益 ÷ 5（余额不足按可用）· 做多 1 倍 / 做空 1 倍逐仓 · 持仓价值 = 保证金 × 杠杆 · 最多 5 仓 · 日亏 3% 自动停（含浮亏）· 冷却 24h · 做多止损 -10% + 48h · 做空止损 前高或 +20% + 48h',
     ),
   ).toBeTruthy();
   expect(
