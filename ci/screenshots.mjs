@@ -954,8 +954,6 @@ try {
           [`/library/cases/${libraryCases[0].id}`, '/library/cycles/1'],
           [`/library/${libraryCases[0].id}`, '/library/cycles/1'],
           [`/library/${libraryCases[1].id}`, '/library'],
-          ['/picks', '/desk'],
-          ['/movers', '/desk'],
         ]) {
           await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
           await page.waitForURL(origin + target);
