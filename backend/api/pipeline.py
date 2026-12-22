@@ -87,6 +87,58 @@ def distribution_sql(per_minute):
 
 WINDOW_SQL = distribution_sql(True)
 HOUR_SQL = distribution_sql(False)
+BINANCE_RATIO_SOURCE_GAPS_SQL = """
+WITH stale AS MATERIALIZED (
+    SELECT m.time, m.symbol, v.source, v.metric, v.ratio_time
+    FROM market_features_1m m
+    CROSS JOIN LATERAL (
+        VALUES
+            ('als', 'global_account', m.account_ls_status, m.account_ls_time),
+            ('tps', 'top_position', m.top_position_ls_status, m.top_position_ls_time)
+    ) AS v(source, metric, status, ratio_time)
+    WHERE m.time >= $1
+      AND m.time < $2
+      AND (m.account_ls_status = 'STALE' OR m.top_position_ls_status = 'STALE')
+      AND v.status = 'STALE'
+      AND v.ratio_time IS NOT NULL
+      AND v.ratio_time >= $3
+      AND v.ratio_time <= $2
+),
+candidates AS MATERIALIZED (
+    SELECT DISTINCT symbol, metric, ratio_time
+    FROM stale
+),
+source_gaps AS (
+    SELECT c.symbol, c.metric, c.ratio_time
+    FROM candidates c
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM public.bn_ratios_5m r
+        WHERE r.time >= $3
+          AND r.time <= $4
+          AND r.symbol = c.symbol
+          AND r.metric = c.metric
+          AND r.time = c.ratio_time + INTERVAL '5 minutes'
+    )
+      AND EXISTS (
+        SELECT 1
+        FROM public.bn_ratios_5m r
+        WHERE r.time >= $3
+          AND r.time <= $4
+          AND r.symbol = c.symbol
+          AND r.metric = c.metric
+          AND r.time > c.ratio_time + INTERVAL '5 minutes'
+          AND r.time <= c.ratio_time + INTERVAL '65 minutes'
+    )
+)
+SELECT s.time, s.source, count(*)::int AS count
+FROM stale s
+JOIN source_gaps g
+  ON g.symbol = s.symbol
+ AND g.metric = s.metric
+ AND g.ratio_time = s.ratio_time
+GROUP BY s.time, s.source
+"""
 
 
 def selected_fields(state, key, fields):
@@ -469,6 +521,38 @@ def window_snapshot(rows, start):
     )
 
 
+def apply_binance_ratio_source_gaps(values, gap_rows):
+    """Move Binance-side ratio source-gap rows from STALE to SOURCE_GAP."""
+    if not gap_rows:
+        return values
+    sources = values["sources"]
+    minutes_by_time = {minute.time: minute for minute in values["minutes"]}
+    for row in gap_rows:
+        source = row["source"]
+        if source not in ("als", "tps"):
+            continue
+        size = int(row["count"] or 0)
+        if size <= 0:
+            continue
+        dist = sources.get(source)
+        if not dist:
+            continue
+        stale = dist.get("STALE", 0)
+        moved = min(size, stale)
+        if moved <= 0:
+            continue
+        remaining = stale - moved
+        if remaining > 0:
+            dist["STALE"] = remaining
+        else:
+            dist.pop("STALE", None)
+        dist["SOURCE_GAP"] = dist.get("SOURCE_GAP", 0) + moved
+        minute = minutes_by_time.get(row["time"])
+        if minute is not None:
+            minute.non_valid[source] = max(0, minute.non_valid[source] - moved)
+    return values
+
+
 def hour_snapshot(rows, hour, expected):
     size = provisional = 0
     non_valid = dict.fromkeys(SOURCES, 0)
@@ -631,14 +715,31 @@ async def pipeline_status(
                 result.degraded = True
             if result.latest_final_minute is not None:
                 start = result.latest_final_minute - 59 * MINUTE
+                end = result.latest_final_minute + MINUTE
                 try:
                     rows = await db.fetch(
                         WINDOW_SQL,
                         start,
-                        result.latest_final_minute + MINUTE,
+                        end,
                         timeout=2,
                     )
                     values, symbols = window_snapshot(rows, start)
+                    if venue == "binance" and (
+                        values["sources"]["als"].get("STALE", 0) > 0
+                        or values["sources"]["tps"].get("STALE", 0) > 0
+                    ):
+                        try:
+                            gap_rows = await db.fetch(
+                                BINANCE_RATIO_SOURCE_GAPS_SQL,
+                                start,
+                                end,
+                                start - timedelta(hours=2),
+                                end + timedelta(minutes=65),
+                                timeout=1,
+                            )
+                            apply_binance_ratio_source_gaps(values, gap_rows)
+                        except Exception:
+                            result.degraded = True
                     for key, value in values.items():
                         setattr(result, key, value)
                     result.window = PipelineWindow(

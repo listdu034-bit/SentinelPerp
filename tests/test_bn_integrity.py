@@ -15,7 +15,7 @@ from uuid import uuid4
 import asyncpg
 import pytest
 
-from backend.api.schemas import IntegrityRun
+from backend.api.schemas import IntegrityRun, IntegritySourceGaps
 from backend.binance import integrity as bn_integrity
 from backend.binance.features import (
     EXTRA_COLUMNS,
@@ -32,6 +32,7 @@ from backend.binance.integrity import (
     INTEGRITY_TOTAL_TIMEOUT_SECONDS,
     LS_STATUS_COLUMNS,
     MAX_MINUTES,
+    MAX_SOURCE_GAP_EXAMPLES,
     MAX_SYMBOLS,
     NEW_ACTIVE_GRACE,
     TIER_CHANGE_TOLERANCE,
@@ -43,6 +44,8 @@ from backend.binance.integrity import (
     _check_recompute,
     _failure_from_row,
     _format_failure,
+    _format_source_gaps,
+    _source_gaps_from_row,
     run_and_record_binance_integrity,
     run_binance_integrity,
 )
@@ -231,6 +234,7 @@ def test_constants_and_redis_key():
     assert NEW_ACTIVE_GRACE == timedelta(minutes=10)
     assert MAX_SYMBOLS == 20
     assert MAX_MINUTES == 10
+    assert MAX_SOURCE_GAP_EXAMPLES == 10
 
 
 def test_format_failure_sorts_deduplicates_and_caps_symbols_and_minutes():
@@ -261,6 +265,191 @@ def test_format_failure_sorts_deduplicates_and_caps_symbols_and_minutes():
     assert from_row["count"] == 5080
     assert from_row["minute_count"] == 23
     assert len(from_row["minutes"]) == MAX_MINUTES
+
+
+def test_format_source_gaps_sorts_deduplicates_and_caps_examples():
+    base = datetime(2026, 12, 22, 10, 0, tzinfo=timezone.utc)
+    syms = [f"SYM{i:02d}-USDT-SWAP" for i in range(15)] + ["SYM00-USDT-SWAP"]
+    mins = [base + timedelta(minutes=5 * i) for i in range(15)] + [base]
+
+    formatted = _format_source_gaps(23, list(reversed(syms)), list(reversed(mins)))
+    assert formatted["count"] == 23
+    assert len(formatted["examples"]) == MAX_SOURCE_GAP_EXAMPLES
+    assert formatted["examples"][0] == {
+        "symbol": "SYM00-USDT-SWAP",
+        "time": base.isoformat(),
+    }
+    assert formatted["examples"][-1] == {
+        "symbol": "SYM09-USDT-SWAP",
+        "time": (base + timedelta(minutes=45)).isoformat(),
+    }
+    assert _format_source_gaps(0, syms, mins) == {"count": 0, "examples": []}
+
+    assert _source_gaps_from_row(None) == {"count": 0, "examples": []}
+    assert _source_gaps_from_row({"count": 0, "symbols": [], "minutes": []}) == {
+        "count": 0,
+        "examples": [],
+    }
+    from_row = _source_gaps_from_row(
+        {
+            "count": 0,
+            "minute_count": 0,
+            "symbols": [],
+            "minutes": [],
+            "source_gap_count": 12,
+            "source_gap_symbols": syms[:MAX_SOURCE_GAP_EXAMPLES],
+            "source_gap_minutes": mins[:MAX_SOURCE_GAP_EXAMPLES],
+        }
+    )
+    assert from_row["count"] == 12
+    assert len(from_row["examples"]) == MAX_SOURCE_GAP_EXAMPLES
+    assert from_row["examples"][0] == {
+        "symbol": "SYM00-USDT-SWAP",
+        "time": base.isoformat(),
+    }
+
+
+def test_integrity_run_schema_source_gaps_and_backward_compatibility():
+    base_payload = {
+        "time": NOW.isoformat(),
+        "finished": (NOW + timedelta(seconds=2)).isoformat(),
+        "failures": {},
+        "errors": {},
+        "durations_ms": {c: 1.0 for c in BINANCE_INTEGRITY_CHECKS},
+        "checks": list(BINANCE_INTEGRITY_CHECKS),
+        "queue": None,
+        "recompute_minute": None,
+        "recompute_rows": None,
+    }
+    legacy = IntegrityRun.model_validate_json(json.dumps(base_payload))
+    assert legacy.source_gaps is None
+
+    gap_time = datetime(2026, 12, 22, 11, 25, tzinfo=timezone.utc)
+    with_gaps_payload = {
+        **base_payload,
+        "source_gaps": {
+            "count": 2,
+            "examples": [
+                {"symbol": "SUN-USDT-SWAP", "time": gap_time.isoformat()},
+                {
+                    "symbol": "WAXP-USDT-SWAP",
+                    "time": (gap_time + timedelta(minutes=5)).isoformat(),
+                },
+            ],
+        },
+    }
+    parsed = IntegrityRun.model_validate_json(json.dumps(with_gaps_payload))
+    assert parsed.source_gaps == IntegritySourceGaps(
+        count=2,
+        examples=[
+            {"symbol": "SUN-USDT-SWAP", "time": gap_time.isoformat()},
+            {
+                "symbol": "WAXP-USDT-SWAP",
+                "time": (gap_time + timedelta(minutes=5)).isoformat(),
+            },
+        ],
+    )
+
+
+async def test_missing_ratio_source_gaps_recorded_logged_and_backward_compatible(
+    monkeypatch,
+):
+    sym_rows = [
+        {
+            "symbol": "SUN-USDT-SWAP",
+            "onboard_at": WINDOW_START - timedelta(days=1),
+            "first_seen_at": WINDOW_START - timedelta(days=1),
+        }
+    ]
+    scope = _build_scope(NOW, sym_rows, [])
+    gap_min = datetime(2026, 12, 22, 11, 25, tzinfo=timezone.utc)
+    seen_detail_args: list[tuple[Any, ...]] = []
+
+    def fetch_handler(sql: str, args: tuple[Any, ...]):
+        return [{"symbol": "SUN-USDT-SWAP", "cnt": 21}]
+
+    def fetchrow_handler(sql: str, args: tuple[Any, ...]):
+        seen_detail_args.append(args)
+        return {
+            "count": 0,
+            "minute_count": 0,
+            "symbols": [],
+            "minutes": [],
+            "source_gap_count": 1,
+            "source_gap_symbols": ["SUN-USDT-SWAP"],
+            "source_gap_minutes": [gap_min],
+        }
+
+    conn = _FakeConn(
+        sym_rows=sym_rows,
+        fetch_handler=fetch_handler,
+        fetchrow_handler=fetchrow_handler,
+    )
+    pool = _FakePool(conn)
+
+    # Backward-compatible call without meta returns None (no violation)
+    assert await _check_missing_ratio(pool, scope, timeout_seconds=5.0) is None
+    assert len(seen_detail_args) == 1
+    # $5 is last_slot (11:40) and $6 is last_slot + 60m (12:40)
+    assert seen_detail_args[0][4] == datetime(2026, 12, 22, 11, 40, tzinfo=timezone.utc)
+    assert seen_detail_args[0][5] == datetime(2026, 12, 22, 12, 40, tzinfo=timezone.utc)
+
+    # Call with meta records source_gaps
+    meta: dict[str, Any] = {}
+    assert (
+        await _check_missing_ratio(pool, scope, timeout_seconds=5.0, meta=meta) is None
+    )
+    assert meta["source_gaps"] == {
+        "count": 1,
+        "examples": [{"symbol": "SUN-USDT-SWAP", "time": gap_min.isoformat()}],
+    }
+
+    # Full run logs source_gaps + source_gap_examples and persists to Redis
+    logged: list[tuple[str, dict[str, Any]]] = []
+
+    class _FakeLog:
+        def info(self, event: str, **kwargs: Any) -> None:
+            logged.append((event, kwargs))
+
+        def warning(self, event: str, **kwargs: Any) -> None:
+            logged.append((event, kwargs))
+
+    monkeypatch.setattr(bn_integrity, "log", _FakeLog())
+
+    async def fake_run_single(name, p, s, *, timeout_seconds, seed, meta=None):
+        if name == "missing_ratio" and meta is not None:
+            meta["source_gaps"] = {
+                "count": 1,
+                "examples": [{"symbol": "SUN-USDT-SWAP", "time": gap_min.isoformat()}],
+            }
+        return None
+
+    monkeypatch.setattr(bn_integrity, "_run_single_check", fake_run_single)
+
+    redis = _FakeRedis()
+    record = await run_and_record_binance_integrity(pool, redis, now=NOW, seed=0)
+    assert record["failures"] == {}
+    assert record["errors"] == {}
+    assert record["source_gaps"] == {
+        "count": 1,
+        "examples": [{"symbol": "SUN-USDT-SWAP", "time": gap_min.isoformat()}],
+    }
+    summary_events = [kw for ev, kw in logged if ev == "binance_integrity_summary"]
+    assert len(summary_events) == 1
+    assert summary_events[0]["source_gaps"] == 1
+    assert summary_events[0]["source_gap_examples"] == [
+        {"symbol": "SUN-USDT-SWAP", "time": gap_min.isoformat()}
+    ]
+
+    parsed = IntegrityRun.model_validate_json(redis.lists["binance:integrity:runs"][0])
+    assert parsed.source_gaps == IntegritySourceGaps(
+        count=1,
+        examples=[{"symbol": "SUN-USDT-SWAP", "time": gap_min.isoformat()}],
+    )
+
+    # Zero-timeout path still includes default source_gaps shape
+    res_zero = await run_binance_integrity(pool, now=NOW, total_timeout=0.0)
+    assert res_zero["source_gaps"] == {"count": 0, "examples": []}
 
 
 def test_ci_backend_sh_runs_integrity_tests_in_backend_not_binance():
@@ -1393,4 +1582,157 @@ async def test_db_integration_recompute_tier_change_tolerance():
                 "symbols": [s_main],
                 "minutes": [recompute_min.isoformat()],
             }
+        }
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_DATABASE_URL"), reason="Requires disposable TimescaleDB"
+)
+async def test_db_integration_missing_ratio_source_gaps_vs_violations():
+    async with _seeded_binance_integrity_db() as env:
+        pool = env["pool"]
+        now = env["now"]
+        recompute_min = env["recompute_min"]  # 11:30
+        s_main = env["s_main"]
+
+        slot_1115 = recompute_min - timedelta(minutes=15)  # 11:15
+        slot_1125 = recompute_min - timedelta(minutes=5)  # 11:25
+        slot_1140 = recompute_min + timedelta(minutes=10)  # 11:40 (last slot)
+        slot_1145 = recompute_min + timedelta(minutes=15)  # 11:45 (> ratio_end 11:42)
+
+        # 1) Interior hole (both metrics missing at 11:25 while 11:30 exists)
+        # -> NO violation, source_gaps count == 1 with matching example.
+        await pool.execute(
+            "DELETE FROM public.bn_ratios_5m "
+            "WHERE symbol = $1 AND time = $2::timestamptz",
+            s_main,
+            slot_1125,
+        )
+        redis = _FakeRedis()
+        interior = await run_and_record_binance_integrity(pool, redis, now=now, seed=1)
+        assert interior["errors"] == {}
+        assert interior["failures"] == {}
+        assert interior["source_gaps"] == {
+            "count": 1,
+            "examples": [{"symbol": s_main, "time": slot_1125.isoformat()}],
+        }
+        parsed_interior = IntegrityRun.model_validate_json(
+            redis.lists["binance:integrity:runs"][0]
+        )
+        assert parsed_interior.failures == {}
+        assert parsed_interior.source_gaps == IntegritySourceGaps(
+            count=1,
+            examples=[{"symbol": s_main, "time": slot_1125.isoformat()}],
+        )
+
+        # Single-metric interior hole at 11:15 while 11:20 exists -> still source gap
+        await pool.execute(
+            "DELETE FROM public.bn_ratios_5m "
+            "WHERE symbol = $1 AND time = $2::timestamptz "
+            "AND metric = 'top_position'",
+            s_main,
+            slot_1115,
+        )
+        two_interior = await run_binance_integrity(pool, now=now, seed=1)
+        assert two_interior["errors"] == {}
+        assert two_interior["failures"] == {}
+        assert two_interior["source_gaps"] == {
+            "count": 2,
+            "examples": [
+                {"symbol": s_main, "time": slot_1115.isoformat()},
+                {"symbol": s_main, "time": slot_1125.isoformat()},
+            ],
+        }
+
+        # Restore 11:15 and 11:25 before testing pure trailing hole at 11:40
+        for slot_ts, metrics in (
+            (slot_1115, ("top_position",)),
+            (slot_1125, ("global_account", "top_position")),
+        ):
+            for metric in metrics:
+                await pool.execute(
+                    "INSERT INTO public.bn_ratios_5m ("
+                    "time, symbol, metric, ratio, long_share, short_share, "
+                    "receipt_timestamp"
+                    ") VALUES ($1::timestamptz, $2, $3, 1.2, 0.545, 0.455, "
+                    "$1::timestamptz + interval '20 seconds')",
+                    slot_ts,
+                    s_main,
+                    metric,
+                )
+
+        # 2) Trailing hole at 11:40 (older than _RATIO_LAG, no later point in
+        # (11:40, 12:40]) -> still a real violation, source_gaps count == 0.
+        await pool.execute(
+            "DELETE FROM public.bn_ratios_5m "
+            "WHERE symbol = $1 AND time = $2::timestamptz",
+            s_main,
+            slot_1140,
+        )
+        trailing = await run_binance_integrity(pool, now=now, seed=1)
+        assert trailing["errors"] == {}
+        assert trailing["failures"] == {
+            "missing_ratio": {
+                "count": 1,
+                "minute_count": 1,
+                "symbols": [s_main],
+                "minutes": [slot_1140.isoformat()],
+            }
+        }
+        assert trailing["source_gaps"] == {"count": 0, "examples": []}
+
+        # 3) Mixed slot + pure source-gap slot:
+        # - At 11:40, global_account has a later point at 11:45 (> ratio_end 11:42,
+        #   inside (11:40, 12:40]), while top_position has NO later point -> 11:40
+        #   remains a real violation and is NOT counted in source_gaps.
+        # - At 11:25, both metrics are missing with 11:30 present -> counted in
+        #   source_gaps only, NOT in failures.
+        await pool.execute(
+            "INSERT INTO public.bn_ratios_5m ("
+            "time, symbol, metric, ratio, long_share, short_share, receipt_timestamp"
+            ") VALUES ($1::timestamptz, $2, 'global_account', 1.2, 0.545, 0.455, "
+            "$1::timestamptz + interval '20 seconds')",
+            slot_1145,
+            s_main,
+        )
+        await pool.execute(
+            "DELETE FROM public.bn_ratios_5m "
+            "WHERE symbol = $1 AND time = $2::timestamptz",
+            s_main,
+            slot_1125,
+        )
+        mixed_slots = await run_binance_integrity(pool, now=now, seed=1)
+        assert mixed_slots["errors"] == {}
+        assert mixed_slots["failures"] == {
+            "missing_ratio": {
+                "count": 1,
+                "minute_count": 1,
+                "symbols": [s_main],
+                "minutes": [slot_1140.isoformat()],
+            }
+        }
+        assert mixed_slots["source_gaps"] == {
+            "count": 1,
+            "examples": [{"symbol": s_main, "time": slot_1125.isoformat()}],
+        }
+
+        # 4) Once top_position also gets a later point at 11:45, both 11:25 and 11:40
+        # become Binance source gaps (verifies $6 = last_slot + 60m lookahead).
+        await pool.execute(
+            "INSERT INTO public.bn_ratios_5m ("
+            "time, symbol, metric, ratio, long_share, short_share, receipt_timestamp"
+            ") VALUES ($1::timestamptz, $2, 'top_position', 1.2, 0.545, 0.455, "
+            "$1::timestamptz + interval '20 seconds')",
+            slot_1145,
+            s_main,
+        )
+        all_source_gaps = await run_binance_integrity(pool, now=now, seed=1)
+        assert all_source_gaps["errors"] == {}
+        assert all_source_gaps["failures"] == {}
+        assert all_source_gaps["source_gaps"] == {
+            "count": 2,
+            "examples": [
+                {"symbol": s_main, "time": slot_1125.isoformat()},
+                {"symbol": s_main, "time": slot_1140.isoformat()},
+            ],
         }

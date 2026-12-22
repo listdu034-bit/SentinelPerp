@@ -58,10 +58,22 @@ export interface IntegrityFailure {
   minutes?: string[];
   [key: string]: unknown;
 }
+export interface IntegritySourceGaps {
+  count: number;
+  examples?: { symbol: string; time: string }[];
+}
 export interface IntegrityRun {
   time:string;finished:string;failures:Record<string,IntegrityFailure>;
   errors:Record<string,string>;durations_ms:Record<string,number>;checks:string[];queue:RecomputeQueue|null;
   recompute_minute?:string|null;recompute_rows?:number|null;
+  source_gaps?:IntegritySourceGaps|number|null;
+}
+export function integritySourceGapCount(run: IntegrityRun | null | undefined): number {
+  const raw = run?.source_gaps;
+  const count = typeof raw === 'number' ? raw : raw?.count;
+  return typeof count === 'number' && Number.isFinite(count) && count > 0
+    ? Math.trunc(count)
+    : 0;
 }
 export type BinanceIntegrityRowLevel = HealthLevel | 'unknown';
 export interface BinanceIntegritySummary {

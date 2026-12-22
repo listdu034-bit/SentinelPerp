@@ -56,11 +56,13 @@ TIER_CHANGE_TOLERANCE = timedelta(minutes=20)
 NEW_ACTIVE_GRACE = timedelta(minutes=10)
 MAX_SYMBOLS = 20
 MAX_MINUTES = 10
+MAX_SOURCE_GAP_EXAMPLES = 10
 
 _WINDOW_LAG = timedelta(minutes=8)
 _WINDOW_LOOKBACK = timedelta(hours=2)
 _LATE_FINAL_LAG = timedelta(minutes=10)
 _RATIO_LAG = timedelta(minutes=20)
+_SOURCE_GAP_LOOKAHEAD = timedelta(minutes=60)
 _RECOMPUTE_MIN_AGE = timedelta(minutes=15)
 _RECOMPUTE_MAX_AGE = timedelta(minutes=75)
 _REDIS_PERSIST_TIMEOUT_SECONDS = 2.0
@@ -289,14 +291,28 @@ GROUP BY symbol
 """
 
 _MISSING_RATIO_DETAIL_SQL = f"""
-WITH violations AS (
-    SELECT u.symbol, m AS minute
+WITH missing_metrics AS (
+    SELECT
+        u.symbol,
+        m AS minute,
+        EXISTS (
+            SELECT 1 FROM public.bn_ratios_5m r
+            WHERE r.symbol = u.symbol
+              AND r.metric = mt.metric
+              AND r.time > m
+              AND r.time <= m + interval '60 minutes'
+              AND r.time > $1::timestamptz
+              AND r.time <= $6::timestamptz
+        ) AS is_source_gap
     FROM unnest($3::text[], $4::timestamptz[]) AS u(symbol, slot_start)
     CROSS JOIN LATERAL generate_series(
         u.slot_start,
         $5::timestamptz,
         interval '5 minutes'
     ) AS m
+    CROSS JOIN (
+        VALUES ('global_account'::text), ('top_position'::text)
+    ) AS mt(metric)
     WHERE NOT EXISTS (
         SELECT 1 FROM public.collection_modes cm
         WHERE cm.symbol = u.symbol
@@ -304,25 +320,54 @@ WITH violations AS (
           AND cm.valid_from <= m
           AND (cm.valid_to IS NULL OR m < cm.valid_to)
     )
-    AND (
-        SELECT count(DISTINCT r.metric)
-        FROM public.bn_ratios_5m r
+    AND NOT EXISTS (
+        SELECT 1 FROM public.bn_ratios_5m r
         WHERE r.symbol = u.symbol
+          AND r.metric = mt.metric
           AND r.time = m
           AND r.time >= $1::timestamptz AND r.time < $2::timestamptz
-          AND r.metric IN ('global_account', 'top_position')
-    ) < 2
+    )
+),
+classified_slots AS (
+    SELECT
+        symbol,
+        minute,
+        bool_and(is_source_gap) AS all_source_gaps
+    FROM missing_metrics
+    GROUP BY symbol, minute
+),
+violations AS (
+    SELECT symbol, minute
+    FROM classified_slots
+    WHERE NOT all_source_gaps
+),
+source_gaps AS (
+    SELECT symbol, minute
+    FROM classified_slots
+    WHERE all_source_gaps
+),
+source_gap_sample AS (
+    SELECT symbol, minute
+    FROM source_gaps
+    ORDER BY minute, symbol
+    LIMIT {MAX_SOURCE_GAP_EXAMPLES}
 )
 SELECT
-    count(*)::int AS count,
-    count(DISTINCT minute)::int AS minute_count,
+    (SELECT count(*)::int FROM violations) AS count,
+    (SELECT count(DISTINCT minute)::int FROM violations) AS minute_count,
     ARRAY(
         SELECT DISTINCT symbol FROM violations ORDER BY symbol LIMIT {MAX_SYMBOLS}
     ) AS symbols,
     ARRAY(
         SELECT DISTINCT minute FROM violations ORDER BY minute LIMIT {MAX_MINUTES}
-    ) AS minutes
-FROM violations
+    ) AS minutes,
+    (SELECT count(*)::int FROM source_gaps) AS source_gap_count,
+    ARRAY(
+        SELECT symbol FROM source_gap_sample ORDER BY minute, symbol
+    ) AS source_gap_symbols,
+    ARRAY(
+        SELECT minute FROM source_gap_sample ORDER BY minute, symbol
+    ) AS source_gap_minutes
 """
 
 _RECOMPUTE_CANDIDATES_SQL = (
@@ -405,6 +450,55 @@ def _failure_from_row(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
         list(row["symbols"] or ()),
         list(row["minutes"] or ()),
         minute_count=int(raw_mc) if raw_mc is not None else None,
+    )
+
+
+def _format_source_gaps(
+    count: int,
+    symbols: list[str] | tuple[str, ...],
+    minutes: list[datetime] | tuple[datetime, ...],
+) -> dict[str, Any]:
+    if count <= 0:
+        return {"count": 0, "examples": []}
+    pairs = sorted(
+        {(_as_utc(m), str(s)) for s, m in zip(symbols, minutes, strict=False)},
+        key=lambda item: (item[0], item[1]),
+    )[:MAX_SOURCE_GAP_EXAMPLES]
+    return {
+        "count": int(count),
+        "examples": [
+            {"symbol": sym, "time": minute.isoformat()} for minute, sym in pairs
+        ],
+    }
+
+
+def _source_gaps_from_row(row: Mapping[str, Any] | None) -> dict[str, Any]:
+    if row is None:
+        return {"count": 0, "examples": []}
+    raw_count = row.get("source_gap_count") if hasattr(row, "get") else None
+    if raw_count is None and "source_gap_count" in row:
+        raw_count = row["source_gap_count"]
+    count = int(raw_count or 0)
+    if count <= 0:
+        return {"count": 0, "examples": []}
+    raw_syms = (
+        row.get("source_gap_symbols")
+        if hasattr(row, "get")
+        else row["source_gap_symbols"]
+        if "source_gap_symbols" in row
+        else None
+    )
+    raw_mins = (
+        row.get("source_gap_minutes")
+        if hasattr(row, "get")
+        else row["source_gap_minutes"]
+        if "source_gap_minutes" in row
+        else None
+    )
+    return _format_source_gaps(
+        count,
+        list(raw_syms or ()),
+        list(raw_mins or ()),
     )
 
 
@@ -646,8 +740,14 @@ async def _check_missing_oi(
 
 
 async def _check_missing_ratio(
-    pool: Any, scope: _IntegrityScope, *, timeout_seconds: float
+    pool: Any,
+    scope: _IntegrityScope,
+    *,
+    timeout_seconds: float,
+    meta: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
+    if meta is not None:
+        meta["source_gaps"] = {"count": 0, "examples": []}
     ratio_end = min(scope.end, scope.now_min - _RATIO_LAG)
     plan = _collected_slot_plan(
         scope,
@@ -678,7 +778,10 @@ async def _check_missing_ratio(
             deficient,
             [slot_starts[s] for s in deficient],
             last_slot,
+            last_slot + _SOURCE_GAP_LOOKAHEAD,
         )
+    if meta is not None:
+        meta["source_gaps"] = _source_gaps_from_row(row)
     return _failure_from_row(row)
 
 
@@ -819,7 +922,9 @@ async def _run_single_check(
     if name == "missing_oi":
         return await _check_missing_oi(pool, scope, timeout_seconds=timeout_seconds)
     if name == "missing_ratio":
-        return await _check_missing_ratio(pool, scope, timeout_seconds=timeout_seconds)
+        return await _check_missing_ratio(
+            pool, scope, timeout_seconds=timeout_seconds, meta=meta
+        )
     if name == "recompute":
         return await _check_recompute(
             pool, scope, timeout_seconds=timeout_seconds, seed=seed, meta=meta
@@ -869,6 +974,9 @@ async def run_binance_integrity(
         "recompute_minute": None,
         "recompute_rows": None,
     }
+    source_gaps_meta: dict[str, Any] = {
+        "source_gaps": {"count": 0, "examples": []},
+    }
 
     remaining = deadline - clock()
     if remaining <= 0:
@@ -881,6 +989,7 @@ async def run_binance_integrity(
             "durations_ms": durations_ms,
             "recompute_minute": None,
             "recompute_rows": None,
+            "source_gaps": source_gaps_meta["source_gaps"],
         }
 
     try:
@@ -897,6 +1006,7 @@ async def run_binance_integrity(
             "durations_ms": durations_ms,
             "recompute_minute": None,
             "recompute_rows": None,
+            "source_gaps": source_gaps_meta["source_gaps"],
         }
     except Exception as exc:
         err_name = type(exc).__name__
@@ -910,6 +1020,7 @@ async def run_binance_integrity(
             "durations_ms": durations_ms,
             "recompute_minute": None,
             "recompute_rows": None,
+            "source_gaps": source_gaps_meta["source_gaps"],
         }
 
     for name in BINANCE_INTEGRITY_CHECKS:
@@ -925,7 +1036,9 @@ async def run_binance_integrity(
                     "timeout_seconds": remaining,
                     "seed": seed,
                 }
-                if name == "recompute":
+                if name == "missing_ratio":
+                    check_kwargs["meta"] = source_gaps_meta
+                elif name == "recompute":
                     check_kwargs["meta"] = recompute_meta
                 failure = await _run_single_check(
                     name,
@@ -949,6 +1062,7 @@ async def run_binance_integrity(
             )
         durations_ms[name] = round(max(0.0, (clock() - check_t0) * 1000.0), 1)
 
+    source_gaps = source_gaps_meta["source_gaps"]
     log.info(
         "binance_integrity_summary",
         failures={k: v["count"] for k, v in failures.items()},
@@ -956,6 +1070,8 @@ async def run_binance_integrity(
         durations_ms=durations_ms,
         recompute_minute=recompute_meta["recompute_minute"],
         recompute_rows=recompute_meta["recompute_rows"],
+        source_gaps=source_gaps["count"],
+        source_gap_examples=source_gaps["examples"],
     )
     return {
         "failures": failures,
@@ -963,6 +1079,7 @@ async def run_binance_integrity(
         "durations_ms": durations_ms,
         "recompute_minute": recompute_meta["recompute_minute"],
         "recompute_rows": recompute_meta["recompute_rows"],
+        "source_gaps": source_gaps,
     }
 
 
@@ -1001,6 +1118,7 @@ async def run_and_record_binance_integrity(
         "queue": None,
         "recompute_minute": result["recompute_minute"],
         "recompute_rows": result["recompute_rows"],
+        "source_gaps": result["source_gaps"],
     }
     await _persist_integrity_run(redis, record)
     return record
