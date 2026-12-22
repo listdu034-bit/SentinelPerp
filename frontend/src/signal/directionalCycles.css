@@ -39,6 +39,7 @@
   .directional-cycles .cycle-card strong { color: var(--sg-accent); }
   .directional-cycles .cycle-card > span + span { color: var(--sg-text-2); font-size: .75rem; gap: 3px 6px; }
   .directional-cycles .cycle-card .cycle-fall-tag { padding: 0 5px; font-size: .68rem; }
+  .directional-cycles .cycle-card .cycle-padding-badge { margin-left: 0; font-size: .68rem; }
   .cycle-panel { padding: 10px; }
 }
 .cycle-page-search, .cycle-document-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -69,6 +70,7 @@
 .cycle-exit-chip { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--sg-line-2); font-size: .72rem; line-height: 1.35; white-space: nowrap; }
 .cycle-exit-chip.is-danger { border-color: rgba(239, 122, 120, 0.5); color: #ef7a78; background: rgba(239, 122, 120, 0.1); }
 .cycle-exit-chip.is-warn { border-color: rgba(245, 158, 11, 0.48); color: #f6c453; background: rgba(245, 158, 11, 0.09); }
+.cycle-padding-badge { display: inline-flex; align-items: center; margin-left: 6px; padding: 1px 6px; border-radius: 4px; border: 1px solid rgba(56, 189, 248, 0.45); color: #7dd3fc; background: rgba(56, 189, 248, 0.1); font-size: .72rem; font-weight: 500; line-height: 1.35; white-space: nowrap; }
 .cycle-stats { display: grid; gap: 9px; min-width: 0; }
 .cycle-stats-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
 .cycle-stats-tiles > div { padding: 7px 10px; }

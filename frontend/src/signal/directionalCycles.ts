@@ -1,5 +1,7 @@
 export type AnalysisStatus = 'pending' | 'running' | 'completed' | 'failed' | null;
 
+export const PRE_LIVE_DATA_NOTE = '12-21 前无爆仓和盘口数据';
+
 export const cycleTypes = {
   squeeze: { label: '轧空型', rule: '拉升时散户多空比下降，且空头爆仓多于多头。' },
   new_money: { label: '新资金型', rule: '拉升时持仓量增加至少 20%，且未满足轧空型条件。' },
@@ -276,6 +278,7 @@ export interface OpenCycle {
   exit_signal_label: string | null;
   exit_signal_at: string | null;
   t3_platform_warning: boolean;
+  padding_until?: string | null;
 }
 
 export interface OpenCyclesResponse {
@@ -311,6 +314,8 @@ export interface CycleDetail extends Cycle {
   analysis_text: string | null;
   analysis_error: string | null;
   legacy_analysis: { summary?: string; phases?: Record<string, string> } | null;
+  window_start?: string | null;
+  window_end?: string | null;
 }
 
 export const number = (value: number | null | undefined, digits = 2) =>

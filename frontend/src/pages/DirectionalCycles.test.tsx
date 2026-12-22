@@ -630,7 +630,7 @@ it('renders empty fresh-start library cleanly with accumulating notice', async (
   expect(screen.getByRole('region', { name: '全部已完成周期' })).toBeTruthy();
 });
 
-it('shows 数据不足 for pre-live Binance cycles with NULL type and S/T/fall types', async () => {
+it('shows pre-live note for pre-live Binance cycles with NULL type and S/T/fall types', async () => {
   const preLiveCompleted: Cycle = {
     ...cycle,
     id: 301,
@@ -677,11 +677,11 @@ it('shows 数据不足 for pre-live Binance cycles with NULL type and S/T/fall t
   });
   mount('/library', <DirectionalCycles />);
   const completeTable = await screen.findByRole('table', { name: '已完成周期' });
-  expect(within(completeTable).getAllByText('数据不足')).toHaveLength(2);
+  expect(within(completeTable).getByText('12-21 前无爆仓和盘口数据')).toBeTruthy();
 
   fireEvent.click(screen.getByRole('tab', { name: '进行中' }));
   const openTable = await screen.findByRole('table', { name: '进行中周期' });
-  expect(within(openTable).getByText('数据不足')).toBeTruthy();
+  expect(within(openTable).getByText('12-21 前无爆仓和盘口数据')).toBeTruthy();
 
   cleanup();
   client.clear();
@@ -699,6 +699,107 @@ it('shows 数据不足 for pre-live Binance cycles with NULL type and S/T/fall t
   });
   mountDetail();
   const strip = await screen.findByRole('region', { name: '周期链路' });
-  expect(within(strip).getAllByText('数据不足')).toHaveLength(3);
-  expect(screen.getAllByText('数据不足')).toHaveLength(4);
+  expect(within(strip).getByRole('note').textContent).toBe('12-21 前无爆仓和盘口数据');
+  expect(screen.getAllByText('12-21 前无爆仓和盘口数据')).toHaveLength(2);
+});
+
+it('shows 等待补足 7 天 badge on open tab rows with padding_until only', async () => {
+  const paddingRow: OpenCycle = {
+    id: 401,
+    symbol: 'INIT-USDT-SWAP',
+    start_at: '2026-12-21T10:00:00Z',
+    start_price: 0.177,
+    trigger_at: '2026-12-21T12:00:00Z',
+    extreme_at: '2026-12-21T20:00:00Z',
+    extreme_price: 0.364,
+    running_high: 0.364,
+    current_price: 0.17,
+    price_at: '2026-12-22T06:00:00Z',
+    rise_now_pct: -3.95,
+    drawdown_from_high_pct: -53.3,
+    hours_since_trigger: 18.0,
+    rise_type: 's2_rocket',
+    top_type: 't1_blowoff',
+    top_clear_reason: null,
+    exit_signal: null,
+    exit_signal_label: null,
+    exit_signal_at: null,
+    t3_platform_warning: false,
+    padding_until: '2026-12-28T10:00:00+00:00',
+  };
+  const normalOpen: OpenCycle = {
+    ...paddingRow,
+    id: 402,
+    symbol: 'BLUR-USDT-SWAP',
+    padding_until: null,
+  };
+  mock.onGet('/library/cycles/open').reply(200, {
+    cycles: [paddingRow, normalOpen],
+    total: 2,
+    as_of: '2026-12-22T06:00:00Z',
+  });
+  mount('/library?tab=open', <DirectionalCycles />);
+  const openTable = await screen.findByRole('table', { name: '进行中周期' });
+  const rows = within(openTable).getAllByRole('row').slice(1);
+  expect(rows).toHaveLength(2);
+  expect(within(rows[0]).getByRole('link', { name: 'INIT' })).toBeTruthy();
+  expect(within(rows[0]).getByText('等待补足 7 天')).toBeTruthy();
+  expect(within(rows[1]).getByRole('link', { name: 'BLUR' })).toBeTruthy();
+  expect(within(rows[1]).queryByText('等待补足 7 天')).toBeNull();
+});
+
+it('expands CycleChart x-range to cover window_start..window_end when present', async () => {
+  const sampleHourly = [
+    {
+      hour: '2026-12-01T06:00:00Z',
+      open: 0.9, high: 0.95, low: 0.88, close: 0.92,
+      volume_usd: 100000, oi_usd: 400000, funding_bps: 1.0,
+      account_ls_last: 1.1, top_position_ls_last: 1.0,
+      long_liq_usd: 0, short_liq_usd: 0,
+    },
+    {
+      hour: '2026-12-05T00:00:00Z',
+      open: 1.2, high: 1.5, low: 1.1, close: 1.4,
+      volume_usd: 200000, oi_usd: 500000, funding_bps: 2.0,
+      account_ls_last: 1.0, top_position_ls_last: 1.1,
+      long_liq_usd: 0, short_liq_usd: 0,
+    },
+    {
+      hour: '2026-12-17T06:00:00Z',
+      open: 1.02, high: 1.08, low: 1.0, close: 1.05,
+      volume_usd: 120000, oi_usd: 420000, funding_bps: 1.0,
+      account_ls_last: 1.1, top_position_ls_last: 1.0,
+      long_liq_usd: 0, short_liq_usd: 0,
+    },
+  ];
+  const paddedDetail: CycleDetail = {
+    ...detail,
+    window_start: '2026-12-01T06:00:00Z',
+    window_end: '2026-12-17T06:00:00Z',
+    hourly: sampleHourly,
+  };
+  mock.onGet('/library/cycles/1').reply(200, paddedDetail);
+  mountDetail();
+  const priceSvg = await screen.findByRole('img', { name: '价格' });
+  const xs = Array.from(priceSvg.querySelectorAll('g line')).map(el =>
+    Number(el.getAttribute('x1')),
+  );
+  expect(xs).toHaveLength(3);
+  expect(Math.min(...xs)).toBeGreaterThan(0);
+  expect(Math.max(...xs)).toBeLessThan(1000);
+  const axis = document.querySelectorAll('.cycle-chart-axis time');
+  expect(axis[0].textContent).toBe('2026-12-01');
+  expect(axis[2].textContent).toBe('2026-12-17');
+
+  // Without window_start/window_end, default [pre[0], low_at + 24.5h] bounds stay unchanged
+  cleanup();
+  client.clear();
+  mock.onGet('/library/cycles/1').reply(200, { ...detail, hourly: sampleHourly });
+  mountDetail();
+  const defaultSvg = await screen.findByRole('img', { name: '价格' });
+  const defaultXs = Array.from(defaultSvg.querySelectorAll('g line')).map(el =>
+    Number(el.getAttribute('x1')),
+  );
+  expect(Math.min(...defaultXs)).toBeLessThan(0);
+  expect(Math.max(...defaultXs)).toBeGreaterThan(1000);
 });

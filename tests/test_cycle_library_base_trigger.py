@@ -10,7 +10,7 @@ import pytest
 
 from backend.features.hourly import HOUR
 from backend.library import cycles as cycles_mod
-from backend.library.cycle_detector import detect
+from backend.library.cycle_detector import ROUND_TRIP_TAIL, detect
 from backend.library.cycles import MINUTE, run
 
 START = datetime(2026, 11, 5, tzinfo=timezone.utc)
@@ -84,7 +84,7 @@ def test_detect_use_base_trigger_false_blocks_fight_recross_and_keeps_daily_pump
 
 
 async def test_cycles_run_passes_use_base_trigger_by_venue(monkeypatch):
-    seen: list[tuple[str, bool]] = []
+    seen: list[tuple[str, bool, object, bool]] = []
 
     def spy_detect(
         symbol,
@@ -94,8 +94,10 @@ async def test_cycles_run_passes_use_base_trigger_by_venue(monkeypatch):
         existing=(),
         complete_from=None,
         use_base_trigger=True,
+        rt_tail=None,
+        split_on_new_high=False,
     ):
-        seen.append((symbol, use_base_trigger))
+        seen.append((symbol, use_base_trigger, rt_tail, split_on_new_high))
         return iter(())
 
     monkeypatch.setattr(cycles_mod, "detect", spy_detect)
@@ -125,4 +127,7 @@ async def test_cycles_run_passes_use_base_trigger_by_venue(monkeypatch):
 
     await run(fake_db, now, venue="binance")
     await run(fake_db, now, venue="okx")
-    assert seen == [("FIGHT-USDT-SWAP", False), ("FIGHT-USDT-SWAP", True)]
+    assert seen == [
+        ("FIGHT-USDT-SWAP", False, ROUND_TRIP_TAIL, True),
+        ("FIGHT-USDT-SWAP", True, None, False),
+    ]

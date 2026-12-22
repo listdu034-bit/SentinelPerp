@@ -16,6 +16,10 @@ from backend.library.cycle_detector import DAY
 from backend.library.cycle_matches import RISE_BUCKETS, latest_match
 from backend.library.cycle_profiles import first_hour, segments
 from backend.library.cycle_types import CYCLE_TYPE_SQL
+from backend.library.cycles import (
+    BINANCE_EARLIEST_CTE_SQL,
+    binance_case_window_joins,
+)
 from backend.library.open_cycles import (
     OPEN_CYCLES_CACHE_KEY,
     OPEN_CYCLES_CACHE_TTL,
@@ -200,9 +204,86 @@ FROM overall CROSS JOIN tracking
 
 
 STATS = _build_stats_sql(CYCLE_TYPE_SQL)
-BINANCE_STATS = _build_stats_sql(
-    f"CASE WHEN c.start_at < $1::timestamptz THEN NULL ELSE {CYCLE_TYPE_SQL} END"
+_BINANCE_WIN_JOINS = binance_case_window_joins("e.earliest")
+_BINANCE_SINGLE_WIN_JOINS = (
+    "LEFT JOIN LATERAL ("
+    "SELECT min(hour) AS earliest FROM feature_hourly WHERE symbol = c.symbol"
+    ") e ON true\n" + _BINANCE_WIN_JOINS
 )
+BINANCE_STATS = f"""
+WITH {BINANCE_EARLIEST_CTE_SQL},
+windowed AS (
+    SELECT c.status, c.top_at, c.end_at, c.end_reason, c.copied_through,
+           c.rise_pct, c.fall_pct, c.hours_up, c.hours_down,
+           win.win_end,
+           CASE WHEN c.start_at < $1::timestamptz THEN NULL
+                ELSE {CYCLE_TYPE_SQL} END AS type
+    FROM library_cycles c
+    LEFT JOIN earliest_by_sym e ON e.symbol = c.symbol
+    {_BINANCE_WIN_JOINS}
+    WHERE c.direction = 'up'
+), completed AS (
+    SELECT rise_pct, fall_pct, hours_up, hours_down, end_reason, type
+    FROM windowed
+    WHERE status = 'complete' AND end_at IS NOT NULL AND copied_through >= win_end
+), overall AS (
+    SELECT count(*) AS total,
+           percentile_cont(0.5) WITHIN GROUP (ORDER BY rise_pct) AS median_rise_pct,
+           percentile_cont(0.5) WITHIN GROUP (ORDER BY fall_pct) AS median_fall_pct,
+           percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_up) AS median_hours_up,
+           percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_down)
+                   AS median_hours_down,
+           {ROUND_TRIP_PCT} AS round_trip_pct
+    FROM completed
+), rise_groups AS (
+    SELECT bucket, rank, summary.*
+    FROM (VALUES {BUCKET_VALUES}) AS b(bucket, rank, lo, hi)
+    CROSS JOIN LATERAL (
+        SELECT count(*) AS count,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY fall_pct) AS median_fall_pct,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_down)
+                   AS median_hours_down
+        FROM completed WHERE rise_pct IS NOT NULL
+          AND (lo IS NULL OR rise_pct >= lo) AND (hi IS NULL OR rise_pct < hi)
+    ) summary
+), type_groups AS (
+    SELECT t.type, rank, summary.*
+    FROM (VALUES ('squeeze', 1), ('new_money', 2), ('other', 3)) AS t(type, rank)
+    CROSS JOIN LATERAL (
+        SELECT count(*) AS count,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY rise_pct) AS median_rise_pct,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY fall_pct) AS median_fall_pct,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_down)
+                   AS median_hours_down,
+               {ROUND_TRIP_PCT} AS round_trip_pct
+        FROM completed c WHERE c.type=t.type
+    ) summary
+), tracking AS (
+    SELECT count(*) FILTER (
+               WHERE status='open'
+                  OR (
+                      status='complete'
+                      AND end_at IS NOT NULL
+                      AND (copied_through IS NULL OR copied_through < win_end)
+                  )
+           ) AS total,
+           count(*) FILTER (
+               WHERE status='open' AND top_at < now() - interval '72 hours'
+           ) AS topped_over_72h,
+           count(*) FILTER (WHERE end_reason='stale') AS stale
+    FROM windowed
+)
+SELECT to_jsonb(overall) || jsonb_build_object(
+    'by_rise', (SELECT jsonb_agg(to_jsonb(g) - 'rank' ORDER BY rank)
+                FROM rise_groups g),
+    'by_type', (SELECT jsonb_agg(to_jsonb(g) - 'rank' ORDER BY rank)
+                FROM type_groups g),
+    'open', to_jsonb(tracking) - 'stale',
+    'stale', tracking.stale,
+    'as_of', now()
+)
+FROM overall CROSS JOIN tracking
+"""
 
 
 def decode(value):
@@ -245,8 +326,25 @@ async def list_cycles(
 ):
     venue = request_venue(request) if request is not None else "okx"
     pre_live_cutoff = LIVE_HOURLY_START if venue == "binance" else None
-    rows = await db.fetch(
-        f"""WITH classified AS (
+    if venue == "binance":
+        classified_cte = f"""WITH {BINANCE_EARLIEST_CTE_SQL},
+            classified AS (
+                SELECT c.*,
+                       CASE
+                           WHEN $8::timestamptz IS NOT NULL
+                            AND c.start_at < $8::timestamptz THEN NULL
+                           ELSE {CYCLE_TYPE_SQL}
+                       END AS type
+                FROM library_cycles c
+                LEFT JOIN earliest_by_sym e ON e.symbol = c.symbol
+                {_BINANCE_WIN_JOINS}
+                WHERE {COMPLETE}
+                  AND c.end_at IS NOT NULL
+                  AND c.copied_through >= win.win_end
+                  AND ($1::text IS NULL OR position(upper($1) in upper(c.symbol)) > 0)
+            )"""
+    else:
+        classified_cte = f"""WITH classified AS (
                 SELECT c.*,
                        CASE
                            WHEN $8::timestamptz IS NOT NULL
@@ -255,7 +353,9 @@ async def list_cycles(
                        END AS type
                 FROM library_cycles c WHERE {COMPLETE}
                 AND ($1::text IS NULL OR position(upper($1) in upper(c.symbol)) > 0)
-            ), filtered AS (
+            )"""
+    rows = await db.fetch(
+        f"""{classified_cte}, filtered AS (
                 SELECT * FROM classified
                 WHERE ($4::text IS NULL OR type=$4)
                   AND ($5::text IS NULL OR fall_type=$5)
@@ -404,20 +504,44 @@ async def cycle_detail(
     request: Request = None,  # type: ignore[assignment]
 ):
     venue = request_venue(request) if request is not None else "okx"
-    row = await db.fetchrow(
-        f"""SELECT {COLUMNS}, {CYCLE_TYPE_SQL} AS type, c.profile,
-                   {ST_SELECT_COLUMNS},
-                   c.rise_type AS hindsight_rise_type,
-                   c.top_type AS hindsight_top_type,
-                   a.status AS analysis_status,
-                   a.text AS analysis_text, a.error AS analysis_error,
-                   old.result AS legacy_analysis
-            FROM library_cycles c LEFT JOIN library_cycle_analyses a ON a.cycle_id=c.id
-            {RISE_EVENT_JOIN}
-            {TOP_EVENT_JOIN}
-            {LEGACY} WHERE c.id=$1 AND {COMPLETE}""",
-        cycle_id,
-    )
+    if venue == "binance":
+        row = await db.fetchrow(
+            f"""SELECT {COLUMNS}, {CYCLE_TYPE_SQL} AS type, c.profile,
+                       {ST_SELECT_COLUMNS},
+                       c.rise_type AS hindsight_rise_type,
+                       c.top_type AS hindsight_top_type,
+                       a.status AS analysis_status,
+                       a.text AS analysis_text, a.error AS analysis_error,
+                       old.result AS legacy_analysis,
+                       win.win_start AS window_start,
+                       win.win_end AS window_end
+                FROM library_cycles c
+                LEFT JOIN library_cycle_analyses a ON a.cycle_id=c.id
+                {_BINANCE_SINGLE_WIN_JOINS}
+                {RISE_EVENT_JOIN}
+                {TOP_EVENT_JOIN}
+                {LEGACY}
+                WHERE c.id=$1 AND {COMPLETE}
+                  AND c.end_at IS NOT NULL
+                  AND c.copied_through >= win.win_end""",
+            cycle_id,
+        )
+    else:
+        row = await db.fetchrow(
+            f"""SELECT {COLUMNS}, {CYCLE_TYPE_SQL} AS type, c.profile,
+                       {ST_SELECT_COLUMNS},
+                       c.rise_type AS hindsight_rise_type,
+                       c.top_type AS hindsight_top_type,
+                       a.status AS analysis_status,
+                       a.text AS analysis_text, a.error AS analysis_error,
+                       old.result AS legacy_analysis
+                FROM library_cycles c
+                LEFT JOIN library_cycle_analyses a ON a.cycle_id=c.id
+                {RISE_EVENT_JOIN}
+                {TOP_EVENT_JOIN}
+                {LEGACY} WHERE c.id=$1 AND {COMPLETE}""",
+            cycle_id,
+        )
     if row is None:
         raise HTTPException(404, "Cycle not found")
     cycle = dict(row)
@@ -426,24 +550,48 @@ async def cycle_detail(
     cycle["profile"] = decode(cycle["profile"])
     cycle["legacy_analysis"] = decode(cycle["legacy_analysis"])
     cycle["segments"] = segments(cycle, await first_hour(db, cycle))
+    series_lo = cycle["segments"]["pre"][0]
+    series_hi = cycle["low_at"] + DAY
+    if venue == "binance":
+        if cycle.get("window_start") is not None:
+            series_lo = min(series_lo, cycle["window_start"])
+        if cycle.get("window_end") is not None:
+            series_hi = max(series_hi, cycle["window_end"])
     cycle["hourly"] = [
         dict(bar)
         for bar in await db.fetch(
             SERIES,
             cycle["symbol"],
-            cycle["segments"]["pre"][0],
-            cycle["low_at"] + DAY,
+            series_lo,
+            series_hi,
         )
     ]
     return cycle
 
 
 @router.post("/{cycle_id}/analysis", status_code=202)
-async def regenerate(cycle_id: int, db: DB):
-    exists = await db.fetchval(
-        f"SELECT EXISTS(SELECT FROM library_cycles c WHERE c.id=$1 AND {COMPLETE})",
-        cycle_id,
-    )
+async def regenerate(
+    cycle_id: int,
+    db: DB,
+    request: Request = None,  # type: ignore[assignment]
+):
+    venue = request_venue(request) if request is not None else "okx"
+    if venue == "binance":
+        exists = await db.fetchval(
+            f"""SELECT EXISTS(
+                    SELECT FROM library_cycles c
+                    {_BINANCE_SINGLE_WIN_JOINS}
+                    WHERE c.id=$1 AND {COMPLETE}
+                      AND c.end_at IS NOT NULL
+                      AND c.copied_through >= win.win_end
+                )""",
+            cycle_id,
+        )
+    else:
+        exists = await db.fetchval(
+            f"SELECT EXISTS(SELECT FROM library_cycles c WHERE c.id=$1 AND {COMPLETE})",
+            cycle_id,
+        )
     if not exists:
         raise HTTPException(404, "Cycle not found")
     await db.execute(

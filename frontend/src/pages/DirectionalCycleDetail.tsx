@@ -4,6 +4,7 @@ import { m2Http } from '../m2';
 import CycleChart from '../signal/CycleChart';
 import { CycleTypeTag, FallTypeTag } from './DirectionalCycles';
 import {
+  PRE_LIVE_DATA_NOTE,
   coin,
   duration,
   formatRiseTypeLabel,
@@ -79,7 +80,7 @@ export default function DirectionalCycleDetail() {
   const busy = cycle?.analysis_status === 'pending' || cycle?.analysis_status === 'running';
   const riseLabel = formatRiseTypeLabel(cycle?.rise_type);
   const topLabel = formatTopTypeLabel(cycle?.top_type, cycle?.top_clear_reason);
-  const emptyTypeText = cycle?.type_insufficient ? '数据不足' : '—';
+  const emptyTypeText = '—';
   const fallMetrics = cycle?.fall_metrics ?? null;
   return <div className="sg lib-page directional-cycles">
     <Link className="cycle-back" to="/library">← 特征库</Link>
@@ -134,6 +135,9 @@ export default function DirectionalCycleDetail() {
                 )}
               </span>
             </div>
+            {cycle.type_insufficient && (
+              <p className="cycle-tracking" role="note">{PRE_LIVE_DATA_NOTE}</p>
+            )}
             {fallMetrics && (
               <dl className="cycle-fall-metrics" aria-label="下跌指标">
                 <div>
@@ -172,7 +176,7 @@ export default function DirectionalCycleDetail() {
             <div key={label}><dt>{label}</dt><dd><time dateTime={time}>{localMinute(time)}</time></dd></div>
           )}</dl>
         </header>
-        <CycleChart cycle={cycle} />
+        <CycleChart cycle={cycle} windowStart={cycle.window_start} windowEnd={cycle.window_end} />
         <CycleProfile cycle={cycle} />
         <section className="sg-panel cycle-panel cycle-story">
           <header><h2>AI 分析</h2><button className="sg-button" type="button" disabled={busy || regenerate.isPending}

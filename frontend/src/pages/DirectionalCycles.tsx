@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { libraryGet } from '../signal/library';
 import { localMinute } from '../signal/data';
 import {
+  PRE_LIVE_DATA_NOTE,
   coin,
   cycleTypes,
   duration,
@@ -50,7 +51,7 @@ function OpenSTStrip({ row }: { row: OpenCycle }) {
   if (row.type_insufficient && !riseLabel && !topLabel) {
     return (
       <span className="cycle-st-inline">
-        <span className="cycle-st-val is-empty">数据不足</span>
+        <span className="cycle-st-val is-empty">{PRE_LIVE_DATA_NOTE}</span>
       </span>
     );
   }
@@ -85,7 +86,7 @@ export function CycleTypeTag({
   insufficient?: boolean;
 }) {
   if (!type || !Object.hasOwn(cycleTypes, type)) {
-    return <span className="cycle-fall-empty">{insufficient ? '数据不足' : '—'}</span>;
+    return <span className="cycle-fall-empty">{insufficient ? PRE_LIVE_DATA_NOTE : '—'}</span>;
   }
   const { label, rule } = cycleTypes[type];
   return <span className="cycle-type-tag" title={rule}>{label}</span>;
@@ -101,7 +102,11 @@ export function FallTypeTag({
   insufficient?: boolean;
 }) {
   if (!fallType || !Object.hasOwn(fallTypes, fallType)) {
-    return <span className="cycle-fall-empty">{insufficient ? '数据不足' : '—'}</span>;
+    return (
+      <span className="cycle-fall-empty" title={insufficient ? PRE_LIVE_DATA_NOTE : undefined}>
+        —
+      </span>
+    );
   }
   const { label, rule, tone } = fallTypes[fallType];
   const priceOnly = basis === 'price_only';
@@ -567,7 +572,10 @@ export default function DirectionalCycles() {
           <table aria-label="进行中周期">
             <thead><tr>{openHeaders.map(label => <th key={label}>{label}</th>)}</tr></thead>
             <tbody>{openRows.map(row => <tr key={row.id}>
-              <th scope="row"><Link to={marketPath(row.symbol)}>{coin(row.symbol)}</Link></th>
+              <th scope="row">
+                <Link to={marketPath(row.symbol)}>{coin(row.symbol)}</Link>
+                {row.padding_until && <span className="cycle-padding-badge">等待补足 7 天</span>}
+              </th>
               <td className={row.rise_now_pct != null && row.rise_now_pct < 0 ? 'cycle-loss' : 'cycle-gain'}>
                 {signedPercent(row.rise_now_pct)}
               </td>
@@ -585,6 +593,7 @@ export default function DirectionalCycles() {
           <Link className="sg-panel cycle-card cycle-open-card" key={row.id} to={marketPath(row.symbol)}>
             <span>
               <strong>{coin(row.symbol)}</strong>
+              {row.padding_until && <span className="cycle-padding-badge">等待补足 7 天</span>}
               <span className={row.rise_now_pct != null && row.rise_now_pct < 0 ? 'cycle-loss' : 'cycle-gain'}>
                 涨 {signedPercent(row.rise_now_pct)}
               </span>

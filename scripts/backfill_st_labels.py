@@ -21,6 +21,7 @@ from collections import Counter
 
 import asyncpg
 
+from backend.binance.features import is_pre_live_cycle
 from backend.library.st_labels import (
     FORCE_CUSTOM_PLAN_SQL,
     HINDSIGHT_RISE_TYPES,
@@ -58,8 +59,15 @@ async def backfill_st_labels(
     recompute: bool = False,
     batch_size: int = DEFAULT_BATCH_SIZE,
     sleep_seconds: float = DEFAULT_SLEEP_SECONDS,
+    venue: str = "okx",
 ) -> dict[str, object]:
     """Classify completed cycles in small batches with a pause between cycles."""
+    if venue == "binance":
+        schemas = list(await db.fetchval("SELECT current_schemas(false)"))
+        if not schemas or schemas[0] != "bn":
+            raise RuntimeError(
+                f"Binance S/T backfill requires bn search_path, got {schemas}"
+            )
     by_rise: Counter[str] = Counter()
     by_top: Counter[str] = Counter()
     by_basis: Counter[str] = Counter()
@@ -67,6 +75,7 @@ async def backfill_st_labels(
     classified = 0
     updated = 0
     skipped = 0
+    skipped_pre_live = 0
     batches = 0
     last_id = 0
     excluded = list(EXCLUDED_SYMBOLS)
@@ -80,6 +89,10 @@ async def backfill_st_labels(
             last_id = row["id"]
             scanned += 1
             start_at = row["start_at"]
+            if is_pre_live_cycle(start_at, venue=venue):
+                skipped += 1
+                skipped_pre_live += 1
+                continue
             extreme_at = row["extreme_at"]
             start_price = row["start_price"]
             extreme_price = row["extreme_price"]
@@ -137,12 +150,14 @@ async def backfill_st_labels(
 
     return {
         "mode": "apply" if apply else "dry-run",
+        "venue": venue,
         "recompute": recompute,
         "batches": batches,
         "scanned": scanned,
         "classified": classified,
         "updated": updated,
         "skipped": skipped,
+        "skipped_pre_live": skipped_pre_live,
         "by_rise_type": {key: by_rise.get(key, 0) for key in HINDSIGHT_RISE_TYPES},
         "by_top_type": {key: by_top.get(key, 0) for key in HINDSIGHT_TOP_TYPES},
         "by_basis": {key: by_basis.get(key, 0) for key in ST_BASIS},
@@ -152,6 +167,12 @@ async def backfill_st_labels(
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--apply", action="store_true", help="Write updates.")
+    parser.add_argument(
+        "--venue",
+        choices=("okx", "binance"),
+        default="okx",
+        help="Target venue schema (okx=public, binance=bn).",
+    )
     parser.add_argument(
         "--recompute",
         action="store_true",
@@ -181,9 +202,12 @@ async def main(args):
     if "DATABASE_URL" not in os.environ:
         print("DATABASE_URL is required", file=sys.stderr)
         raise SystemExit(2)
+    server_settings = {"application_name": f"backfill_st_labels_{args.venue}"}
+    if args.venue == "binance":
+        server_settings["search_path"] = "bn,public"
     db = await asyncpg.connect(
         os.environ["DATABASE_URL"],
-        server_settings={"application_name": "backfill_st_labels"},
+        server_settings=server_settings,
     )
     try:
         summary = await backfill_st_labels(
@@ -192,6 +216,7 @@ async def main(args):
             recompute=args.recompute,
             batch_size=args.batch_size,
             sleep_seconds=args.sleep,
+            venue=args.venue,
         )
         print(json.dumps(summary, indent=2, ensure_ascii=False), flush=True)
     finally:
