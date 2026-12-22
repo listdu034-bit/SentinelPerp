@@ -1,0 +1,169 @@
+The files belonging to this database system will be owned by user "postgres".
+This user must also own the server process.
+
+The database cluster will be initialized with locale "en_US.utf8".
+The default database encoding has accordingly been set to "UTF8".
+The default text search configuration will be set to "english".
+
+Data page checksums are disabled.
+
+fixing permissions on existing directory /var/lib/postgresql/data ... ok
+creating subdirectories ... ok
+selecting dynamic shared memory implementation ... posix
+selecting default max_connections ... 100
+selecting default shared_buffers ... 128MB
+selecting default time zone ... UTC
+creating configuration files ... ok
+running bootstrap script ... ok
+sh: locale: not found
+2026-12-22 04:32:40.575 UTC [35] WARNING:  no usable system locales were found
+performing post-bootstrap initialization ... ok
+syncing data to disk ... ok
+
+
+Success. You can now start the database server using:
+
+    pg_ctl -D /var/lib/postgresql/data -l logfile start
+
+initdb: warning: enabling "trust" authentication for local connections
+initdb: hint: You can change this by editing pg_hba.conf or using the option -A, or --auth-local and --auth-host, the next time you run initdb.
+waiting for server to start....2026-12-22 04:32:41.134 UTC [41] LOG:  starting PostgreSQL 15.10 on x86_64-pc-linux-musl, compiled by gcc (Alpine 13.2.1_git20240309) 13.2.1 20240309, 64-bit
+2026-12-22 04:32:41.135 UTC [41] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2026-12-22 04:32:41.139 UTC [44] LOG:  database system was shut down at 2026-12-22 04:32:41 UTC
+2026-12-22 04:32:41.145 UTC [41] LOG:  database system is ready to accept connections
+2026-12-22 04:32:41.147 UTC [47] LOG:  TimescaleDB background worker launcher connected to shared catalogs
+ done
+server started
+CREATE DATABASE
+
+
+/usr/local/bin/docker-entrypoint.sh: sourcing /docker-entrypoint-initdb.d/000_install_timescaledb.sh
+CREATE EXTENSION
+2026-12-22 04:32:41.791 UTC [64] LOG:  the "timescaledb" extension is not up-to-date
+2026-12-22 04:32:41.791 UTC [64] HINT:  The most up-to-date version is 2.32.3, the installed version is 2.17.2.
+CREATE EXTENSION
+2026-12-22 04:32:41.929 UTC [71] ERROR:  TimescaleDB background worker connected to template database, exiting
+2026-12-22 04:32:41.931 UTC [41] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 71) exited with exit code 1
+CREATE EXTENSION
+
+/usr/local/bin/docker-entrypoint.sh: running /docker-entrypoint-initdb.d/001_timescaledb_tune.sh
+[37;1mUsing postgresql.conf at this path:
+[0m/var/lib/postgresql/data/postgresql.conf
+
+[37;1mWriting backup to:
+[0m/tmp/timescaledb_tune.backup202612220432
+
+[37;1mRecommendations based on 3.00 GB of available memory and 4 CPUs for PostgreSQL 15
+shared_buffers = 768MB
+effective_cache_size = 2304MB
+maintenance_work_mem = 384MB
+work_mem = 3932kB
+timescaledb.max_background_workers = 16
+max_worker_processes = 23
+max_parallel_workers_per_gather = 2
+max_parallel_workers = 4
+wal_buffers = 16MB
+min_wal_size = 512MB
+default_statistics_target = 100
+random_page_cost = 1.1
+checkpoint_completion_target = 0.9
+max_connections = 50
+max_locks_per_transaction = 128
+autovacuum_max_workers = 10
+autovacuum_naptime = 10
+default_toast_compression = lz4
+jit = off
+effective_io_concurrency = 256
+timescaledb.last_tuned = '2026-12-22T04:32:42Z'
+timescaledb.last_tuned_version = '0.18.0'
+[0m[37;1mSaving changes to: /var/lib/postgresql/data/postgresql.conf
+
+waiting for server to shut down...2026-12-22 04:32:42.177 UTC [41] LOG:  received fast shutdown request
+.2026-12-22 04:32:42.178 UTC [41] LOG:  aborting any active transactions
+2026-12-22 04:32:42.178 UTC [74] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-22 04:32:42.178 UTC [59] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-22 04:32:42.179 UTC [89] FATAL:  terminating background worker "Job History Log Retention Policy [3]" due to administrator command
+2026-12-22 04:32:42.179 UTC [89] CONTEXT:  SQL statement "DELETE
+	    FROM _timescaledb_internal.bgw_job_stat_history
+	    WHERE execution_finish < (now() - drop_after)"
+	PL/pgSQL function _timescaledb_functions.policy_job_stat_history_retention(integer,jsonb) line 8 at SQL statement
+2026-12-22 04:32:42.181 UTC [41] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 74) exited with exit code 1
+2026-12-22 04:32:42.181 UTC [47] FATAL:  terminating background worker "TimescaleDB Background Worker Launcher" due to administrator command
+2026-12-22 04:32:42.181 UTC [41] LOG:  background worker "Job History Log Retention Policy [3]" (PID 89) exited with exit code 1
+2026-12-22 04:32:42.183 UTC [41] LOG:  background worker "logical replication launcher" (PID 48) exited with exit code 1
+2026-12-22 04:32:42.183 UTC [41] LOG:  background worker "TimescaleDB Background Worker Launcher" (PID 47) exited with exit code 1
+2026-12-22 04:32:42.183 UTC [41] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 59) exited with exit code 1
+2026-12-22 04:32:42.237 UTC [88] FATAL:  terminating background worker "Telemetry Reporter [1]" due to administrator command
+2026-12-22 04:32:42.239 UTC [41] LOG:  background worker "Telemetry Reporter [1]" (PID 88) exited with exit code 1
+2026-12-22 04:32:42.240 UTC [42] LOG:  shutting down
+2026-12-22 04:32:42.240 UTC [42] LOG:  checkpoint starting: shutdown immediate
+2026-12-22 04:32:42.301 UTC [42] LOG:  checkpoint complete: wrote 1722 buffers (5.3%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.057 s, sync=0.004 s, total=0.062 s; sync files=769, longest=0.001 s, average=0.001 s; distance=9719 kB, estimate=9719 kB
+2026-12-22 04:32:42.312 UTC [41] LOG:  database system is shut down
+ done
+server stopped
+
+PostgreSQL init process complete; ready for start up.
+
+[0m2026-12-22 04:32:42.408 UTC [1] LOG:  starting PostgreSQL 15.10 on x86_64-pc-linux-musl, compiled by gcc (Alpine 13.2.1_git20240309) 13.2.1 20240309, 64-bit
+2026-12-22 04:32:42.408 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
+2026-12-22 04:32:42.408 UTC [1] LOG:  listening on IPv6 address "::", port 5432
+2026-12-22 04:32:42.409 UTC [1] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2026-12-22 04:32:42.412 UTC [94] LOG:  database system was shut down at 2026-12-22 04:32:42 UTC
+2026-12-22 04:32:42.492 UTC [1] LOG:  database system is ready to accept connections
+2026-12-22 04:32:42.493 UTC [97] LOG:  TimescaleDB background worker launcher connected to shared catalogs
+2026-12-22 04:32:44.074 UTC [99] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-22 04:32:44.076 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 99) exited with exit code 1
+2026-12-22 04:32:44.204 UTC [130] LOG:  the "timescaledb" extension is not up-to-date
+2026-12-22 04:32:44.204 UTC [130] HINT:  The most up-to-date version is 2.32.3, the installed version is 2.17.2.
+2026-12-22 04:32:47.461 UTC [129] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-22 04:32:47.464 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 129) exited with exit code 1
+2026-12-22 04:33:00.287 UTC [824] ERROR:  new row for relation "_hyper_39_1_chunk" violates check constraint "bn_book_1m_check"
+2026-12-22 04:33:00.287 UTC [824] DETAIL:  Failing row contains (2026-12-21 05:00:00+00, BTC-USDT-SWAP, 2026-12-21 05:01:00+00, 2026-12-21 05:00:51+00, 100, null, null, null, null, null, null, null, null, f, f, rest_depth, 50, [], []).
+2026-12-22 04:33:00.287 UTC [824] STATEMENT:  INSERT INTO bn_book_1m (time, symbol, event_time, receipt_timestamp, mid, bid_exhausted, ask_exhausted, depth_source, requested_levels, bids, asks) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb)
+2026-12-22 04:33:06.568 UTC [830] ERROR:  new row for relation "_hyper_42_3_chunk" violates check constraint "bn_open_interest_time_check"
+2026-12-22 04:33:06.568 UTC [830] DETAIL:  Failing row contains (2026-12-21 05:00:01+00, BTC-USDT-SWAP, 10, 2026-12-21 05:00:00+00, 2026-12-21 05:00:25+00).
+2026-12-22 04:33:06.568 UTC [830] STATEMENT:  INSERT INTO bn_open_interest VALUES ($1,$2,$3,$4,$5)
+2026-12-22 04:33:06.575 UTC [830] ERROR:  new row for relation "_hyper_42_4_chunk" violates check constraint "bn_open_interest_open_interest_check"
+2026-12-22 04:33:06.575 UTC [830] DETAIL:  Failing row contains (2026-12-21 05:00:00+00, BTC-USDT-SWAP, -1, 2026-12-21 05:00:00+00, 2026-12-21 05:00:25+00).
+2026-12-22 04:33:06.575 UTC [830] STATEMENT:  INSERT INTO bn_open_interest VALUES ($1,$2,$3,$4,$5)
+2026-12-22 04:33:06.584 UTC [830] ERROR:  new row for relation "_hyper_43_5_chunk" violates check constraint "bn_ratios_5m_time_check"
+2026-12-22 04:33:06.584 UTC [830] DETAIL:  Failing row contains (2026-12-21 05:01:00+00, BTC-USDT-SWAP, global_account, 1.5, 0.6, 0.4, 2026-12-21 05:00:25+00).
+2026-12-22 04:33:06.584 UTC [830] STATEMENT:  INSERT INTO bn_ratios_5m VALUES ($1,$2,$3,$4,$5,$6,$7)
+2026-12-22 04:33:06.592 UTC [830] ERROR:  new row for relation "_hyper_43_6_chunk" violates check constraint "bn_ratios_5m_ratio_check"
+2026-12-22 04:33:06.592 UTC [830] DETAIL:  Failing row contains (2026-12-21 05:00:00+00, BTC-USDT-SWAP, global_account, 0, 0.6, 0.4, 2026-12-21 05:00:25+00).
+2026-12-22 04:33:06.592 UTC [830] STATEMENT:  INSERT INTO bn_ratios_5m VALUES ($1,$2,$3,$4,$5,$6,$7)
+2026-12-22 04:33:15.554 UTC [837] ERROR:  new row for relation "_hyper_48_9_chunk" violates check constraint "bn_kline_1m_time_check"
+2026-12-22 04:33:15.554 UTC [837] DETAIL:  Failing row contains (2026-12-21 05:00:01+00, BTC-USDT-SWAP, 100, 101, 99, 100, 1, 100, 1, 0.5, 50, ws, 2026-12-21 05:01:02+00).
+2026-12-22 04:33:15.554 UTC [837] STATEMENT:  INSERT INTO bn_kline_1m VALUES ($1, 'BTC-USDT-SWAP', 100, 101, 99, 100, 1, 100, 1, 0.5, 50, 'ws', $2)
+2026-12-22 04:33:15.563 UTC [837] ERROR:  new row for relation "_hyper_48_10_chunk" violates check constraint "bn_kline_1m_check1"
+2026-12-22 04:33:15.563 UTC [837] DETAIL:  Failing row contains (2026-12-21 05:00:00+00, BTC-USDT-SWAP, 100, 101, 99, 100, -1, 100, 1, 0, 0, ws, 2026-12-21 05:01:02+00).
+2026-12-22 04:33:15.563 UTC [837] STATEMENT:  INSERT INTO bn_kline_1m VALUES ($1, 'BTC-USDT-SWAP', 100, 101, 99, 100, -1, 100, 1, 0, 0, 'ws', $2)
+2026-12-22 04:33:15.571 UTC [837] ERROR:  new row for relation "_hyper_48_11_chunk" violates check constraint "bn_kline_1m_check"
+2026-12-22 04:33:15.571 UTC [837] DETAIL:  Failing row contains (2026-12-21 05:00:00+00, BTC-USDT-SWAP, 100, 101, 100.5, 100, 1, 100, 1, 0.5, 50, ws, 2026-12-21 05:01:02+00).
+2026-12-22 04:33:15.571 UTC [837] STATEMENT:  INSERT INTO bn_kline_1m VALUES ($1, 'BTC-USDT-SWAP', 100, 101, 100.5, 100, 1, 100, 1, 0.5, 50, 'ws', $2)
+2026-12-22 04:33:15.580 UTC [837] ERROR:  new row for relation "_hyper_48_12_chunk" violates check constraint "bn_kline_1m_check1"
+2026-12-22 04:33:15.580 UTC [837] DETAIL:  Failing row contains (2026-12-21 05:00:00+00, BTC-USDT-SWAP, 100, 101, 99, 100, 1, 100, 1, 1.5, 50, ws, 2026-12-21 05:01:02+00).
+2026-12-22 04:33:15.580 UTC [837] STATEMENT:  INSERT INTO bn_kline_1m VALUES ($1, 'BTC-USDT-SWAP', 100, 101, 99, 100, 1, 100, 1, 1.5, 50, 'ws', $2)
+2026-12-22 04:33:15.589 UTC [837] ERROR:  new row for relation "_hyper_48_13_chunk" violates check constraint "bn_kline_1m_trade_count_check"
+2026-12-22 04:33:15.589 UTC [837] DETAIL:  Failing row contains (2026-12-21 05:00:00+00, BTC-USDT-SWAP, 100, 101, 99, 100, 1, 100, -1, 0.5, 50, ws, 2026-12-21 05:01:02+00).
+2026-12-22 04:33:15.589 UTC [837] STATEMENT:  INSERT INTO bn_kline_1m VALUES ($1, 'BTC-USDT-SWAP', 100, 101, 99, 100, 1, 100, -1, 0.5, 50, 'ws', $2)
+2026-12-22 04:33:15.603 UTC [837] ERROR:  new row for relation "_hyper_49_14_chunk" violates check constraint "bn_mark_1m_time_check"
+2026-12-22 04:33:15.603 UTC [837] DETAIL:  Failing row contains (2026-12-21 05:00:30+00, BTC-USDT-SWAP, 100, 100, 0.0001, 2026-12-21 05:01:02+00, 2026-12-21 05:00:30+00, 2026-12-21 05:01:02+00).
+2026-12-22 04:33:15.603 UTC [837] STATEMENT:  INSERT INTO bn_mark_1m VALUES ($1, 'BTC-USDT-SWAP', 100, 100, 0.0001, $2, $1, $2)
+2026-12-22 04:33:15.610 UTC [837] ERROR:  new row for relation "_hyper_49_15_chunk" violates check constraint "bn_mark_1m_funding_rate_est_check"
+2026-12-22 04:33:15.610 UTC [837] DETAIL:  Failing row contains (2026-12-21 05:00:00+00, BTC-USDT-SWAP, 100, 100, NaN, 2026-12-21 05:01:02+00, 2026-12-21 05:00:00+00, 2026-12-21 05:01:02+00).
+2026-12-22 04:33:15.610 UTC [837] STATEMENT:  INSERT INTO bn_mark_1m VALUES ($1, 'BTC-USDT-SWAP', 100, 100, 'NaN'::numeric, $2, $1, $2)
+2026-12-22 04:33:15.618 UTC [837] ERROR:  new row for relation "_hyper_50_16_chunk" violates check constraint "bn_liquidations_side_check"
+2026-12-22 04:33:15.618 UTC [837] DETAIL:  Failing row contains (2026-12-21 05:00:00+00, BTC-USDT-SWAP, short, 1, 100, 2026-12-21 05:01:02+00).
+2026-12-22 04:33:15.618 UTC [837] STATEMENT:  INSERT INTO bn_liquidations VALUES ($1, 'BTC-USDT-SWAP', 'short', 1, 100, $2)
+2026-12-22 04:33:15.619 UTC [837] ERROR:  new row for relation "bn_funding" violates check constraint "bn_funding_time_check"
+2026-12-22 04:33:15.619 UTC [837] DETAIL:  Failing row contains (2026-12-21 05:00:05+00, BTC-USDT-SWAP, -0.0001, null, Regular, 2026-12-21 05:01:02+00).
+2026-12-22 04:33:15.619 UTC [837] STATEMENT:  INSERT INTO bn_funding VALUES ($1, 'BTC-USDT-SWAP', -0.0001, NULL, 'Regular', $2)
+2026-12-22 04:33:15.620 UTC [837] ERROR:  new row for relation "bn_funding" violates check constraint "bn_funding_funding_rate_check"
+2026-12-22 04:33:15.620 UTC [837] DETAIL:  Failing row contains (2026-12-21 05:00:00+00, BTC-USDT-SWAP, -Infinity, null, Regular, 2026-12-21 05:01:02+00).
+2026-12-22 04:33:15.620 UTC [837] STATEMENT:  INSERT INTO bn_funding VALUES ($1, 'BTC-USDT-SWAP', '-Infinity'::numeric, NULL, 'Regular', $2)
+2026-12-22 04:33:55.500 UTC [858] ERROR:  new row for relation "bn_symbols" violates check constraint "bn_symbols_symbol_check"
+2026-12-22 04:33:55.500 UTC [858] DETAIL:  Failing row contains (bad_id, BADUSDT, BAD, active, TRADING, null, 2026-12-21 05:00:00+00, 2026-12-21 05:00:00+00, null, null, null, null, null, null, null, null, null, slow, 2026-12-21 05:00:00+00, null, null, null, null, 2026-12-21 05:00:00+00).
+2026-12-22 04:33:55.500 UTC [858] STATEMENT:  INSERT INTO bn_symbols (symbol, binance_symbol, display_name, status, exchange_status, first_seen_at, last_seen_at, ratio_tier, tier_since, updated_at) VALUES ('bad_id', 'BADUSDT', 'BAD', 'active', 'TRADING', $1, $1, 'slow', $1, $1)
+2026-12-22 04:34:33.048 UTC [881] ERROR:  relation "bn_symbols" does not exist at character 15
+2026-12-22 04:34:33.048 UTC [881] STATEMENT:  SELECT 1 FROM bn_symbols LIMIT 0
