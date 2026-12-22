@@ -356,6 +356,7 @@ async def run(db, now, *, venue: str = "okx"):
                 start=start,
                 existing=existing.get(symbol, ()),
                 complete_from=complete,
+                use_base_trigger=(venue != "binance"),
             ):
                 prior = pending.get(cycle.id)
                 if prior is not None and prior["evaluated_at"] == cycle.evaluated_at:

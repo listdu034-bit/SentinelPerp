@@ -106,7 +106,15 @@ class Cycle:
             self.low_at, self.low_price = row["hour"], low
 
 
-def detect(symbol, rows, *, start=None, existing=(), complete_from=None):
+def detect(
+    symbol,
+    rows,
+    *,
+    start=None,
+    existing=(),
+    complete_from=None,
+    use_base_trigger: bool = True,
+):
     """Yield new cycles and updated open cycles in chronological event order."""
     closes, recent = deque(), deque()
     anchors = deque()
@@ -142,7 +150,7 @@ def detect(symbol, rows, *, start=None, existing=(), complete_from=None):
         base_trigger = daily_trigger = False
         if valid and base is not None:
             above = close >= 1.3 * base
-            base_trigger = above and prior_base is False
+            base_trigger = use_base_trigger and above and prior_base is False
             prior_base = above
         if valid and anchor is not None:
             above = close >= 1.2 * anchor["low"]

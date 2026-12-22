@@ -1121,3 +1121,123 @@ def test_bn_symbols_migration_verbatim_in_init_db_and_ci():
     assert "DROP TABLE IF EXISTS bn_symbol_tier_changes" in rollback
     assert "DROP TABLE IF EXISTS bn_symbols" in rollback
     assert "migrate_bn_symbols" in ci_backend
+
+
+async def test_funding_interval_changed_at_unit_semantics():
+    """Heartbeat and non-interval changes never set funding_interval_changed_at."""
+    from datetime import timedelta
+
+    class _Conn:
+        def __init__(self, rows):
+            self._rows = rows
+            self.ops: list[tuple[str, tuple]] = []
+
+        async def fetch(self, sql, *args):
+            self.ops.append(("fetch", (sql, *args)))
+            return list(self._rows)
+
+        async def execute(self, sql, *args):
+            self.ops.append(("execute", (sql, *args)))
+
+        def transaction(self):
+            class _Tx:
+                async def __aenter__(self):
+                    return None
+
+                async def __aexit__(self, *args):
+                    return None
+
+            return _Tx()
+
+    class _Pool:
+        def __init__(self, conn):
+            self._conn = conn
+
+        def acquire(self):
+            conn = self._conn
+
+            class _Acq:
+                async def __aenter__(self):
+                    return conn
+
+                async def __aexit__(self, *args):
+                    return None
+
+            return _Acq()
+
+    onboard_dt = datetime.fromtimestamp(1700000000, tz=timezone.utc)
+    stored_305 = [
+        {
+            "symbol": f"C{i:03d}-USDT-SWAP",
+            "binance_symbol": f"C{i:03d}USDT",
+            "display_name": f"C{i:03d}",
+            "status": "active",
+            "exchange_status": "TRADING",
+            "onboard_at": onboard_dt,
+            "first_seen_at": T0,
+            "last_seen_at": T0,
+            "inactive_at": None,
+            "tick_size": Decimal("0.01"),
+            "step_size": Decimal("0.001"),
+            "min_qty": Decimal("0.001"),
+            "min_notional": Decimal("5"),
+            "funding_interval_hours": 4 if i == 0 else 8,
+            "funding_interval_changed_at": None,
+            "funding_cap": None,
+            "funding_floor": None,
+            "quote_volume_24h": Decimal("100"),
+            "ratio_tier": "fast",
+            "tier_since": T0,
+            "okx_symbol": None,
+            "okx_price_mult": None,
+            "okx_checked_at": None,
+            "okx_price_diff_bps": None,
+            "updated_at": T0,
+        }
+        for i in range(305)
+    ]
+    all_305 = [_bn_info(f"C{i:03d}USDT") for i in range(305)]
+    same_funding = [
+        {"symbol": f"C{i:03d}USDT", "fundingIntervalHours": 4 if i == 0 else 8}
+        for i in range(305)
+    ]
+
+    # 1) Heartbeat refresh (no interval change) never sets changed_at
+    t1 = T0 + timedelta(minutes=5)
+    conn_hb = _Conn(stored_305)
+    rep_hb = await refresh(
+        _Pool(conn_hb),
+        _make_mock_client(all_305, funding=same_funding),
+        None,
+        now=t1,
+    )
+    assert rep_hb.unchanged == 305
+    full_updates = [
+        args
+        for op, args in conn_hb.ops
+        if op == "execute" and "funding_interval_changed_at" in args[0]
+    ]
+    assert full_updates == []
+
+    # 2) Interval change 4 -> 1 on C000USDT sets funding_interval_changed_at = t2
+    t2 = T0 + timedelta(minutes=10)
+    changed_funding = [
+        {"symbol": f"C{i:03d}USDT", "fundingIntervalHours": 1 if i == 0 else 8}
+        for i in range(305)
+    ]
+    conn_chg = _Conn(stored_305)
+    await refresh(
+        _Pool(conn_chg),
+        _make_mock_client(all_305, funding=changed_funding),
+        None,
+        now=t2,
+    )
+    update_ops = [
+        args
+        for op, args in conn_chg.ops
+        if op == "execute" and "funding_interval_changed_at = $23" in args[0]
+    ]
+    assert len(update_ops) == 1
+    assert update_ops[0][1] == "C000-USDT-SWAP"
+    assert update_ops[0][12] == 1  # funding_interval_hours
+    assert update_ops[0][23] == t2  # funding_interval_changed_at

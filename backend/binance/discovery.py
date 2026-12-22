@@ -256,7 +256,7 @@ INSERT INTO bn_symbols (
     funding_interval_hours, funding_cap, funding_floor,
     quote_volume_24h, ratio_tier, tier_since,
     okx_symbol, okx_price_mult, okx_checked_at, okx_price_diff_bps,
-    updated_at
+    updated_at, funding_interval_changed_at
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
@@ -264,7 +264,7 @@ INSERT INTO bn_symbols (
     $14, $15, $16,
     $17, $18, $19,
     $20, $21, $22, $23,
-    $24
+    $24, $25
 )
 """
 
@@ -290,7 +290,8 @@ UPDATE bn_symbols SET
     okx_price_mult = $19,
     okx_checked_at = $20,
     okx_price_diff_bps = $21,
-    updated_at = $22
+    updated_at = $22,
+    funding_interval_changed_at = $23
 WHERE symbol = $1
 """
 
@@ -659,6 +660,17 @@ async def refresh(
 
             tier_changed = prev is None or prev["ratio_tier"] != tier
             tier_since = now if tier_changed else prev["tier_since"]
+            prev_interval_changed_at = (
+                prev["funding_interval_changed_at"]
+                if prev is not None and "funding_interval_changed_at" in prev
+                else None
+            )
+            funding_interval_changed = prev is not None and not _same_value(
+                prev["funding_interval_hours"], f_interval
+            )
+            funding_interval_changed_at = (
+                now if funding_interval_changed else prev_interval_changed_at
+            )
             new_row = {
                 "symbol": symbol,
                 "binance_symbol": bn_symbol,
@@ -674,6 +686,7 @@ async def refresh(
                 "min_qty": filters["min_qty"],
                 "min_notional": filters["min_notional"],
                 "funding_interval_hours": f_interval,
+                "funding_interval_changed_at": funding_interval_changed_at,
                 "funding_cap": f_cap,
                 "funding_floor": f_floor,
                 "quote_volume_24h": vol,
@@ -715,6 +728,7 @@ async def refresh(
                         new_row["okx_checked_at"],
                         new_row["okx_price_diff_bps"],
                         new_row["updated_at"],
+                        new_row["funding_interval_changed_at"],
                     )
                     await conn.execute(
                         _INSERT_TIER_CHANGE_SQL,
@@ -761,6 +775,7 @@ async def refresh(
                             new_row["okx_checked_at"],
                             new_row["okx_price_diff_bps"],
                             new_row["updated_at"],
+                            new_row["funding_interval_changed_at"],
                         )
                     else:
                         await conn.execute(
