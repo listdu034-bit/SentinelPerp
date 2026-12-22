@@ -28,6 +28,12 @@ class _StubDB:
         return []
 
     async def fetchrow(self, sql, *args, **kwargs):
+        if "latest_final_minute" in sql:
+            return {
+                "latest_minute": None,
+                "latest_final_minute": None,
+                "provisional_rows": 0,
+            }
         return None
 
     async def fetchval(self, sql, *args, **kwargs):

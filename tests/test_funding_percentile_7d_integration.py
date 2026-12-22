@@ -41,9 +41,24 @@ def baseline_router():
             ["git", "show", "adcbc01:" + file], cwd=ROOT, text=True
         )
         if name == names[1]:
-            source = source.replace(
-                "from backend.features.rolling import",
-                "from funding_baseline_rolling import",
+            source = (
+                source.replace(
+                    "from backend.features.rolling import",
+                    "from funding_baseline_rolling import",
+                )
+                .replace(
+                    "from backend.analysis.models import AnalysisRequest, AnalysisTask",
+                    "class AnalysisRequest(BaseModel):\n    pass\n"
+                    "class AnalysisTask(BaseModel):\n    pass",
+                )
+                .replace(
+                    "from backend.analysis.service import decode_task",
+                    "decode_task = lambda row: row",
+                )
+                .replace(
+                    "from backend.cases.representation import feature_snapshot",
+                    "feature_snapshot = lambda *a, **kw: None",
+                )
             )
         exec(compile(source, "adcbc01:" + file, "exec"), module.__dict__)
     return sys.modules[names[1]].router, names
