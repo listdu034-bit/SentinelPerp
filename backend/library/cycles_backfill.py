@@ -19,7 +19,7 @@ import asyncpg
 
 from backend.binance.features import is_pre_live_cycle
 from backend.features.hourly import floor_hour
-from backend.library.cycle_detector import BASE_HOURS, DAY, detect
+from backend.library.cycle_detector import BASE_HOURS, DAY, ROUND_TRIP_TAIL, detect
 from backend.library.cycle_profiles import REFERENCES
 from backend.library.cycles import (
     HOURS_SQL,
@@ -94,6 +94,8 @@ async def history(db, end, *, start=None, venue: str = "okx"):
                 rows,
                 start=start,
                 use_base_trigger=(venue != "binance"),
+                rt_tail=ROUND_TRIP_TAIL if venue == "binance" else None,
+                split_on_new_high=(venue == "binance"),
             ):
                 yield cycle
 

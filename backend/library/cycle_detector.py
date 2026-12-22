@@ -9,6 +9,7 @@ from backend.features.hourly import HOUR
 from backend.opportunities.phase_hourly import BASE_HOURS, BASE_MIN_CLOSES
 
 DAY = 24 * HOUR
+ROUND_TRIP_TAIL = 48 * HOUR
 
 
 def price(value):
@@ -76,29 +77,56 @@ class Cycle:
     def hours_down(self):
         return None if self.low_at is None else (self.low_at - self.extreme_at) / HOUR
 
-    def observe(self, row):
+    def observe(
+        self,
+        row,
+        *,
+        rt_tail=None,
+        rt_reached: bool = False,
+        split_on_new_high: bool = False,
+    ):
         stamp, close, high = row["hour"], row["close"], row["high"]
         self.evaluated_at = stamp
         deadline = self.extreme_at + 30 * DAY
         halfway = (self.start_price + self.extreme_price) / 2
         if stamp > deadline and (self.low_price is None or self.low_price > halfway):
             self.end_reason, self.end_at = "stale", deadline
-            return
+            return rt_reached, None
         if price(high) and high > self.extreme_price:
+            if rt_reached and split_on_new_high and self.low_at is not None:
+                self.end_reason, self.end_at = "round_trip", self.low_at
+                return rt_reached, high
             self.extreme_at, self.extreme_price = stamp, high
             self.low_at = self.low_price = None
+            rt_reached = False
         if stamp <= self.extreme_at:
-            return
+            return rt_reached, None
 
         self.observe_low(row)
         halfway = (self.start_price + self.extreme_price) / 2
-        if price(close) and close <= self.start_price:
-            self.end_reason, self.end_at = "round_trip", stamp
+        if rt_tail is None:
+            if price(close) and close <= self.start_price:
+                self.end_reason, self.end_at = "round_trip", stamp
+            elif self.low_price is not None and self.low_price <= halfway:
+                if stamp - self.low_at >= 3 * DAY:
+                    self.end_reason, self.end_at = "settled", self.low_at
+            elif stamp - self.extreme_at >= 30 * DAY:
+                self.end_reason, self.end_at = "stale", stamp
+            return False, None
+
+        if not rt_reached and price(close) and close <= self.start_price:
+            rt_reached = True
+        if rt_reached:
+            if self.low_at is not None and (
+                stamp - self.low_at >= rt_tail or stamp - self.extreme_at >= 30 * DAY
+            ):
+                self.end_reason, self.end_at = "round_trip", self.low_at
         elif self.low_price is not None and self.low_price <= halfway:
             if stamp - self.low_at >= 3 * DAY:
                 self.end_reason, self.end_at = "settled", self.low_at
         elif stamp - self.extreme_at >= 30 * DAY:
             self.end_reason, self.end_at = "stale", stamp
+        return rt_reached, None
 
     def observe_low(self, row):
         low = row["low"] if price(row["low"]) else row["close"]
@@ -114,6 +142,8 @@ def detect(
     existing=(),
     complete_from=None,
     use_base_trigger: bool = True,
+    rt_tail=None,
+    split_on_new_high: bool = False,
 ):
     """Yield new cycles and updated open cycles in chronological event order."""
     closes, recent = deque(), deque()
@@ -124,6 +154,7 @@ def detect(
         (item for item in existing if item.direction == "up" and item.end_at is None),
         None,
     )
+    rt_reached = False
     ended = deque(
         item for item in existing if item.direction == "up" and item.end_at is not None
     )
@@ -159,12 +190,25 @@ def detect(
         elif valid:
             prior_daily = None
 
+        if (
+            rt_tail is not None
+            and cycle is not None
+            and cycle.evaluated_at is not None
+            and stamp >= cycle.trigger_at
+            and cycle.extreme_at < stamp <= cycle.evaluated_at
+            and not rt_reached
+            and valid
+            and close <= cycle.start_price
+        ):
+            rt_reached = True
+
         while ended and (ended[0].evaluated_at or ended[0].end_at) < stamp:
             ended.popleft()
         in_range = start is None or stamp >= start
         already_processed = ended and ended[0].trigger_at <= stamp
         if in_range and not already_processed:
             if cycle is None and anchor is not None and (base_trigger or daily_trigger):
+                rt_reached = False
                 cycle = Cycle(
                     symbol,
                     "up",
@@ -190,10 +234,29 @@ def detect(
             if cycle is not None and (
                 cycle.evaluated_at is None or stamp > cycle.evaluated_at
             ):
-                cycle.observe(row)
+                rt_reached, split_high = cycle.observe(
+                    row,
+                    rt_tail=rt_tail,
+                    rt_reached=rt_reached,
+                    split_on_new_high=split_on_new_high,
+                )
                 if cycle.end_at is not None:
-                    yield cycle
+                    prev = cycle
+                    yield prev
                     cycle = None
+                    rt_reached = False
+                    if split_high is not None:
+                        cycle = Cycle(
+                            symbol,
+                            "up",
+                            prev.low_at,
+                            prev.low_price,
+                            stamp,
+                            stamp,
+                            split_high,
+                            base,
+                            evaluated_at=stamp,
+                        )
 
         if valid:
             total += close

@@ -15,7 +15,7 @@ from backend.binance.features import LIVE_HOURLY_START, is_pre_live_cycle
 from backend.features.hourly import HOUR
 from backend.library import cycles as cycles_mod
 from backend.library import cycles_backfill
-from backend.library.cycle_detector import DAY
+from backend.library.cycle_detector import DAY, ROUND_TRIP_TAIL, Cycle, detect
 from backend.library.cycles import CASE_MIN_WINDOW, case_window, coverage
 from backend.library.cycles_backfill import BINANCE_DEFAULT_START, backfill
 from backend.library.open_cycles import read_open_cycles
@@ -42,13 +42,16 @@ def _bar(start: datetime, offset_hours: int, close: float, *, high=None, low=Non
     }
 
 
-def _pump_bars(start: datetime, base: float = 100.0):
-    return [
+def _pump_bars(start: datetime, base: float = 100.0, *, tail_hours: int = 0):
+    bars = [
         *(_bar(start, i, base) for i in range(25)),
         _bar(start, 25, base * 1.3),
         _bar(start, 30, base * 1.5),
         _bar(start, 31, base),
     ]
+    if tail_hours > 0:
+        bars.extend(_bar(start, 31 + h, base) for h in range(1, tail_hours + 1))
+    return bars
 
 
 # ---------------------------------------------------------------------------
@@ -521,10 +524,19 @@ async def test_binance_live_run_keeps_pre_live_cycles_without_labels(bn_db):
 
     # Pre-live cycle triggered on 2026-12-19 (before LIVE_HOURLY_START 12-21 09:00 UTC)
     pre_start = datetime(2026, 12, 18, 0, 0, tzinfo=UTC)
-    await _write_hourly(conn, "bn", pre_sym, _pump_bars(pre_start))
+    await _write_hourly(conn, "bn", pre_sym, _pump_bars(pre_start, tail_hours=48))
 
     await conn.execute("SET search_path TO bn, public")
-    run_now = pre_start + 32 * HOUR + 16 * timedelta(minutes=1)
+    # Tick 1 at +32h opens the cycle (still in 48h dump tail); tick 2 at +80h closes it
+    await cycles_mod.run(
+        conn, pre_start + 32 * HOUR + 16 * timedelta(minutes=1), venue="binance"
+    )
+    mid_row = await conn.fetchrow(
+        "SELECT status FROM bn.library_cycles WHERE symbol = $1", pre_sym
+    )
+    assert mid_row is not None and mid_row["status"] == "open"
+
+    run_now = pre_start + 80 * HOUR + 16 * timedelta(minutes=1)
     await cycles_mod.run(conn, run_now, venue="binance")
 
     rows = await conn.fetch(
@@ -700,8 +712,8 @@ async def test_binance_backfill_dry_run_and_replace_isolates_public_schema(bn_db
     # 4. Write Binance hourly history: one pre-live (11-12) and one live (12-21 10:00+)
     pre_start = datetime(2026, 11, 12, 0, 0, tzinfo=UTC)
     live_start = datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
-    await _write_hourly(conn, "bn", pre_sym, _pump_bars(pre_start))
-    await _write_hourly(conn, "bn", live_sym, _pump_bars(live_start))
+    await _write_hourly(conn, "bn", pre_sym, _pump_bars(pre_start, tail_hours=48))
+    await _write_hourly(conn, "bn", live_sym, _pump_bars(live_start, tail_hours=48))
 
     # At +40h live_sym is still inside its 7-day padding window -> 0 analysis jobs yet
     early_dry = await backfill(
@@ -810,13 +822,13 @@ async def test_binance_label_and_anchor_backfills_skip_pre_live(bn_db):
 
     pre_start = datetime(2026, 11, 15, 0, 0, tzinfo=UTC)
     live_start = datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
-    await _write_hourly(conn, "bn", pre_sym, _pump_bars(pre_start))
-    await _write_hourly(conn, "bn", live_sym, _pump_bars(live_start))
+    await _write_hourly(conn, "bn", pre_sym, _pump_bars(pre_start, tail_hours=48))
+    await _write_hourly(conn, "bn", live_sym, _pump_bars(live_start, tail_hours=48))
 
     await conn.execute("SET search_path TO bn, public")
     await backfill(
         conn,
-        live_start + 40 * HOUR,
+        live_start + 4 * DAY,
         apply=True,
         venue="binance",
         replace=True,
@@ -845,7 +857,7 @@ async def test_binance_label_and_anchor_backfills_skip_pre_live(bn_db):
     anchor_res = await backfill_case_anchors.backfill_case_anchors(
         conn,
         start=BINANCE_DEFAULT_START,
-        now=live_start + 40 * HOUR,
+        now=live_start + 4 * DAY,
         apply=True,
         skip_signals=True,
         sleep_seconds=0,
@@ -887,13 +899,18 @@ async def test_study_bounce_load_from_db_integration(bn_db):
         end=datetime(2026, 12, 26, 0, 0, tzinfo=UTC),
         statement_timeout="15s",
     )
+    # Under the Binance 48h dump-tail rule, INIT collapses to ONE complete cycle
+    # (absorbing the 0.160 -> 0.250 bounce) ending at low 0.108 on 12-22 06:00 UTC.
     assert "INIT-USDT-SWAP" in cycles_map
-    assert len(cycles_map["INIT-USDT-SWAP"]) == 2
+    assert len(cycles_map["INIT-USDT-SWAP"]) == 1
+    init_cycle = cycles_map["INIT-USDT-SWAP"][0]
+    assert init_cycle.status == "complete"
+    assert init_cycle.end_reason == "round_trip"
+    assert init_cycle.end_at == datetime(2026, 12, 22, 6, 0, tzinfo=UTC)
+    assert init_cycle.low_price == pytest.approx(0.108, abs=1e-6)
     assert len(bars_map["INIT-USDT-SWAP"]) > 100
     res = evaluate_rule(CANDIDATE_RULES[0], cycles_map, bars_map, data_end=latest)
-    assert res["removed"] == 1
-    assert res["kept_falling_72h"] == 1
-    assert res["broke_prev_top_72h"] == 0
+    assert res["removed"] == 0
 
 
 async def test_binance_7d_case_window_lifecycle_api_and_open_cycles(bn_db):
@@ -940,8 +957,16 @@ async def test_binance_7d_case_window_lifecycle_api_and_open_cycles(bn_db):
 
     try:
         await conn.execute("SET search_path TO bn, public")
-        # 1) First tick after cycle ends: complete in DB, copied_through < win_end
-        t_end_tick = end_at + HOUR + 16 * timedelta(minutes=1)
+        # 1) Initial tick opens the cycle inside the 48h scan window; still in dump tail
+        t_open_tick = end_at + HOUR + 16 * timedelta(minutes=1)
+        await cycles_mod.run(conn, t_open_tick, venue="binance")
+        mid_open = await conn.fetchrow(
+            "SELECT status FROM bn.library_cycles WHERE symbol = $1", sym
+        )
+        assert mid_open is not None and mid_open["status"] == "open"
+
+        # 1b) Tick after 48h dump tail: complete in DB, still copied_through < win_end
+        t_end_tick = end_at + 49 * HOUR + 16 * timedelta(minutes=1)
         await cycles_mod.run(conn, t_end_tick, venue="binance")
         row = await conn.fetchrow(
             "SELECT * FROM bn.library_cycles WHERE symbol = $1", sym
@@ -1029,3 +1054,288 @@ async def test_binance_7d_case_window_lifecycle_api_and_open_cycles(bn_db):
             assert max(hourly_ts) >= win_end.isoformat()
     finally:
         await conn.execute("DELETE FROM bn.market_features_1m WHERE symbol = $1", sym)
+
+
+# ---------------------------------------------------------------------------
+# Decision 62 — Dump-tail + split rule unit & DB integration tests
+# ---------------------------------------------------------------------------
+
+
+def _init_dump_tail_series(start: datetime) -> list[dict]:
+    """INIT-like series: 0.227 -> 0.364 -> dump -> +56% bounce -> 0.108 -> 0.222."""
+    bars = [_bar(start, i, 0.230, high=0.233, low=0.227) for i in range(25)]
+    # Pump 0.227 -> 0.364 (hours 25..36)
+    bars.append(_bar(start, 25, 0.280, high=0.285, low=0.235))  # >= 1.2 * 0.227
+    bars.append(_bar(start, 30, 0.360, high=0.364, low=0.340))
+    # Dump below start 0.227 -> low 0.160 at hour 40
+    bars.append(_bar(start, 38, 0.240, high=0.260, low=0.235))
+    bars.append(_bar(start, 40, 0.165, high=0.185, low=0.160))
+    # Bounce +56% to 0.250 at hour 44 (still < 0.364 -> absorbed)
+    bars.append(_bar(start, 42, 0.205, high=0.215, low=0.170))
+    bars.append(_bar(start, 44, 0.242, high=0.250, low=0.220))
+    # New dump low 0.108 at hour 52
+    bars.append(_bar(start, 48, 0.155, high=0.175, low=0.150))
+    bars.append(_bar(start, 52, 0.112, high=0.130, low=0.108))
+    # Rally to 0.222 at hour 64 (still < 0.364 -> absorbed)
+    bars.append(_bar(start, 60, 0.180, high=0.190, low=0.140))
+    bars.append(_bar(start, 64, 0.215, high=0.222, low=0.178))
+    # Sideways without new low through hour 100 (low_at 52 + 48h = hour 100)
+    for h in range(65, 102):
+        bars.append(_bar(start, h, 0.160, high=0.170, low=0.145))
+    return bars
+
+
+def test_dump_tail_init_absorbs_bounce_and_sub_top_rally():
+    t0 = datetime(2026, 12, 17, 0, 0, tzinfo=UTC)
+    bars = _init_dump_tail_series(t0)
+
+    # At hour 99 (47h after low_at=52): still ONE open cycle
+    before_close = list(
+        detect(
+            "INIT-USDT-SWAP",
+            [b for b in bars if b["hour"] <= t0 + 99 * HOUR],
+            use_base_trigger=False,
+            rt_tail=ROUND_TRIP_TAIL,
+            split_on_new_high=True,
+        )
+    )
+    assert len(before_close) == 1
+    assert before_close[0].status == "open"
+    assert before_close[0].low_at == t0 + 52 * HOUR
+    assert before_close[0].low_price == pytest.approx(0.108)
+
+    # At hour 100 (48h after low_at=52): completes as ONE cycle with end_at=low_at
+    after_close = list(
+        detect(
+            "INIT-USDT-SWAP",
+            bars,
+            use_base_trigger=False,
+            rt_tail=ROUND_TRIP_TAIL,
+            split_on_new_high=True,
+        )
+    )
+    assert len(after_close) == 1
+    cyc = after_close[0]
+    assert cyc.status == "complete"
+    assert cyc.end_reason == "round_trip"
+    assert cyc.extreme_price == pytest.approx(0.364)
+    assert cyc.low_at == t0 + 52 * HOUR
+    assert cyc.end_at == t0 + 52 * HOUR
+    assert cyc.low_price == pytest.approx(0.108)
+    assert cyc.evaluated_at == t0 + 100 * HOUR
+
+
+def test_dump_tail_split_on_new_high_creates_second_cycle_with_current_base():
+    t0 = datetime(2026, 11, 5, 0, 0, tzinfo=UTC)
+    # 620h baseline at 1.0 so base30 is populated and changes between cycle 1 and split
+    bars = [_bar(t0, i, 1.0) for i in range(620)]
+    # Cycle 1: triggers at 620, tops at 624 (1.8), dumps <= 1.0 at 628 (low 0.80)
+    bars.append(_bar(t0, 620, 1.30, high=1.35, low=1.05))
+    bars.append(_bar(t0, 624, 1.75, high=1.80, low=1.50))
+    bars.append(_bar(t0, 628, 0.90, high=1.10, low=0.80))  # rt_reached, low=0.80
+    # Stays elevated a few hours to shift rolling base, then breaks above 1.80 at 640
+    for h in range(629, 640):
+        bars.append(_bar(t0, h, 1.50, high=1.60, low=1.40))
+    bars.append(_bar(t0, 640, 2.05, high=2.10, low=1.65))  # split bar (> 1.80)
+    bars.append(_bar(t0, 641, 2.20, high=2.30, low=2.00))
+
+    cycles = list(
+        detect(
+            "SPLIT-USDT-SWAP",
+            bars,
+            use_base_trigger=False,
+            rt_tail=ROUND_TRIP_TAIL,
+            split_on_new_high=True,
+        )
+    )
+    assert len(cycles) == 2
+    old, new = cycles
+    assert old.status == "complete"
+    assert old.end_reason == "round_trip"
+    assert old.end_at == t0 + 628 * HOUR
+    assert old.low_price == pytest.approx(0.80)
+    assert old.evaluated_at == t0 + 640 * HOUR
+
+    assert new.status == "open"
+    assert new.start_at == old.low_at
+    assert new.start_price == pytest.approx(0.80)
+    assert new.trigger_at == t0 + 640 * HOUR
+    assert new.extreme_at == t0 + 641 * HOUR
+    assert new.extreme_price == pytest.approx(2.30)
+    assert new.base30 is not None and old.base30 is not None
+    assert new.base30 > old.base30  # split Cycle received current base, not prev.base30
+
+
+def test_dump_tail_stale_after_30d_of_lower_lows():
+    t0 = datetime(2026, 11, 5, 0, 0, tzinfo=UTC)
+    bars = [_bar(t0, i, 100.0) for i in range(25)]
+    bars.append(_bar(t0, 25, 130.0))
+    bars.append(_bar(t0, 30, 150.0))
+    # Enter rt_reached at hour 35, then make a slightly lower low every 30h for 31 days
+    low_px = 95.0
+    for step in range(26):  # 26 * 30h = 780h > 30 days (720h)
+        low_px -= 1.0
+        bars.append(_bar(t0, 35 + step * 30, low_px))
+
+    cycles = list(
+        detect(
+            "BLEED-USDT-SWAP",
+            bars,
+            use_base_trigger=False,
+            rt_tail=ROUND_TRIP_TAIL,
+            split_on_new_high=True,
+        )
+    )
+    assert len(cycles) == 1
+    assert cycles[0].status == "complete"
+    assert cycles[0].end_reason == "round_trip"
+    assert cycles[0].end_at == cycles[0].low_at
+    assert cycles[0].evaluated_at is not None
+    assert cycles[0].evaluated_at - cycles[0].extreme_at >= 30 * DAY
+
+
+def test_dump_tail_hourly_resume_rebuilds_rt_reached_from_bars():
+    t0 = datetime(2026, 12, 17, 0, 0, tzinfo=UTC)
+    bars = _init_dump_tail_series(t0)
+
+    # Full single pass reference
+    [single] = detect(
+        "INIT-USDT-SWAP",
+        bars,
+        use_base_trigger=False,
+        rt_tail=ROUND_TRIP_TAIL,
+        split_on_new_high=True,
+    )
+
+    # Incremental pass through hour 64 (rt_reached happened at hour 40, >24h earlier)
+    first_half = [b for b in bars if b["hour"] <= t0 + 64 * HOUR]
+    [open_mid] = detect(
+        "INIT-USDT-SWAP",
+        first_half,
+        use_base_trigger=False,
+        rt_tail=ROUND_TRIP_TAIL,
+        split_on_new_high=True,
+    )
+    assert open_mid.status == "open"
+
+    # Reconstruct Cycle purely from persisted DB columns (no rt_reached attribute)
+    restored = Cycle(
+        symbol=open_mid.symbol,
+        direction=open_mid.direction,
+        start_at=open_mid.start_at,
+        start_price=open_mid.start_price,
+        trigger_at=open_mid.trigger_at,
+        extreme_at=open_mid.extreme_at,
+        extreme_price=open_mid.extreme_price,
+        base30=open_mid.base30,
+        end_at=open_mid.end_at,
+        end_reason=open_mid.end_reason,
+        evaluated_at=open_mid.evaluated_at,
+        id=99,
+        low_at=open_mid.low_at,
+        low_price=open_mid.low_price,
+    )
+    # Resume with start AFTER hour 40 (simulating cycles.run's 48h scan window)
+    [resumed] = detect(
+        "INIT-USDT-SWAP",
+        bars,
+        start=t0 + 65 * HOUR,
+        existing=[restored],
+        use_base_trigger=False,
+        rt_tail=ROUND_TRIP_TAIL,
+        split_on_new_high=True,
+    )
+    assert resumed.status == single.status == "complete"
+    assert resumed.end_reason == single.end_reason == "round_trip"
+    assert resumed.start_at == single.start_at
+    assert resumed.extreme_at == single.extreme_at
+    assert resumed.low_at == single.low_at
+    assert resumed.low_price == pytest.approx(single.low_price)
+    assert resumed.end_at == single.end_at
+    assert resumed.evaluated_at == single.evaluated_at
+
+
+def test_okx_rt_tail_none_keeps_immediate_round_trip_end():
+    t0 = datetime(2026, 12, 17, 0, 0, tzinfo=UTC)
+    bars = _pump_bars(t0)  # hits start_price=100 at hour 31
+    [cyc] = detect("OKX-USDT-SWAP", bars, rt_tail=None, split_on_new_high=False)
+    assert cyc.status == "complete"
+    assert cyc.end_reason == "round_trip"
+    assert cyc.end_at == t0 + 31 * HOUR
+    assert cyc.evaluated_at == t0 + 31 * HOUR
+
+
+async def test_binance_dump_tail_and_split_through_cycles_run(bn_db):
+    """DB integration: incremental cycles.run() handles dump-tail resume & split."""
+    conn, _, bn_symbols = bn_db
+    init_sym = f"INITRUN-{uuid4().hex[:6]}-USDT-SWAP"
+    split_sym = f"SPLITRUN-{uuid4().hex[:6]}-USDT-SWAP"
+    bn_symbols.extend([init_sym, split_sym])
+
+    t0 = datetime(2026, 12, 17, 0, 0, tzinfo=UTC)
+    init_bars = _init_dump_tail_series(t0)
+    await _write_hourly(conn, "bn", init_sym, init_bars)
+
+    # Split coin: pump 1.0 -> 1.8, dump to 0.80 at hour 35, break above 1.8 at hour 45
+    split_bars = [_bar(t0, i, 1.0) for i in range(25)]
+    split_bars.append(_bar(t0, 25, 1.30, high=1.35, low=1.05))
+    split_bars.append(_bar(t0, 30, 1.75, high=1.80, low=1.50))
+    split_bars.append(_bar(t0, 35, 0.90, high=1.10, low=0.80))
+    split_bars.append(_bar(t0, 40, 1.40, high=1.50, low=1.30))
+    split_bars.append(_bar(t0, 45, 2.05, high=2.10, low=1.60))
+    await _write_hourly(conn, "bn", split_sym, split_bars)
+
+    await conn.execute("SET search_path TO bn, public")
+
+    # Tick 1 (hour 41): both coins open and in dump tail (rt_reached=True in bars)
+    await cycles_mod.run(
+        conn, t0 + 41 * HOUR + 16 * timedelta(minutes=1), venue="binance"
+    )
+    init_1 = await conn.fetch(
+        "SELECT status, low_price FROM bn.library_cycles WHERE symbol = $1", init_sym
+    )
+    assert len(init_1) == 1 and init_1[0]["status"] == "open"
+    split_1 = await conn.fetch(
+        "SELECT status, low_price FROM bn.library_cycles WHERE symbol = $1", split_sym
+    )
+    assert len(split_1) == 1 and split_1[0]["status"] == "open"
+
+    # Tick 2 (hour 65): split_sym splits into complete + new open; init_sym stays open
+    await cycles_mod.run(
+        conn, t0 + 65 * HOUR + 16 * timedelta(minutes=1), venue="binance"
+    )
+    split_2 = await conn.fetch(
+        "SELECT status, start_at, start_price, trigger_at, extreme_price, end_at "
+        "FROM bn.library_cycles WHERE symbol = $1 ORDER BY trigger_at",
+        split_sym,
+    )
+    assert len(split_2) == 2
+    assert split_2[0]["status"] == "complete"
+    assert split_2[0]["end_at"] == t0 + 35 * HOUR
+    assert split_2[1]["status"] == "open"
+    assert split_2[1]["start_at"] == t0 + 35 * HOUR
+    assert split_2[1]["start_price"] == pytest.approx(0.80)
+    assert split_2[1]["trigger_at"] == t0 + 45 * HOUR
+    assert split_2[1]["extreme_price"] == pytest.approx(2.10)
+
+    init_2 = await conn.fetch(
+        "SELECT status, low_price FROM bn.library_cycles WHERE symbol = $1", init_sym
+    )
+    assert len(init_2) == 1 and init_2[0]["status"] == "open"
+    assert init_2[0]["low_price"] == pytest.approx(0.108)
+
+    # Tick 3 (hour 101): init_sym finishes 48h dump tail -> ONE complete cycle
+    await cycles_mod.run(
+        conn, t0 + 101 * HOUR + 16 * timedelta(minutes=1), venue="binance"
+    )
+    init_3 = await conn.fetch(
+        "SELECT status, end_reason, end_at, low_at, low_price "
+        "FROM bn.library_cycles WHERE symbol = $1",
+        init_sym,
+    )
+    assert len(init_3) == 1
+    assert init_3[0]["status"] == "complete"
+    assert init_3[0]["end_reason"] == "round_trip"
+    assert init_3[0]["end_at"] == t0 + 52 * HOUR
+    assert init_3[0]["low_at"] == t0 + 52 * HOUR
+    assert init_3[0]["low_price"] == pytest.approx(0.108)

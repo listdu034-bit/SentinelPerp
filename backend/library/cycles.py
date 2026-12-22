@@ -9,7 +9,14 @@ from time import perf_counter
 from backend.binance.features import is_pre_live_cycle
 from backend.features.hourly import CYCLE_HISTORY_SQL, HOUR, floor_hour
 from backend.features.invalidation import FEATURE_FINAL_DELAY
-from backend.library.cycle_detector import BASE_HOURS, DAY, Cycle, detect, ready_before
+from backend.library.cycle_detector import (
+    BASE_HOURS,
+    DAY,
+    ROUND_TRIP_TAIL,
+    Cycle,
+    detect,
+    ready_before,
+)
 from backend.library.cycle_matches import record_matches
 from backend.library.cycle_profiles import REFERENCES, profile
 from backend.library.fall_labels import compute_and_store_fall_label
@@ -491,7 +498,12 @@ async def run(db, now, *, venue: str = "okx"):
             ),
         ]
     )
-    read_start = start - BASE_HOURS * HOUR - 7 * DAY
+    read_start = min(
+        [
+            start - BASE_HOURS * HOUR - 7 * DAY,
+            *(row["extreme_at"] for row in pending.values()),
+        ]
+    )
     complete_from = read_start + BASE_HOURS * HOUR
     for batch in batched(sorted({row["symbol"] for row in names}), 30):
         data = await db.fetch(HOURS_SQL, batch, read_start, end)
@@ -516,6 +528,8 @@ async def run(db, now, *, venue: str = "okx"):
                 existing=existing.get(symbol, ()),
                 complete_from=complete,
                 use_base_trigger=(venue != "binance"),
+                rt_tail=ROUND_TRIP_TAIL if venue == "binance" else None,
+                split_on_new_high=(venue == "binance"),
             ):
                 prior = pending.get(cycle.id)
                 if prior is not None and prior["evaluated_at"] == cycle.evaluated_at:
@@ -529,7 +543,7 @@ async def run(db, now, *, venue: str = "okx"):
     earliest_by_symbol: dict[str, datetime] = {}
     previous_starts: dict[int, datetime] = {}
     if venue == "binance":
-        tail_rows = await db.fetch(BINANCE_TAIL_CYCLES_SQL, through - 8 * DAY)
+        tail_rows = await db.fetch(BINANCE_TAIL_CYCLES_SQL, through - 10 * DAY)
         candidate_symbols = {c["symbol"] for c in pending.values()} | {
             r["symbol"] for r in tail_rows if r["id"] not in pending
         }
