@@ -994,6 +994,131 @@ async def test_baseline_rule_check_rejects_og_wick_and_towns_close_failures():
     assert "回吐不足一半" in res_shallow.reason
 
 
+async def test_rate_limit_429_backoff_and_exhaustion():
+    """429 retries with jittered 20/40/80s backoff; error only when exhausted."""
+
+    class Mock429Error(Exception):
+        status_code = 429
+
+    assert cycle_review._is_rate_limit_error(Mock429Error("rate limit")) is True
+    assert (
+        cycle_review._is_rate_limit_error(
+            RuntimeError(
+                "Too many requests. Your current concurrency is 8, "
+                "which exceeds your concurrency limit of 6"
+            )
+        )
+        is True
+    )
+    assert cycle_review._is_rate_limit_error(TimeoutError("read timed out")) is False
+
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    bars = _wave_bars(t0)
+    now = t0 + 100 * HOUR
+
+    # 1) Recovers on 3rd attempt after two 429s -> verdict='keep', NOT 'error'
+    sleeps: list[float] = []
+    rl_hits: list[BaseException] = []
+    attempts = 0
+
+    async def fake_sleep(delay: float):
+        sleeps.append(delay)
+
+    async def recover_after_two_429s(cfg, prompt, timeout):
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 2:
+            raise Mock429Error("429 Too many requests")
+        return {
+            "verdict": "keep",
+            "error": "none",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "ok",
+        }
+
+    res_ok, meta_ok = await evaluate_cycle_with_ai(
+        _sample_cycle(t0, rise_pct=35.0),
+        bars,
+        [],
+        None,
+        recover_after_two_429s,
+        now=now,
+        on_rate_limit=rl_hits.append,
+        sleep=fake_sleep,
+    )
+    assert res_ok.valid is True
+    assert res_ok.verdict == "keep"
+    assert attempts == 3
+    assert len(rl_hits) == 2
+    assert len(sleeps) == 2
+    assert 20.0 * 0.85 <= sleeps[0] <= 20.0 * 1.15
+    assert 40.0 * 0.85 <= sleeps[1] <= 40.0 * 1.15
+    assert meta_ok["calls"][0]["rate_limit_retries"] == 2
+
+    # 2) Exhausts all 3 backoff retries (20s, 40s, 80s <= 180s total) -> verdict='error'
+    sleeps.clear()
+    rl_hits.clear()
+    attempts = 0
+
+    async def always_429(cfg, prompt, timeout):
+        nonlocal attempts
+        attempts += 1
+        raise Mock429Error(
+            "Too many requests. Your current concurrency is 10, "
+            "which exceeds your concurrency limit of 5"
+        )
+
+    res_err, meta_err = await evaluate_cycle_with_ai(
+        _sample_cycle(t0, rise_pct=35.0),
+        bars,
+        [],
+        None,
+        always_429,
+        now=now,
+        on_rate_limit=rl_hits.append,
+        sleep=fake_sleep,
+    )
+    assert res_err.valid is False
+    assert res_err.verdict == "error"
+    assert attempts == 4
+    assert len(sleeps) == 3
+    assert sum(sleeps) <= cycle_review.RATE_LIMIT_MAX_BACKOFF_SECONDS + 1e-6
+    assert 80.0 * 0.85 <= sleeps[2] <= 80.0 * 1.15
+    assert meta_err["calls"][0]["rate_limit_retries"] == 3
+
+
+def test_adaptive_concurrency_halves_min_two_and_grows_slowly():
+    ctrl = cycle_review._AdaptiveConcurrency(
+        12, min_slots=2, reduce_cooldown=5.0, grow_every=3
+    )
+    assert ctrl.current == 12
+
+    # Burst of 429s at t=10 halves once (12 -> 6); duplicate at t=11 is debounced
+    assert ctrl.on_rate_limit(10.0) == 6
+    assert ctrl.on_rate_limit(11.0) == 6
+    # After cooldown, halves again: 6 -> 3 -> 2 -> stays at floor 2
+    assert ctrl.on_rate_limit(16.0) == 3
+    assert ctrl.on_rate_limit(22.0) == 2
+    assert ctrl.on_rate_limit(30.0) == 2
+
+    # Slowly grows back +1 after every 3 consecutive clean successes
+    assert ctrl.on_success() == 2
+    assert ctrl.on_success() == 2
+    assert ctrl.on_success() == 3
+    assert ctrl.on_success() == 3
+    assert ctrl.on_success() == 3
+    assert ctrl.on_success() == 4
+    # A new 429 resets streak and halves again
+    assert ctrl.on_rate_limit(40.0) == 2
+    assert ctrl.success_streak == 0
+
+    # Single-slot caller keeps floor 1
+    single = cycle_review._AdaptiveConcurrency(1, min_slots=2)
+    assert single.on_rate_limit(0.0) == 1
+
+
 async def test_run_pending_no_ai_key_is_noop():
     class ExplodingDB:
         async def fetchval(self, *args, **kwargs):
@@ -2678,3 +2803,113 @@ async def test_continuous_worker_pool_refills_immediately_and_uses_real_reviewed
         )
     )
     assert times[c_pair_2["id"]] < times[c_pair_1["id"]] < times[c_slow["id"]]
+
+
+async def test_run_pending_429_reduces_concurrency_retries_without_error_row(rev_db):
+    """Pool halves concurrency on 429 and retries cleanly without writing error rows."""
+    conn, symbols, _ = rev_db
+    t0 = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+    bars = [
+        *(_bar(t0, h, 102.0) for h in range(-120, 0)),
+        *_wave_bars(t0),
+        *(_bar(t0, h, 105.0) for h in range(61, 200)),
+    ]
+
+    # Seed 8 eligible symbols + 1 symbol that always hits 429 (exhausts backoff)
+    ok_syms = [f"RLOK{i}-{uuid4().hex[:5]}-USDT-SWAP" for i in range(8)]
+    fail_sym = f"RLFAIL-{uuid4().hex[:5]}-USDT-SWAP"
+    all_syms = [*ok_syms, fail_sym]
+    symbols.extend(all_syms)
+
+    cycle_ids: dict[str, int] = {}
+    for idx, sym in enumerate(all_syms):
+        await _write_hourly(conn, sym, bars)
+        row = await _insert_complete_cycle(
+            conn,
+            sym,
+            start_at=t0,
+            start_price=100.0,
+            trigger_at=t0 + (4 + idx) * HOUR,
+            extreme_at=t0 + 12 * HOUR,
+            extreme_price=160.0,
+            low_at=t0 + 24 * HOUR,
+            low_price=110.0,
+            end_at=t0 + 24 * HOUR,
+            evaluated_at=t0 + 72 * HOUR,
+            copied_through=t0 + 200 * HOUR,
+            snapshot_through=t0 + 200 * HOUR,
+        )
+        cycle_ids[sym] = row["id"]
+
+    active = 0
+    sleep_calls: list[float] = []
+
+    async def fast_sleep(delay: float):
+        sleep_calls.append(delay)
+        await asyncio.sleep(0.01)
+
+    async def mock_429_provider(cfg, prompt, timeout):
+        nonlocal active
+        if fail_sym.removesuffix("-USDT-SWAP") in prompt:
+            raise RuntimeError(
+                "Error 429: Too many requests. Your current concurrency is 6, "
+                "which exceeds your concurrency limit of 3"
+            )
+        active += 1
+        try:
+            if active > 3:
+                raise RuntimeError(
+                    f"429 Too many requests. Your current concurrency is {active}, "
+                    "which exceeds your concurrency limit of 3"
+                )
+            await asyncio.sleep(0.02)
+            return {
+                "verdict": "keep",
+                "error": "none",
+                "start": "P1",
+                "top": "P2",
+                "end": "P3",
+                "reason": "ok",
+            }
+        finally:
+            active -= 1
+
+    report = await run_pending(
+        conn,
+        _bn_settings(),
+        provider=mock_429_provider,
+        now=t0 + 300 * HOUR,
+        concurrency=6,
+        sleep=fast_sleep,
+    )
+    assert report["processed"] == 9
+    assert report["verdicts"] == {"keep": 8, "error": 1}
+    assert report["rate_limit_events"] >= 4
+    assert report["final_concurrency"] < 6
+    assert len(sleep_calls) >= 4
+
+    # All 8 ok_syms succeeded with ZERO error rows; only fail_sym wrote an error row
+    ok_ids = [cycle_ids[s] for s in ok_syms]
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_reviews "
+            "WHERE cycle_id = ANY($1) AND verdict = 'error'",
+            ok_ids,
+        )
+        == 0
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_reviews "
+            "WHERE cycle_id = ANY($1) AND verdict = 'keep' AND applied IS TRUE",
+            ok_ids,
+        )
+        == 8
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT verdict FROM bn.library_cycle_reviews WHERE cycle_id = $1",
+            cycle_ids[fail_sym],
+        )
+        == "error"
+    )
