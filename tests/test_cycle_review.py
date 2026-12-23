@@ -154,7 +154,8 @@ def test_build_review_prompt_causal_cutoff_neighbours_and_crash_wick_rule():
     assert "7 天" in SYSTEM_PROMPT
     assert "7 日收盘新高" in SYSTEM_PROMPT
     assert "rebound" in SYSTEM_PROMPT
-    assert cycle_review.PROMPT_VERSION == "cycle-review-v4"
+    assert "起涨前 8–30 天" in SYSTEM_PROMPT
+    assert cycle_review.PROMPT_VERSION == "cycle-review-v5"
     assert len(pivots) >= 3
 
     # Prompt v3 wick markers on both L and H wick pivots, including the 1.05x
@@ -3729,7 +3730,7 @@ async def test_recheck_scans_applied_adjust_for_rebound_and_apply_exported_rebou
     #    s_exp with error='rebound' even when host Claude responds keep.
     exported = await cycle_review.export_review_tasks(conn, 10, now=now)
     assert [e["cycle_id"] for e in exported] == [c_exp["id"]]
-    assert exported[0]["prompt_version"] == "cycle-review-v4"
+    assert exported[0]["prompt_version"] == "cycle-review-v5"
     res_exp = await cycle_review.apply_exported_responses(
         conn,
         [
@@ -3893,3 +3894,206 @@ async def test_binance_completed_routes_hide_unreviewed_cycles_and_keep_open_unc
             assert (
                 await client.get(f"/library/cycles/{hidden['id']}")
             ).status_code == 404
+
+
+def test_30d_far_context_aggregation_short_history_and_unchanged_limits():
+    """30d context: <=138 4h OHLC+vol bars, short-history note, unchanged rules."""
+    t0 = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+    now = t0 + 100 * HOUR
+
+    # 1) Full 30 days (720h) before start + wave bars.
+    #    Use known OHLC + volume in first 4h bucket [-720..-717] to verify aggregation.
+    full_prior = []
+    for h in range(-720, 0):
+        if h == -720:
+            full_prior.append(
+                {
+                    "hour": t0 + h * HOUR,
+                    "open": 10.0,
+                    "high": 12.0,
+                    "low": 9.5,
+                    "close": 11.0,
+                    "volume_usd": 100_000.0,
+                }
+            )
+        elif h == -719:
+            full_prior.append(
+                {
+                    "hour": t0 + h * HOUR,
+                    "open": 11.0,
+                    "high": 15.0,
+                    "low": 10.5,
+                    "close": 14.0,
+                    "volume_usd": 250_000.0,
+                }
+            )
+        elif h == -718:
+            full_prior.append(
+                {
+                    "hour": t0 + h * HOUR,
+                    "open": 14.0,
+                    "high": 14.5,
+                    "low": 8.0,
+                    "close": 9.0,
+                    "volume_usd": 150_000.0,
+                }
+            )
+        elif h == -717:
+            full_prior.append(
+                {
+                    "hour": t0 + h * HOUR,
+                    "open": 9.0,
+                    "high": 11.5,
+                    "low": 8.5,
+                    "close": 10.5,
+                    "volume_usd": 500_000.0,
+                }
+            )
+        else:
+            # Far context has a huge spike at -500h (200.0) that MUST NOT affect
+            # the 7-day rebound rule or create movable pivots!
+            p = 200.0 if h == -500 else 100.0
+            full_prior.append({**_bar(t0, h, p), "volume_usd": 200_000.0})
+
+    bars_30d = [*full_prior, *_wave_bars(t0)]
+    cyc = _sample_cycle(t0)
+
+    agg = cycle_review.aggregate_far_context_4h(bars_30d, t0, cutoff=now)
+    assert len(agg) == 138  # exactly 23 days * 6 4h bars
+    assert agg[0]["hour"] == t0 - 720 * HOUR
+    assert agg[0]["open"] == pytest.approx(10.0)
+    assert agg[0]["high"] == pytest.approx(15.0)
+    assert agg[0]["low"] == pytest.approx(8.0)
+    assert agg[0]["close"] == pytest.approx(10.5)
+    assert agg[0]["volume_usd"] == pytest.approx(1_000_000.0)
+
+    prompt, pivots, all_bars = build_review_prompt(cyc, bars_30d, [], now=now)
+    assert "起涨前 8–30 天背景，4 小时 K 线，只作背景，不得把起点挪到这里" in prompt
+    assert "前置数据只有" not in prompt
+    assert "10 15 8 10.5 1.00M" in prompt
+    # Pivots stay strictly in [start - 7d, end] (far context cannot be picked as start)
+    assert all(p.time >= t0 - 7 * DAY for p in pivots)
+    # 7-day rebound rule unchanged: -500h spike (200) is >7d old, so top 160 passes!
+    ok_base, _, _ = cycle_review.check_detector_baseline(cyc, all_bars)
+    assert ok_base is True
+
+    # Validation limits unchanged: moving start >48h earlier still fails!
+    early_bars = [
+        *(_bar(t0, h, 100.0) for h in range(-168, -72)),
+        _bar(t0, -72, 80.0),
+        *(_bar(t0, h, 100.0) for h in range(-71, 0)),
+        *_wave_bars(t0),
+    ]
+    _, e_pivs, e_tuples = build_review_prompt(cyc, early_bars, [], now=now)
+    piv_early = next(
+        f"P{i}"
+        for i, p in enumerate(e_pivs, 1)
+        if p.kind == "L" and p.time == t0 - 72 * HOUR
+    )
+    piv_top = next(
+        f"P{i}"
+        for i, p in enumerate(e_pivs, 1)
+        if p.kind == "H" and p.time == t0 + 12 * HOUR
+    )
+    piv_end = next(
+        f"P{i}"
+        for i, p in enumerate(e_pivs, 1)
+        if p.kind == "L" and p.time == t0 + 24 * HOUR
+    )
+    res_early = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "start",
+            "start": piv_early,
+            "top": piv_top,
+            "end": piv_end,
+            "reason": "too early",
+        },
+        e_pivs,
+        e_tuples,
+        now=now,
+    )
+    assert res_early.valid is False
+    assert res_early.validation_error == "start_moved_too_early"
+
+    # 2) Short history (15 days before start): shows existing 8d far context + notice
+    bars_15d = [
+        *({**_bar(t0, h, 100.0), "volume_usd": 50_000.0} for h in range(-360, 0)),
+        *_wave_bars(t0),
+    ]
+    agg_15 = cycle_review.aggregate_far_context_4h(bars_15d, t0, cutoff=now)
+    assert len(agg_15) == 48  # (15 - 7) * 6 = 48 4h bars
+    prompt_15, _, _ = build_review_prompt(cyc, bars_15d, [], now=now)
+    assert "起涨前 8–30 天背景，4 小时 K 线，只作背景，不得把起点挪到这里" in prompt_15
+    assert "前置数据只有 15 天" in prompt_15
+
+    # 3) Very short history (5 days before start): states notice with no far bars
+    bars_5d = [
+        *({**_bar(t0, h, 100.0), "volume_usd": 50_000.0} for h in range(-120, 0)),
+        *_wave_bars(t0),
+    ]
+    prompt_5, _, _ = build_review_prompt(cyc, bars_5d, [], now=now)
+    assert "前置数据只有 5 天" in prompt_5
+
+
+async def test_load_cycle_context_reads_30d_bars_and_keeps_neighbours_window(rev_db):
+    """_load_cycle_context loads 30d prior bars while keeping neighbours at 9d."""
+    conn, symbols, _ = rev_db
+    sym = f"CTX30D-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.append(sym)
+
+    t0 = LIVE_HOURLY_START + 800 * HOUR
+    now = t0 + 300 * HOUR
+    bars = [
+        *(_bar(t0, h, 100.0) for h in range(-720, 0)),
+        *_wave_bars(t0),
+        *(_bar(t0, h, 105.0) for h in range(61, 220)),
+    ]
+    await _write_hourly(conn, sym, bars)
+
+    # An older neighbour 20 days before start (outside PRIOR_BAR_PAD=9d)
+    await _insert_complete_cycle(
+        conn,
+        sym,
+        start_at=t0 - 22 * DAY,
+        start_price=100.0,
+        trigger_at=t0 - 22 * DAY + 4 * HOUR,
+        extreme_at=t0 - 21 * DAY,
+        extreme_price=140.0,
+        low_at=t0 - 20 * DAY,
+        low_price=100.0,
+        end_at=t0 - 20 * DAY,
+        evaluated_at=t0 - 18 * DAY,
+        copied_through=t0 - 10 * DAY,
+        snapshot_through=t0 - 10 * DAY,
+    )
+    target = await _insert_complete_cycle(
+        conn,
+        sym,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+
+    loaded_bars, loaded_nbs = await cycle_review._load_cycle_context(conn, target, now)
+    assert loaded_bars[0]["hour"] == t0 - 30 * DAY
+    assert "volume_usd" in loaded_bars[0]
+    assert loaded_nbs == []  # 20d-old neighbour stays outside unchanged 9d window
+
+    exported = await cycle_review.export_review_tasks(conn, 5, now=now)
+    target_exp = next(e for e in exported if e["cycle_id"] == target["id"])
+    assert target_exp["prompt_version"] == "cycle-review-v5"
+    assert (
+        "起涨前 8–30 天背景，4 小时 K 线，只作背景，不得把起点挪到这里"
+        in target_exp["user_prompt"]
+    )
+    assert "前置数据只有" not in target_exp["user_prompt"]

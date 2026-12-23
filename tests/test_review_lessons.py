@@ -504,7 +504,7 @@ async def test_lessons_export_two_stage_replay_activation_rollback_and_cap(lesso
     assert sum(1 for t in s1_tasks if t["replay_role"] == "target") == 1
     assert sum(1 for t in s1_tasks if t["replay_role"] == "canary") == 15
     assert review_lessons.SUBORDINATE_LESSONS_HEADER in s1_tasks[0]["system_prompt"]
-    assert s1_tasks[0]["prompt_version"].startswith("cycle-review-v4+L")
+    assert s1_tasks[0]["prompt_version"].startswith(f"{cycle_review.PROMPT_VERSION}+L")
     # Held-out leakage guard: none of the 18 kept cycles appear in 4-shot block!
     for task in s1_tasks:
         if "相似历史判例参考" in task["user_prompt"]:
@@ -631,7 +631,7 @@ async def test_lessons_export_two_stage_replay_activation_rollback_and_cap(lesso
     assert s2_ok["activated"] is True
     assert s2_ok["active_count"] == 1
     active_ver = s2_ok["prompt_version"]
-    assert active_ver.startswith("cycle-review-v4+L")
+    assert active_ver.startswith(f"{cycle_review.PROMPT_VERSION}+L")
 
     # Verify library_cycles statuses were NEVER touched by replay
     complete_cnt = await conn.fetchval(
