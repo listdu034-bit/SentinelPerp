@@ -67,7 +67,7 @@ log = structlog.get_logger(__name__)
 LOCK = 420231
 REVIEW_MODEL = "deepseek-v4-pro"
 CLAUDE_REVIEW_MODEL = "claude-opus-5-5 (claude-code)"
-PROMPT_VERSION = "cycle-review-v4"
+PROMPT_VERSION = "cycle-review-v5"
 REVIEW_TIMEOUT_SECONDS = 420.0
 TICK_BUDGET_SECONDS = 300.0
 CLAIM_LEASE_DURATION = timedelta(minutes=30)
@@ -83,6 +83,7 @@ FINAL_DELAY = timedelta(hours=48)
 ERROR_RETRY_COOLDOWN = timedelta(hours=1)
 MAX_ERROR_ROWS = 3
 WINDOW_PAD = 5 * DAY
+CONTEXT_LOOKBACK = 30 * DAY
 REBOUND_LOOKBACK = 7 * DAY
 REBOUND_MIN_PRIOR_BARS = 72
 ZIGZAG_THRESHOLD = 0.07
@@ -163,7 +164,9 @@ SYSTEM_PROMPT = (
     "起涨点之前 7 天内的最高小时收盘价（上市不足 72 小时的新币除外）。"
     "如果顶部收盘价没超过起涨前 7 天的最高收盘价，这只是暴跌后的反弹或震荡反抽，"
     "不是新周期，判 reject（error 填 rebound）。\n\n"
-    "输入：4 小时 K 线（北京时间，开 高 低 收），和按 1 小时高低点算出的转折点 "
+    "输入：起涨前 8–30 天的 4 小时 K 线（含成交额，只作背景参考，"
+    "不得把起点挪到该背景区间内），近 7 天及周期内的 4 小时 K 线"
+    "（北京时间，开 高 低 收），和按 1 小时高低点算出的转折点 "
     "P1..Pn（L=低点，H=高点，带时间、价格、相对上一个转折点的涨跌幅），"
     "同币种相邻周期范围（如有）。程序当前的划分映射到了最近的转折点。\n\n"
     "只返回 JSON：\n"
@@ -344,7 +347,7 @@ SET claimed_until = NULL,
 DELETE_CLAIM_SQL = "DELETE FROM library_cycle_review_claims WHERE cycle_id = $1"
 
 BARS_SQL = """
-SELECT hour, open, high, low, close
+SELECT hour, open, high, low, close, volume_usd
 FROM feature_hourly
 WHERE symbol = $1
   AND hour >= $2::timestamptz
@@ -497,6 +500,77 @@ def _fmt_p(value: float) -> str:
     return f"{float(value):.6g}"
 
 
+def _fmt_vol(value: float) -> str:
+    if not math.isfinite(value) or value <= 0:
+        return "0"
+    if value >= 1_000_000_000:
+        return f"{value / 1_000_000_000:.2f}B"
+    if value >= 1_000_000:
+        return f"{value / 1_000_000:.2f}M"
+    if value >= 1_000:
+        return f"{value / 1_000:.1f}K"
+    return f"{value:.0f}"
+
+
+def aggregate_far_context_4h(
+    bar_rows: Sequence[Mapping[str, Any]],
+    start_at: datetime,
+    *,
+    cutoff: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Aggregate hourly rows in [start_at - 30d, start_at - 7d) into <=138 4h bars.
+
+    Each 4h bucket uses first open, max high, min low, last close, and sum volume_usd.
+    """
+    start_utc = _as_utc(start_at)
+    far_lo = start_utc - CONTEXT_LOOKBACK
+    far_hi = start_utc - REBOUND_LOOKBACK
+    cap = _as_utc(cutoff) if cutoff is not None else None
+
+    buckets: dict[int, list[tuple[datetime, float, float, float, float, float]]] = {}
+    for row in bar_rows:
+        c = row.get("close")
+        if not _finite_pos(c):
+            continue
+        h = _as_utc(row["hour"])
+        if h < far_lo or h >= far_hi:
+            continue
+        if cap is not None and h > cap:
+            continue
+        cf = float(c)
+        o_raw, hi_raw, lo_raw = row.get("open"), row.get("high"), row.get("low")
+        of = float(o_raw) if _finite_pos(o_raw) else cf
+        hf = float(hi_raw) if _finite_pos(hi_raw) else max(of, cf)
+        lf = float(lo_raw) if _finite_pos(lo_raw) else min(of, cf)
+        vol_raw = row.get("volume_usd")
+        vol = float(vol_raw) if vol_raw is not None and _finite_pos(vol_raw) else 0.0
+        bidx = int((h - far_lo).total_seconds() // (4 * 3600))
+        buckets.setdefault(bidx, []).append((h, of, hf, lf, cf, vol))
+
+    out: list[dict[str, Any]] = []
+    for bidx in sorted(buckets):
+        chunk = sorted(buckets[bidx], key=lambda x: x[0])
+        out.append(
+            {
+                "hour": chunk[0][0],
+                "open": chunk[0][1],
+                "high": max(x[2] for x in chunk),
+                "low": min(x[3] for x in chunk),
+                "close": chunk[-1][4],
+                "volume_usd": sum(x[5] for x in chunk),
+            }
+        )
+    return out
+
+
+def _far_context_lines(bars_4h_ctx: Sequence[Mapping[str, Any]]) -> list[str]:
+    return [
+        f"{_fmt_t(b['hour'])} {_fmt_p(b['open'])} {_fmt_p(b['high'])} "
+        f"{_fmt_p(b['low'])} {_fmt_p(b['close'])} {_fmt_vol(b['volume_usd'])}"
+        for b in bars_4h_ctx
+    ]
+
+
 def _bar_tuples(
     rows: Sequence[Mapping[str, Any]],
 ) -> list[tuple[datetime, float, float, float, float]]:
@@ -610,11 +684,19 @@ def build_review_prompt(
     user_feedback: Mapping[str, Any] | None = None,
     few_shot_examples: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[str, list[Pivot], list[tuple[datetime, float, float, float, float]]]:
-    """Build prototype-v3 user prompt + zigzag pivots using only bars <= now."""
+    """Build user prompt + zigzag pivots using only bars <= now.
+
+    Bars in [start_at - 30d, start_at - 7d) are rendered as 4h OHLC+volume background
+    context only; pivots and the near/cycle window cover [start_at - 7d, end].
+    Returns (user_prompt, pivots, all_causal_bars).
+    """
     cutoff = _as_utc(now) if now is not None else None
     bars = [b for b in _bar_tuples(bar_rows) if cutoff is None or b[0] <= cutoff]
-    pivots = zigzag(bars, threshold)
-    bar_by_time = {b[0]: b for b in bars}
+    start_at = _as_utc(cycle["start_at"])
+    near_lo = start_at - REBOUND_LOOKBACK
+    near_bars = [b for b in bars if b[0] >= near_lo]
+    pivots = zigzag(near_bars, threshold)
+    bar_by_time = {b[0]: b for b in near_bars}
     piv_lines: list[str] = []
     prev_price: float | None = None
     for idx, piv in enumerate(pivots, start=1):
@@ -636,7 +718,6 @@ def build_review_prompt(
         )
         prev_price = piv.price
 
-    start_at = _as_utc(cycle["start_at"])
     top_at = _as_utc(cycle.get("top_at") or cycle["extreme_at"])
     end_at = _as_utc(cycle["end_at"])
     s_idx = nearest_pivot(pivots, start_at, "L")
@@ -697,15 +778,41 @@ def build_review_prompt(
         feedback_block = "\n\n" + "\n".join(fb_lines)
     few_shot_str = format_few_shot_block(few_shot_examples)
     few_shot_block = f"\n\n{few_shot_str}" if few_shot_str else ""
-    range_str = f"{_fmt_t(bars[0][0])} 到 {_fmt_t(bars[-1][0])}" if bars else "无数据"
+
+    far_4h = aggregate_far_context_4h(bar_rows, start_at, cutoff=cutoff)
+    prior_times = [b[0] for b in bars if b[0] < start_at]
+    prior_hours = (
+        (start_at - min(prior_times)).total_seconds() / 3600.0 if prior_times else 0.0
+    )
+    short_note = (
+        f"前置数据只有 {int(prior_hours // 24)} 天"
+        if prior_hours < CONTEXT_LOOKBACK.total_seconds() / 3600.0
+        else ""
+    )
+    ctx_header = "起涨前 8–30 天背景，4 小时 K 线，只作背景，不得把起点挪到这里"
+    if far_4h:
+        meta_parts = ([short_note] if short_note else []) + ["时间 开 高 低 收 成交额"]
+        far_block = f"\n\n{ctx_header}（{'；'.join(meta_parts)}）：\n" + "\n".join(
+            _far_context_lines(far_4h)
+        )
+    elif short_note:
+        far_block = f"\n\n{ctx_header}（{short_note}，无更早背景数据）。"
+    else:
+        far_block = ""
+
+    range_str = (
+        f"{_fmt_t(near_bars[0][0])} 到 {_fmt_t(near_bars[-1][0])}"
+        if near_bars
+        else (f"{_fmt_t(bars[0][0])} 到 {_fmt_t(bars[-1][0])}" if bars else "无数据")
+    )
     coin = str(cycle["symbol"]).removesuffix("-USDT-SWAP")
     user = (
         f"币种 {coin}，数据范围 {range_str}。\n"
-        f"{cur}{nb_block}{feedback_block}{few_shot_block}\n\n"
+        f"{cur}{nb_block}{feedback_block}{few_shot_block}{far_block}\n\n"
         "转折点：\n"
         + "\n".join(piv_lines)
         + "\n\n4 小时 K 线（时间 开 高 低 收）：\n"
-        + "\n".join(bars_4h(bars))
+        + "\n".join(bars_4h(near_bars))
     )
     return user, pivots, bars
 
@@ -1963,15 +2070,17 @@ async def _load_cycle_context(
     cycle: Mapping[str, Any],
     now_utc: datetime,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Load bounded hourly bars (causal <= now_utc) and same-symbol neighbours."""
-    bar_lo = _as_utc(cycle["start_at"]) - PRIOR_BAR_PAD
+    """Load bounded hourly bars (30d prior context, causal <= now_utc) & neighbours."""
+    start_utc = _as_utc(cycle["start_at"])
+    nb_lo = start_utc - PRIOR_BAR_PAD
+    bar_lo = start_utc - max(CONTEXT_LOOKBACK, PRIOR_BAR_PAD)
     nb_rows = [
         dict(r)
         for r in await conn.fetch(
             NEIGHBOURS_SQL,
             cycle["symbol"],
             cycle["id"],
-            bar_lo,
+            nb_lo,
             _as_utc(cycle["top_at"]) + MAX_END_AFTER_TOP,
         )
     ]
