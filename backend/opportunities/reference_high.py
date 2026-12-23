@@ -18,9 +18,16 @@ CYCLE_HOURLY_MAX_LOOKBACK = timedelta(days=90)
 LOW30_FULL_HOURS = LOW_DAYS * 24
 HighSource = Literal["cycle", "low30"]
 
+
 # Exact open-cycle filter shared across all consumers (rule v2.1, 2026-12-16):
 # ignores abandoned/complete/unverified cycles and any cycle with trigger_at > now.
-OPEN_CYCLE_HIGHS_SQL = """
+def _open_cycle_highs_sql(*, binance: bool = False) -> str:
+    gate = (
+        "\n      AND (prior_high_close IS NULL OR breakout_at IS NOT NULL)"
+        if binance
+        else ""
+    )
+    return f"""
 WITH open_cycles AS (
     SELECT id, symbol, start_at
     FROM library_cycles
@@ -29,7 +36,7 @@ WITH open_cycles AS (
       AND end_at IS NULL
       AND coalesce(end_reason, '') <> 'unverified'
       AND trigger_at <= $1
-      AND ($2::text[] IS NULL OR symbol = ANY($2::text[]))
+      AND ($2::text[] IS NULL OR symbol = ANY($2::text[])){gate}
 ), hourly AS (
     SELECT c.symbol, h.hour AS high_at, h.high_val AS high
     FROM open_cycles c
@@ -67,6 +74,10 @@ LEFT JOIN hourly h ON h.symbol = c.symbol
 LEFT JOIN minutes m ON m.symbol = c.symbol
 ORDER BY c.symbol, c.id
 """
+
+
+OPEN_CYCLE_HIGHS_SQL = _open_cycle_highs_sql(binance=False)
+BINANCE_OPEN_CYCLE_HIGHS_SQL = _open_cycle_highs_sql(binance=True)
 
 LOW30_HOURLY_HIGHS_SQL = """
 WITH base AS MATERIALIZED (
@@ -313,7 +324,12 @@ def resolve_reference_high(
 
 
 async def read_open_cycle_highs(
-    db, now: datetime, symbols=None, *, timeout: float | None = 4
+    db,
+    now: datetime,
+    symbols=None,
+    *,
+    timeout: float | None = 4,
+    venue: str = "okx",
 ) -> dict[str, ReferenceHigh]:
     """Read live running high for open up-cycles (hourly <= latest_pub + minutes)."""
     sym_arg = None
@@ -324,9 +340,8 @@ async def read_open_cycle_highs(
     latest_pub = latest_published_hour(now)
     overlay_start = latest_pub + HOUR
     kwargs = {"timeout": timeout} if timeout is not None else {}
-    rows = await db.fetch(
-        OPEN_CYCLE_HIGHS_SQL, now, sym_arg, latest_pub, overlay_start, **kwargs
-    )
+    sql = BINANCE_OPEN_CYCLE_HIGHS_SQL if venue == "binance" else OPEN_CYCLE_HIGHS_SQL
+    rows = await db.fetch(sql, now, sym_arg, latest_pub, overlay_start, **kwargs)
     result: dict[str, ReferenceHigh] = {}
     for row in rows:
         sym = row["symbol"]
@@ -421,7 +436,9 @@ async def read_reference_highs(
             return {}
     else:
         sym_list = None
-    cycle_highs = await read_open_cycle_highs(db, now, sym_list, timeout=timeout)
+    cycle_highs = await read_open_cycle_highs(
+        db, now, sym_list, timeout=timeout, venue=venue
+    )
     if sym_list is not None:
         missing = [sym for sym in sym_list if sym not in cycle_highs]
         if not missing:

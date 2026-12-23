@@ -65,6 +65,21 @@ ORDER BY id
 LIMIT $4
 """
 
+BINANCE_CYCLES_BATCH_SQL = """
+SELECT id, symbol, direction, status, start_at, start_price, trigger_at,
+       extreme_at, extreme_price, end_at, end_reason, evaluated_at,
+       prior_high_close, breakout_at
+FROM library_cycles
+WHERE direction = 'up'
+  AND coalesce(end_reason, '') <> 'unverified'
+  AND symbol <> ALL($1::text[])
+  AND trigger_at >= $2
+  AND (prior_high_close IS NULL OR breakout_at IS NOT NULL)
+  AND id > $3
+ORDER BY id
+LIMIT $4
+"""
+
 INSERT_BACKFILL_ANCHOR_SQL = """
 INSERT INTO case_anchors (
     side, symbol, cycle_id, anchor_kind, anchor_hour,
@@ -172,7 +187,10 @@ async def backfill_case_anchors(
     last_id = 0
 
     while True:
-        cycles = await db.fetch(CYCLES_BATCH_SQL, excluded, start, last_id, batch_size)
+        cycles_sql = (
+            BINANCE_CYCLES_BATCH_SQL if venue == "binance" else CYCLES_BATCH_SQL
+        )
+        cycles = await db.fetch(cycles_sql, excluded, start, last_id, batch_size)
         if not cycles:
             break
         for cyc in cycles:

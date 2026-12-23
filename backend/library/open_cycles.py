@@ -54,6 +54,7 @@ LEFT JOIN earliest_by_sym e ON e.symbol = c.symbol
 WHERE c.direction = 'up'
   AND coalesce(c.end_reason, '') <> 'unverified'
   AND c.symbol <> ALL($1::text[])
+  AND (c.prior_high_close IS NULL OR c.breakout_at IS NOT NULL)
   AND (
       (c.status = 'open' AND c.end_at IS NULL)
       OR (

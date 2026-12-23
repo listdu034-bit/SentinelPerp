@@ -122,10 +122,16 @@ async def record_matches(db, cycle_ids, hour, *, venue: str = "okx"):
         )
         if not is_pre_live_cycle(row["start_at"], venue=venue)
     ]
+    current_gate = (
+        " AND (c.prior_high_close IS NULL OR c.breakout_at IS NOT NULL)"
+        if venue == "binance"
+        else ""
+    )
     current = [
         row
         for row in await db.fetch(
-            f"SELECT {COLUMNS} FROM library_cycles c WHERE c.id=ANY($1::bigint[])",
+            f"SELECT {COLUMNS} FROM library_cycles c "
+            f"WHERE c.id=ANY($1::bigint[]){current_gate}",
             cycle_ids,
         )
         if not is_pre_live_cycle(row["start_at"], venue=venue)
@@ -167,19 +173,25 @@ async def record_matches(db, cycle_ids, hour, *, venue: str = "okx"):
     )
 
 
-async def bucket_stats(db, rise_pct):
+async def bucket_stats(db, rise_pct, *, venue: str = "okx"):
     label, lo, hi = bucket_bounds(rise_pct)
+    open_gate = (
+        " AND (prior_high_close IS NULL OR breakout_at IS NOT NULL)"
+        if venue == "binance"
+        else ""
+    )
     row = await db.fetchrow(
-        """SELECT count(*) FILTER (WHERE status='complete') AS count,
-                  percentile_cont(0.5) WITHIN GROUP (ORDER BY fall_pct)
-                      FILTER (WHERE status='complete') AS median_fall_pct,
-                  percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_down)
-                      FILTER (WHERE status='complete') AS median_hours_down,
-                  count(*) FILTER (WHERE status='open'
-                      AND top_at < now() - interval '72 hours') AS open_topped_over_72h
-           FROM library_cycles WHERE direction='up' AND rise_pct IS NOT NULL
-             AND ($1::float8 IS NULL OR rise_pct >= $1)
-             AND ($2::float8 IS NULL OR rise_pct < $2)""",
+        f"""SELECT count(*) FILTER (WHERE status='complete') AS count,
+                   percentile_cont(0.5) WITHIN GROUP (ORDER BY fall_pct)
+                       FILTER (WHERE status='complete') AS median_fall_pct,
+                   percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_down)
+                       FILTER (WHERE status='complete') AS median_hours_down,
+                   count(*) FILTER (WHERE status='open'{open_gate}
+                       AND top_at < now() - interval '72 hours')
+                       AS open_topped_over_72h
+            FROM library_cycles WHERE direction='up' AND rise_pct IS NOT NULL
+              AND ($1::float8 IS NULL OR rise_pct >= $1)
+              AND ($2::float8 IS NULL OR rise_pct < $2)""",
         lo,
         hi,
     )
@@ -205,13 +217,18 @@ def present(cycle):
     }
 
 
-async def latest_match(db, cycle_id):
+async def latest_match(db, cycle_id, *, venue: str = "okx"):
+    gate = (
+        " AND (c.prior_high_close IS NULL OR c.breakout_at IS NOT NULL)"
+        if venue == "binance"
+        else ""
+    )
     row = await db.fetchrow(
         f"""SELECT {COLUMNS}, m.hour, m.matches, m.similar_median_fall_pct,
                    m.bucket_median_fall_pct, m.rise_pct AS matched_rise_pct,
                    m.fall_pct AS matched_fall_pct, m.type AS matched_type
             FROM library_cycles c JOIN library_cycle_matches m ON m.cycle_id=c.id
-            WHERE c.id=$1 AND c.direction='up' AND c.status='open'
+            WHERE c.id=$1 AND c.direction='up' AND c.status='open'{gate}
             ORDER BY m.hour DESC LIMIT 1""",
         cycle_id,
     )
@@ -248,5 +265,9 @@ async def latest_match(db, cycle_id):
         "similar_median_fall_pct": row["similar_median_fall_pct"],
         "similar_median_hours_down": midpoint(similar, "hours_down"),
         "bucket_median_fall_pct": row["bucket_median_fall_pct"],
-        "bucket": await bucket_stats(db, current["rise_pct"]),
+        "bucket": (
+            await bucket_stats(db, current["rise_pct"], venue="binance")
+            if venue == "binance"
+            else await bucket_stats(db, current["rise_pct"])
+        ),
     }

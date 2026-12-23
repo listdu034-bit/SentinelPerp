@@ -141,6 +141,19 @@ WHERE direction = 'up'
 ORDER BY id
 """
 
+BINANCE_OPEN_CYCLES_SQL = """
+SELECT id, symbol, start_at, start_price, trigger_at, base30
+FROM library_cycles
+WHERE direction = 'up'
+  AND status = 'open'
+  AND end_at IS NULL
+  AND coalesce(end_reason, '') <> 'unverified'
+  AND trigger_at <= $2
+  AND symbol <> ALL($1::text[])
+  AND (prior_high_close IS NULL OR breakout_at IS NOT NULL)
+ORDER BY id
+"""
+
 ROCKET_CANDIDATES_SQL = """
 SELECT c.id, c.symbol, c.start_at, c.start_price, c.trigger_at, c.base30
 FROM library_cycles c
@@ -148,6 +161,20 @@ WHERE c.direction = 'up'
   AND coalesce(c.end_reason, '') <> 'unverified'
   AND c.symbol <> ALL($1::text[])
   AND c.trigger_at >= $2
+  AND NOT EXISTS (
+      SELECT 1 FROM cycle_watch_rocket r WHERE r.cycle_id = c.id
+  )
+ORDER BY c.trigger_at, c.id
+"""
+
+BINANCE_ROCKET_CANDIDATES_SQL = """
+SELECT c.id, c.symbol, c.start_at, c.start_price, c.trigger_at, c.base30
+FROM library_cycles c
+WHERE c.direction = 'up'
+  AND coalesce(c.end_reason, '') <> 'unverified'
+  AND c.symbol <> ALL($1::text[])
+  AND c.trigger_at >= $2
+  AND (c.prior_high_close IS NULL OR c.breakout_at IS NOT NULL)
   AND NOT EXISTS (
       SELECT 1 FROM cycle_watch_rocket r WHERE r.cycle_id = c.id
   )
@@ -1699,9 +1726,10 @@ async def _load_vol_p0(db, open_cycles, state=None, *, venue: str = "okx"):
 async def _scan_squeeze(db, now, latest_pub, *, state=None, venue: str = "okx"):
     """Evaluate active pump/fall squeezes, S1-S4 rise types, and T1-T4 top types."""
     excluded = list(EXCLUDED_SYMBOLS)
+    open_cycles_sql = BINANCE_OPEN_CYCLES_SQL if venue == "binance" else OPEN_CYCLES_SQL
     open_cycles = [
         row
-        for row in await db.fetch(OPEN_CYCLES_SQL, excluded, now)
+        for row in await db.fetch(open_cycles_sql, excluded, now)
         if not is_pre_live_cycle(row["start_at"], venue=venue)
     ]
     active_rows = await db.fetch(ACTIVE_SQUEEZE_SQL)
@@ -1739,7 +1767,9 @@ async def _scan_squeeze(db, now, latest_pub, *, state=None, venue: str = "okx"):
             bars_by_symbol[row["symbol"]].append(row)
 
     # Shared rule v2.1 reference high (open cycle hourly + minute highs).
-    cycle_highs = await read_open_cycle_highs(db, now, symbols=symbols, timeout=None)
+    cycle_highs = await read_open_cycle_highs(
+        db, now, symbols=symbols, timeout=None, venue=venue
+    )
     vol_p0_by_cycle = await _load_vol_p0(db, open_cycles, state=state, venue=venue)
     entry_bar_time = floor_minute(now) + MINUTE
 
@@ -1871,11 +1901,12 @@ async def _scan_squeeze(db, now, latest_pub, *, state=None, venue: str = "okx"):
 async def _scan_hourly(db, now, latest_pub, *, venue: str = "okx"):
     """Evaluate pre-registered rocket_fade strictly on published hourly bars only."""
     excluded = list(EXCLUDED_SYMBOLS)
+    rocket_sql = (
+        BINANCE_ROCKET_CANDIDATES_SQL if venue == "binance" else ROCKET_CANDIDATES_SQL
+    )
     candidates = [
         row
-        for row in await db.fetch(
-            ROCKET_CANDIDATES_SQL, excluded, now - ROCKET_CANDIDATE_LOOKBACK
-        )
+        for row in await db.fetch(rocket_sql, excluded, now - ROCKET_CANDIDATE_LOOKBACK)
         if not is_pre_live_cycle(row["start_at"], venue=venue)
     ]
     if not candidates:

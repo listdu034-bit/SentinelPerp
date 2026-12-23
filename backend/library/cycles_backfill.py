@@ -18,7 +18,7 @@ from time import perf_counter
 import asyncpg
 
 from backend.binance.features import is_pre_live_cycle
-from backend.features.hourly import floor_hour
+from backend.features.hourly import HOUR, floor_hour
 from backend.library.cycle_detector import BASE_HOURS, DAY, ROUND_TRIP_TAIL, detect
 from backend.library.cycle_profiles import REFERENCES
 from backend.library.cycle_review import reapply_stored_reviews
@@ -26,7 +26,10 @@ from backend.library.cycles import (
     HOURS_SQL,
     LOCK,
     MINUTE,
+    REBOUND_LOOKBACK,
+    UPDATE_REBOUND_GATE_SQL,
     case_window,
+    compute_rebound_gate,
     copy_minutes,
     copy_reference_windows,
     coverage,
@@ -478,6 +481,13 @@ async def apply_batch(
             own_count += own
         pending.append((saved, cases if windows else new_cases, previous_start))
 
+    if venue == "binance" and pending:
+        updated_by_id = await _populate_rebound_gate(db, [s for s, _, _ in pending])
+        pending = [
+            (updated_by_id.get(s["id"], s), cases, prev_start)
+            for s, cases, prev_start in pending
+        ]
+
     # Shared reference intervals are copied once across all committed batches.
     # Read bounded chunks rather than materializing an entire retention window.
     copied, _ = await copy_reference_windows(
@@ -517,6 +527,108 @@ async def apply_batch(
         reference_count,
         merged_windows([*reference_coverage, *reference_windows]),
     )
+
+
+async def _populate_rebound_gate(db, cycle_rows):
+    """Compute and persist causal prior_high_close + breakout_at for saved rows."""
+    by_symbol = defaultdict(list)
+    for row in cycle_rows:
+        by_symbol[row["symbol"]].append(row)
+    updated = {}
+    for symbol, sym_rows in by_symbol.items():
+        lo = min(r["start_at"] for r in sym_rows) - REBOUND_LOOKBACK
+        hi = max(r["extreme_at"] for r in sym_rows) + HOUR
+        bars = await db.fetch(HOURS_SQL, [symbol], lo, hi)
+        for row in sym_rows:
+            prior_hi, breakout_at = compute_rebound_gate(
+                row["start_at"],
+                row["extreme_at"],
+                bars,
+                recompute_prior=True,
+            )
+            if row["prior_high_close"] != prior_hi or row["breakout_at"] != breakout_at:
+                row = await db.fetchrow(
+                    UPDATE_REBOUND_GATE_SQL,
+                    row["id"],
+                    prior_hi,
+                    breakout_at,
+                )
+            updated[row["id"]] = row
+    return updated
+
+
+async def backfill_rebound_gate(
+    db, *, apply: bool = False, venue: str = "binance", batch_size: int = 50
+):
+    """One-off backfill of prior_high_close and breakout_at for Binance cycles."""
+    if venue != "binance":
+        raise ValueError("backfill_rebound_gate only supports venue='binance'")
+    await _assert_binance_schema(db)
+    began = perf_counter()
+    rows = await db.fetch(
+        """
+        SELECT id, symbol, status, start_at, extreme_at,
+               prior_high_close, breakout_at
+        FROM library_cycles
+        WHERE direction = 'up'
+        ORDER BY symbol, id
+        """
+    )
+    changes = []
+    open_total = 0
+    open_gated_out = 0
+    open_passed = 0
+    open_new_listing_exempt = 0
+    complete_total = 0
+
+    for symbol, group in groupby(rows, key=lambda r: r["symbol"]):
+        sym_rows = list(group)
+        lo = min(r["start_at"] for r in sym_rows) - REBOUND_LOOKBACK
+        hi = max(r["extreme_at"] for r in sym_rows) + HOUR
+        bars = await db.fetch(HOURS_SQL, [symbol], lo, hi)
+        for row in sym_rows:
+            prior_hi, breakout_at = compute_rebound_gate(
+                row["start_at"],
+                row["extreme_at"],
+                bars,
+                recompute_prior=True,
+            )
+            if row["status"] == "open":
+                open_total += 1
+                if prior_hi is None:
+                    open_new_listing_exempt += 1
+                elif breakout_at is None:
+                    open_gated_out += 1
+                else:
+                    open_passed += 1
+            elif row["status"] == "complete":
+                complete_total += 1
+            if row["prior_high_close"] != prior_hi or row["breakout_at"] != breakout_at:
+                changes.append((row["id"], prior_hi, breakout_at))
+
+    if apply and changes:
+        for chunk in batched(changes, batch_size):
+            async with db.transaction():
+                await db.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+                await db.executemany(
+                    "UPDATE library_cycles "
+                    "SET prior_high_close = $2, breakout_at = $3 "
+                    "WHERE id = $1",
+                    chunk,
+                )
+
+    return {
+        "mode": "apply" if apply else "dry-run",
+        "venue": venue,
+        "total": len(rows),
+        "updated": len(changes),
+        "open_total": open_total,
+        "open_gated_out": open_gated_out,
+        "open_passed": open_passed,
+        "open_new_listing_exempt": open_new_listing_exempt,
+        "complete_total": complete_total,
+        "seconds": round(perf_counter() - began, 3),
+    }
 
 
 async def _assert_binance_schema(db):
@@ -793,7 +905,19 @@ def arguments(argv=None):
         help="UTC ISO start for cycle replay (defaults to 2026-11-05T00:00:00Z on "
         "binance, oldest available hour on okx)",
     )
+    parser.add_argument(
+        "--backfill-rebound-gate",
+        action="store_true",
+        help="backfill prior_high_close and breakout_at on existing Binance "
+        "library_cycles without rebuilding cycles (dry-run unless --apply)",
+    )
     args = parser.parse_args(argv)
+    if args.backfill_rebound_gate:
+        if args.venue != "binance":
+            parser.error("--backfill-rebound-gate is only allowed with --venue binance")
+        args.replace = False
+        args.start_dt = None
+        return args
     if args.replace is None:
         args.replace = args.venue == "binance"
     if args.replace and args.venue != "binance":
@@ -816,19 +940,20 @@ async def main(argv=None):
         os.environ["DATABASE_URL"], server_settings=server_settings
     )
     try:
-        print(
-            json.dumps(
-                await backfill(
-                    db,
-                    datetime.now(timezone.utc),
-                    apply=args.apply,
-                    venue=args.venue,
-                    replace=args.replace,
-                    start=args.start_dt,
-                ),
-                indent=2,
+        if args.backfill_rebound_gate:
+            payload = await backfill_rebound_gate(
+                db, apply=args.apply, venue=args.venue
             )
-        )
+        else:
+            payload = await backfill(
+                db,
+                datetime.now(timezone.utc),
+                apply=args.apply,
+                venue=args.venue,
+                replace=args.replace,
+                start=args.start_dt,
+            )
+        print(json.dumps(payload, indent=2))
     finally:
         await db.close()
 
