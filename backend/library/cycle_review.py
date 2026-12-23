@@ -9,6 +9,7 @@ import math
 import os
 import random
 import re
+import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -48,9 +49,12 @@ log = structlog.get_logger(__name__)
 # Next reserved advisory lock after BN_SYMBOLS_LOCK=420230.
 LOCK = 420231
 REVIEW_MODEL = "deepseek-v4-pro"
+CLAUDE_REVIEW_MODEL = "claude-opus-5-5 (claude-code)"
 PROMPT_VERSION = "cycle-review-v3"
-REVIEW_TIMEOUT_SECONDS = 180.0
+REVIEW_TIMEOUT_SECONDS = 420.0
 TICK_BUDGET_SECONDS = 300.0
+CLAIM_LEASE_DURATION = timedelta(minutes=20)
+MAX_EXTERNAL_ATTEMPTS = 3
 DEFAULT_CONCURRENCY = 4
 MAX_CONCURRENCY = 12
 MIN_ADAPTIVE_CONCURRENCY = 2
@@ -85,6 +89,23 @@ _SPAN_WICK_VALIDATION_ERRORS = frozenset(
     {"top_exceeded_in_span", "start_undercut_before_top"}
 )
 _PIVOT_RE = re.compile(r"^P(\d+)$", re.IGNORECASE)
+
+VERDICT_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["verdict", "error", "start", "top", "end", "reason"],
+    "properties": {
+        "verdict": {"type": "string", "enum": ["keep", "adjust", "reject"]},
+        "error": {
+            "type": "string",
+            "enum": ["start", "top", "end", "bounce", "too_small", "other", "none"],
+        },
+        "start": {"type": "string"},
+        "top": {"type": "string"},
+        "end": {"type": "string"},
+        "reason": {"type": "string"},
+    },
+}
 
 SYSTEM_PROMPT = (
     '你是加密货币永续合约的行情复核员。特征库只收录"完整周期"：'
@@ -132,12 +153,15 @@ candidates AS (
     SELECT c.*,
            win.win_start,
            win.win_end,
+           coalesce(cl.attempts, 0) AS claim_attempts,
+           coalesce(cl.stage, 'initial') AS claim_stage,
            ROW_NUMBER() OVER (
                PARTITION BY c.symbol
                ORDER BY c.trigger_at DESC, c.id DESC
            ) AS sym_rank
     FROM library_cycles c
     LEFT JOIN earliest_by_sym e ON e.symbol = c.symbol
+    LEFT JOIN library_cycle_review_claims cl ON cl.cycle_id = c.id
     {binance_case_window_joins("e.earliest")}
     WHERE c.direction = 'up'
       AND c.status = 'complete'
@@ -149,6 +173,7 @@ candidates AS (
       AND c.snapshot_through >= win.win_end
       AND coalesce(c.evaluated_at, c.end_at) < $1::timestamptz
       AND NOT (c.id = ANY($3::bigint[]))
+      AND (cl.claimed_until IS NULL OR cl.claimed_until <= $4::timestamptz)
       AND NOT EXISTS (
           SELECT 1 FROM library_cycle_reviews r
           WHERE r.cycle_id = c.id
@@ -193,9 +218,35 @@ candidates AS (
 )
 SELECT * FROM candidates
 WHERE sym_rank = 1
-ORDER BY trigger_at DESC, id DESC
-LIMIT $4
+ORDER BY (claim_attempts > 0) DESC, trigger_at DESC, id DESC
+LIMIT $5
 """
+
+CLAIM_CYCLE_SQL = """
+INSERT INTO library_cycle_review_claims (
+    cycle_id, claimed_until, attempts, stage, state, updated_at
+) VALUES ($1, $2, 0, 'initial', '{}'::jsonb, now())
+ON CONFLICT (cycle_id) DO UPDATE
+SET claimed_until = EXCLUDED.claimed_until,
+    updated_at = now()
+WHERE library_cycle_review_claims.claimed_until IS NULL
+   OR library_cycle_review_claims.claimed_until <= $3::timestamptz
+RETURNING attempts, stage
+"""
+
+REQUEUE_CLAIM_SQL = """
+INSERT INTO library_cycle_review_claims (
+    cycle_id, claimed_until, attempts, stage, state, updated_at
+) VALUES ($1, NULL, $2, $3, $4::jsonb, now())
+ON CONFLICT (cycle_id) DO UPDATE
+SET claimed_until = NULL,
+    attempts = EXCLUDED.attempts,
+    stage = EXCLUDED.stage,
+    state = EXCLUDED.state,
+    updated_at = now()
+"""
+
+DELETE_CLAIM_SQL = "DELETE FROM library_cycle_review_claims WHERE cycle_id = $1"
 
 BARS_SQL = """
 SELECT hour, open, high, low, close
@@ -1379,6 +1430,7 @@ async def apply_review_decision(
                 cycle_id,
             )
             if existing is not None:
+                await conn.execute(DELETE_CLAIM_SQL, cycle_id)
                 return None
             if result.verdict == "error":
                 err_count = await conn.fetchval(
@@ -1387,6 +1439,7 @@ async def apply_review_decision(
                     cycle_id,
                 )
                 if err_count >= MAX_ERROR_ROWS:
+                    await conn.execute(DELETE_CLAIM_SQL, cycle_id)
                     return None
 
             old_bounds = snapshot_bounds(cycle)
@@ -1444,6 +1497,7 @@ async def apply_review_decision(
                 reviewed_at,
                 applied,
             )
+            await conn.execute(DELETE_CLAIM_SQL, cycle_id)
             return dict(review_row)
 
 
@@ -1596,6 +1650,39 @@ async def undo_review(
             return info
 
 
+async def _load_cycle_context(
+    conn: Any,
+    cycle: Mapping[str, Any],
+    now_utc: datetime,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Load bounded hourly bars (causal <= now_utc) and same-symbol neighbours."""
+    bar_lo = _as_utc(cycle["start_at"]) - WINDOW_PAD
+    nb_rows = [
+        dict(r)
+        for r in await conn.fetch(
+            NEIGHBOURS_SQL,
+            cycle["symbol"],
+            cycle["id"],
+            bar_lo,
+            _as_utc(cycle["top_at"]) + MAX_END_AFTER_TOP,
+        )
+    ]
+    bar_hi = min(now_utc, _as_utc(cycle["end_at"]) + WINDOW_PAD)
+    for nb in nb_rows:
+        if nb.get("status") == "rejected" and nb.get("end_at") is not None:
+            nb_hi = _as_utc(nb["end_at"]) + WINDOW_PAD
+            if nb_hi > bar_hi:
+                bar_hi = min(
+                    now_utc,
+                    nb_hi,
+                    _as_utc(cycle["top_at"]) + MAX_END_AFTER_TOP + WINDOW_PAD,
+                )
+    bar_rows = [
+        dict(r) for r in await conn.fetch(BARS_SQL, cycle["symbol"], bar_lo, bar_hi)
+    ]
+    return bar_rows, nb_rows
+
+
 async def _fetch_wave_inputs(
     db: Any,
     now_utc: datetime,
@@ -1612,42 +1699,344 @@ async def _fetch_wave_inputs(
     async with _acquire(db) as conn:
         async with conn.transaction(readonly=True):
             rows = await conn.fetch(
-                ELIGIBLE_CYCLES_SQL, cutoff, error_retry_before, excluded, limit
+                ELIGIBLE_CYCLES_SQL,
+                cutoff,
+                error_retry_before,
+                excluded,
+                now_utc,
+                limit,
             )
             items: list[
                 tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]
             ] = []
             for row in rows:
                 cycle = dict(row)
-                bar_lo = _as_utc(cycle["start_at"]) - WINDOW_PAD
-                nb_rows = [
-                    dict(r)
-                    for r in await conn.fetch(
-                        NEIGHBOURS_SQL,
-                        cycle["symbol"],
-                        cycle["id"],
-                        bar_lo,
-                        _as_utc(cycle["top_at"]) + MAX_END_AFTER_TOP,
-                    )
-                ]
-                bar_hi = min(now_utc, _as_utc(cycle["end_at"]) + WINDOW_PAD)
-                for nb in nb_rows:
-                    if nb.get("status") == "rejected" and nb.get("end_at") is not None:
-                        nb_hi = _as_utc(nb["end_at"]) + WINDOW_PAD
-                        if nb_hi > bar_hi:
-                            bar_hi = min(
-                                now_utc,
-                                nb_hi,
-                                _as_utc(cycle["top_at"])
-                                + MAX_END_AFTER_TOP
-                                + WINDOW_PAD,
-                            )
-                bar_rows = [
-                    dict(r)
-                    for r in await conn.fetch(BARS_SQL, cycle["symbol"], bar_lo, bar_hi)
-                ]
+                bar_rows, nb_rows = await _load_cycle_context(conn, cycle, now_utc)
                 items.append((cycle, bar_rows, nb_rows))
             return items
+
+
+def _serialize_validation_result(res: ValidationResult) -> dict[str, Any]:
+    return {
+        "valid": res.valid,
+        "verdict": res.verdict,
+        "error": res.error,
+        "reason": res.reason,
+        "new_bounds": dict(res.new_bounds) if res.new_bounds is not None else None,
+        "pivot_indices": (
+            list(res.pivot_indices) if res.pivot_indices is not None else None
+        ),
+        "validation_error": res.validation_error,
+        "downgraded_immaterial": res.downgraded_immaterial,
+    }
+
+
+def _deserialize_validation_result(raw: Mapping[str, Any]) -> ValidationResult:
+    piv = raw.get("pivot_indices")
+    pivot_indices = (
+        (int(piv[0]), int(piv[1]), int(piv[2]))
+        if isinstance(piv, (list, tuple)) and len(piv) == 3
+        else None
+    )
+    nb = raw.get("new_bounds")
+    return ValidationResult(
+        valid=bool(raw.get("valid")),
+        verdict=str(raw.get("verdict") or "invalid"),
+        error=str(raw.get("error") or "other"),
+        reason=str(raw.get("reason") or ""),
+        new_bounds=dict(nb) if isinstance(nb, Mapping) else None,
+        pivot_indices=pivot_indices,
+        validation_error=(
+            str(raw["validation_error"])
+            if raw.get("validation_error") is not None
+            else None
+        ),
+        downgraded_immaterial=bool(raw.get("downgraded_immaterial")),
+    )
+
+
+async def export_review_tasks(
+    db: Any,
+    limit: int,
+    *,
+    now: datetime | None = None,
+    lease_duration: timedelta = CLAIM_LEASE_DURATION,
+) -> list[dict[str, Any]]:
+    """Claim up to N eligible cycles with a lease and build prompts (no AI calls)."""
+    if limit <= 0:
+        return []
+    now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    cutoff = now_utc - FINAL_DELAY
+    error_retry_before = now_utc - ERROR_RETRY_COOLDOWN
+    lease_until = now_utc + lease_duration
+    exported: list[dict[str, Any]] = []
+
+    async with _acquire(db) as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+            rows = await conn.fetch(
+                ELIGIBLE_CYCLES_SQL, cutoff, error_retry_before, [], now_utc, limit
+            )
+            for row in rows:
+                cycle = dict(row)
+                claim = await conn.fetchrow(
+                    CLAIM_CYCLE_SQL, cycle["id"], lease_until, now_utc
+                )
+                if claim is None:
+                    continue
+                bar_rows, nb_rows = await _load_cycle_context(conn, cycle, now_utc)
+                user_prompt, _, _ = build_review_prompt(
+                    cycle, bar_rows, nb_rows, now=now_utc
+                )
+                exported.append(
+                    {
+                        "cycle_id": int(cycle["id"]),
+                        "symbol": str(cycle["symbol"]),
+                        "system_prompt": SYSTEM_PROMPT,
+                        "user_prompt": user_prompt,
+                        "prompt_version": PROMPT_VERSION,
+                        "attempt": int(claim["attempts"]) + 1,
+                        "stage": str(claim["stage"]),
+                    }
+                )
+    return exported
+
+
+async def apply_exported_responses(
+    db: Any,
+    items: Sequence[Mapping[str, Any]],
+    *,
+    now: datetime | None = None,
+    model: str = CLAUDE_REVIEW_MODEL,
+    venue: str = "binance",
+) -> dict[str, Any]:
+    """Validate and apply host JSON responses (or requeue retry/tie-breaker)."""
+    simulated_now = now is not None
+    now_utc = _as_utc(now) if simulated_now else datetime.now(timezone.utc)
+    reviewed_at_arg = now_utc if simulated_now else None
+
+    processed = 0
+    applied = 0
+    requeued = 0
+    skipped = 0
+    verdicts: dict[str, int] = {}
+    details: list[dict[str, Any]] = []
+
+    for item in items:
+        processed += 1
+        cycle_id = int(item["cycle_id"])
+        item_model = str(item.get("model") or model)
+
+        async with _acquire(db) as conn:
+            cycle_row = await conn.fetchrow(
+                "SELECT * FROM library_cycles WHERE id = $1", cycle_id
+            )
+            existing_non_err = await conn.fetchval(
+                "SELECT 1 FROM library_cycle_reviews "
+                "WHERE cycle_id = $1 AND verdict <> 'error'",
+                cycle_id,
+            )
+            if (
+                cycle_row is None
+                or cycle_row["status"] != "complete"
+                or cycle_row["end_at"] is None
+                or existing_non_err is not None
+            ):
+                await conn.execute(DELETE_CLAIM_SQL, cycle_id)
+                skipped += 1
+                details.append({"cycle_id": cycle_id, "action": "skipped"})
+                continue
+
+            cycle = dict(cycle_row)
+            claim = await conn.fetchrow(
+                "SELECT attempts, stage, state FROM library_cycle_review_claims "
+                "WHERE cycle_id = $1",
+                cycle_id,
+            )
+            bar_rows, nb_rows = await _load_cycle_context(conn, cycle, now_utc)
+
+        prev_attempts = int(claim["attempts"]) if claim is not None else 0
+        stage = str(claim["stage"]) if claim is not None else "initial"
+        raw_state = claim["state"] if claim is not None else {}
+        state = (
+            json.loads(raw_state)
+            if isinstance(raw_state, str)
+            else (dict(raw_state) if isinstance(raw_state, Mapping) else {})
+        )
+        calls: list[dict[str, Any]] = list(state.get("calls") or [])
+        attempt_num = prev_attempts + 1
+
+        if item.get("error") and item.get("response") is None:
+            err = str(item["error"])[:200]
+            calls.append({"exception": err, "attempt": attempt_num, "stage": stage})
+            err_res = ValidationResult(
+                False, "error", "other", "", validation_error=err
+            )
+            row = await apply_review_decision(
+                db,
+                cycle_id,
+                err_res,
+                {"calls": calls, "call_error": True},
+                now=now_utc,
+                reviewed_at=reviewed_at_arg,
+                model=item_model,
+                venue=venue,
+            )
+            if row is not None:
+                applied += 1
+                verdicts["error"] = verdicts.get("error", 0) + 1
+                details.append(
+                    {
+                        "cycle_id": cycle_id,
+                        "symbol": cycle["symbol"],
+                        "action": "applied",
+                        "verdict": "error",
+                        "error": err,
+                    }
+                )
+            else:
+                skipped += 1
+                details.append({"cycle_id": cycle_id, "action": "skipped"})
+            continue
+
+        _, pivots, bars = build_review_prompt(cycle, bar_rows, nb_rows, now=now_utc)
+        resp = item.get("response")
+        res = validate_and_snap_verdict(cycle, resp, pivots, bars, nb_rows, now=now_utc)
+        calls.append(
+            {
+                "response": resp,
+                "validation_error": res.validation_error,
+                "attempt": attempt_num,
+                "stage": stage,
+            }
+        )
+
+        def _enforce_baseline(
+            final_res: ValidationResult,
+            meta: dict[str, Any],
+        ) -> tuple[ValidationResult, dict[str, Any]]:
+            if final_res.verdict not in ("keep", "invalid"):
+                return final_res, meta
+            ok, fail_reason, fail_metrics = check_detector_baseline(cycle, bars)
+            if ok:
+                return final_res, meta
+            return (
+                ValidationResult(True, "reject", "rule_fail", fail_reason),
+                {
+                    **meta,
+                    "baseline_rule_fail": fail_metrics,
+                    "original_verdict": final_res.verdict,
+                },
+            )
+
+        if stage == "tiebreaker" and isinstance(state.get("first"), Mapping):
+            first = _deserialize_validation_result(state["first"])
+            if _tiebreaker_agrees(first, res):
+                final_res, meta = _enforce_baseline(
+                    first, {"calls": calls, "tiebreaker_agreed": True}
+                )
+            else:
+                kept = ValidationResult(
+                    True,
+                    "keep",
+                    "none",
+                    first.reason or "二次复核意见不一致，保持原划分。",
+                )
+                final_res, meta = _enforce_baseline(
+                    kept,
+                    {
+                        "calls": calls,
+                        "tiebreaker_disagreed": True,
+                        "initial_verdict": first.verdict,
+                    },
+                )
+        elif not res.valid:
+            if stage == "initial" and attempt_num < MAX_EXTERNAL_ATTEMPTS:
+                next_state = {"calls": calls}
+                async with _acquire(db) as conn:
+                    await conn.execute(
+                        REQUEUE_CLAIM_SQL,
+                        cycle_id,
+                        attempt_num,
+                        "invalid_retry",
+                        json.dumps(next_state, default=str, allow_nan=False),
+                    )
+                requeued += 1
+                details.append(
+                    {
+                        "cycle_id": cycle_id,
+                        "symbol": cycle["symbol"],
+                        "action": "requeue_invalid_retry",
+                        "next_attempt": attempt_num + 1,
+                        "validation_error": res.validation_error,
+                    }
+                )
+                continue
+            final_res, meta = _enforce_baseline(
+                res, {"calls": calls, "retried_invalid": True}
+            )
+        elif _needs_tiebreaker(cycle, res) and attempt_num < MAX_EXTERNAL_ATTEMPTS:
+            next_state = {
+                "calls": calls,
+                "first": _serialize_validation_result(res),
+            }
+            async with _acquire(db) as conn:
+                await conn.execute(
+                    REQUEUE_CLAIM_SQL,
+                    cycle_id,
+                    attempt_num,
+                    "tiebreaker",
+                    json.dumps(next_state, default=str, allow_nan=False),
+                )
+            requeued += 1
+            details.append(
+                {
+                    "cycle_id": cycle_id,
+                    "symbol": cycle["symbol"],
+                    "action": "requeue_tiebreaker",
+                    "next_attempt": attempt_num + 1,
+                    "initial_verdict": res.verdict,
+                }
+            )
+            continue
+        else:
+            final_res, meta = _enforce_baseline(res, {"calls": calls})
+
+        row = await apply_review_decision(
+            db,
+            cycle_id,
+            final_res,
+            meta,
+            now=now_utc,
+            reviewed_at=reviewed_at_arg,
+            model=item_model,
+            venue=venue,
+        )
+        if row is not None:
+            applied += 1
+            verdicts[final_res.verdict] = verdicts.get(final_res.verdict, 0) + 1
+            details.append(
+                {
+                    "cycle_id": cycle_id,
+                    "symbol": cycle["symbol"],
+                    "action": "applied",
+                    "verdict": final_res.verdict,
+                    "error": final_res.error,
+                    "reason": final_res.reason,
+                }
+            )
+        else:
+            skipped += 1
+            details.append({"cycle_id": cycle_id, "action": "skipped"})
+
+    return {
+        "processed": processed,
+        "applied": applied,
+        "requeued": requeued,
+        "skipped": skipped,
+        "verdicts": verdicts,
+        "details": details,
+    }
 
 
 async def run_pending(
@@ -1998,6 +2387,18 @@ def arguments(argv: Sequence[str] | None = None):
         ),
     )
     parser.add_argument(
+        "--export",
+        type=int,
+        default=None,
+        metavar="N",
+        help="claim up to N eligible cycles with a 20m lease and print JSONL prompts",
+    )
+    parser.add_argument(
+        "--apply-responses",
+        action="store_true",
+        help="read JSONL model responses from stdin, validate, and apply (no AI)",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="evaluate and print verdicts without writing to the database",
@@ -2019,18 +2420,34 @@ def arguments(argv: Sequence[str] | None = None):
 
 async def main(argv: Sequence[str] | None = None) -> int:
     args = arguments(argv)
+    if args.export is not None:
+        app_name = "cycle_review_export"
+    elif args.apply_responses:
+        app_name = "cycle_review_apply"
+    elif args.recheck:
+        app_name = "cycle_review_recheck"
+    else:
+        app_name = "cycle_review_backlog"
     pool = await asyncpg.create_pool(
         os.environ["DATABASE_URL"],
         min_size=1,
         max_size=max(2, min(args.concurrency, MAX_CONCURRENCY) + 2),
         server_settings={
-            "application_name": "cycle_review_recheck"
-            if args.recheck
-            else "cycle_review_backlog",
+            "application_name": app_name,
             "search_path": "bn,public",
         },
     )
     try:
+        if args.export is not None:
+            tasks = await export_review_tasks(pool, args.export)
+            for task in tasks:
+                print(json.dumps(task, ensure_ascii=False))
+            return 0
+        if args.apply_responses:
+            items = [json.loads(line) for line in sys.stdin if line.strip()]
+            report = await apply_exported_responses(pool, items)
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+            return 0
         if args.recheck:
             report = await recheck_reviews(pool, dry_run=args.dry_run)
         else:

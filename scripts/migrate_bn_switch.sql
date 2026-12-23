@@ -258,6 +258,17 @@ BEGIN
     END IF;
 END
 $bn_cycle_reviews_tbl$;
+DO $bn_cycle_review_claims_tbl$
+BEGIN
+    IF to_regclass('public.library_cycle_review_claims') IS NOT NULL THEN
+        CREATE TABLE IF NOT EXISTS bn.library_cycle_review_claims (
+            LIKE public.library_cycle_review_claims
+            INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+            INCLUDING CONSTRAINTS INCLUDING INDEXES
+        );
+    END IF;
+END
+$bn_cycle_review_claims_tbl$;
 
 -- Cycle watch & anchors
 CREATE TABLE IF NOT EXISTS bn.cycle_watch_squeeze (
@@ -464,6 +475,8 @@ BEGIN
                 'FOREIGN KEY (cycle_id) REFERENCES bn.library_cycles(id) ON DELETE CASCADE'),
             ('library_cycle_reviews', 'library_cycle_reviews_cycle_id_fkey',
                 'FOREIGN KEY (cycle_id) REFERENCES bn.library_cycles(id) ON DELETE SET NULL'),
+            ('library_cycle_review_claims', 'library_cycle_review_claims_cycle_id_fkey',
+                'FOREIGN KEY (cycle_id) REFERENCES bn.library_cycles(id) ON DELETE CASCADE'),
             ('cvd_backfill_progress', 'cvd_backfill_progress_day_fkey',
                 'FOREIGN KEY (day) REFERENCES bn.cvd_backfill_days(day) ON DELETE CASCADE')
         ) AS t(tbl, conname, def)

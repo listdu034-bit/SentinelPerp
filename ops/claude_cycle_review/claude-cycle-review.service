@@ -1,0 +1,25 @@
+[Unit]
+Description=SentinelPerp Binance AI Cycle Review Worker (Host Claude Code Subscription)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/root/ops-tools
+Environment=HOME=/root
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=COMPOSE_FILE=/root/SentinelPerp/docker-compose.yml
+Environment=EXPORT_BATCH=3
+Environment=PARALLEL=2
+Environment=CALL_TIMEOUT=600
+Environment=IDLE_SLEEP=600
+Environment=LIMIT_SLEEP=1800
+ExecStart=/root/ops-tools/claude_cycle_review.sh
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target
