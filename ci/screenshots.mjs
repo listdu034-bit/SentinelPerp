@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { deskChartFixture, deskFixture, deskLiveAutoFixture, deskLiveFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
-import { directionalCycles, directionalDetail, directionalOpenCycles, directionalRules, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
+import { directionalCycles, directionalDetail, directionalDetailBars, directionalOpenCycles, directionalRules, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 import {
   freshDeskChartFixture,
   freshDeskFixture,
@@ -244,6 +244,9 @@ try {
         }
         if (path === '/api/library/cycles/stats') return reply(isFresh ? freshDirectionalStats : directionalStats);
         if (path === '/api/library/cycles/1') return reply(directionalDetail);
+        if (path === '/api/library/cycles/1/bars') {
+          return reply(directionalDetailBars(url.searchParams.get('tf') || '1h'));
+        }
         if (path === '/api/settings/ai-config/status') return reply({ configured: true, ai_enabled: true, provider: 'deepseek', model: 'deepseek-v4-pro', base_url: 'https://api.deepseek.com/v1', masked_api_key: '••••demo', embeddings_enabled: false });
         if (path === '/api/exchanges' && request.method() === 'GET') return reply(exchangeFixture(evidence.stage !== 'account-empty'));
         if (path === '/api/exchanges/okx/account' && request.method() === 'GET' && url.searchParams.get('env') === 'live') {
@@ -866,7 +869,7 @@ try {
         await page.clock.setFixedTime(new Date(profile.now));
         for (const [scenario, path, ready] of [
           ['list', '/library', width === 390 ? '.cycle-card' : '.cycle-table-wrap tbody tr'],
-          ['detail', '/library/cycles/1', '.cycle-chart-plot svg'],
+          ['detail', '/library/cycles/1', '.cycle-bars-chart canvas'],
         ]) {
           evidence.stage = `directional-cycles-${scenario}`;
           await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
@@ -924,20 +927,25 @@ try {
             await strip.getByText('事后', { exact: true }).waitFor();
             await strip.getByText('F2 阶梯阴跌', { exact: true }).waitFor();
             await strip.getByText('反抽 ≥8%', { exact: true }).waitFor();
-            const price = page.locator('.cycle-chart-price .cycle-chart-plot');
-            const volume = page.locator('.cycle-chart-plot').nth(1);
-            if ((await price.boundingBox()).height <= 2 * (await volume.boundingBox()).height) {
+            const price = page.locator('.cycle-bars-pane-price .cycle-bars-canvas');
+            const oi = page.locator('.cycle-bars-pane .cycle-bars-canvas').nth(1);
+            if ((await price.boundingBox()).height <= 2 * (await oi.boundingBox()).height) {
               throw new Error('Price panel must be the tallest');
             }
-            await price.getByText('见顶', { exact: true }).waitFor();
+            for (const label of ['1分钟', '15分钟', '1小时', '1天']) {
+              await page.getByRole('button', { name: label, exact: true }).waitFor();
+            }
+            if (await page.getByRole('button', { name: '1小时', exact: true }).getAttribute('aria-pressed') !== 'true') {
+              throw new Error('Expected 1小时 timeframe to be selected by default');
+            }
+            const rangeText = await page.locator('.cycle-bars-range').innerText();
+            if (!rangeText.includes('北京时间') || !rangeText.includes('共 30 天')) {
+              throw new Error(`Unexpected cycle chart range text: ${rangeText}`);
+            }
+            await page.locator('.cycle-bars-readout').getByText('大户持仓比').waitFor();
             const phaseTable = page.getByRole('table', { name: '阶段数据' });
             if (await phaseTable.locator('tbody tr').count() !== 5) throw new Error('Expected five phase rows');
             await page.getByRole('heading', { name: 'AI 分析' }).waitFor();
-            const plot = page.locator(ready).first();
-            await plot.hover({ position: { x: Math.floor((await plot.boundingBox()).width * .65), y: 24 } });
-            await page.getByRole('tooltip').getByText('大户持仓比').waitFor();
-            if (await page.locator('.cycle-crosshair').count() !== 6) throw new Error('Directional crosshair is out of sync');
-            await page.mouse.move(0, 0);
           }
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
             throw new Error('Directional cycle page horizontal overflow');

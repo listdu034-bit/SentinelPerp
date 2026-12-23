@@ -199,6 +199,61 @@ export const directionalDetail = {
   analysis_error: null, legacy_analysis: null,
 };
 
+export function directionalDetailBars(tf = '1h') {
+  const stepSec = tf === '1d' ? 86400 : tf === '15m' ? 900 : tf === '1m' ? 60 : 3600;
+  const winStartMs = Date.parse('2026-11-01T00:00:00Z');
+  const winEndMs = Date.parse('2026-12-01T00:00:00Z');
+  const totalSec = Math.floor((winEndMs - winStartMs) / 1000);
+  const count = tf === '1m' ? 720 : Math.floor(totalSec / stepSec) + 1;
+  const startSec = Math.floor(winStartMs / 1000);
+  const bars = {
+    t: [], o: [], h: [], l: [], c: [],
+    volume_usd: [], buy_volume_usd: [], sell_volume_usd: [],
+    oi_usd: [], funding_bps: [], account_ls: [], top_position_ls: [],
+    long_liq_usd: [], short_liq_usd: [], is_final: [],
+  };
+  for (let i = 0; i < count; i += 1) {
+    const sec = startSec + i * stepSec;
+    const hr = (sec * 1000 - origin) / hour;
+    const clampedHr = Math.max(0, Math.min(low + 24, hr));
+    const close = priceAt(clampedHr) + Math.sin(i * 0.42) * 0.004;
+    const open = priceAt(Math.max(0, clampedHr - stepSec / 3600)) + Math.sin((i - 1) * 0.42) * 0.004;
+    const pulse = Math.exp(-Math.abs(clampedHr - top) / 18);
+    const vol = 80000 + 950000 * pulse * (0.3 + 0.7 * Math.abs(Math.sin(i * 0.33)));
+    bars.t.push(sec);
+    bars.o.push(open);
+    bars.h.push(Math.max(open, close) + 0.0028);
+    bars.l.push(Math.min(open, close) - 0.002);
+    bars.c.push(close);
+    bars.volume_usd.push(vol);
+    bars.buy_volume_usd.push(vol * 0.54);
+    bars.sell_volume_usd.push(vol * 0.46);
+    bars.oi_usd.push(7.5e6 + 8e6 * Math.exp(-Math.abs(clampedHr - top) / 70) + 380000 * Math.sin(i * 0.19));
+    bars.funding_bps.push(-0.6 + 8 * pulse + Math.sin(i * 0.22));
+    bars.account_ls.push(0.91 + 0.54 * pulse + 0.04 * Math.sin(i * 0.22));
+    bars.top_position_ls.push(1.11 + 0.51 * Math.exp(-Math.abs(clampedHr - trigger) / 36) + 0.04 * Math.cos(i * 0.19));
+    bars.long_liq_usd.push(clampedHr > top && i % 7 === 0 ? 18000 * Math.exp(-(clampedHr - top) / 55) : 0);
+    bars.short_liq_usd.push(clampedHr < top && i % 4 === 0 ? 13500 * pulse : 0);
+    bars.is_final.push(true);
+  }
+  return {
+    cycle_id: directionalDetail.id,
+    symbol: directionalDetail.symbol,
+    status: directionalDetail.status,
+    tf,
+    window_start: new Date(winStartMs).toISOString(),
+    window_end: new Date(winEndMs).toISOString(),
+    data_days: 30,
+    marks: {
+      start_at: directionalDetail.start_at,
+      top_at: directionalDetail.top_at,
+      low_at: directionalDetail.low_at,
+    },
+    count: bars.t.length,
+    bars,
+  };
+}
+
 export const directionalOpenCycles = {
   cycles: [
     {

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { m2Http } from '../m2';
-import CycleChart from '../signal/CycleChart';
+import CycleBarsChart from '../signal/CycleBarsChart';
 import { CycleTypeTag, FallTypeTag } from './DirectionalCycles';
 import {
   PRE_LIVE_DATA_NOTE,
@@ -252,7 +252,7 @@ export default function DirectionalCycleDetail() {
             <div key={label}><dt>{label}</dt><dd><time dateTime={time}>{localMinute(time)}</time></dd></div>
           )}</dl>
         </header>
-        <CycleChart cycle={cycle} windowStart={cycle.window_start} windowEnd={cycle.window_end} />
+        <CycleBarsChart cycle={cycle} />
         <CycleProfile cycle={cycle} />
         <section className="sg-panel cycle-panel cycle-story">
           <header><h2>AI 分析</h2><button className="sg-button" type="button" disabled={busy || regenerate.isPending}

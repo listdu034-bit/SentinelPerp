@@ -4,13 +4,69 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MockAdapter from 'axios-mock-adapter';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+const chartMocks = vi.hoisted(() => ({
+  instances: [] as {
+    setData: ReturnType<typeof vi.fn>[];
+    setMarkers: ReturnType<typeof vi.fn>;
+    fitContent: ReturnType<typeof vi.fn>;
+    applyTimeOptions: ReturnType<typeof vi.fn>;
+    remove: ReturnType<typeof vi.fn>;
+  }[],
+}));
+
+vi.mock('lightweight-charts', () => ({
+  ColorType: { Solid: 'solid' },
+  TickMarkType: { Year: 0, Month: 1, DayOfMonth: 2, Time: 3, TimeWithSeconds: 4 },
+  createChart: () => {
+    const setDataCalls: ReturnType<typeof vi.fn>[] = [];
+    const setMarkers = vi.fn();
+    const fitContent = vi.fn();
+    const applyTimeOptions = vi.fn();
+    const remove = vi.fn();
+    chartMocks.instances.push({
+      setData: setDataCalls,
+      setMarkers,
+      fitContent,
+      applyTimeOptions,
+      remove,
+    });
+    const makeSeries = (withMarkers = false) => {
+      const setData = vi.fn();
+      setDataCalls.push(setData);
+      return withMarkers ? { setData, setMarkers } : { setData };
+    };
+    return {
+      addCandlestickSeries: () => makeSeries(true),
+      addHistogramSeries: () => makeSeries(),
+      addLineSeries: () => makeSeries(),
+      priceScale: () => ({ applyOptions: vi.fn() }),
+      timeScale: () => ({
+        fitContent,
+        applyOptions: applyTimeOptions,
+        setVisibleLogicalRange: vi.fn(),
+        subscribeVisibleLogicalRangeChange: vi.fn(),
+        unsubscribeVisibleLogicalRangeChange: vi.fn(),
+      }),
+      subscribeCrosshairMove: vi.fn(),
+      unsubscribeCrosshairMove: vi.fn(),
+      setCrosshairPosition: vi.fn(),
+      clearCrosshairPosition: vi.fn(),
+      applyOptions: vi.fn(),
+      remove,
+    };
+  },
+}));
+
 import { LegacyCaseRedirect } from '../App';
 import { m2Http } from '../m2';
 import {
   phases,
   riseTypeLabels,
   topTypeLabels,
+  type BarTf,
   type Cycle,
+  type CycleBarsResponse,
   type CycleDetail,
   type CycleStats,
   type LibraryRulesResponse,
@@ -52,11 +108,60 @@ const stats: CycleStats = {
   as_of: '2026-12-13T00:00:00Z',
 };
 
+function makeBarsResponse(
+  overrides: Partial<CycleBarsResponse> = {},
+): CycleBarsResponse {
+  const tf: BarTf = overrides.tf ?? '1h';
+  const t0 = Math.floor(Date.parse('2026-11-20T08:00:00Z') / 1000);
+  const t1 = Math.floor(Date.parse('2026-12-04T00:00:00Z') / 1000);
+  const t2 = Math.floor(Date.parse('2026-12-05T00:00:00Z') / 1000);
+  const t3 = Math.floor(Date.parse('2026-12-13T00:00:00Z') / 1000);
+  const t4 = Math.floor(Date.parse('2026-12-20T08:00:00Z') / 1000);
+  return {
+    cycle_id: 1,
+    symbol: 'BICO-USDT-SWAP',
+    status: 'complete',
+    tf,
+    window_start: '2026-11-20T08:00:00Z',
+    window_end: '2026-12-20T08:00:00Z',
+    data_days: 30,
+    marks: {
+      start_at: cycle.start_at,
+      top_at: cycle.top_at,
+      low_at: cycle.low_at,
+    },
+    count: 5,
+    bars: {
+      t: [t0, t1, t2, t3, t4],
+      o: [0.9, 0.95, 1.2, 1.05, 1.02],
+      h: [0.95, 1.05, 1.5, 1.12, 1.08],
+      l: [0.88, 0.92, 1.1, 0.98, 1.0],
+      c: [0.92, 1.02, 1.4, 1.01, 1.05],
+      volume_usd: [100000, 150000, 200000, 140000, 120000],
+      buy_volume_usd: [55000, 80000, 110000, 68000, 62000],
+      sell_volume_usd: [45000, 70000, 90000, 72000, 58000],
+      oi_usd: [400000, 440000, 500000, 450000, 420000],
+      funding_bps: [1.0, 1.5, 2.0, -0.2, -0.5],
+      account_ls: [1.1, 1.05, 1.0, 1.08, 1.1],
+      top_position_ls: [1.0, 1.06, 1.1, 1.04, 1.0],
+      long_liq_usd: [0, 200, 1200, 500, 0],
+      short_liq_usd: [0, 800, 3400, 100, 0],
+      is_final: [true, true, true, true, true],
+    },
+    ...overrides,
+  };
+}
+
 let mock: MockAdapter;
 let client: QueryClient;
 beforeEach(() => {
+  chartMocks.instances.length = 0;
   mock = new MockAdapter(m2Http);
   mock.onGet('/library/cycles/stats').reply(200, stats);
+  mock.onGet('/library/cycles/1/bars').reply(config => {
+    const tf = (config.params?.tf as BarTf | undefined) ?? '1h';
+    return [200, makeBarsResponse({ tf })];
+  });
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
 });
 afterEach(() => { cleanup(); client.clear(); mock.restore(); });
@@ -300,6 +405,7 @@ it('shows 判错了 button only on Binance complete detail and submits optional 
   cleanup();
   client.clear();
   mock.reset();
+  mock.onGet('/library/cycles/1/bars').reply(200, makeBarsResponse());
   mock.onGet('/library/cycles/1').replyOnce(200, {
     ...detail,
     venue: 'binance',
@@ -793,58 +899,66 @@ it('shows 等待补足 7 天 badge on open tab rows with padding_until only', as
   expect(within(rows[1]).queryByText('等待补足 7 天')).toBeNull();
 });
 
-it('expands CycleChart x-range to cover window_start..window_end when present', async () => {
-  const sampleHourly = [
-    {
-      hour: '2026-12-01T06:00:00Z',
-      open: 0.9, high: 0.95, low: 0.88, close: 0.92,
-      volume_usd: 100000, oi_usd: 400000, funding_bps: 1.0,
-      account_ls_last: 1.1, top_position_ls_last: 1.0,
-      long_liq_usd: 0, short_liq_usd: 0,
-    },
-    {
-      hour: '2026-12-05T00:00:00Z',
-      open: 1.2, high: 1.5, low: 1.1, close: 1.4,
-      volume_usd: 200000, oi_usd: 500000, funding_bps: 2.0,
-      account_ls_last: 1.0, top_position_ls_last: 1.1,
-      long_liq_usd: 0, short_liq_usd: 0,
-    },
-    {
-      hour: '2026-12-17T06:00:00Z',
-      open: 1.02, high: 1.08, low: 1.0, close: 1.05,
-      volume_usd: 120000, oi_usd: 420000, funding_bps: 1.0,
-      account_ls_last: 1.1, top_position_ls_last: 1.0,
-      long_liq_usd: 0, short_liq_usd: 0,
-    },
-  ];
-  const paddedDetail: CycleDetail = {
-    ...detail,
-    window_start: '2026-12-01T06:00:00Z',
-    window_end: '2026-12-17T06:00:00Z',
-    hourly: sampleHourly,
-  };
-  mock.onGet('/library/cycles/1').reply(200, paddedDetail);
-  mountDetail();
-  const priceSvg = await screen.findByRole('img', { name: '价格' });
-  const xs = Array.from(priceSvg.querySelectorAll('g line')).map(el =>
-    Number(el.getAttribute('x1')),
-  );
-  expect(xs).toHaveLength(3);
-  expect(Math.min(...xs)).toBeGreaterThan(0);
-  expect(Math.max(...xs)).toBeLessThan(1000);
-  const axis = document.querySelectorAll('.cycle-chart-axis time');
-  expect(axis[0].textContent).toBe('2026-12-01');
-  expect(axis[2].textContent).toBe('2026-12-17');
+it('renders CycleBarsChart timeframe buttons, switches tf, and displays the Beijing date line', async () => {
+  mock.onGet('/library/cycles/1').reply(200, { ...detail, venue: 'binance' });
+  mock.onGet('/library/cycles/1/bars').reply(config => {
+    const tf = (config.params?.tf as BarTf | undefined) ?? '1h';
+    if (tf === '1d') {
+      return [
+        200,
+        makeBarsResponse({
+          tf: '1d',
+          window_start: '2026-12-08T08:00:00Z',
+          window_end: '2026-12-20T08:00:00Z',
+          data_days: 12,
+        }),
+      ];
+    }
+    return [200, makeBarsResponse({ tf })];
+  });
 
-  // Without window_start/window_end, default [pre[0], low_at + 24.5h] bounds stay unchanged
-  cleanup();
-  client.clear();
-  mock.onGet('/library/cycles/1').reply(200, { ...detail, hourly: sampleHourly });
   mountDetail();
-  const defaultSvg = await screen.findByRole('img', { name: '价格' });
-  const defaultXs = Array.from(defaultSvg.querySelectorAll('g line')).map(el =>
-    Number(el.getAttribute('x1')),
-  );
-  expect(Math.min(...defaultXs)).toBeLessThan(0);
-  expect(Math.max(...defaultXs)).toBeGreaterThan(1000);
+
+  // Default 1小时 selected and full 30-day Beijing range shown
+  const btn1h = await screen.findByRole('button', { name: '1小时' });
+  expect(btn1h.getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('button', { name: '1分钟' }).getAttribute('aria-pressed')).toBe('false');
+  expect(screen.getByRole('button', { name: '15分钟' }).getAttribute('aria-pressed')).toBe('false');
+  expect(screen.getByRole('button', { name: '1天' }).getAttribute('aria-pressed')).toBe('false');
+
+  const rangeLine = await screen.findByLabelText('图表时间范围');
+  expect(rangeLine.textContent).toBe('2026-11-20 16:00 → 2026-12-20 16:00（北京时间，共 30 天）');
+
+  expect(
+    mock.history.get.filter(r => r.url === '/library/cycles/1/bars').map(r => r.params),
+  ).toEqual([{ tf: '1h' }]);
+  expect(chartMocks.instances).toHaveLength(5);
+  const markerTexts = (chartMocks.instances[0].setMarkers.mock.calls.at(-1)?.[0] ?? [])
+    .map((m: { text: string }) => m.text);
+  expect(markerTexts).toEqual(['起涨', '见顶', '跌完']);
+
+  // Switch to 15分钟
+  fireEvent.click(screen.getByRole('button', { name: '15分钟' }));
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: '15分钟' }).getAttribute('aria-pressed')).toBe('true');
+    expect(
+      mock.history.get.filter(r => r.url === '/library/cycles/1/bars').at(-1)?.params,
+    ).toEqual({ tf: '15m' });
+  });
+
+  // Switch to 1天 -> displays fewer-days Beijing caption
+  fireEvent.click(screen.getByRole('button', { name: '1天' }));
+  await waitFor(() => {
+    expect(screen.getByLabelText('图表时间范围').textContent).toBe(
+      '2026-12-08 16:00 → 2026-12-20 16:00（北京时间，数据只有 12 天）',
+    );
+  });
+
+  // Switch to 1分钟
+  fireEvent.click(screen.getByRole('button', { name: '1分钟' }));
+  await waitFor(() => {
+    expect(
+      mock.history.get.filter(r => r.url === '/library/cycles/1/bars').at(-1)?.params,
+    ).toEqual({ tf: '1m' });
+  });
 });
