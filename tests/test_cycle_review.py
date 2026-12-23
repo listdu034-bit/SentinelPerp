@@ -1197,7 +1197,13 @@ async def test_gate_reverse_chronological_and_extend_across_rejected_bounce(rev_
     order_seen: list[str] = []
 
     async def mock_ai(cfg, prompt, timeout):
-        if "顶 12-02 20:00 140" in prompt:  # Cycle 2 (UTC 12-02 12:00 = BJT 20:00)
+        # Match only the current-cycle header line (not the neighbours block!)
+        current_line = next(
+            line for line in prompt.splitlines() if line.startswith("程序当前划分：")
+        )
+        if (
+            "顶 12-02 20:00 140" in current_line
+        ):  # Cycle 2 (UTC 12-02 12:00 = BJT 20:00)
             order_seen.append("c2")
             return {
                 "verdict": "reject",
@@ -1207,6 +1213,7 @@ async def test_gate_reverse_chronological_and_extend_across_rejected_bounce(rev_
                 "end": "",
                 "reason": "下跌途中的反抽",
             }
+        assert "顶 12-01 20:00 160" in current_line
         order_seen.append("c1")
         assert "[rejected]" in prompt
         # Find exact pivot numbers for P(start=h0), P(top=h12), P(end=h48)
@@ -1232,7 +1239,22 @@ async def test_gate_reverse_chronological_and_extend_across_rejected_bounce(rev_
         conn, _bn_settings(), provider=mock_ai, now=now, concurrency=2
     )
     assert report["processed"] == 2
+    assert [d["cycle_id"] for d in report["details"]] == [c2["id"], c1["id"]]
     assert order_seen == ["c2", "c1"]
+
+    # Second tick must be a complete no-op (never re-picks reviewed cycles)
+    report2 = await run_pending(
+        conn, _bn_settings(), provider=mock_ai, now=now, concurrency=2
+    )
+    assert report2["processed"] == 0
+    assert order_seen == ["c2", "c1"]
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_reviews WHERE cycle_id = ANY($1)",
+            [c1["id"], c2["id"]],
+        )
+        == 2
+    )
 
     c2_after = await conn.fetchrow(
         "SELECT status FROM bn.library_cycles WHERE id = $1", c2["id"]
