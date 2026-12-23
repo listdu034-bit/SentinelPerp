@@ -151,15 +151,12 @@ function buildFallbackBars(cycle: CycleDetail): CycleBarsResponse | null {
     l: [],
     c: [],
     volume_usd: [],
-    buy_volume_usd: [],
-    sell_volume_usd: [],
     oi_usd: [],
     funding_bps: [],
     account_ls: [],
     top_position_ls: [],
     long_liq_usd: [],
     short_liq_usd: [],
-    is_final: [],
   };
   for (const row of cycle.hourly) {
     const sec = Math.floor(Date.parse(row.hour) / 1000);
@@ -170,15 +167,12 @@ function buildFallbackBars(cycle: CycleDetail): CycleBarsResponse | null {
     bars.l.push(row.low);
     bars.c.push(row.close);
     bars.volume_usd.push(row.volume_usd);
-    bars.buy_volume_usd.push(null);
-    bars.sell_volume_usd.push(null);
     bars.oi_usd.push(row.oi_usd);
     bars.funding_bps.push(row.funding_bps);
     bars.account_ls.push(row.account_ls_last);
     bars.top_position_ls.push(row.top_position_ls_last);
     bars.long_liq_usd.push(row.long_liq_usd);
     bars.short_liq_usd.push(row.short_liq_usd);
-    bars.is_final.push(true);
   }
   if (!bars.t.length) return null;
   const firstIso = cycle.window_start ?? cycle.hourly[0].hour;
