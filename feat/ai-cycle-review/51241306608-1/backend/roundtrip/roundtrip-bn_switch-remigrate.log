@@ -1,0 +1,104 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_switch.sql:8: NOTICE:  schema "bn" already exists, skipping
+CREATE SCHEMA
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+DO
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+   create_hypertable    
+------------------------
+ (39,bn,quality_logs,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1047
+(1 row)
+
+CREATE TABLE
+    create_hypertable    
+-------------------------
+ (40,bn,feed_episodes,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1048
+(1 row)
+
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+           create_hypertable           
+---------------------------------------
+ (41,bn,mark_index_candle_revisions,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1049
+(1 row)
+
+CREATE TABLE
+        create_hypertable         
+----------------------------------
+ (42,bn,trade_repaired_minutes,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1050
+(1 row)
+
+CREATE TABLE
+      create_hypertable      
+-----------------------------
+ (43,bn,trade_notional_1m,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1051
+(1 row)
+
+DO
+DO
+COMMIT
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1052
+(1 row)
+
