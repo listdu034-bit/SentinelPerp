@@ -3754,3 +3754,138 @@ async def test_recheck_scans_applied_adjust_for_rebound_and_apply_exported_rebou
     assert exp_rev["error"] == "rebound"
     assert "0.0519" in exp_rev["reason"]
     assert "0.058" in exp_rev["reason"]
+
+
+async def test_binance_completed_routes_hide_unreviewed_cycles_and_keep_open_unchanged(
+    rev_db,
+):
+    """Binance 已完成 list/stats/detail show only applied keep/adjust reviews."""
+    import httpx
+    from fastapi import FastAPI
+
+    from backend.api.dependencies import get_db
+    from backend.api.routes.library_cycles import router
+
+    conn, symbols, _ = rev_db
+    syms = {
+        k: f"HIDE{k.upper()}-{uuid4().hex[:5]}-USDT-SWAP"
+        for k in (
+            "keep",
+            "adj",
+            "unrev",
+            "err",
+            "inv",
+            "unapp",
+            "rej",
+            "open_ok",
+            "open_reb",
+        )
+    }
+    symbols.extend(syms.values())
+
+    t0 = LIVE_HOURLY_START + 48 * HOUR
+    bars = [*(_bar(t0, h, 100.0) for h in range(-120, 0)), *_wave_bars(t0)]
+    for sym in syms.values():
+        await _write_hourly(conn, sym, bars)
+
+    async def _seed(
+        sym: str, *, extreme_price: float = 160.0, status: str = "complete"
+    ):
+        return await _insert_complete_cycle(
+            conn,
+            sym,
+            start_at=t0,
+            start_price=100.0,
+            trigger_at=t0 + 4 * HOUR,
+            extreme_at=t0 + 12 * HOUR,
+            extreme_price=extreme_price,
+            low_at=t0 + 24 * HOUR,
+            low_price=110.0,
+            end_at=t0 + 24 * HOUR,
+            evaluated_at=t0 + 72 * HOUR,
+            copied_through=t0 + 200 * HOUR,
+            snapshot_through=t0 + 200 * HOUR,
+            status=status,
+        )
+
+    c_keep = await _seed(syms["keep"], extreme_price=160.0)  # +60%
+    c_adj = await _seed(syms["adj"], extreme_price=250.0)  # +150%
+    c_unrev = await _seed(syms["unrev"], extreme_price=160.0)
+    c_err = await _seed(syms["err"], extreme_price=160.0)
+    c_inv = await _seed(syms["inv"], extreme_price=160.0)
+    c_unapp = await _seed(syms["unapp"], extreme_price=160.0)
+    c_rej = await _seed(syms["rej"], extreme_price=160.0, status="rejected")
+
+    for cyc, sym, verdict, applied in (
+        (c_keep, syms["keep"], "keep", True),
+        (c_adj, syms["adj"], "adjust", True),
+        (c_err, syms["err"], "error", False),
+        (c_inv, syms["inv"], "invalid", False),
+        (c_unapp, syms["unapp"], "keep", False),
+        (c_rej, syms["rej"], "reject", True),
+    ):
+        await conn.execute(
+            "INSERT INTO bn.library_cycle_reviews "
+            "(cycle_id, symbol, trigger_at, verdict, error, model, "
+            "prompt_version, applied) VALUES "
+            "($1, $2, $3, $4, 'none', 'claude-opus-5-5', 'cycle-review-v4', $5)",
+            cyc["id"],
+            sym,
+            cyc["trigger_at"],
+            verdict,
+            applied,
+        )
+
+    # Open cycles: one passed Decision 64 gate, one gated rebound (open unchanged)
+    for sym, prior_hi, brk in (
+        (syms["open_ok"], 100.0, t0 + 4 * HOUR),
+        (syms["open_reb"], 200.0, None),
+    ):
+        await conn.execute(
+            """
+            INSERT INTO bn.library_cycles (
+                symbol, direction, kind, status,
+                start_at, start_price, trigger_at,
+                extreme_at, extreme_price, evaluated_at,
+                move_pct, prior_high_close, breakout_at, sources
+            ) VALUES (
+                $1, 'up', 'fast', 'open',
+                $2, 100.0, $3,
+                $4, 160.0, $4,
+                0.6, $5, $6, ARRAY['detector']
+            )
+            """,
+            sym,
+            t0,
+            t0 + 4 * HOUR,
+            t0 + 12 * HOUR,
+            prior_hi,
+            brk,
+        )
+
+    app = FastAPI()
+    app.state.settings = SimpleNamespace(venue="binance")
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: conn
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        listed = (await client.get("/library/cycles")).json()
+        assert listed["total"] == 2
+        assert {item["id"] for item in listed["cycles"]} == {
+            c_keep["id"],
+            c_adj["id"],
+        }
+
+        stats = (await client.get("/library/cycles/stats")).json()
+        assert stats["total"] == 2
+        assert sum(b["count"] for b in stats["by_rise"]) == 2
+        assert stats["open"]["total"] == 1
+
+        assert (await client.get(f"/library/cycles/{c_keep['id']}")).status_code == 200
+        assert (await client.get(f"/library/cycles/{c_adj['id']}")).status_code == 200
+        for hidden in (c_unrev, c_err, c_inv, c_unapp, c_rej):
+            assert (
+                await client.get(f"/library/cycles/{hidden['id']}")
+            ).status_code == 404
