@@ -231,12 +231,13 @@ def test_validate_and_snap_crash_wick_higher_high_and_bounds():
     pivs = zigzag(bar_tuples)
     cyc = _sample_cycle(t0)
 
-    # 1) Crash wick before top -> start_undercut_before_top
-    wick_bars = [
-        (h, o, hi, 80.0 if h == t0 + 6 * HOUR else lo, c)
+    # 1) Non-wick undercut before top -> start_undercut_before_top;
+    #    pure lower-wick bar before top is IGNORED by start_undercut_before_top.
+    real_undercut_bars = [
+        (h, 82.0, 84.0, 80.0, 81.0) if h == t0 + 6 * HOUR else (h, o, hi, lo, c)
         for h, o, hi, lo, c in bar_tuples
     ]
-    res_wick = validate_and_snap_verdict(
+    res_undercut = validate_and_snap_verdict(
         cyc,
         {
             "verdict": "adjust",
@@ -247,10 +248,30 @@ def test_validate_and_snap_crash_wick_higher_high_and_bounds():
             "reason": "x",
         },
         pivs,
-        wick_bars,
+        real_undercut_bars,
     )
-    assert res_wick.valid is False
-    assert res_wick.validation_error == "start_undercut_before_top"
+    assert res_undercut.valid is False
+    assert res_undercut.validation_error == "start_undercut_before_top"
+
+    lower_wick_mid_bars = [
+        (h, o, hi, 80.0 if h == t0 + 6 * HOUR else lo, c)
+        for h, o, hi, lo, c in bar_tuples
+    ]
+    res_wick_ignored = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "end",
+            "start": "P1",
+            "top": "P2",
+            "end": "P5",
+            "reason": "x",
+        },
+        pivs,
+        lower_wick_mid_bars,
+    )
+    assert res_wick_ignored.valid is True
+    assert res_wick_ignored.verdict == "adjust"
 
     # 2) Non-wick higher high inside [start, end] > snapped_top * 1.005
     spike_bars = [
@@ -851,6 +872,127 @@ async def test_evaluate_cycle_retry_on_invalid_and_high_risk_tiebreaker():
     assert meta_tb_err["call_error"] is True
 
 
+async def test_baseline_rule_check_rejects_og_wick_and_towns_close_failures():
+    """Fix 2 items 1-2: OG wick and TOWNS close failures become reject rule_fail."""
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    now = t0 + 100 * HOUR
+
+    # 1) OG #508-like one-hour wick: start 1.334 is a lower wick (body ~1.45),
+    #    close rise is ~9% (<20%), AI adjust moves start >48h earlier -> invalid ->
+    #    baseline rule check rejects with error='rule_fail' and keeps AI raw.
+    og_bars = [
+        _bar(t0, -60, 1.20),
+        _bar(t0, -1, 1.45),
+        _bar(t0, 0, 1.58, open_p=1.45, high=1.707, low=1.334),  # lower wick, +9% close
+        _bar(t0, 6, 1.44),
+    ]
+    og_cycle = {
+        "id": 508,
+        "symbol": "OG-USDT-SWAP",
+        "status": "complete",
+        "start_at": t0,
+        "start_price": 1.334,
+        "trigger_at": t0,
+        "extreme_at": t0,
+        "extreme_price": 1.707,
+        "top_at": t0,
+        "top_price": 1.707,
+        "low_at": t0 + 6 * HOUR,
+        "low_price": 1.44,
+        "end_at": t0 + 6 * HOUR,
+        "rise_pct": 28.0,
+        "fall_pct": 15.6,
+    }
+
+    async def og_ai(cfg, prompt, timeout):
+        return {
+            "verdict": "adjust",
+            "error": "start",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "往前找更早起点",
+        }
+
+    res_og, meta_og = await evaluate_cycle_with_ai(
+        og_cycle, og_bars, [], None, og_ai, now=now
+    )
+    assert res_og.valid is True
+    assert res_og.verdict == "reject"
+    assert res_og.error == "rule_fail"
+    assert "起涨点是插针" in res_og.reason
+    assert "9%" in res_og.reason
+    assert meta_og["original_verdict"] == "invalid"
+    assert len(meta_og["calls"]) == 2
+
+    # 2) TOWNS #472-like close failure: AI returns keep (or invalid), but detector
+    #    bounds only rise 12% on closes (<20%) -> reject rule_fail.
+    towns_bars = [
+        _bar(t0, 0, 100.0, open_p=100.0, high=101.0, low=99.0),
+        _bar(
+            t0, 6, 112.0, open_p=108.0, high=135.0, low=107.0
+        ),  # wick high, +12% close
+        _bar(t0, 12, 100.0, open_p=101.0, high=102.0, low=99.0),
+    ]
+    towns_cycle = {
+        "id": 472,
+        "symbol": "TOWNS-USDT-SWAP",
+        "status": "complete",
+        "start_at": t0,
+        "start_price": 99.0,
+        "trigger_at": t0 + 2 * HOUR,
+        "extreme_at": t0 + 6 * HOUR,
+        "extreme_price": 135.0,
+        "top_at": t0 + 6 * HOUR,
+        "top_price": 135.0,
+        "low_at": t0 + 12 * HOUR,
+        "low_price": 99.0,
+        "end_at": t0 + 12 * HOUR,
+        "rise_pct": 36.4,
+        "fall_pct": 26.7,
+    }
+
+    async def keep_ai(cfg, prompt, timeout):
+        return {
+            "verdict": "keep",
+            "error": "none",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "ok",
+        }
+
+    res_towns, meta_towns = await evaluate_cycle_with_ai(
+        towns_cycle, towns_bars, [], None, keep_ai, now=now
+    )
+    assert res_towns.valid is True
+    assert res_towns.verdict == "reject"
+    assert res_towns.error == "rule_fail"
+    assert "12%" in res_towns.reason
+    assert meta_towns["original_verdict"] == "keep"
+
+    # 3) Shallow close fall (<50% giveback on closes) on keep -> reject rule_fail
+    shallow_bars = [
+        _bar(t0, 0, 100.0),
+        _bar(t0, 6, 150.0),
+        _bar(t0, 12, 140.0, open_p=138.0, high=145.0, low=110.0),  # close gives 20%
+    ]
+    shallow_cycle = {
+        **towns_cycle,
+        "id": 473,
+        "extreme_price": 150.0,
+        "top_price": 150.0,
+        "low_price": 110.0,
+    }
+    res_shallow, _ = await evaluate_cycle_with_ai(
+        shallow_cycle, shallow_bars, [], None, keep_ai, now=now
+    )
+    assert res_shallow.valid is True
+    assert res_shallow.verdict == "reject"
+    assert res_shallow.error == "rule_fail"
+    assert "回吐不足一半" in res_shallow.reason
+
+
 async def test_run_pending_no_ai_key_is_noop():
     class ExplodingDB:
         async def fetchval(self, *args, **kwargs):
@@ -872,9 +1014,14 @@ def test_cli_arguments_review_and_undo():
         ["--backlog", "--dry-run", "--limit", "5", "--concurrency", "3"]
     )
     assert rev_args.backlog is True
+    assert rev_args.recheck is False
     assert rev_args.dry_run is True
     assert rev_args.limit == 5
     assert rev_args.concurrency == 3
+
+    recheck_args = cycle_review.arguments(["--recheck", "--dry-run"])
+    assert recheck_args.recheck is True
+    assert recheck_args.dry_run is True
 
     undo_id = undo_cycle_review.arguments(["--review-id", "7", "--dry-run"])
     assert undo_id.review_id == 7
@@ -2157,3 +2304,235 @@ async def test_reapply_stored_reviews_skips_open_cycle(rev_db):
         "SELECT status FROM bn.library_cycles WHERE id = $1", open_id
     )
     assert status == "open"
+
+
+async def test_recheck_cli_rejects_baseline_failures_and_clears_span_wick_invalid(
+    rev_db,
+):
+    """Fix 2 item 3: --recheck (no AI) rejects OG/TOWNS failures, drops BANK invalid."""
+    conn, symbols, _ = rev_db
+    s_og = f"RCOG-{uuid4().hex[:6]}-USDT-SWAP"
+    s_towns = f"RCTOWNS-{uuid4().hex[:6]}-USDT-SWAP"
+    s_bank = f"RCBANK-{uuid4().hex[:6]}-USDT-SWAP"
+    s_other = f"RCOTH-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([s_og, s_towns, s_bank, s_other])
+
+    t0 = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+    now = t0 + 300 * HOUR
+
+    # OG-like bars: lower-wick start + 9% close rise
+    og_bars = [
+        *(_bar(t0, h, 1.45) for h in range(-120, 0)),
+        _bar(t0, 0, 1.58, open_p=1.45, high=1.707, low=1.334),
+        *(_bar(t0, h, 1.44) for h in range(1, 200)),
+    ]
+    # TOWNS-like bars: non-wick start, +12% close rise only
+    towns_bars = [
+        *(_bar(t0, h, 100.0) for h in range(-120, 1)),
+        _bar(t0, 6, 112.0, open_p=108.0, high=135.0, low=107.0),
+        *(_bar(t0, h, 100.0) for h in range(7, 200)),
+    ]
+    # Healthy bars for BANK and OTHER (passes baseline)
+    good_bars = [
+        *(_bar(t0, h, 102.0) for h in range(-120, 0)),
+        *_wave_bars(t0),
+        *(_bar(t0, h, 105.0) for h in range(61, 200)),
+    ]
+    await _write_hourly(conn, s_og, og_bars)
+    await _write_hourly(conn, s_towns, towns_bars)
+    await _write_hourly(conn, s_bank, good_bars)
+    await _write_hourly(conn, s_other, good_bars)
+
+    c_og = await _insert_complete_cycle(
+        conn,
+        s_og,
+        start_at=t0,
+        start_price=1.334,
+        trigger_at=t0,
+        extreme_at=t0,
+        extreme_price=1.707,
+        low_at=t0 + 6 * HOUR,
+        low_price=1.44,
+        end_at=t0 + 6 * HOUR,
+        evaluated_at=t0 + 54 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+    c_towns = await _insert_complete_cycle(
+        conn,
+        s_towns,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 2 * HOUR,
+        extreme_at=t0 + 6 * HOUR,
+        extreme_price=135.0,
+        low_at=t0 + 12 * HOUR,
+        low_price=100.0,
+        end_at=t0 + 12 * HOUR,
+        evaluated_at=t0 + 60 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+    c_bank = await _insert_complete_cycle(
+        conn,
+        s_bank,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+    c_other = await _insert_complete_cycle(
+        conn,
+        s_other,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+
+    # Seed review rows matching the 4 live scenarios
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, model, prompt_version, "
+        "raw, applied) VALUES "
+        "($1, $2, $3, 'invalid', 'start', 'deepseek-v4-pro', 'cycle-review-v3', "
+        "$4::jsonb, FALSE)",
+        c_og["id"],
+        s_og,
+        c_og["trigger_at"],
+        json.dumps({"calls": [{"validation_error": "start_moved_too_early"}]}),
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, model, prompt_version, "
+        "raw, applied) VALUES "
+        "($1, $2, $3, 'keep', 'none', 'deepseek-v4-pro', 'cycle-review-v3', "
+        "$4::jsonb, TRUE)",
+        c_towns["id"],
+        s_towns,
+        c_towns["trigger_at"],
+        json.dumps({"calls": [{"response": {"verdict": "keep"}}]}),
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, model, prompt_version, "
+        "raw, applied) VALUES "
+        "($1, $2, $3, 'invalid', 'top', 'deepseek-v4-pro', 'cycle-review-v3', "
+        "$4::jsonb, FALSE)",
+        c_bank["id"],
+        s_bank,
+        c_bank["trigger_at"],
+        json.dumps(
+            {
+                "calls": [
+                    {"validation_error": "top_exceeded_in_span"},
+                    {"validation_error": "start_undercut_before_top"},
+                ]
+            }
+        ),
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, model, prompt_version, "
+        "raw, applied) VALUES "
+        "($1, $2, $3, 'invalid', 'start', 'deepseek-v4-pro', 'cycle-review-v3', "
+        "$4::jsonb, FALSE)",
+        c_other["id"],
+        s_other,
+        c_other["trigger_at"],
+        json.dumps({"calls": [{"validation_error": "start_moved_too_early"}]}),
+    )
+
+    # 1) --recheck --dry-run writes nothing
+    dry = await cycle_review.recheck_reviews(conn, now=now, dry_run=True)
+    assert dry["mode"] == "dry-run"
+    assert dry["scanned"] == 4
+    assert dry["rejected_rule_fail"] == 2
+    assert dry["deleted_invalid"] == 1
+    assert dry["kept"] == 1
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycles WHERE id = $1", c_og["id"]
+        )
+        == "complete"
+    )
+    assert await conn.fetchval("SELECT count(*) FROM bn.library_cycle_reviews") == 4
+
+    # 2) --recheck apply rejects OG + TOWNS, deletes BANK invalid, leaves OTHER invalid
+    applied = await cycle_review.recheck_reviews(conn, now=now, dry_run=False)
+    assert applied["mode"] == "apply"
+    assert applied["rejected_rule_fail"] == 2
+    assert applied["deleted_invalid"] == 1
+    assert applied["kept"] == 1
+
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycles WHERE id = $1", c_og["id"]
+        )
+        == "rejected"
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycles WHERE id = $1", c_towns["id"]
+        )
+        == "rejected"
+    )
+    og_rev = await conn.fetchrow(
+        "SELECT id, verdict, error, reason, raw, applied FROM bn.library_cycle_reviews "
+        "WHERE cycle_id = $1 AND applied IS TRUE",
+        c_og["id"],
+    )
+    assert og_rev["verdict"] == "reject"
+    assert og_rev["error"] == "rule_fail"
+    assert "起涨点是插针" in og_rev["reason"]
+    og_raw = (
+        json.loads(og_rev["raw"]) if isinstance(og_rev["raw"], str) else og_rev["raw"]
+    )
+    assert og_raw["calls"][0]["validation_error"] == "start_moved_too_early"
+
+    # BANK's invalid row was deleted so the normal queue will pick it up again
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_reviews WHERE cycle_id = $1",
+            c_bank["id"],
+        )
+        == 0
+    )
+    # OTHER's non-span invalid row stays intact
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_reviews "
+            "WHERE cycle_id = $1 AND verdict = 'invalid'",
+            c_other["id"],
+        )
+        == 1
+    )
+
+    # 3) Idempotent second run changes nothing
+    second = await cycle_review.recheck_reviews(conn, now=now, dry_run=False)
+    assert second["rejected_rule_fail"] == 0
+    assert second["deleted_invalid"] == 0
+
+    # 4) Undo restores OG cleanly
+    undone = await undo_cycle_review.run_undo(conn, review_id=og_rev["id"], now=now)
+    assert undone["undone_count"] == 1
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycles WHERE id = $1", c_og["id"]
+        )
+        == "complete"
+    )
