@@ -92,6 +92,20 @@ WHERE direction = 'up'
 ORDER BY id
 """
 
+BINANCE_HOURLY_ACTIVE_CYCLES_SQL = """
+SELECT id, symbol, direction, status, start_at, start_price, trigger_at,
+       extreme_at, extreme_price, end_at, end_reason, evaluated_at,
+       prior_high_close, breakout_at
+FROM library_cycles
+WHERE direction = 'up'
+  AND coalesce(end_reason, '') <> 'unverified'
+  AND symbol <> ALL($1::text[])
+  AND trigger_at <= $2
+  AND (status = 'open' OR end_at >= $3)
+  AND (prior_high_close IS NULL OR breakout_at IS NOT NULL)
+ORDER BY id
+"""
+
 SYMBOL_HOURLY_RANGE_SQL = """
 SELECT hour, open, high, low, close, volume_usd, oi_usd, funding_avg,
        funding_minutes, account_ls_last, basis_avg, long_liq_usd, short_liq_usd,
@@ -395,6 +409,18 @@ def detect_cycle_anchors(
     cycle_id = int(cycle["id"])
     start_at: datetime = cycle["start_at"]
     trigger_at: datetime = cycle["trigger_at"]
+    prior_high_close = (
+        cycle["prior_high_close"] if "prior_high_close" in cycle else None
+    )
+    breakout_at: datetime | None = (
+        cycle["breakout_at"] if "breakout_at" in cycle else None
+    )
+    if prior_high_close is not None:
+        if breakout_at is None:
+            return []
+        emit_start = max(trigger_at, breakout_at)
+    else:
+        emit_start = trigger_at
     start_price = finite(cycle.get("start_price"))
     end_at: datetime | None = cycle.get("end_at")
     status = cycle.get("status")
@@ -436,7 +462,7 @@ def detect_cycle_anchors(
             continue
         assert close_val is not None
 
-        in_emit_window = h >= trigger_at and (min_hour is None or h >= min_hour)
+        in_emit_window = h >= emit_start and (min_hour is None or h >= min_hour)
 
         # Short anchor tracking must run from start_at so above_for_high is causal.
         above_95 = close_val > SHORT_DROP_FRAC * running_high
@@ -906,8 +932,13 @@ async def run_case_anchors_hourly(
     latest_pub = await db.fetchval(LATEST_PUBLISHED_HOUR_SQL, latest_cap)
     created = 0
     if latest_pub is not None:
+        active_sql = (
+            BINANCE_HOURLY_ACTIVE_CYCLES_SQL
+            if venue == "binance"
+            else HOURLY_ACTIVE_CYCLES_SQL
+        )
         cycles = await db.fetch(
-            HOURLY_ACTIVE_CYCLES_SQL,
+            active_sql,
             list(EXCLUDED_SYMBOLS),
             latest_pub,
             latest_pub - 2 * HOUR,

@@ -214,6 +214,7 @@ BINANCE_STATS = f"""
 WITH {BINANCE_EARLIEST_CTE_SQL},
 windowed AS (
     SELECT c.status, c.top_at, c.end_at, c.end_reason, c.copied_through,
+           c.prior_high_close, c.breakout_at,
            c.rise_pct, c.fall_pct, c.hours_up, c.hours_down,
            win.win_end,
            CASE WHEN c.start_at < $1::timestamptz THEN NULL
@@ -260,15 +261,20 @@ windowed AS (
     ) summary
 ), tracking AS (
     SELECT count(*) FILTER (
-               WHERE status='open'
-                  OR (
-                      status='complete'
-                      AND end_at IS NOT NULL
-                      AND (copied_through IS NULL OR copied_through < win_end)
-                  )
+               WHERE (prior_high_close IS NULL OR breakout_at IS NOT NULL)
+                 AND (
+                     status='open'
+                     OR (
+                         status='complete'
+                         AND end_at IS NOT NULL
+                         AND (copied_through IS NULL OR copied_through < win_end)
+                     )
+                 )
            ) AS total,
            count(*) FILTER (
-               WHERE status='open' AND top_at < now() - interval '72 hours'
+               WHERE status='open'
+                 AND (prior_high_close IS NULL OR breakout_at IS NOT NULL)
+                 AND top_at < now() - interval '72 hours'
            ) AS topped_over_72h,
            count(*) FILTER (WHERE end_reason='stale') AS stale
     FROM windowed
@@ -489,9 +495,18 @@ async def cycle_by_case(case_id: UUID, db: DB):
 
 
 @router.get("/{cycle_id}/match")
-async def cycle_match(cycle_id: int, db: DB):
+async def cycle_match(
+    cycle_id: int,
+    db: DB,
+    request: Request = None,  # type: ignore[assignment]
+):
+    venue = request_venue(request) if request is not None else "okx"
     async with db.transaction(isolation="repeatable_read", readonly=True):
-        comparison = await latest_match(db, cycle_id)
+        comparison = (
+            await latest_match(db, cycle_id, venue="binance")
+            if venue == "binance"
+            else await latest_match(db, cycle_id)
+        )
     if comparison is None:
         raise HTTPException(404, "Cycle match not found")
     return comparison

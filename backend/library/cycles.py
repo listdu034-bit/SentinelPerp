@@ -1,10 +1,13 @@
 """Persist directional cycles and maintain permanent snapshots of final minutes."""
 
 import json
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import fields
 from datetime import datetime, timedelta, timezone
 from itertools import batched, chain, groupby
 from time import perf_counter
+from typing import Any
 
 from backend.binance.features import is_pre_live_cycle
 from backend.features.hourly import CYCLE_HISTORY_SQL, HOUR, floor_hour
@@ -26,6 +29,8 @@ LOCK = 420223
 MINUTE = timedelta(minutes=1)
 SNAPSHOT_TAIL = 48 * HOUR
 CASE_MIN_WINDOW = 7 * DAY
+REBOUND_LOOKBACK = 7 * DAY
+REBOUND_MIN_PRIOR_BARS = 72
 FIELDS = tuple(field.name for field in fields(Cycle) if field.name != "id")
 VALUE_COLUMNS = (
     *FIELDS,
@@ -75,6 +80,12 @@ HOURS_SQL = """
 SELECT symbol, hour, close, high, low FROM feature_hourly
 WHERE symbol=ANY($1::text[]) AND hour >= $2 AND hour < $3
 ORDER BY symbol, hour
+"""
+UPDATE_REBOUND_GATE_SQL = """
+UPDATE library_cycles
+SET prior_high_close = $2, breakout_at = $3
+WHERE id = $1
+RETURNING *
 """
 EARLIEST_HOURS_SQL = """
 SELECT s.symbol, h.earliest
@@ -497,6 +508,114 @@ async def minute_columns(db):
     ]
 
 
+def _finite_pos(value: Any) -> bool:
+    if value is None:
+        return False
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(num) and num > 0
+
+
+def compute_rebound_gate(
+    start_at: datetime,
+    extreme_at: datetime,
+    bars: Sequence[Mapping[str, Any]],
+    *,
+    prior_high_close: float | None = None,
+    breakout_at: datetime | None = None,
+    recompute_prior: bool = False,
+) -> tuple[float | None, datetime | None]:
+    """Compute causal (prior_high_close, breakout_at) matching _check_rebound_rule.
+
+    - prior_high_close: max finite positive hourly close in [start_at - 7d, start_at),
+      or None when fewer than 72 valid hourly bars exist in that window (new listing).
+    - breakout_at: earliest finalized hourly bar in [start_at, extreme_at] whose close
+      is strictly greater than prior_high_close, or None until then (or new listings).
+    """
+    if recompute_prior:
+        prior_lo = start_at - REBOUND_LOOKBACK
+        prior_closes = [
+            float(bar["close"])
+            for bar in bars
+            if prior_lo <= bar["hour"] < start_at and _finite_pos(bar["close"])
+        ]
+        prior_hi = (
+            None if len(prior_closes) < REBOUND_MIN_PRIOR_BARS else max(prior_closes)
+        )
+    else:
+        prior_hi = float(prior_high_close) if prior_high_close is not None else None
+
+    if prior_hi is None:
+        return None, None
+
+    if (
+        not recompute_prior
+        and breakout_at is not None
+        and start_at <= breakout_at <= extreme_at
+    ):
+        return prior_hi, breakout_at
+
+    rise_bars = [
+        bar
+        for bar in bars
+        if start_at <= bar["hour"] <= extreme_at and _finite_pos(bar["close"])
+    ]
+    rise_bars.sort(key=lambda bar: bar["hour"])
+    for bar in rise_bars:
+        if float(bar["close"]) > prior_hi:
+            return prior_hi, bar["hour"]
+    return prior_hi, None
+
+
+def is_rebound_gated_out(cycle: Mapping[str, Any], *, venue: str = "okx") -> bool:
+    """True when a Binance cycle has a prior 7d high close and has not broken out."""
+    if venue != "binance":
+        return False
+    prior_hi = cycle["prior_high_close"] if "prior_high_close" in cycle else None
+    breakout_at = cycle["breakout_at"] if "breakout_at" in cycle else None
+    return prior_hi is not None and breakout_at is None
+
+
+async def _sync_rebound_gate(
+    db,
+    saved,
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    prior=None,
+    loaded_from: datetime | None = None,
+):
+    """Persist causal prior_high_close and breakout_at for a Binance cycle."""
+    prior_lo = saved["start_at"] - REBOUND_LOOKBACK
+    recompute_prior = (
+        prior is None
+        or prior["start_at"] != saved["start_at"]
+        or saved["prior_high_close"] is None
+    )
+    bars_for_gate: Sequence[Mapping[str, Any]] = rows
+    if recompute_prior and loaded_from is not None and prior_lo < loaded_from:
+        extra = await db.fetch(HOURS_SQL, [saved["symbol"]], prior_lo, loaded_from)
+        bars_for_gate = [*extra, *rows]
+
+    prior_hi, breakout_at = compute_rebound_gate(
+        saved["start_at"],
+        saved["extreme_at"],
+        bars_for_gate,
+        prior_high_close=saved["prior_high_close"],
+        breakout_at=saved["breakout_at"],
+        recompute_prior=recompute_prior,
+    )
+    if saved["prior_high_close"] != prior_hi or saved["breakout_at"] != breakout_at:
+        saved = await db.fetchrow(
+            UPDATE_REBOUND_GATE_SQL,
+            saved["id"],
+            prior_hi,
+            breakout_at,
+        )
+    return saved
+
+
 async def run(db, now, *, venue: str = "okx"):
     """Run under the scheduler's transaction lock."""
     began = perf_counter()
@@ -545,6 +664,11 @@ async def run(db, now, *, venue: str = "okx"):
         [
             start - BASE_HOURS * HOUR - 7 * DAY,
             *(row["extreme_at"] for row in pending.values()),
+            *(
+                (row["start_at"] - REBOUND_LOOKBACK for row in pending.values())
+                if venue == "binance"
+                else ()
+            ),
         ]
     )
     complete_from = read_start + BASE_HOURS * HOUR
@@ -562,7 +686,7 @@ async def run(db, now, *, venue: str = "okx"):
                     datetime.min.replace(tzinfo=timezone.utc),
                     read_start,
                 )
-                rows = chain(older, rows)
+                rows = [*older, *rows] if venue == "binance" else chain(older, rows)
                 complete = None
             for cycle in detect(
                 symbol,
@@ -582,6 +706,14 @@ async def run(db, now, *, venue: str = "okx"):
                     if cycle.id is not None:
                         pending.pop(cycle.id, None)
                     continue
+                if venue == "binance":
+                    saved = await _sync_rebound_gate(
+                        db,
+                        saved,
+                        rows,
+                        prior=prior,
+                        loaded_from=None if complete is None else read_start,
+                    )
                 if prior is not None:
                     priors[saved["id"]] = prior
                 pending[saved["id"]] = saved
@@ -640,6 +772,7 @@ async def run(db, now, *, venue: str = "okx"):
             cycle["id"] in changed
             and cycle["status"] == "open"
             and cycle["top_at"] >= through - 7 * DAY
+            and not is_rebound_gated_out(cycle, venue=venue)
         )
         seconds = await finish_snapshot(
             db,
