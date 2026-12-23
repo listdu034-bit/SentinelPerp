@@ -13,6 +13,7 @@ from backend.api.dependencies import get_db, get_redis
 from backend.api.pipeline import request_venue
 from backend.binance.features import LIVE_HOURLY_START, is_pre_live_cycle
 from backend.config.settings import venue_cache_key
+from backend.library.cycle_bars import BarTf, read_cycle_bars
 from backend.library.cycle_detector import DAY
 from backend.library.cycle_feedback import (
     INSERT_FEEDBACK_SQL,
@@ -556,6 +557,22 @@ async def cycle_match(
     if comparison is None:
         raise HTTPException(404, "Cycle match not found")
     return comparison
+
+
+@router.get("/{cycle_id}/bars")
+async def cycle_bars(
+    cycle_id: int,
+    db: DB,
+    tf: Annotated[BarTf, Query()] = "1h",
+    request: Request = None,  # type: ignore[assignment]
+):
+    venue = request_venue(request) if request is not None else "okx"
+    if venue != "binance":
+        raise HTTPException(404, "Cycle not found")
+    payload = await read_cycle_bars(db, cycle_id, tf=tf)
+    if payload is None:
+        raise HTTPException(404, "Cycle not found")
+    return payload
 
 
 @router.get("/{cycle_id}")

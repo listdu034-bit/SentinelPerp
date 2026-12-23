@@ -307,6 +307,43 @@ export interface Hour {
   short_liq_usd: number | null;
 }
 
+export type BarTf = '1m' | '15m' | '1h' | '1d';
+
+export interface CycleBarsColumns {
+  t: number[];
+  o: (number | null)[];
+  h: (number | null)[];
+  l: (number | null)[];
+  c: (number | null)[];
+  volume_usd: (number | null)[];
+  buy_volume_usd: (number | null)[];
+  sell_volume_usd: (number | null)[];
+  oi_usd: (number | null)[];
+  funding_bps: (number | null)[];
+  account_ls: (number | null)[];
+  top_position_ls: (number | null)[];
+  long_liq_usd: (number | null)[];
+  short_liq_usd: (number | null)[];
+  is_final: boolean[];
+}
+
+export interface CycleBarsResponse {
+  cycle_id: number;
+  symbol: string;
+  status?: string;
+  tf: BarTf;
+  window_start: string;
+  window_end: string;
+  data_days: number;
+  marks: {
+    start_at: string | null;
+    top_at: string | null;
+    low_at: string | null;
+  };
+  count: number;
+  bars: CycleBarsColumns;
+}
+
 export interface CycleDetail extends Cycle {
   segments: Record<Phase, [string, string]>;
   profile: Record<Phase, Record<string, number | null>> | null;
