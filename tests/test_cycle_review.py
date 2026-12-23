@@ -1162,34 +1162,57 @@ def test_cli_arguments_review_and_undo():
 
 
 async def test_json_mode_text_thinking_enabled_vs_disabled(monkeypatch):
-    seen_kwargs: list[dict] = []
+    from langchain_core.runnables import RunnableLambda
 
-    class FakeBound:
-        async def ainvoke(self, _messages):
-            return SimpleNamespace(content='{"ok": true}')
+    seen_kwargs: list[dict] = []
+    seen_client_timeouts: list[float] = []
 
     class FakeChatOpenAI:
         def __init__(self, **kwargs):
             seen_kwargs.append(kwargs)
 
         def bind(self, **kwargs):
-            return FakeBound()
+            return RunnableLambda(
+                lambda _messages: SimpleNamespace(content='{"ok": true}')
+            )
+
+    class FakeAsyncClient:
+        def __init__(self, *, timeout):
+            seen_client_timeouts.append(timeout)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
 
     class FakePrompt:
         def __or__(self, other):
             return other
 
     monkeypatch.setattr(analysis_service, "ChatOpenAI", FakeChatOpenAI)
+    monkeypatch.setattr(analysis_service.httpx, "AsyncClient", FakeAsyncClient)
     cfg = SimpleNamespace(
         model="deepseek-v4-pro",
         api_key=SimpleNamespace(get_secret_value=lambda: "secret"),
         base_url="https://example.invalid/v1",
     )
 
+    assert cycle_review.REVIEW_TIMEOUT_SECONDS == 420.0
+    out_call = await cycle_review.call_review_ai(cfg, "test prompt")
+    assert out_call == {"ok": True}
+    assert seen_client_timeouts[-1] == 420.0
+    assert seen_kwargs[-1]["timeout"] == 420.0
+    assert "temperature" not in seen_kwargs[-1]
+    assert seen_kwargs[-1]["extra_body"] == {"thinking": {"type": "enabled"}}
+    assert seen_kwargs[-1]["max_retries"] == 1
+
     out_on = await analysis_service.json_mode_text(
-        cfg, FakePrompt(), {}, 180.0, deepseek=True, thinking=True, max_retries=1
+        cfg, FakePrompt(), {}, 420.0, deepseek=True, thinking=True, max_retries=1
     )
     assert json.loads(out_on) == {"ok": True}
+    assert seen_client_timeouts[-1] == 420.0
+    assert seen_kwargs[-1]["timeout"] == 420.0
     assert "temperature" not in seen_kwargs[-1]
     assert seen_kwargs[-1]["extra_body"] == {"thinking": {"type": "enabled"}}
     assert seen_kwargs[-1]["max_retries"] == 1
@@ -2913,3 +2936,83 @@ async def test_run_pending_429_reduces_concurrency_retries_without_error_row(rev
         )
         == "error"
     )
+
+
+async def test_run_pending_deadline_stops_new_calls_and_drains_in_flight(rev_db):
+    """Tick deadline stops starting new calls while letting in-flight calls finish."""
+    conn, symbols, _ = rev_db
+    t0 = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+    bars = [
+        *(_bar(t0, h, 102.0) for h in range(-120, 0)),
+        *_wave_bars(t0),
+        *(_bar(t0, h, 105.0) for h in range(61, 200)),
+    ]
+    syms = [f"BUDGET{i}-{uuid4().hex[:5]}-USDT-SWAP" for i in range(3)]
+    symbols.extend(syms)
+
+    cycle_ids: list[int] = []
+    for idx, sym in enumerate(syms):
+        await _write_hourly(conn, sym, bars)
+        row = await _insert_complete_cycle(
+            conn,
+            sym,
+            start_at=t0,
+            start_price=100.0,
+            trigger_at=t0 + (4 + idx) * HOUR,
+            extreme_at=t0 + 12 * HOUR,
+            extreme_price=160.0,
+            low_at=t0 + 24 * HOUR,
+            low_price=110.0,
+            end_at=t0 + 24 * HOUR,
+            evaluated_at=t0 + 72 * HOUR,
+            copied_through=t0 + 200 * HOUR,
+            snapshot_through=t0 + 200 * HOUR,
+        )
+        cycle_ids.append(row["id"])
+
+    fake_now = 0.0
+    started_count = 0
+    both_started = asyncio.Event()
+    seen_timeouts: list[float] = []
+
+    def fake_clock() -> float:
+        return fake_now
+
+    async def slow_in_flight_ai(cfg, prompt, timeout):
+        nonlocal fake_now, started_count
+        seen_timeouts.append(timeout)
+        started_count += 1
+        if started_count == 2:
+            # Advance clock past the 300s tick budget while both calls are in-flight
+            fake_now = cycle_review.TICK_BUDGET_SECONDS + 10.0
+            both_started.set()
+        await asyncio.wait_for(both_started.wait(), timeout=5.0)
+        return {
+            "verdict": "keep",
+            "error": "none",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "ok",
+        }
+
+    report = await run_pending(
+        conn,
+        _bn_settings(),
+        provider=slow_in_flight_ai,
+        now=t0 + 300 * HOUR,
+        clock=fake_clock,
+        budget_seconds=cycle_review.TICK_BUDGET_SECONDS,
+        concurrency=2,
+    )
+    assert report["processed"] == 2
+    assert report["verdicts"] == {"keep": 2}
+    assert seen_timeouts == [420.0, 420.0]
+
+    # The 2 in-flight cycles finished and applied; the 3rd was NOT started after budget.
+    reviewed = await conn.fetchval(
+        "SELECT count(*) FROM bn.library_cycle_reviews "
+        "WHERE cycle_id = ANY($1) AND verdict = 'keep' AND applied IS TRUE",
+        cycle_ids,
+    )
+    assert reviewed == 2
