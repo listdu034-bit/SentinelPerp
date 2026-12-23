@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { m2Http } from '../m2';
@@ -76,8 +77,26 @@ export default function DirectionalCycleDetail() {
     mutationFn: () => m2Http.post(`/library${path}/analysis`),
     onSuccess: () => client.invalidateQueries({ queryKey: key }),
   });
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackNote, setFeedbackNote] = useState('');
+  const [toastId, setToastId] = useState<string | null>(null);
+  const [flaggedId, setFlaggedId] = useState<string | null>(null);
+  const submitFeedback = useMutation({
+    mutationFn: (note: string) =>
+      m2Http.post(`/library${path}/feedback`, note.trim() ? { note: note.trim() } : {}),
+    onSuccess: () => {
+      setFlaggedId(id ?? '');
+      setFeedbackOpen(false);
+      setFeedbackNote('');
+      setToastId(id ?? '');
+      client.invalidateQueries({ queryKey: key });
+    },
+  });
   const cycle = query.data;
   const busy = cycle?.analysis_status === 'pending' || cycle?.analysis_status === 'running';
+  const canFlag = cycle?.venue === 'binance' && cycle?.status === 'complete';
+  const userFlagged = Boolean(cycle?.user_flagged || (id != null && flaggedId === id));
+  const feedbackToast = id != null && toastId === id;
   const riseLabel = formatRiseTypeLabel(cycle?.rise_type);
   const topLabel = formatTopTypeLabel(cycle?.top_type, cycle?.top_clear_reason);
   const emptyTypeText = '—';
@@ -89,7 +108,64 @@ export default function DirectionalCycleDetail() {
         <header className="cycle-document-heading">
           <div className="cycle-document-title"><h1>{coin(cycle.symbol)}：涨 {percent(cycle.rise_pct, 0)} → 跌 {percent(cycle.fall_pct, 0)}，{duration(cycle.hours_up + cycle.hours_down)}</h1>
             <CycleTypeTag type={cycle.type} insufficient={cycle.type_insufficient} />
+            {canFlag && (
+              userFlagged ? (
+                <span className="cycle-flagged-badge">已标记，等待重新判断</span>
+              ) : (
+                <button
+                  className="sg-button cycle-flag-btn"
+                  type="button"
+                  onClick={() => {
+                    setFeedbackOpen(open => !open);
+                    setToastId(null);
+                  }}
+                >
+                  判错了
+                </button>
+              )
+            )}
           </div>
+          {feedbackToast && (
+            <p className="cycle-feedback-toast" role="status">已记下，会重新判断</p>
+          )}
+          {canFlag && !userFlagged && feedbackOpen && (
+            <form
+              className="sg-panel cycle-feedback-box"
+              onSubmit={event => {
+                event.preventDefault();
+                submitFeedback.mutate(feedbackNote);
+              }}
+            >
+              <label htmlFor="cycle-feedback-note">补充说明（可选，最多 300 字）</label>
+              <textarea
+                id="cycle-feedback-note"
+                rows={2}
+                maxLength={300}
+                value={feedbackNote}
+                placeholder="例如：只是暴跌后的反弹，或起涨点划晚了"
+                onChange={event => setFeedbackNote(event.target.value.slice(0, 300))}
+              />
+              <div className="cycle-feedback-actions">
+                <span className="cycle-feedback-count">{feedbackNote.length}/300</span>
+                <button
+                  className="sg-button"
+                  type="button"
+                  disabled={submitFeedback.isPending}
+                  onClick={() => setFeedbackOpen(false)}
+                >
+                  取消
+                </button>
+                <button
+                  className="sg-button cycle-flag-btn"
+                  type="submit"
+                  disabled={submitFeedback.isPending}
+                >
+                  {submitFeedback.isPending ? '提交中…' : '确认提交'}
+                </button>
+              </div>
+              {submitFeedback.isError && <p role="alert">提交失败，请重试。</p>}
+            </form>
+          )}
           <section className="sg-panel cycle-stf-strip" aria-label="周期链路">
             <div className="cycle-stf-chain">
               <span className="cycle-stf-node">

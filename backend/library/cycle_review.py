@@ -26,6 +26,15 @@ from backend.binance.features import is_pre_live_cycle
 from backend.config.settings import get_settings
 from backend.features.hourly import HOUR
 from backend.library.cycle_detector import DAY
+from backend.library.cycle_feedback import (
+    build_pivots_summary,
+    compute_cycle_signature,
+    format_few_shot_block,
+    record_auto_feedback,
+    retrieve_few_shot_examples,
+    sanitize_user_note,
+    wrap_user_note,
+)
 from backend.library.cycle_profiles import REFERENCES
 from backend.library.cycles import (
     BINANCE_EARLIEST_CTE_SQL,
@@ -171,9 +180,23 @@ candidates AS (
            win.win_end,
            coalesce(cl.attempts, 0) AS claim_attempts,
            coalesce(cl.stage, 'initial') AS claim_stage,
+           EXISTS (
+               SELECT 1 FROM library_cycle_feedback uf
+               WHERE uf.cycle_id = c.id
+                 AND uf.source = 'user'
+                 AND uf.resolved_at IS NULL
+           ) AS has_open_user_feedback,
            ROW_NUMBER() OVER (
                PARTITION BY c.symbol
-               ORDER BY c.trigger_at DESC, c.id DESC
+               ORDER BY
+                   EXISTS (
+                       SELECT 1 FROM library_cycle_feedback uf
+                       WHERE uf.cycle_id = c.id
+                         AND uf.source = 'user'
+                         AND uf.resolved_at IS NULL
+                   ) DESC,
+                   c.trigger_at DESC,
+                   c.id DESC
            ) AS sym_rank
     FROM library_cycles c
     LEFT JOIN earliest_by_sym e ON e.symbol = c.symbol
@@ -190,51 +213,99 @@ candidates AS (
       AND coalesce(c.evaluated_at, c.end_at) < $1::timestamptz
       AND NOT (c.id = ANY($3::bigint[]))
       AND (cl.claimed_until IS NULL OR cl.claimed_until <= $4::timestamptz)
-      AND NOT EXISTS (
-          SELECT 1 FROM library_cycle_reviews r
-          WHERE r.cycle_id = c.id
-            AND r.verdict <> 'error'
-      )
       AND (
-          NOT EXISTS (
-              SELECT 1 FROM library_cycle_reviews r
-              WHERE r.cycle_id = c.id
-                AND r.verdict = 'error'
+          (
+              NOT EXISTS (
+                  SELECT 1 FROM library_cycle_reviews r
+                  WHERE r.cycle_id = c.id
+                    AND r.verdict <> 'error'
+              )
+              AND (
+                  NOT EXISTS (
+                      SELECT 1 FROM library_cycle_reviews r
+                      WHERE r.cycle_id = c.id
+                        AND r.verdict = 'error'
+                  )
+                  OR (
+                      (
+                          SELECT count(*) FROM library_cycle_reviews r
+                          WHERE r.cycle_id = c.id AND r.verdict = 'error'
+                      ) < {MAX_ERROR_ROWS}
+                      AND (
+                          SELECT max(r.reviewed_at) FROM library_cycle_reviews r
+                          WHERE r.cycle_id = c.id AND r.verdict = 'error'
+                      ) < $2::timestamptz
+                  )
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM library_cycles nxt
+                  WHERE nxt.symbol = c.symbol
+                    AND nxt.direction = 'up'
+                    AND nxt.status = 'complete'
+                    AND nxt.end_reason <> 'unverified'
+                    AND (nxt.trigger_at, nxt.id) > (c.trigger_at, c.id)
+                    AND nxt.start_at <= c.top_at + interval '30 days'
+                    AND NOT EXISTS (
+                        SELECT 1 FROM library_cycle_reviews nr
+                        WHERE nr.cycle_id = nxt.id
+                          AND nr.verdict <> 'error'
+                    )
+                    AND (
+                        SELECT count(*) FROM library_cycle_reviews nr
+                        WHERE nr.cycle_id = nxt.id
+                          AND nr.verdict = 'error'
+                    ) < {MAX_ERROR_ROWS}
+              )
           )
           OR (
-              (
-                  SELECT count(*) FROM library_cycle_reviews r
-                  WHERE r.cycle_id = c.id AND r.verdict = 'error'
-              ) < {MAX_ERROR_ROWS}
+              EXISTS (
+                  SELECT 1 FROM library_cycle_feedback uf
+                  WHERE uf.cycle_id = c.id
+                    AND uf.source = 'user'
+                    AND uf.resolved_at IS NULL
+              )
               AND (
-                  SELECT max(r.reviewed_at) FROM library_cycle_reviews r
-                  WHERE r.cycle_id = c.id AND r.verdict = 'error'
-              ) < $2::timestamptz
+                  NOT EXISTS (
+                      SELECT 1 FROM library_cycle_reviews r
+                      WHERE r.cycle_id = c.id
+                        AND r.verdict = 'error'
+                        AND r.reviewed_at >= (
+                            SELECT max(uf.created_at)
+                            FROM library_cycle_feedback uf
+                            WHERE uf.cycle_id = c.id
+                              AND uf.source = 'user'
+                              AND uf.resolved_at IS NULL
+                        )
+                  )
+                  OR (
+                      (
+                          SELECT count(*) FROM library_cycle_reviews r
+                          WHERE r.cycle_id = c.id
+                            AND r.verdict = 'error'
+                            AND r.reviewed_at >= (
+                                SELECT max(uf.created_at)
+                                FROM library_cycle_feedback uf
+                                WHERE uf.cycle_id = c.id
+                                  AND uf.source = 'user'
+                                  AND uf.resolved_at IS NULL
+                            )
+                      ) < {MAX_ERROR_ROWS}
+                      AND (
+                          SELECT max(r.reviewed_at) FROM library_cycle_reviews r
+                          WHERE r.cycle_id = c.id
+                            AND r.verdict = 'error'
+                      ) < $2::timestamptz
+                  )
+              )
           )
-      )
-      AND NOT EXISTS (
-          SELECT 1 FROM library_cycles nxt
-          WHERE nxt.symbol = c.symbol
-            AND nxt.direction = 'up'
-            AND nxt.status = 'complete'
-            AND nxt.end_reason <> 'unverified'
-            AND (nxt.trigger_at, nxt.id) > (c.trigger_at, c.id)
-            AND nxt.start_at <= c.top_at + interval '30 days'
-            AND NOT EXISTS (
-                SELECT 1 FROM library_cycle_reviews nr
-                WHERE nr.cycle_id = nxt.id
-                  AND nr.verdict <> 'error'
-            )
-            AND (
-                SELECT count(*) FROM library_cycle_reviews nr
-                WHERE nr.cycle_id = nxt.id
-                  AND nr.verdict = 'error'
-            ) < {MAX_ERROR_ROWS}
       )
 )
 SELECT * FROM candidates
 WHERE sym_rank = 1
-ORDER BY (claim_attempts > 0) DESC, trigger_at DESC, id DESC
+ORDER BY has_open_user_feedback DESC,
+         (claim_attempts > 0) DESC,
+         trigger_at DESC,
+         id DESC
 LIMIT $5
 """
 
@@ -528,6 +599,8 @@ def build_review_prompt(
     *,
     now: datetime | None = None,
     threshold: float = ZIGZAG_THRESHOLD,
+    user_feedback: Mapping[str, Any] | None = None,
+    few_shot_examples: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[str, list[Pivot], list[tuple[datetime, float, float, float, float]]]:
     """Build prototype-v3 user prompt + zigzag pivots using only bars <= now."""
     cutoff = _as_utc(now) if now is not None else None
@@ -598,11 +671,29 @@ def build_review_prompt(
         if nb_lines
         else "\n\n同币种相邻周期：无"
     )
+    feedback_block = ""
+    if user_feedback:
+        prev_v = str(user_feedback.get("prev_verdict") or "").strip()
+        prev_r = sanitize_user_note(user_feedback.get("prev_reason"))
+        fb_lines = [
+            "用户人工复核提醒：用户已将此周期标记为「判错了」，请重点重新核查边界或是否应拒绝。"
+        ]
+        if prev_v:
+            prev_line = f"上次复核结论：{prev_v}"
+            if prev_r:
+                prev_line += f"（{prev_r}）"
+            fb_lines.append(prev_line)
+        wrapped_note = wrap_user_note(user_feedback.get("note"))
+        if wrapped_note:
+            fb_lines.append(wrapped_note)
+        feedback_block = "\n\n" + "\n".join(fb_lines)
+    few_shot_str = format_few_shot_block(few_shot_examples)
+    few_shot_block = f"\n\n{few_shot_str}" if few_shot_str else ""
     range_str = f"{_fmt_t(bars[0][0])} 到 {_fmt_t(bars[-1][0])}" if bars else "无数据"
     coin = str(cycle["symbol"]).removesuffix("-USDT-SWAP")
     user = (
         f"币种 {coin}，数据范围 {range_str}。\n"
-        f"{cur}{nb_block}\n\n"
+        f"{cur}{nb_block}{feedback_block}{few_shot_block}\n\n"
         "转折点：\n"
         + "\n".join(piv_lines)
         + "\n\n4 小时 K 线（时间 开 高 低 收）：\n"
@@ -1292,17 +1383,25 @@ async def evaluate_cycle_with_ai(
             "rate_limit_retries": rate_limit_retries,
         }
 
+    sig_meta: dict[str, Any] = {
+        "signature": compute_cycle_signature(cycle, bars),
+        "pivots_summary": build_pivots_summary(
+            pivots, cycle["start_at"], cycle.get("end_at")
+        ),
+    }
+
     def _enforce_baseline(
         res: ValidationResult, meta: dict[str, Any]
     ) -> tuple[ValidationResult, dict[str, Any]]:
+        enriched_base = {**meta, **sig_meta}
         if res.verdict not in ("keep", "invalid"):
-            return res, meta
+            return res, enriched_base
         ok, fail_reason, fail_metrics = check_detector_baseline(cycle, bars)
         if ok:
-            return res, meta
+            return res, enriched_base
         fail_err = "rebound" if fail_metrics.get("rebound_failed") else "rule_fail"
         enriched = {
-            **meta,
+            **enriched_base,
             "baseline_rule_fail": fail_metrics,
             "original_verdict": res.verdict,
         }
@@ -1487,30 +1586,86 @@ async def apply_review_decision(
             )
             if cycle is None:
                 return None
-            # Guard against concurrent duplicate review (allow retry after 'error')
-            existing = await conn.fetchval(
-                "SELECT 1 FROM library_cycle_reviews "
-                "WHERE cycle_id = $1 AND verdict <> 'error'",
+            open_user_fb = await conn.fetchrow(
+                "SELECT id, note, created_at FROM library_cycle_feedback "
+                "WHERE cycle_id = $1 AND source = 'user' AND resolved_at IS NULL "
+                "ORDER BY id DESC LIMIT 1 FOR UPDATE",
                 cycle_id,
             )
-            if existing is not None:
-                await conn.execute(DELETE_CLAIM_SQL, cycle_id)
-                return None
-            if result.verdict == "error":
-                err_count = await conn.fetchval(
-                    "SELECT count(*) FROM library_cycle_reviews "
-                    "WHERE cycle_id = $1 AND verdict = 'error'",
+            # Guard against concurrent duplicate review (allow retry after 'error'
+            # or re-review while an unresolved user feedback row exists).
+            if open_user_fb is None:
+                existing = await conn.fetchval(
+                    "SELECT 1 FROM library_cycle_reviews "
+                    "WHERE cycle_id = $1 AND verdict <> 'error'",
                     cycle_id,
                 )
+                if existing is not None:
+                    await conn.execute(DELETE_CLAIM_SQL, cycle_id)
+                    return None
+            if result.verdict == "error":
+                if open_user_fb is not None:
+                    err_count = await conn.fetchval(
+                        "SELECT count(*) FROM library_cycle_reviews "
+                        "WHERE cycle_id = $1 AND verdict = 'error' "
+                        "AND reviewed_at >= $2",
+                        cycle_id,
+                        open_user_fb["created_at"],
+                    )
+                else:
+                    err_count = await conn.fetchval(
+                        "SELECT count(*) FROM library_cycle_reviews "
+                        "WHERE cycle_id = $1 AND verdict = 'error'",
+                        cycle_id,
+                    )
                 if err_count >= MAX_ERROR_ROWS:
                     await conn.execute(DELETE_CLAIM_SQL, cycle_id)
                     return None
 
             old_bounds = snapshot_bounds(cycle)
-            applied = result.valid and result.verdict in ("keep", "adjust", "reject")
+            raw_out: dict[str, Any] = dict(raw_payload)
+            effective_result = result
+            if open_user_fb is not None and effective_result.verdict != "error":
+                if not (
+                    effective_result.valid
+                    and effective_result.verdict in ("adjust", "reject")
+                    and (
+                        effective_result.verdict != "adjust"
+                        or bool(effective_result.new_bounds)
+                    )
+                ):
+                    clean_note = sanitize_user_note(open_user_fb["note"])
+                    override_reason = (
+                        f"用户标记划分有误（{clean_note[:120]}），复核未调整，按用户反馈拒绝"
+                        if clean_note
+                        else "用户标记划分有误，复核未调整，按用户反馈拒绝"
+                    )
+                    raw_out = {
+                        **raw_out,
+                        "user_feedback_override": True,
+                        "user_feedback_id": int(open_user_fb["id"]),
+                        "original_rereview_verdict": effective_result.verdict,
+                    }
+                    effective_result = ValidationResult(
+                        True, "reject", "user_feedback", override_reason
+                    )
+
+            applied = effective_result.valid and effective_result.verdict in (
+                "keep",
+                "adjust",
+                "reject",
+            )
             new_bounds_out: dict[str, Any] | None = None
 
-            if result.verdict == "keep" and applied:
+            if open_user_fb is not None and applied:
+                # Preserve immutable prior review rows while superseding applied flag.
+                await conn.execute(
+                    "UPDATE library_cycle_reviews SET applied = FALSE "
+                    "WHERE cycle_id = $1 AND applied IS TRUE",
+                    cycle_id,
+                )
+
+            if effective_result.verdict == "keep" and applied:
                 new_bounds_out = old_bounds
                 if not is_pre_live_cycle(cycle["start_at"], venue=venue):
                     earliest = (await earliest_hours(conn, [cycle["symbol"]])).get(
@@ -1521,7 +1676,7 @@ async def apply_review_decision(
                     )
                     if through >= win_end:
                         await conn.execute(ENQUEUE_ANALYSIS_SQL, cycle_id)
-            elif result.verdict == "reject" and applied:
+            elif effective_result.verdict == "reject" and applied:
                 await conn.execute(
                     "UPDATE library_cycles SET status = 'rejected', updated_at = now() "
                     "WHERE id = $1",
@@ -1532,35 +1687,97 @@ async def apply_review_decision(
                     "WHERE cycle_id = $1 AND status IN ('pending', 'running')",
                     cycle_id,
                 )
-            elif result.verdict == "adjust" and applied and result.new_bounds:
+            elif (
+                effective_result.verdict == "adjust"
+                and applied
+                and effective_result.new_bounds
+            ):
                 await _apply_bounds_and_recompute(
                     conn,
                     cycle,
-                    result.new_bounds,
+                    effective_result.new_bounds,
                     through,
                     venue=venue,
                     reset_analysis=True,
                 )
-                new_bounds_out = dict(result.new_bounds)
+                new_bounds_out = dict(effective_result.new_bounds)
 
             review_row = await conn.fetchrow(
                 INSERT_REVIEW_SQL,
                 cycle_id,
                 cycle["symbol"],
                 cycle["trigger_at"],
-                result.verdict,
-                result.error,
+                effective_result.verdict,
+                effective_result.error,
                 json.dumps(old_bounds, allow_nan=False),
                 json.dumps(new_bounds_out, allow_nan=False)
                 if new_bounds_out is not None
                 else None,
-                result.reason,
+                effective_result.reason,
                 model,
                 prompt_version,
-                json.dumps(raw_payload, default=str, allow_nan=False),
+                json.dumps(raw_out, default=str, allow_nan=False),
                 reviewed_at,
                 applied,
             )
+            if open_user_fb is not None and applied and review_row is not None:
+                await conn.execute(
+                    "UPDATE library_cycle_feedback "
+                    "SET resolved_at = coalesce($3::timestamptz, now()), "
+                    "    resolved_review_id = $2 "
+                    "WHERE cycle_id = $1 AND source = 'user' AND resolved_at IS NULL",
+                    cycle_id,
+                    review_row["id"],
+                    reviewed_at,
+                )
+            if applied and effective_result.verdict != "error":
+                sig = raw_out.get("signature")
+                piv_sum = str(raw_out.get("pivots_summary") or "")
+                if raw_out.get("baseline_rule_fail"):
+                    await record_auto_feedback(
+                        conn,
+                        cycle_id=cycle_id,
+                        symbol=str(cycle["symbol"]),
+                        trigger_at=cycle["trigger_at"],
+                        source="rule",
+                        label="wrong",
+                        bounds=old_bounds,
+                        signature=sig if isinstance(sig, Mapping) else None,
+                        pivots_summary=piv_sum,
+                        verdict=effective_result.verdict,
+                        reason=effective_result.reason,
+                    )
+                    if raw_out.get("original_verdict") == "keep":
+                        await record_auto_feedback(
+                            conn,
+                            cycle_id=cycle_id,
+                            symbol=str(cycle["symbol"]),
+                            trigger_at=cycle["trigger_at"],
+                            source="disagreement",
+                            label="wrong",
+                            bounds=old_bounds,
+                            signature=sig if isinstance(sig, Mapping) else None,
+                            pivots_summary=piv_sum,
+                            verdict=effective_result.verdict,
+                            reason=effective_result.reason,
+                        )
+                elif (
+                    raw_out.get("tiebreaker_disagreed")
+                    and effective_result.verdict == "keep"
+                ):
+                    await record_auto_feedback(
+                        conn,
+                        cycle_id=cycle_id,
+                        symbol=str(cycle["symbol"]),
+                        trigger_at=cycle["trigger_at"],
+                        source="disagreement",
+                        label="right",
+                        bounds=old_bounds,
+                        signature=sig if isinstance(sig, Mapping) else None,
+                        pivots_summary=piv_sum,
+                        verdict=effective_result.verdict,
+                        reason=effective_result.reason,
+                    )
             await conn.execute(DELETE_CLAIM_SQL, cycle_id)
             return dict(review_row)
 
@@ -1591,6 +1808,13 @@ async def reapply_stored_reviews(
                 await conn.execute(
                     "UPDATE library_cycle_reviews SET cycle_id = $2 WHERE id = $1",
                     rev["id"],
+                    cycle["id"],
+                )
+                await conn.execute(
+                    "UPDATE library_cycle_feedback SET cycle_id = $3 "
+                    "WHERE symbol = $1 AND trigger_at = $2 AND cycle_id IS NULL",
+                    rev["symbol"],
+                    rev["trigger_at"],
                     cycle["id"],
                 )
                 summary["matched"] += 1
@@ -1633,6 +1857,18 @@ async def reapply_stored_reviews(
                         if through >= win_end:
                             await conn.execute(ENQUEUE_ANALYSIS_SQL, cycle["id"])
                     summary["keep"] += 1
+        await conn.execute(
+            """
+            UPDATE library_cycle_feedback f
+            SET cycle_id = c.id
+            FROM library_cycles c
+            WHERE f.cycle_id IS NULL
+              AND c.symbol = f.symbol
+              AND c.direction = 'up'
+              AND c.trigger_at = f.trigger_at
+              AND 'detector' = ANY(c.sources)
+            """
+        )
     return summary
 
 
@@ -1849,8 +2085,43 @@ async def export_review_tasks(
                 if claim is None:
                     continue
                 bar_rows, nb_rows = await _load_cycle_context(conn, cycle, now_utc)
+                uf_row = await conn.fetchrow(
+                    "SELECT id, note, verdict, reason FROM library_cycle_feedback "
+                    "WHERE cycle_id = $1 AND source = 'user' AND resolved_at IS NULL "
+                    "ORDER BY id DESC LIMIT 1",
+                    cycle["id"],
+                )
+                uf_ctx: dict[str, Any] | None = None
+                if uf_row is not None:
+                    prev_rev = await conn.fetchrow(
+                        "SELECT verdict, error, reason FROM library_cycle_reviews "
+                        "WHERE cycle_id = $1 AND verdict <> 'error' "
+                        "ORDER BY id DESC LIMIT 1",
+                        cycle["id"],
+                    )
+                    uf_ctx = {
+                        "note": uf_row["note"] or "",
+                        "prev_verdict": (
+                            prev_rev["verdict"]
+                            if prev_rev is not None
+                            else (uf_row["verdict"] or "")
+                        ),
+                        "prev_reason": (
+                            prev_rev["reason"]
+                            if prev_rev is not None
+                            else (uf_row["reason"] or "")
+                        ),
+                    }
+                bars_cut = [b for b in _bar_tuples(bar_rows) if b[0] <= now_utc]
+                target_sig = compute_cycle_signature(cycle, bars_cut)
+                examples = await retrieve_few_shot_examples(conn, cycle, target_sig)
                 user_prompt, _, _ = build_review_prompt(
-                    cycle, bar_rows, nb_rows, now=now_utc
+                    cycle,
+                    bar_rows,
+                    nb_rows,
+                    now=now_utc,
+                    user_feedback=uf_ctx,
+                    few_shot_examples=examples,
                 )
                 exported.append(
                     {
@@ -1861,6 +2132,7 @@ async def export_review_tasks(
                         "prompt_version": PROMPT_VERSION,
                         "attempt": int(claim["attempts"]) + 1,
                         "stage": str(claim["stage"]),
+                        "is_rereview": uf_row is not None,
                     }
                 )
     return exported
@@ -1900,11 +2172,16 @@ async def apply_exported_responses(
                 "WHERE cycle_id = $1 AND verdict <> 'error'",
                 cycle_id,
             )
+            has_open_user_fb = await conn.fetchval(
+                "SELECT 1 FROM library_cycle_feedback "
+                "WHERE cycle_id = $1 AND source = 'user' AND resolved_at IS NULL",
+                cycle_id,
+            )
             if (
                 cycle_row is None
                 or cycle_row["status"] != "complete"
                 or cycle_row["end_at"] is None
-                or existing_non_err is not None
+                or (existing_non_err is not None and has_open_user_fb is None)
             ):
                 await conn.execute(DELETE_CLAIM_SQL, cycle_id)
                 skipped += 1
@@ -1964,6 +2241,12 @@ async def apply_exported_responses(
             continue
 
         _, pivots, bars = build_review_prompt(cycle, bar_rows, nb_rows, now=now_utc)
+        sig_meta: dict[str, Any] = {
+            "signature": compute_cycle_signature(cycle, bars),
+            "pivots_summary": build_pivots_summary(
+                pivots, cycle["start_at"], cycle.get("end_at")
+            ),
+        }
         resp = item.get("response")
         res = validate_and_snap_verdict(cycle, resp, pivots, bars, nb_rows, now=now_utc)
         calls.append(
@@ -1979,16 +2262,17 @@ async def apply_exported_responses(
             final_res: ValidationResult,
             meta: dict[str, Any],
         ) -> tuple[ValidationResult, dict[str, Any]]:
+            enriched_base = {**meta, **sig_meta}
             if final_res.verdict not in ("keep", "invalid"):
-                return final_res, meta
+                return final_res, enriched_base
             ok, fail_reason, fail_metrics = check_detector_baseline(cycle, bars)
             if ok:
-                return final_res, meta
+                return final_res, enriched_base
             fail_err = "rebound" if fail_metrics.get("rebound_failed") else "rule_fail"
             return (
                 ValidationResult(True, "reject", fail_err, fail_reason),
                 {
-                    **meta,
+                    **enriched_base,
                     "baseline_rule_fail": fail_metrics,
                     "original_verdict": final_res.verdict,
                 },
@@ -2079,15 +2363,16 @@ async def apply_exported_responses(
         )
         if row is not None:
             applied += 1
-            verdicts[final_res.verdict] = verdicts.get(final_res.verdict, 0) + 1
+            stored_verdict = str(row["verdict"])
+            verdicts[stored_verdict] = verdicts.get(stored_verdict, 0) + 1
             details.append(
                 {
                     "cycle_id": cycle_id,
                     "symbol": cycle["symbol"],
                     "action": "applied",
-                    "verdict": final_res.verdict,
-                    "error": final_res.error,
-                    "reason": final_res.reason,
+                    "verdict": stored_verdict,
+                    "error": row["error"],
+                    "reason": row["reason"],
                 }
             )
         else:
@@ -2402,6 +2687,39 @@ async def recheck_reviews(
                                     now_utc if simulated_now else None,
                                     True,
                                 )
+                                sig = compute_cycle_signature(locked, bars)
+                                piv_sum = build_pivots_summary(
+                                    zigzag(bars),
+                                    locked["start_at"],
+                                    locked.get("end_at"),
+                                )
+                                await record_auto_feedback(
+                                    conn,
+                                    cycle_id=int(cycle["id"]),
+                                    symbol=str(locked["symbol"]),
+                                    trigger_at=locked["trigger_at"],
+                                    source="rule",
+                                    label="wrong",
+                                    bounds=old_bounds,
+                                    signature=sig,
+                                    pivots_summary=piv_sum,
+                                    verdict="reject",
+                                    reason=fail_reason,
+                                )
+                                if row["review_verdict"] in ("keep", "adjust"):
+                                    await record_auto_feedback(
+                                        conn,
+                                        cycle_id=int(cycle["id"]),
+                                        symbol=str(locked["symbol"]),
+                                        trigger_at=locked["trigger_at"],
+                                        source="disagreement",
+                                        label="wrong",
+                                        bounds=old_bounds,
+                                        signature=sig,
+                                        pivots_summary=piv_sum,
+                                        verdict="reject",
+                                        reason=fail_reason,
+                                    )
                 elif row["review_verdict"] == "invalid" and _is_only_span_wick_invalid(
                     row["review_raw"]
                 ):
@@ -2440,6 +2758,155 @@ async def recheck_reviews(
     }
 
 
+async def backfill_feedback_from_reviews(
+    db: Any,
+    *,
+    now: datetime | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Backfill auto rule/disagreement feedback rows & cached keep/adjust signatures."""
+    now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    scanned = 0
+    rule_inserted = 0
+    disagreement_inserted = 0
+    signatures_backfilled = 0
+
+    async with _acquire(db) as conn:
+        rows = await conn.fetch(
+            """
+            SELECT r.id AS review_id, r.cycle_id, r.symbol, r.trigger_at,
+                   r.verdict, r.error, r.old_bounds, r.reason, r.raw,
+                   c.start_at, c.start_price, c.extreme_at, c.extreme_price,
+                   c.top_at, c.top_price, c.low_at, c.low_price, c.end_at,
+                   c.rise_pct, c.fall_pct, c.hours_up, c.hours_down
+            FROM library_cycle_reviews r
+            JOIN library_cycles c ON c.id = r.cycle_id
+            WHERE r.applied IS TRUE
+              AND r.verdict IN ('keep', 'adjust', 'reject')
+            ORDER BY r.id ASC
+            """
+        )
+
+    for row in rows:
+        scanned += 1
+        raw_val = row["raw"]
+        parsed_raw = (
+            json.loads(raw_val)
+            if isinstance(raw_val, str)
+            else (dict(raw_val) if isinstance(raw_val, Mapping) else {})
+        )
+        verdict = str(row["verdict"])
+        is_rule_reject = verdict == "reject" and (
+            row["error"] in ("rule_fail", "rebound")
+            or bool(parsed_raw.get("baseline_rule_fail"))
+        )
+        needs_sig = verdict in ("keep", "adjust") and not isinstance(
+            parsed_raw.get("signature"), Mapping
+        )
+        if not is_rule_reject and not needs_sig:
+            continue
+
+        cycle = dict(row)
+        bar_lo = _as_utc(cycle["start_at"]) - REBOUND_LOOKBACK
+        end_ref = _as_utc(cycle["end_at"]) if cycle.get("end_at") else now_utc
+        bar_hi = min(now_utc, end_ref + WINDOW_PAD)
+        async with _acquire(db) as conn:
+            bar_rows = await conn.fetch(BARS_SQL, cycle["symbol"], bar_lo, bar_hi)
+        bars = _bar_tuples(bar_rows)
+        sig = compute_cycle_signature(cycle, bars)
+        piv_sum = build_pivots_summary(
+            zigzag(bars), cycle["start_at"], cycle.get("end_at")
+        )
+
+        if needs_sig:
+            signatures_backfilled += 1
+            if not dry_run:
+                updated_raw = {
+                    **parsed_raw,
+                    "signature": sig,
+                    "pivots_summary": piv_sum,
+                }
+                async with _acquire(db) as conn:
+                    await conn.execute(
+                        "UPDATE library_cycle_reviews SET raw = $2::jsonb "
+                        "WHERE id = $1",
+                        row["review_id"],
+                        json.dumps(updated_raw, default=str, allow_nan=False),
+                    )
+        if is_rule_reject:
+            old_b = (
+                json.loads(row["old_bounds"])
+                if isinstance(row["old_bounds"], str)
+                else (
+                    dict(row["old_bounds"])
+                    if isinstance(row["old_bounds"], Mapping)
+                    else None
+                )
+            )
+            reason = str(row["reason"] or "")
+            has_disagreement = parsed_raw.get(
+                "original_verdict"
+            ) == "keep" or parsed_raw.get("rechecked_from_verdict") in (
+                "keep",
+                "adjust",
+            )
+            async with _acquire(db) as conn:
+                has_rule = await conn.fetchval(
+                    "SELECT 1 FROM library_cycle_feedback "
+                    "WHERE symbol = $1 AND trigger_at = $2 AND source = 'rule' LIMIT 1",
+                    row["symbol"],
+                    row["trigger_at"],
+                )
+                if has_rule is None:
+                    rule_inserted += 1
+                    if not dry_run:
+                        await record_auto_feedback(
+                            conn,
+                            cycle_id=int(row["cycle_id"]),
+                            symbol=str(row["symbol"]),
+                            trigger_at=row["trigger_at"],
+                            source="rule",
+                            label="wrong",
+                            bounds=old_b,
+                            signature=sig,
+                            pivots_summary=piv_sum,
+                            verdict="reject",
+                            reason=reason,
+                        )
+                if has_disagreement:
+                    has_dis = await conn.fetchval(
+                        "SELECT 1 FROM library_cycle_feedback "
+                        "WHERE symbol = $1 AND trigger_at = $2 "
+                        "AND source = 'disagreement' LIMIT 1",
+                        row["symbol"],
+                        row["trigger_at"],
+                    )
+                    if has_dis is None:
+                        disagreement_inserted += 1
+                        if not dry_run:
+                            await record_auto_feedback(
+                                conn,
+                                cycle_id=int(row["cycle_id"]),
+                                symbol=str(row["symbol"]),
+                                trigger_at=row["trigger_at"],
+                                source="disagreement",
+                                label="wrong",
+                                bounds=old_b,
+                                signature=sig,
+                                pivots_summary=piv_sum,
+                                verdict="reject",
+                                reason=reason,
+                            )
+
+    return {
+        "mode": "dry-run" if dry_run else "apply",
+        "scanned": scanned,
+        "rule_inserted": rule_inserted,
+        "disagreement_inserted": disagreement_inserted,
+        "signatures_backfilled": signatures_backfilled,
+    }
+
+
 def arguments(argv: Sequence[str] | None = None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -2453,6 +2920,14 @@ def arguments(argv: Sequence[str] | None = None):
         help=(
             "re-run baseline rules on keep/adjust/invalid reviews and drop "
             "span-wick invalid rows (no AI)"
+        ),
+    )
+    parser.add_argument(
+        "--backfill-feedback",
+        action="store_true",
+        help=(
+            "backfill auto rule/disagreement feedback rows and cached keep/adjust "
+            "signatures from existing library_cycle_reviews (no AI)"
         ),
     )
     parser.add_argument(
@@ -2495,6 +2970,8 @@ async def main(argv: Sequence[str] | None = None) -> int:
         app_name = "cycle_review_apply"
     elif args.recheck:
         app_name = "cycle_review_recheck"
+    elif args.backfill_feedback:
+        app_name = "cycle_review_backfill_feedback"
     else:
         app_name = "cycle_review_backlog"
     pool = await asyncpg.create_pool(
@@ -2519,6 +2996,8 @@ async def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.recheck:
             report = await recheck_reviews(pool, dry_run=args.dry_run)
+        elif args.backfill_feedback:
+            report = await backfill_feedback_from_reviews(pool, dry_run=args.dry_run)
         else:
             settings = get_settings()
             budget = 0.0 if args.backlog else TICK_BUDGET_SECONDS

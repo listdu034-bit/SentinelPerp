@@ -43,6 +43,15 @@
   .cycle-panel { padding: 10px; }
 }
 .cycle-page-search, .cycle-document-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.cycle-flag-btn { margin-left: auto; border-color: rgba(239, 122, 120, 0.5); color: #ef7a78; }
+.cycle-flagged-badge { margin-left: auto; display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 4px; border: 1px solid rgba(245, 158, 11, 0.48); color: #f6c453; background: rgba(245, 158, 11, 0.1); font-size: .76rem; white-space: nowrap; }
+.cycle-feedback-toast { margin: 8px 0 0; font-size: .82rem; color: #34b798; }
+.cycle-feedback-box { display: grid; gap: 8px; margin-top: 10px; padding: 10px 12px; }
+.cycle-feedback-box label { font-size: .78rem; color: var(--sg-text-2); }
+.cycle-feedback-box textarea { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid var(--sg-line-2); border-radius: 5px; background: var(--sg-bg); color: var(--sg-text); font: inherit; font-size: .84rem; resize: vertical; }
+.cycle-feedback-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.cycle-feedback-actions .cycle-flag-btn { margin-left: 0; }
+.cycle-feedback-count { margin-right: auto; font-size: .74rem; color: var(--sg-text-2); font-variant-numeric: tabular-nums; }
 .cycle-type-tag { display: inline-block; width: fit-content; padding: 1px 6px; border: 1px solid var(--sg-line-2); border-radius: 4px; background: var(--sg-surface); font-size: .72rem; color: var(--sg-text-2); white-space: nowrap; }
 .cycle-fall-tag { display: inline-flex; align-items: center; gap: 4px; width: fit-content; padding: 1px 6px; border: 1px solid var(--sg-line-2); border-radius: 4px; background: var(--sg-surface); font-size: .72rem; line-height: 1.35; color: var(--sg-text); white-space: nowrap; }
 .cycle-fall-tag.tone-warn { border-color: rgba(245, 158, 11, 0.45); color: #f6c453; background: rgba(245, 158, 11, 0.08); }

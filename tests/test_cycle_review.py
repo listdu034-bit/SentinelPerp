@@ -1616,11 +1616,13 @@ async def rev_db():
     ref_minutes: list[datetime] = []
     try:
         await conn.execute("SET search_path TO bn, public")
+        await conn.execute("DELETE FROM bn.library_cycle_feedback")
         await conn.execute("DELETE FROM bn.library_cycle_reviews")
         await cycles_backfill._clear_binance_tables(conn)
         yield conn, symbols, ref_minutes
     finally:
         await conn.execute("SET search_path TO bn, public")
+        await conn.execute("DELETE FROM bn.library_cycle_feedback")
         await conn.execute("DELETE FROM bn.library_cycle_reviews")
         await cycles_backfill._clear_binance_tables(conn)
         if symbols:
