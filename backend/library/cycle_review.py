@@ -7,6 +7,7 @@ import asyncio
 import json
 import math
 import os
+import random
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -52,6 +53,11 @@ REVIEW_TIMEOUT_SECONDS = 180.0
 TICK_BUDGET_SECONDS = 300.0
 DEFAULT_CONCURRENCY = 4
 MAX_CONCURRENCY = 12
+MIN_ADAPTIVE_CONCURRENCY = 2
+RATE_LIMIT_BACKOFF_SCHEDULE: tuple[float, ...] = (20.0, 40.0, 80.0)
+RATE_LIMIT_MAX_BACKOFF_SECONDS = 180.0
+RATE_LIMIT_REDUCE_COOLDOWN_SECONDS = 5.0
+RATE_LIMIT_GROW_AFTER_SUCCESSES = 6
 FINAL_DELAY = timedelta(hours=48)
 ERROR_RETRY_COOLDOWN = timedelta(hours=1)
 MAX_ERROR_ROWS = 3
@@ -1032,6 +1038,65 @@ async def call_review_ai(
     return json.loads(raw_text)
 
 
+def _is_rate_limit_error(exc: BaseException) -> bool:
+    """Return True for HTTP 429 / concurrency rate-limit exceptions."""
+    if getattr(exc, "status_code", None) == 429:
+        return True
+    response = getattr(exc, "response", None)
+    if getattr(response, "status_code", None) == 429:
+        return True
+    msg = str(exc).lower()
+    return (
+        "429" in msg
+        or "too many requests" in msg
+        or "exceeds your concurrency limit" in msg
+    )
+
+
+class _AdaptiveConcurrency:
+    """Halve in-flight slots on 429 (floor 2) and slowly grow back after clean runs."""
+
+    def __init__(
+        self,
+        max_slots: int,
+        *,
+        min_slots: int = MIN_ADAPTIVE_CONCURRENCY,
+        reduce_cooldown: float = RATE_LIMIT_REDUCE_COOLDOWN_SECONDS,
+        grow_every: int = RATE_LIMIT_GROW_AFTER_SUCCESSES,
+    ) -> None:
+        self.max_slots = max(1, int(max_slots))
+        self.min_slots = min(self.max_slots, max(1, int(min_slots)))
+        self.current = self.max_slots
+        self.reduce_cooldown = max(0.0, float(reduce_cooldown))
+        self.grow_every = max(1, int(grow_every))
+        self.success_streak = 0
+        self.rate_limit_events = 0
+        self._last_reduced_at: float | None = None
+
+    def on_rate_limit(self, now_mono: float) -> int:
+        self.rate_limit_events += 1
+        self.success_streak = 0
+        if (
+            self._last_reduced_at is None
+            or (now_mono - self._last_reduced_at) >= self.reduce_cooldown
+        ):
+            reduced = max(self.min_slots, self.current // 2)
+            if reduced < self.current:
+                self.current = reduced
+            self._last_reduced_at = now_mono
+        return self.current
+
+    def on_success(self) -> int:
+        if self.current >= self.max_slots:
+            self.success_streak = 0
+            return self.current
+        self.success_streak += 1
+        if self.success_streak >= self.grow_every:
+            self.current = min(self.max_slots, self.current + 1)
+            self.success_streak = 0
+        return self.current
+
+
 async def evaluate_cycle_with_ai(
     cycle: Mapping[str, Any],
     bar_rows: Sequence[Mapping[str, Any]],
@@ -1041,29 +1106,77 @@ async def evaluate_cycle_with_ai(
     *,
     now: datetime,
     timeout: float = REVIEW_TIMEOUT_SECONDS,
+    rate_limit_backoff: Sequence[float] = RATE_LIMIT_BACKOFF_SCHEDULE,
+    on_rate_limit: Callable[[BaseException], None] | None = None,
+    sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
 ) -> tuple[ValidationResult, dict[str, Any]]:
-    """Run AI call(s) with 1 retry on invalid and conditional high-risk tie-breaker."""
+    """Run AI call(s) with 429 backoff, invalid retry, and high-risk tie-breaker."""
     user_prompt, pivots, bars = build_review_prompt(
         cycle, bar_rows, neighbours, now=now
     )
     calls: list[dict[str, Any]] = []
 
     async def _one_call() -> tuple[ValidationResult, dict[str, Any]]:
-        try:
-            async with asyncio.timeout(timeout):
-                resp = await provider(config, user_prompt, timeout)
-            res = validate_and_snap_verdict(
-                cycle, resp, pivots, bars, neighbours, now=now
-            )
-            return res, {"response": resp, "validation_error": res.validation_error}
-        except json.JSONDecodeError as exc:
-            err = f"{type(exc).__name__}: {str(exc)[:180]}"
-            res = ValidationResult(False, "invalid", "other", "", validation_error=err)
-            return res, {"exception": err}
-        except Exception as exc:
-            err = f"{type(exc).__name__}: {str(exc)[:180]}"
-            res = ValidationResult(False, "error", "other", "", validation_error=err)
-            return res, {"exception": err}
+        rate_limit_retries = 0
+        total_backoff = 0.0
+        for attempt in range(len(rate_limit_backoff) + 1):
+            try:
+                async with asyncio.timeout(timeout):
+                    resp = await provider(config, user_prompt, timeout)
+                res = validate_and_snap_verdict(
+                    cycle, resp, pivots, bars, neighbours, now=now
+                )
+                meta: dict[str, Any] = {
+                    "response": resp,
+                    "validation_error": res.validation_error,
+                }
+                if rate_limit_retries:
+                    meta["rate_limit_retries"] = rate_limit_retries
+                return res, meta
+            except json.JSONDecodeError as exc:
+                err = f"{type(exc).__name__}: {str(exc)[:180]}"
+                res = ValidationResult(
+                    False, "invalid", "other", "", validation_error=err
+                )
+                return res, {"exception": err}
+            except Exception as exc:
+                if _is_rate_limit_error(exc):
+                    if on_rate_limit is not None:
+                        on_rate_limit(exc)
+                    if attempt < len(rate_limit_backoff):
+                        base_delay = float(rate_limit_backoff[attempt])
+                        jittered = base_delay * random.uniform(0.85, 1.15)
+                        remaining = max(
+                            0.0, RATE_LIMIT_MAX_BACKOFF_SECONDS - total_backoff
+                        )
+                        delay = min(jittered, remaining)
+                        if delay > 0 or base_delay == 0:
+                            rate_limit_retries += 1
+                            total_backoff += delay
+                            log.warning(
+                                "cycle_review_rate_limited",
+                                cycle_id=cycle.get("id"),
+                                symbol=cycle.get("symbol"),
+                                attempt=attempt + 1,
+                                delay_seconds=round(delay, 2),
+                            )
+                            await sleep(delay)
+                            continue
+                err = f"{type(exc).__name__}: {str(exc)[:180]}"
+                res = ValidationResult(
+                    False, "error", "other", "", validation_error=err
+                )
+                meta_err: dict[str, Any] = {"exception": err}
+                if rate_limit_retries:
+                    meta_err["rate_limit_retries"] = rate_limit_retries
+                return res, meta_err
+        res = ValidationResult(
+            False, "error", "other", "", validation_error="rate_limit_exhausted"
+        )
+        return res, {
+            "exception": "rate_limit_exhausted",
+            "rate_limit_retries": rate_limit_retries,
+        }
 
     def _enforce_baseline(
         res: ValidationResult, meta: dict[str, Any]
@@ -1548,13 +1661,16 @@ async def run_pending(
     concurrency: int = DEFAULT_CONCURRENCY,
     limit: int | None = None,
     dry_run: bool = False,
+    rate_limit_backoff: Sequence[float] = RATE_LIMIT_BACKOFF_SCHEDULE,
+    sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
 ) -> dict[str, Any]:
-    """Drain eligible final Binance cycles via a continuous worker pool."""
+    """Drain eligible final Binance cycles via a continuous adaptive worker pool."""
     config = settings.ai_config()
     if config is None or config.provider != "deepseek":
         return {"processed": 0, "skipped": "no_ai_key", "verdicts": {}, "details": []}
 
     eff_conc = max(1, min(int(concurrency), MAX_CONCURRENCY))
+    limiter = _AdaptiveConcurrency(eff_conc)
     simulated_now = now is not None
     now_utc = _as_utc(now) if simulated_now else datetime.now(timezone.utc)
     deadline = clock() + budget_seconds if budget_seconds > 0 else float("inf")
@@ -1565,6 +1681,17 @@ async def run_pending(
     seen_dry: set[int] = set()
     in_flight: dict[asyncio.Task[Any], int] = {}
     in_flight_ids: set[int] = set()
+
+    def _handle_rate_limit(_exc: BaseException) -> None:
+        prev = limiter.current
+        new_cap = limiter.on_rate_limit(clock())
+        if new_cap != prev:
+            log.warning(
+                "cycle_review_concurrency_reduced",
+                previous=prev,
+                current=new_cap,
+                in_flight=len(in_flight),
+            )
 
     async def _eval_one(
         cyc: dict[str, Any],
@@ -1579,6 +1706,9 @@ async def run_pending(
             provider,
             now=now_utc,
             timeout=REVIEW_TIMEOUT_SECONDS,
+            rate_limit_backoff=rate_limit_backoff,
+            on_rate_limit=_handle_rate_limit,
+            sleep=sleep,
         )
         return cyc, res, raw
 
@@ -1587,9 +1717,9 @@ async def run_pending(
             return {"processed": 0, "skipped": "locked", "verdicts": {}, "details": []}
         try:
             while True:
-                # Refill any free worker slots while within budget and limit.
-                if clock() < deadline and len(in_flight) < eff_conc:
-                    slots = eff_conc - len(in_flight)
+                # Refill any free worker slots up to adaptive limit while in budget.
+                if clock() < deadline and len(in_flight) < limiter.current:
+                    slots = limiter.current - len(in_flight)
                     if limit is not None:
                         slots = min(slots, max(0, limit - started))
                     if slots > 0:
@@ -1625,6 +1755,12 @@ async def run_pending(
                             now=now_utc,
                             reviewed_at=now_utc if simulated_now else None,
                         )
+                    had_rl = any(
+                        isinstance(c, Mapping) and c.get("rate_limit_retries")
+                        for c in raw.get("calls", ())
+                    )
+                    if res.verdict != "error" and not had_rl:
+                        limiter.on_success()
                     verdicts[res.verdict] = verdicts.get(res.verdict, 0) + 1
                     details.append(
                         {
@@ -1648,6 +1784,8 @@ async def run_pending(
         "processed": processed,
         "verdicts": verdicts,
         "dry_run": dry_run,
+        "final_concurrency": limiter.current,
+        "rate_limit_events": limiter.rate_limit_events,
         "details": details,
     }
 
