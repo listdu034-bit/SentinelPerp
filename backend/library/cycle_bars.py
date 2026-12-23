@@ -14,9 +14,16 @@ from typing import Any, Literal
 UTC = timezone.utc
 DISPLAY_WINDOW = timedelta(days=30)
 BARS_TIMEOUT_SQL = "SET LOCAL statement_timeout = '10s'"
+BARS_1M_TIMEOUT_SQL = "SET LOCAL statement_timeout = '20s'"
 
 BarTf = Literal["1m", "15m", "1h", "1d"]
 VALID_TFS: tuple[BarTf, ...] = ("1m", "15m", "1h", "1d")
+BARS_TIMEOUT_SQL_BY_TF: dict[BarTf, str] = {
+    "1m": BARS_1M_TIMEOUT_SQL,
+    "15m": BARS_TIMEOUT_SQL,
+    "1h": BARS_TIMEOUT_SQL,
+    "1d": BARS_TIMEOUT_SQL,
+}
 
 CYCLE_FOR_BARS_SQL = """
 SELECT id, symbol, status, start_at,
@@ -45,10 +52,6 @@ SELECT
     price_close AS c,
     CASE WHEN trade_status IN ('VALID', 'ZERO') THEN volume_usd ELSE NULL END
         AS volume_usd,
-    CASE WHEN trade_status IN ('VALID', 'ZERO') THEN buy_volume_usd ELSE NULL END
-        AS buy_volume_usd,
-    CASE WHEN trade_status IN ('VALID', 'ZERO') THEN sell_volume_usd ELSE NULL END
-        AS sell_volume_usd,
     CASE WHEN oi_status = 'VALID' AND oi_usd > 0 THEN oi_usd ELSE NULL END
         AS oi_usd,
     CASE WHEN funding_status = 'VALID' AND funding_rate IS NOT NULL
@@ -65,8 +68,7 @@ SELECT
         AS long_liq_usd,
     CASE WHEN liq_status IN ('OBSERVED', 'NONE_OBSERVED', 'VALID')
          THEN coalesce(short_liq_usd, 0.0) ELSE NULL END
-        AS short_liq_usd,
-    coalesce(is_final, FALSE) AS is_final
+        AS short_liq_usd
 FROM market_features_1m
 WHERE symbol = $1
   AND time >= $2
@@ -171,6 +173,21 @@ BARS_SQL_BY_TF: dict[BarTf, str] = {
     "1d": _bucket_bars_sql("1 day"),
 }
 
+COLUMN_NAMES_1M = (
+    "t",
+    "o",
+    "h",
+    "l",
+    "c",
+    "volume_usd",
+    "oi_usd",
+    "funding_bps",
+    "account_ls",
+    "top_position_ls",
+    "long_liq_usd",
+    "short_liq_usd",
+)
+
 COLUMN_NAMES = (
     "t",
     "o",
@@ -260,6 +277,62 @@ def _finite_float(value: Any) -> float | None:
     return f if math.isfinite(f) else None
 
 
+def round_sig(value: Any, sig: int = 8) -> float | None:
+    """Round a finite float to ``sig`` significant digits."""
+    f = _finite_float(value)
+    if f is None:
+        return None
+    if f == 0.0:
+        return 0.0
+    return float(f"{f:.{sig}g}")
+
+
+def round_usd(value: Any) -> int | None:
+    """Round a finite USD amount to whole dollars (None if missing/non-finite)."""
+    f = _finite_float(value)
+    if f is None:
+        return None
+    return int(round(f))
+
+
+def _round_dec(value: Any, digits: int = 4) -> float | None:
+    f = _finite_float(value)
+    if f is None:
+        return None
+    return round(f, digits)
+
+
+def _pack_bars_1m(rows: list[Any]) -> dict[str, list[Any]]:
+    cols: dict[str, list[Any]] = {name: [] for name in COLUMN_NAMES_1M}
+    t_col = cols["t"]
+    o_col = cols["o"]
+    h_col = cols["h"]
+    l_col = cols["l"]
+    c_col = cols["c"]
+    vol_col = cols["volume_usd"]
+    oi_col = cols["oi_usd"]
+    fund_col = cols["funding_bps"]
+    acc_col = cols["account_ls"]
+    top_col = cols["top_position_ls"]
+    lliq_col = cols["long_liq_usd"]
+    sliq_col = cols["short_liq_usd"]
+
+    for row in rows:
+        t_col.append(int(row["t"]))
+        o_col.append(round_sig(row["o"]))
+        h_col.append(round_sig(row["h"]))
+        l_col.append(round_sig(row["l"]))
+        c_col.append(round_sig(row["c"]))
+        vol_col.append(round_usd(row["volume_usd"]))
+        oi_col.append(round_usd(row["oi_usd"]))
+        fund_col.append(_round_dec(row["funding_bps"]))
+        acc_col.append(_round_dec(row["account_ls"]))
+        top_col.append(_round_dec(row["top_position_ls"]))
+        lliq_col.append(round_usd(row["long_liq_usd"]))
+        sliq_col.append(round_usd(row["short_liq_usd"]))
+    return cols
+
+
 def _pack_bars(rows: list[Any]) -> dict[str, list[Any]]:
     cols: dict[str, list[Any]] = {name: [] for name in COLUMN_NAMES}
     t_col = cols["t"]
@@ -314,7 +387,7 @@ async def read_cycle_bars(
     now_dt = now if now is not None else datetime.now(UTC)
 
     async with db.transaction(readonly=True):
-        await db.execute(BARS_TIMEOUT_SQL)
+        await db.execute(BARS_TIMEOUT_SQL_BY_TF[tf])
         cycle = await db.fetchrow(CYCLE_FOR_BARS_SQL, cycle_id)
         if cycle is None:
             return None
@@ -332,7 +405,7 @@ async def read_cycle_bars(
         else:
             rows = await db.fetch(BARS_SQL_BY_TF[tf], symbol, win_start, win_end)
 
-    bars = _pack_bars(rows)
+    bars = _pack_bars_1m(rows) if tf == "1m" else _pack_bars(rows)
     return {
         "cycle_id": int(cycle["id"]),
         "symbol": symbol,

@@ -712,7 +712,9 @@ export default function CycleBarsChart({ cycle }: { cycle: CycleDetail }) {
           ))}
         </div>
         {barsQuery.isFetching && (
-          <span className="cycle-bars-status" role="status">读取中…</span>
+          <span className="cycle-bars-status" role="status">
+            {tf === '1m' ? '正在加载 1 分钟数据…' : '读取中…'}
+          </span>
         )}
       </div>
 

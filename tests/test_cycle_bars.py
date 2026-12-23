@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import math
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -15,9 +18,14 @@ from fastapi import FastAPI
 from backend.api.dependencies import get_db
 from backend.api.routes.library_cycles import router as library_cycles_router
 from backend.library.cycle_bars import (
+    BARS_1M_TIMEOUT_SQL,
     BARS_SQL_BY_TF,
+    BARS_TIMEOUT_SQL,
+    COLUMN_NAMES_1M,
     compute_display_window,
     read_cycle_bars,
+    round_sig,
+    round_usd,
 )
 
 UTC = timezone.utc
@@ -128,6 +136,118 @@ def test_window_without_data_start_returns_zero_days():
     assert win_end <= datetime(2026, 12, 23, 9, 15, 0, tzinfo=UTC)
     assert win_start < win_end
     assert data_days == 0.0
+
+
+def test_1m_rounding_helpers():
+    # Prices: 8 significant digits
+    assert round_sig(0.12345678912345678) == 0.12345679
+    assert round_sig(12345.67891234) == 12345.679
+    assert round_sig(0.000012345678912) == 1.2345679e-05
+    assert round_sig(-0.123456789) == -0.12345679
+    assert round_sig(0.0) == 0.0
+    assert round_sig(None) is None
+    assert round_sig(math.nan) is None
+    assert round_sig(math.inf) is None
+
+    # USD values: whole dollars (int)
+    assert round_usd(1234.6) == 1235
+    assert isinstance(round_usd(1234.6), int)
+    assert round_usd(1234.4) == 1234
+    assert round_usd(0.0) == 0
+    assert round_usd(None) is None
+    assert round_usd(math.nan) is None
+
+
+@pytest.mark.parametrize(
+    ("tf", "expected_timeout_sql"),
+    [
+        ("1m", BARS_1M_TIMEOUT_SQL),
+        ("15m", BARS_TIMEOUT_SQL),
+        ("1h", BARS_TIMEOUT_SQL),
+        ("1d", BARS_TIMEOUT_SQL),
+    ],
+)
+async def test_read_cycle_bars_per_tf_statement_timeout(tf, expected_timeout_sql):
+    executed: list[str] = []
+    t0 = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+
+    class _FakeDb:
+        @asynccontextmanager
+        async def transaction(self, *, readonly: bool = False):
+            assert readonly is True
+            yield
+
+        async def execute(self, sql: str, *args):
+            executed.append(sql)
+
+        async def fetchrow(self, sql: str, *args):
+            return {
+                "id": 7,
+                "symbol": "TEST-USDT-SWAP",
+                "status": "complete",
+                "start_at": t0,
+                "top_at": t0 + HOUR,
+                "low_at": t0 + 2 * HOUR,
+                "end_at": t0 + 2 * HOUR,
+            }
+
+        async def fetchval(self, sql: str, *args):
+            return t0
+
+        async def fetch(self, sql: str, *args):
+            row = {
+                "t": int(t0.timestamp()),
+                "o": 0.123456789123,
+                "h": 0.12987654321,
+                "l": 0.111111119,
+                "c": 0.125555559,
+                "volume_usd": 12345.67,
+                "buy_volume_usd": 7000.12,
+                "sell_volume_usd": 5345.55,
+                "oi_usd": 987654.4,
+                "funding_bps": 1.2345678,
+                "account_ls": 1.123456,
+                "top_position_ls": 1.567891,
+                "long_liq_usd": 432.8,
+                "short_liq_usd": 12.2,
+                "is_final": True,
+            }
+            return [row]
+
+    payload = await read_cycle_bars(_FakeDb(), 7, tf=tf, now=t0 + DAY)
+    assert payload is not None
+    assert executed == [expected_timeout_sql]
+    if tf == "1m":
+        assert tuple(payload["bars"].keys()) == COLUMN_NAMES_1M
+        assert payload["bars"]["o"] == [0.12345679]
+        assert payload["bars"]["volume_usd"] == [12346]
+        assert payload["bars"]["oi_usd"] == [987654]
+        assert payload["bars"]["long_liq_usd"] == [433]
+        assert payload["bars"]["short_liq_usd"] == [12]
+        assert isinstance(payload["bars"]["volume_usd"][0], int)
+    else:
+        assert "buy_volume_usd" in payload["bars"]
+        assert "is_final" in payload["bars"]
+
+
+def test_frontend_nginx_enables_gzip_and_keeps_ws_proxy():
+    root = Path(__file__).resolve().parents[1]
+    config = (root / "docker/frontend.nginx.conf").read_text()
+    assert "gzip on;" in config
+    assert "gzip_comp_level 5;" in config
+    assert "gzip_min_length 1024;" in config
+    assert "gzip_proxied any;" in config
+    assert "gzip_vary on;" in config
+    for mime in (
+        "application/json",
+        "application/javascript",
+        "text/css",
+        "image/svg+xml",
+    ):
+        assert mime in config
+    ws_block = config.split("location /ws/ {", 1)[1].split("}\n", 1)[0]
+    assert "proxy_set_header Upgrade $http_upgrade;" in ws_block
+    assert 'proxy_set_header Connection "upgrade";' in ws_block
 
 
 # ---------------------------------------------------------------------------
@@ -399,7 +519,7 @@ async def test_cycle_bars_aggregation_status_filtering_and_index_plan(bars_db):
 
     now = datetime(2026, 12, 22, 0, 0, tzinfo=UTC)
 
-    # 1m: raw rows with status filtering
+    # 1m: raw rows with status filtering, chart-only columns, and rounded values
     res_1m = await read_cycle_bars(conn, cid, tf="1m", now=now)
     assert res_1m is not None
     assert res_1m["cycle_id"] == cid
@@ -407,17 +527,16 @@ async def test_cycle_bars_aggregation_status_filtering_and_index_plan(bars_db):
     assert res_1m["tf"] == "1m"
     assert res_1m["count"] == 5
     b1m = res_1m["bars"]
+    assert tuple(b1m.keys()) == COLUMN_NAMES_1M
     assert b1m["o"] == [10.0, 11.0, 14.0, 13.5, 12.5]
     # Minute 2 had MISSING/STALE/INVALID status -> filtered to None
     assert b1m["volume_usd"][2] is None
-    assert b1m["buy_volume_usd"][2] is None
-    assert b1m["sell_volume_usd"][2] is None
     assert b1m["oi_usd"][2] is None
     assert b1m["funding_bps"][2] is None
     assert b1m["account_ls"][2] is None
     assert b1m["top_position_ls"][2] is None
-    assert b1m["long_liq_usd"][2] == 0.0
-    assert b1m["is_final"][2] is False
+    assert b1m["long_liq_usd"][2] == 0
+    assert isinstance(b1m["volume_usd"][0], int)
     # Minute 3 had NOT_COLLECTED liq -> None
     assert b1m["long_liq_usd"][3] is None
     assert b1m["short_liq_usd"][3] is None
