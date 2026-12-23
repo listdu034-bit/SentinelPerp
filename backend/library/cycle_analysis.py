@@ -104,12 +104,13 @@ async def run_pending(db, settings, provider=generate, *, clock=monotonic):
         return 0
     if not await db.fetchval("SELECT pg_try_advisory_lock($1)", LOCK):
         return 0
+    venue = getattr(settings, "venue", "okx")
     try:
         deadline = clock() + TICK_BUDGET_SECONDS
         processed = 0
         while clock() < deadline:
             if not await _process_one(
-                db, config, provider, settings.ai_timeout_seconds
+                db, config, provider, settings.ai_timeout_seconds, venue=venue
             ):
                 break
             processed += 1
@@ -118,15 +119,25 @@ async def run_pending(db, settings, provider=generate, *, clock=monotonic):
         await db.execute("SELECT pg_advisory_unlock($1)", LOCK)
 
 
-async def _process_one(db, config, provider, timeout):
+async def _process_one(db, config, provider, timeout, *, venue: str = "okx"):
+    review_gate = (
+        " AND EXISTS ("
+        "SELECT 1 FROM library_cycle_reviews r "
+        "WHERE r.cycle_id = c.id AND r.applied IS TRUE "
+        "AND r.verdict IN ('keep', 'adjust')"
+        ")"
+        if venue == "binance"
+        else ""
+    )
     row = await db.fetchrow(
-        """SELECT a.cycle_id, a.attempts, c.symbol,
+        f"""SELECT a.cycle_id, a.attempts, c.symbol,
                   c.start_at, c.top_at, c.low_at, c.start_price, c.top_price,
                   c.low_price, c.rise_pct, c.fall_pct, c.hours_up, c.hours_down,
                   c.trigger_at, c.profile
            FROM library_cycle_analyses a JOIN library_cycles c ON c.id=a.cycle_id
            WHERE a.status IN ('pending','running') AND a.next_at <= now()
              AND c.direction='up' AND c.status='complete' AND c.profile IS NOT NULL
+             {review_gate}
            ORDER BY a.next_at, a.cycle_id LIMIT 1"""
     )
     if row is None:

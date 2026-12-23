@@ -54,12 +54,21 @@ def _message_text(message):
 
 
 async def json_mode_text(
-    config, prompt, inputs, timeout, *, deepseek=False, max_retries=2
+    config,
+    prompt,
+    inputs,
+    timeout,
+    *,
+    deepseek=False,
+    thinking=False,
+    max_retries=2,
 ):
     """Return json_mode assistant text. The caller validates it."""
-    options = {"temperature": 0}
+    options = {} if (deepseek and thinking) else {"temperature": 0}
     if deepseek:
-        options["extra_body"] = {"thinking": {"type": "disabled"}}
+        options["extra_body"] = {
+            "thinking": {"type": "enabled" if thinking else "disabled"}
+        }
     async with httpx.AsyncClient(timeout=timeout) as client:
         model = ChatOpenAI(
             model=config.model,

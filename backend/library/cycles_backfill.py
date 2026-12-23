@@ -21,6 +21,7 @@ from backend.binance.features import is_pre_live_cycle
 from backend.features.hourly import floor_hour
 from backend.library.cycle_detector import BASE_HOURS, DAY, ROUND_TRIP_TAIL, detect
 from backend.library.cycle_profiles import REFERENCES
+from backend.library.cycle_review import reapply_stored_reviews
 from backend.library.cycles import (
     HOURS_SQL,
     LOCK,
@@ -177,10 +178,12 @@ async def legacy_columns(db):
     return ", ".join(col["ident"] for col in market if col["attname"] in legacy)
 
 
-async def save_entry(db, record, cycle, cases, prior):
+async def save_entry(db, record, cycle, cases, prior, *, venue: str = "okx"):
     if cycle is not None:
         # Persist the detector's measurements, then apply the imported start.
-        row = await save(db, cycle)
+        row = await save(db, cycle, venue=venue)
+        if row is None:
+            return None
     elif prior is not None:
         row = prior
     else:
@@ -448,7 +451,9 @@ async def apply_batch(
             continue
         if prior is not None and cycle is not None:
             cycle.id = prior["id"]
-        saved = await save_entry(db, record, cycle, new_cases, prior)
+        saved = await save_entry(db, record, cycle, new_cases, prior, venue=venue)
+        if saved is None:
+            continue
         previous_start = (
             coverage(prior, through, venue=venue, earliest=earliest)[0]
             if prior is not None
@@ -662,7 +667,7 @@ async def backfill(
             status: sum(
                 count for (_, _, state), count in counts.items() if state == status
             )
-            for status in ("open", "complete", "abandoned")
+            for status in ("open", "complete", "abandoned", "rejected")
         },
         "counts": [
             {"direction": direction, "kind": kind, "status": status, "count": count}
@@ -681,6 +686,19 @@ async def backfill(
             earliest_by_symbol=earliest_by_symbol,
         )
         result.update(minutes_copied=minutes, apply_timing=timing)
+        if venue == "binance":
+            result["reviews_reapplied"] = await reapply_stored_reviews(
+                db, through, venue=venue
+            )
+            db_counts = await db.fetch(
+                "SELECT status, count(*) AS cnt FROM library_cycles "
+                "WHERE direction='up' GROUP BY status"
+            )
+            by_status = {row["status"]: int(row["cnt"]) for row in db_counts}
+            result["counts_by_status"] = {
+                status: by_status.get(status, 0)
+                for status in ("open", "complete", "abandoned", "rejected")
+            }
     else:
         result["minutes_to_copy"] = minutes
         result["preview"] = [
@@ -701,6 +719,18 @@ async def backfill(
             }
             for record, _, _ in plans[:25]
         ]
+        reviewed_eligible: set[tuple[str, datetime]] = set()
+        if venue == "binance":
+            rev_rows = await db.fetch(
+                "SELECT DISTINCT ON (symbol, trigger_at) symbol, trigger_at, verdict "
+                "FROM library_cycle_reviews WHERE applied IS TRUE "
+                "ORDER BY symbol, trigger_at, id DESC"
+            )
+            reviewed_eligible = {
+                (r["symbol"], r["trigger_at"])
+                for r in rev_rows
+                if r["verdict"] in ("keep", "adjust")
+            }
         complete = sum(
             1
             for record, _, _ in plans
@@ -709,7 +739,8 @@ async def backfill(
             and (
                 venue != "binance"
                 or (
-                    record["end_at"] is not None
+                    (record["symbol"], record["trigger_at"]) in reviewed_eligible
+                    and record["end_at"] is not None
                     and through
                     >= case_window(
                         record["start_at"],

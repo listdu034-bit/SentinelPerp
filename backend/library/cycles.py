@@ -51,6 +51,26 @@ UPDATE library_cycles SET ({NAMES}) = ({BINDINGS}), updated_at=now()
 WHERE id=${len(VALUE_COLUMNS) + 1}
 RETURNING *
 """
+_BINANCE_REVIEW_GUARD = (
+    "library_cycles.status <> 'rejected' "
+    "AND NOT EXISTS ("
+    "SELECT 1 FROM library_cycle_reviews r "
+    "WHERE r.cycle_id = library_cycles.id AND r.applied IS TRUE"
+    ")"
+)
+BINANCE_UPSERT = f"""
+INSERT INTO library_cycles ({NAMES}, sources)
+VALUES ({BINDINGS}, ARRAY['detector'])
+ON CONFLICT (symbol, direction, trigger_at) WHERE 'detector' = ANY(sources)
+DO UPDATE SET {UPDATE}, updated_at=now()
+WHERE {_BINANCE_REVIEW_GUARD}
+RETURNING *
+"""
+BINANCE_UPDATE_CYCLE = f"""
+UPDATE library_cycles SET ({NAMES}) = ({BINDINGS}), updated_at=now()
+WHERE id=${len(VALUE_COLUMNS) + 1} AND {_BINANCE_REVIEW_GUARD}
+RETURNING *
+"""
 HOURS_SQL = """
 SELECT symbol, hour, close, high, low FROM feature_hourly
 WHERE symbol=ANY($1::text[]) AND hour >= $2 AND hour < $3
@@ -347,11 +367,13 @@ async def append_snapshots(
     return statements + ref_statements
 
 
-async def save(db, cycle):
+async def save(db, cycle, *, venue: str = "okx"):
     values = tuple(getattr(cycle, column) for column in VALUE_COLUMNS)
     if cycle.id is not None:
-        return await db.fetchrow(UPDATE_CYCLE, *values, cycle.id)
-    return await db.fetchrow(UPSERT, *values)
+        query = BINANCE_UPDATE_CYCLE if venue == "binance" else UPDATE_CYCLE
+        return await db.fetchrow(query, *values, cycle.id)
+    query = BINANCE_UPSERT if venue == "binance" else UPSERT
+    return await db.fetchrow(query, *values)
 
 
 async def finish_snapshot(
@@ -431,11 +453,26 @@ async def finish_snapshot(
                 await compute_and_store_fall_label(db, cycle, venue=venue)
             if dict(cycle).get("st_type_basis") is None:
                 await compute_and_store_st_labels(db, cycle, venue=venue)
-            analysis_ready = venue != "binance" or (
-                cycle["end_at"] is not None
-                and through
-                >= case_window(cycle["start_at"], cycle["end_at"], earliest=earliest)[1]
-            )
+            if venue != "binance":
+                analysis_ready = True
+            else:
+                analysis_ready = (
+                    cycle["end_at"] is not None
+                    and through
+                    >= case_window(
+                        cycle["start_at"], cycle["end_at"], earliest=earliest
+                    )[1]
+                    and bool(
+                        await db.fetchval(
+                            "SELECT EXISTS("
+                            "SELECT 1 FROM library_cycle_reviews r "
+                            "WHERE r.cycle_id = $1 AND r.applied IS TRUE "
+                            "AND r.verdict IN ('keep', 'adjust')"
+                            ")",
+                            cycle["id"],
+                        )
+                    )
+                )
             if analysis_ready:
                 await db.execute(
                     "INSERT INTO library_cycle_analyses (cycle_id) VALUES ($1) "
@@ -471,23 +508,11 @@ async def run(db, now, *, venue: str = "okx"):
         start,
         end,
     )
-    stored = await db.fetch(
-        "SELECT * FROM library_cycles WHERE direction='up' AND "
-        "(status='open' OR (coalesce(evaluated_at,end_at) >= $1 "
-        "AND end_reason <> 'unverified')) ORDER BY trigger_at, id",
-        start,
+    open_rows = await db.fetch(
+        "SELECT * FROM library_cycles WHERE direction='up' AND status='open' "
+        "ORDER BY trigger_at, id"
     )
-    existing = {}
-    pending = {}
-    priors = {}
-    changed = set()
-    for row in stored:
-        existing.setdefault(row["symbol"], []).append(
-            Cycle(**{key: row[key] for key in (*FIELDS, "id")})
-        )
-        if row["status"] == "open":
-            pending[row["id"]] = row
-
+    pending = {row["id"]: row for row in open_rows}
     start = min(
         [
             start,
@@ -498,6 +523,24 @@ async def run(db, now, *, venue: str = "okx"):
             ),
         ]
     )
+    closed_rows = await db.fetch(
+        "SELECT * FROM library_cycles WHERE direction='up' AND status<>'open' "
+        "AND coalesce(evaluated_at,end_at) >= $1 "
+        "AND (status='rejected' OR end_reason IS DISTINCT FROM 'unverified') "
+        "ORDER BY trigger_at, id",
+        start,
+    )
+    stored = sorted(
+        [*open_rows, *closed_rows],
+        key=lambda row: (row["trigger_at"], row["id"]),
+    )
+    existing = {}
+    priors = {}
+    changed = set()
+    for row in stored:
+        existing.setdefault(row["symbol"], []).append(
+            Cycle(**{key: row[key] for key in (*FIELDS, "id")})
+        )
     read_start = min(
         [
             start - BASE_HOURS * HOUR - 7 * DAY,
@@ -534,7 +577,11 @@ async def run(db, now, *, venue: str = "okx"):
                 prior = pending.get(cycle.id)
                 if prior is not None and prior["evaluated_at"] == cycle.evaluated_at:
                     continue
-                saved = await save(db, cycle)
+                saved = await save(db, cycle, venue=venue)
+                if saved is None:
+                    if cycle.id is not None:
+                        pending.pop(cycle.id, None)
+                    continue
                 if prior is not None:
                     priors[saved["id"]] = prior
                 pending[saved["id"]] = saved

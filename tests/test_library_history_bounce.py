@@ -745,7 +745,8 @@ async def test_binance_backfill_dry_run_and_replace_isolates_public_schema(bn_db
     assert dry["total"] == 2
     assert dry["pre_live_count"] == 1
     assert dry["live_count"] == 1
-    assert dry["analysis_estimate"]["maximum_new_jobs"] == 1
+    # Binance narrative analyses wait until AI cycle_review approves the cycle
+    assert dry["analysis_estimate"]["maximum_new_jobs"] == 0
     assert {item["symbol"] for item in dry["preview"]} == {pre_sym, live_sym}
     assert (
         await conn.fetchval(
@@ -779,14 +780,14 @@ async def test_binance_backfill_dry_run_and_replace_isolates_public_schema(bn_db
     assert bn_rows[0]["top_type"] is None
     assert bn_rows[0]["st_type_basis"] is None
 
-    # Pre-live cycle has NO pending AI analysis; live cycle DOES have one
+    # Neither pre-live nor unreviewed live Binance cycle has a pending AI analysis yet
     analysis_cycle_ids = [
         r["cycle_id"]
         for r in await conn.fetch(
             "SELECT cycle_id FROM bn.library_cycle_analyses ORDER BY cycle_id"
         )
     ]
-    assert analysis_cycle_ids == [bn_rows[1]["id"]]
+    assert analysis_cycle_ids == []
 
     # Stale INIT bounce and anchor are gone from bn.*
     assert (
@@ -1025,12 +1026,13 @@ async def test_binance_7d_case_window_lifecycle_api_and_open_cycles(bn_db):
             )
             == 1
         )
+        # Binance narrative analysis stays gated until cycle_review approves the cycle
         assert (
             await conn.fetchval(
                 "SELECT count(*) FROM bn.library_cycle_analyses WHERE cycle_id = $1",
                 row["id"],
             )
-            == 1
+            == 0
         )
 
         open_after = await read_open_cycles(conn, t_done, venue="binance")

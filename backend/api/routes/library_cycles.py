@@ -584,6 +584,12 @@ async def regenerate(
                     WHERE c.id=$1 AND {COMPLETE}
                       AND c.end_at IS NOT NULL
                       AND c.copied_through >= win.win_end
+                      AND EXISTS (
+                          SELECT 1 FROM library_cycle_reviews r
+                          WHERE r.cycle_id = c.id
+                            AND r.applied IS TRUE
+                            AND r.verdict IN ('keep', 'adjust')
+                      )
                 )""",
             cycle_id,
         )

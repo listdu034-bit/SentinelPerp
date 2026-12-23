@@ -80,7 +80,7 @@ bootstrap() {
     migrate_live_auto_leverage migrate_candidate_pool migrate_live_auto_20x
     migrate_live_risk_settings migrate_live_book_gate migrate_bn_symbols
     migrate_bn_streams migrate_bn_oi_ratios migrate_bn_book migrate_bn_features
-    migrate_bn_switch migrate_bn_history
+    migrate_bn_switch migrate_bn_history migrate_cycle_reviews
   )
   local -A applied=()
   for script in "${ordered[@]}"; do

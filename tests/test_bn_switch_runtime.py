@@ -177,6 +177,7 @@ async def test_m2_runtime_scheduler_jobs_binance_vs_okx():
         assert "integrity" not in bn_jobs
         assert bn_jobs == {
             "pipeline_hours",
+            "cycle_review",
             "cycle_analysis",
             "cycle_watch",
             "cycle_library",

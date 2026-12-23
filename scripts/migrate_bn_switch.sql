@@ -247,6 +247,17 @@ CREATE TABLE IF NOT EXISTS bn.library_cycle_analyses (
     INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
     INCLUDING CONSTRAINTS INCLUDING INDEXES
 );
+DO $bn_cycle_reviews_tbl$
+BEGIN
+    IF to_regclass('public.library_cycle_reviews') IS NOT NULL THEN
+        CREATE TABLE IF NOT EXISTS bn.library_cycle_reviews (
+            LIKE public.library_cycle_reviews
+            INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+            INCLUDING CONSTRAINTS INCLUDING INDEXES
+        );
+    END IF;
+END
+$bn_cycle_reviews_tbl$;
 
 -- Cycle watch & anchors
 CREATE TABLE IF NOT EXISTS bn.cycle_watch_squeeze (
@@ -451,10 +462,15 @@ BEGIN
                 'FOREIGN KEY (cycle_id) REFERENCES bn.library_cycles(id) ON DELETE CASCADE'),
             ('library_cycle_analyses', 'library_cycle_analyses_cycle_id_fkey',
                 'FOREIGN KEY (cycle_id) REFERENCES bn.library_cycles(id) ON DELETE CASCADE'),
+            ('library_cycle_reviews', 'library_cycle_reviews_cycle_id_fkey',
+                'FOREIGN KEY (cycle_id) REFERENCES bn.library_cycles(id) ON DELETE SET NULL'),
             ('cvd_backfill_progress', 'cvd_backfill_progress_day_fkey',
                 'FOREIGN KEY (day) REFERENCES bn.cvd_backfill_days(day) ON DELETE CASCADE')
         ) AS t(tbl, conname, def)
     LOOP
+        IF to_regclass(format('bn.%I', fk.tbl)) IS NULL THEN
+            CONTINUE;
+        END IF;
         IF NOT EXISTS (
             SELECT 1
             FROM pg_constraint

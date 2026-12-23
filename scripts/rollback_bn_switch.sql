@@ -51,6 +51,7 @@ DROP TABLE IF EXISTS bn.cycle_type_events;
 DROP TABLE IF EXISTS bn.cycle_watch_rocket;
 DROP TABLE IF EXISTS bn.cycle_watch_squeeze;
 
+DROP TABLE IF EXISTS bn.library_cycle_reviews;
 DROP TABLE IF EXISTS bn.library_cycle_analyses;
 DROP TABLE IF EXISTS bn.library_cycle_matches;
 DROP TABLE IF EXISTS bn.library_reference_minutes;

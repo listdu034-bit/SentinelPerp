@@ -1,0 +1,1846 @@
+"""Unit and DB integration tests for AI cycle review (decision 63)."""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from uuid import uuid4
+
+import asyncpg
+import pytest
+
+from backend.analysis import service as analysis_service
+from backend.binance.features import LIVE_HOURLY_START
+from backend.config.settings import Settings
+from backend.features.hourly import HOUR
+from backend.library import cycle_analysis, cycle_review, cycles_backfill
+from backend.library import cycles as cycles_mod
+from backend.library.cycle_detector import DAY
+from backend.library.cycle_review import (
+    SYSTEM_PROMPT,
+    Pivot,
+    build_review_prompt,
+    evaluate_cycle_with_ai,
+    run_pending,
+    validate_and_snap_verdict,
+    zigzag,
+)
+from backend.library.cycles import CASE_MIN_WINDOW, case_window
+from scripts import undo_cycle_review
+
+UTC = timezone.utc
+
+
+def _bar(
+    start: datetime,
+    offset_h: int,
+    close: float,
+    *,
+    open_p: float | None = None,
+    high: float | None = None,
+    low: float | None = None,
+) -> dict:
+    o = close if open_p is None else open_p
+    h = max(o, close) if high is None else high
+    lo = min(o, close) if low is None else low
+    return {
+        "hour": start + offset_h * HOUR,
+        "open": o,
+        "high": h,
+        "low": lo,
+        "close": close,
+    }
+
+
+def _wave_bars(start: datetime) -> list[dict]:
+    """Deterministic hourly series with clear alternating >=7% pivots."""
+    # P1 L h0 (100), P2 H h12 (160), P3 L h24 (110), P4 H h36 (140), P5 L h48 (95)
+    pts = [
+        (0, 100.0),
+        (6, 125.0),
+        (12, 160.0),
+        (18, 130.0),
+        (24, 110.0),
+        (30, 128.0),
+        (36, 140.0),
+        (42, 112.0),
+        (48, 95.0),
+        (54, 108.0),
+        (60, 105.0),
+    ]
+    bars: list[dict] = []
+    for (h0, p0), (h1, p1) in zip(pts, pts[1:], strict=False):
+        steps = h1 - h0
+        for s in range(steps):
+            frac = s / steps
+            val = p0 + (p1 - p0) * frac
+            bars.append(_bar(start, h0 + s, val))
+    bars.append(_bar(start, 60, 105.0))
+    return bars
+
+
+def _sample_cycle(start: datetime, *, rise_pct: float = 60.0) -> dict:
+    return {
+        "id": 101,
+        "symbol": "TEST-USDT-SWAP",
+        "status": "complete",
+        "start_at": start + 0 * HOUR,
+        "start_price": 100.0,
+        "trigger_at": start + 4 * HOUR,
+        "extreme_at": start + 12 * HOUR,
+        "extreme_price": 160.0,
+        "top_at": start + 12 * HOUR,
+        "top_price": 160.0,
+        "low_at": start + 24 * HOUR,
+        "low_price": 110.0,
+        "end_at": start + 24 * HOUR,
+        "end_reason": "round_trip",
+        "rise_pct": rise_pct,
+        "fall_pct": 31.25,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Pure unit tests
+# ---------------------------------------------------------------------------
+
+
+def test_zigzag_empty_and_intrabar_order_and_unconfirmed():
+    assert zigzag([]) == []
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    # Up bar (close >= open): low before high -> L then H
+    bars = [
+        (t0, 100.0, 120.0, 95.0, 118.0),
+        (t0 + HOUR, 118.0, 119.0, 100.0, 102.0),
+    ]
+    pivs = zigzag(bars, threshold=0.07)
+    assert len(pivs) >= 2
+    assert pivs[0].kind == "L"
+    assert pivs[0].price == pytest.approx(95.0)
+    assert pivs[1].kind == "H"
+    assert pivs[1].price == pytest.approx(120.0)
+    assert pivs[-1].unconfirmed is True
+
+
+def test_build_review_prompt_causal_cutoff_neighbours_and_crash_wick_rule():
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    bars = _wave_bars(t0)
+    cyc = _sample_cycle(t0)
+    nb = {
+        "id": 102,
+        "symbol": "TEST-USDT-SWAP",
+        "status": "rejected",
+        "start_at": t0 + 24 * HOUR,
+        "start_price": 110.0,
+        "extreme_at": t0 + 36 * HOUR,
+        "extreme_price": 140.0,
+        "top_at": t0 + 36 * HOUR,
+        "top_price": 140.0,
+        "low_at": t0 + 48 * HOUR,
+        "low_price": 95.0,
+        "end_at": t0 + 48 * HOUR,
+    }
+    cutoff = t0 + 36 * HOUR
+    prompt, pivots, kept_bars = build_review_prompt(cyc, bars, [nb], now=cutoff)
+    assert all(b[0] <= cutoff for b in kept_bars)
+    assert kept_bars[-1][0] == cutoff
+    assert "同币种相邻周期" in prompt
+    assert "[rejected]" in prompt
+    assert "暴跌插针" in SYSTEM_PROMPT
+    assert "48 小时" in SYSTEM_PROMPT
+    assert "7 天" in SYSTEM_PROMPT
+    assert cycle_review.PROMPT_VERSION == "cycle-review-v3"
+    assert len(pivots) >= 3
+
+    # Prompt v3 wick markers on both L and H wick pivots
+    wick_bars = [
+        _bar(t0, 0, 100.0, open_p=100.0, high=101.0, low=88.0),  # L wick (< 100*0.95)
+        _bar(t0, 6, 120.0, open_p=118.0, high=145.0, low=117.0),  # H wick (> 120*1.05)
+        _bar(t0, 12, 102.0, open_p=103.0, high=104.0, low=101.0),
+    ]
+    w_prompt, _, _ = build_review_prompt(cyc, wick_bars, [], now=t0 + 20 * HOUR)
+    assert "(插针，该小时收在 100)" in w_prompt
+    assert "(插针，该小时收在 120)" in w_prompt
+
+
+def test_validate_and_snap_same_hour_start_top_and_pivot_order():
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    bars = [
+        (t0, 100.0, 140.0, 95.0, 138.0),
+        (t0 + HOUR, 138.0, 139.0, 100.0, 102.0),
+        (t0 + 2 * HOUR, 102.0, 105.0, 90.0, 92.0),
+    ]
+    pivs = [
+        Pivot("L", t0, 95.0),
+        Pivot("H", t0, 140.0),  # same hour as start!
+        Pivot("L", t0 + 2 * HOUR, 90.0),
+    ]
+    cyc = _sample_cycle(t0)
+    res = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "start",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "x",
+        },
+        pivs,
+        bars,
+    )
+    assert res.valid is False
+    assert res.verdict == "invalid"
+    assert res.validation_error == "pivot_order_invalid"
+
+    # Wrong pivot kinds (H as start)
+    pivs_bad = [
+        Pivot("H", t0, 140.0),
+        Pivot("H", t0 + HOUR, 150.0),
+        Pivot("L", t0 + 2 * HOUR, 90.0),
+    ]
+    res_kind = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "start",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "x",
+        },
+        pivs_bad,
+        bars,
+    )
+    assert res_kind.valid is False
+    assert res_kind.validation_error == "wrong_pivot_kinds"
+
+
+def test_validate_and_snap_crash_wick_higher_high_and_bounds():
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    # Hidden crash wick at h6 (low=80) between start (h0, 100) and top (h12, 160),
+    # and a higher high at h30 (high=180) between top (h12, 160) and end (h48, 95).
+    raw_bars = _wave_bars(t0)
+    bar_tuples = [
+        (b["hour"], b["open"], b["high"], b["low"], b["close"]) for b in raw_bars
+    ]
+    pivs = zigzag(bar_tuples)
+    cyc = _sample_cycle(t0)
+
+    # 1) Crash wick before top -> start_undercut_before_top
+    wick_bars = [
+        (h, o, hi, 80.0 if h == t0 + 6 * HOUR else lo, c)
+        for h, o, hi, lo, c in bar_tuples
+    ]
+    res_wick = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "end",
+            "start": "P1",
+            "top": "P2",
+            "end": "P5",
+            "reason": "x",
+        },
+        pivs,
+        wick_bars,
+    )
+    assert res_wick.valid is False
+    assert res_wick.validation_error == "start_undercut_before_top"
+
+    # 2) Non-wick higher high inside [start, end] > snapped_top * 1.005
+    spike_bars = [
+        (h, 176.0, 180.0, 174.0, 178.0) if h == t0 + 30 * HOUR else (h, o, hi, lo, c)
+        for h, o, hi, lo, c in bar_tuples
+    ]
+    res_spike = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "end",
+            "start": "P1",
+            "top": "P2",
+            "end": "P5",
+            "reason": "x",
+        },
+        pivs,
+        spike_bars,
+    )
+    assert res_spike.valid is False
+    assert res_spike.validation_error == "top_exceeded_in_span"
+
+    # 3) Rise < 20% -> rise_below_20pct
+    small_bars = [
+        (t0, 100.0, 101.0, 100.0, 100.5),
+        (t0 + 6 * HOUR, 105.0, 115.0, 105.0, 114.0),
+        (t0 + 12 * HOUR, 102.0, 103.0, 100.0, 100.5),
+    ]
+    small_pivs = [
+        Pivot("L", t0, 100.0),
+        Pivot("H", t0 + 6 * HOUR, 115.0),
+        Pivot("L", t0 + 12 * HOUR, 100.0),
+    ]
+    res_small = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "top",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "x",
+        },
+        small_pivs,
+        small_bars,
+    )
+    assert res_small.valid is False
+    assert res_small.validation_error == "rise_below_20pct"
+
+    # 4) Fall < 50% of rise -> fall_below_half_rise
+    shallow_bars = [
+        (t0, 100.0, 101.0, 100.0, 100.5),
+        (t0 + 6 * HOUR, 150.0, 160.0, 150.0, 158.0),
+        (t0 + 12 * HOUR, 145.0, 146.0, 140.0, 141.0),
+    ]
+    shallow_pivs = [
+        Pivot("L", t0, 100.0),
+        Pivot("H", t0 + 6 * HOUR, 160.0),
+        Pivot("L", t0 + 12 * HOUR, 140.0),
+    ]
+    res_shallow = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "end",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "x",
+        },
+        shallow_pivs,
+        shallow_bars,
+    )
+    assert res_shallow.valid is False
+    assert res_shallow.validation_error == "fall_below_half_rise"
+
+    # 5) End > top + 30d -> end_exceeds_30d (detector end already 28d after top)
+    far_bars = [
+        (t0, 100.0, 101.0, 100.0, 100.5),
+        (t0 + 6 * HOUR, 150.0, 160.0, 150.0, 158.0),
+        (t0 + 32 * DAY, 100.0, 101.0, 95.0, 96.0),
+    ]
+    far_pivs = [
+        Pivot("L", t0, 100.0),
+        Pivot("H", t0 + 6 * HOUR, 160.0),
+        Pivot("L", t0 + 32 * DAY, 95.0),
+    ]
+    far_cyc = {**cyc, "end_at": t0 + 28 * DAY}
+    res_far = validate_and_snap_verdict(
+        far_cyc,
+        {
+            "verdict": "adjust",
+            "error": "end",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "x",
+        },
+        far_pivs,
+        far_bars,
+    )
+    assert res_far.valid is False
+    assert res_far.validation_error == "end_exceeds_30d"
+
+
+def test_validate_addendum_v3_hard_limits_wicks_and_closes():
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    cyc = _sample_cycle(t0)
+
+    # 1) start moved > 48h earlier -> start_moved_too_early
+    early_bars = [
+        (t0 - 60 * HOUR, 80.0, 81.0, 80.0, 80.5),
+        (t0 + 12 * HOUR, 155.0, 160.0, 155.0, 158.0),
+        (t0 + 24 * HOUR, 108.0, 110.0, 106.0, 107.0),
+    ]
+    early_pivs = [
+        Pivot("L", t0 - 60 * HOUR, 80.0),
+        Pivot("H", t0 + 12 * HOUR, 160.0),
+        Pivot("L", t0 + 24 * HOUR, 106.0),
+    ]
+    res_early = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "start",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "too early",
+        },
+        early_pivs,
+        early_bars,
+    )
+    assert res_early.valid is False
+    assert res_early.validation_error == "start_moved_too_early"
+
+    # 2) end moved > 7d later -> end_moved_too_late
+    late_end = t0 + 24 * HOUR + 8 * DAY
+    late_bars = [
+        (t0, 100.0, 101.0, 100.0, 100.5),
+        (t0 + 12 * HOUR, 155.0, 160.0, 155.0, 158.0),
+        (late_end, 96.0, 98.0, 95.0, 96.0),
+    ]
+    late_pivs = [
+        Pivot("L", t0, 100.0),
+        Pivot("H", t0 + 12 * HOUR, 160.0),
+        Pivot("L", late_end, 95.0),
+    ]
+    res_late = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "end",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "too late",
+        },
+        late_pivs,
+        late_bars,
+    )
+    assert res_late.valid is False
+    assert res_late.validation_error == "end_moved_too_late"
+
+    # 3) start on a lower-wick bar (min(o, c) > low * 1.05) -> start_is_wick_bar
+    sw_bars = [
+        (t0 - 12 * HOUR, 100.0, 101.0, 88.0, 99.0),  # 99 > 88*1.05=92.4 -> wick!
+        (t0 + 12 * HOUR, 155.0, 160.0, 155.0, 158.0),
+        (t0 + 24 * HOUR, 108.0, 110.0, 106.0, 107.0),
+    ]
+    sw_pivs = [
+        Pivot("L", t0 - 12 * HOUR, 88.0),
+        Pivot("H", t0 + 12 * HOUR, 160.0),
+        Pivot("L", t0 + 24 * HOUR, 106.0),
+    ]
+    res_sw = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "start",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "wick start",
+        },
+        sw_pivs,
+        sw_bars,
+    )
+    assert res_sw.valid is False
+    assert res_sw.validation_error == "start_is_wick_bar"
+
+    # 4) end on a lower-wick bar -> end_is_wick_bar
+    ew_bars = [
+        (t0, 100.0, 101.0, 100.0, 100.5),
+        (t0 + 12 * HOUR, 155.0, 160.0, 155.0, 158.0),
+        (t0 + 36 * HOUR, 105.0, 106.0, 90.0, 104.0),  # 104 > 90*1.05=94.5 -> wick!
+    ]
+    ew_pivs = [
+        Pivot("L", t0, 100.0),
+        Pivot("H", t0 + 12 * HOUR, 160.0),
+        Pivot("L", t0 + 36 * HOUR, 90.0),
+    ]
+    res_ew = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "end",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "wick end",
+        },
+        ew_pivs,
+        ew_bars,
+    )
+    assert res_ew.valid is False
+    assert res_ew.validation_error == "end_is_wick_bar"
+
+    # 5) top moved OFF an upper-wick bar (195) to a non-wick high (145) -> ALLOWED!
+    #    (changes top price and rise %, without failing top_exceeded_in_span)
+    top_off_bars = [
+        (t0, 100.0, 101.0, 100.0, 100.5),
+        (t0 + 6 * HOUR, 142.0, 145.0, 140.0, 144.0),  # clean non-wick high
+        (
+            t0 + 12 * HOUR,
+            136.0,
+            195.0,
+            134.0,
+            138.0,
+        ),  # upper wick spike (195 > 138*1.05)
+        (t0 + 24 * HOUR, 108.0, 110.0, 106.0, 107.0),
+    ]
+    top_off_pivs = [
+        Pivot("L", t0, 100.0),
+        Pivot("H", t0 + 6 * HOUR, 145.0),
+        Pivot("L", t0 + 24 * HOUR, 106.0),
+    ]
+    cyc_wick_top = {**cyc, "extreme_price": 195.0, "top_price": 195.0, "rise_pct": 95.0}
+    res_top_off = validate_and_snap_verdict(
+        cyc_wick_top,
+        {
+            "verdict": "adjust",
+            "error": "top",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "top moved off wick",
+        },
+        top_off_pivs,
+        top_off_bars,
+    )
+    assert res_top_off.valid is True
+    assert res_top_off.verdict == "adjust"
+    assert res_top_off.new_bounds is not None
+    assert res_top_off.new_bounds["extreme_price"] == pytest.approx(145.0)
+    assert res_top_off.new_bounds["move_pct"] == pytest.approx(0.45)
+
+    # 6) Upper-wick-only pump (OG #508): closes stay flat -> rise < 20% on closes
+    og_bars = [
+        (t0, 1.35, 1.36, 1.34, 1.35),
+        (t0 + 1 * HOUR, 1.35, 1.71, 1.34, 1.37),  # wick to 1.71, close 1.37 (+1.5%)
+        (t0 + 6 * HOUR, 1.36, 1.37, 1.34, 1.35),
+    ]
+    og_pivs = [
+        Pivot("L", t0, 1.34),
+        Pivot("H", t0 + 1 * HOUR, 1.71),
+        Pivot("L", t0 + 6 * HOUR, 1.34),
+    ]
+    res_og = validate_and_snap_verdict(
+        {
+            **cyc,
+            "start_price": 1.34,
+            "extreme_at": t0 + 1 * HOUR,
+            "extreme_price": 1.71,
+            "top_at": t0 + 1 * HOUR,
+            "top_price": 1.71,
+            "end_at": t0 + 6 * HOUR,
+            "low_at": t0 + 6 * HOUR,
+            "low_price": 1.34,
+        },
+        {
+            "verdict": "adjust",
+            "error": "top",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "wick cycle",
+        },
+        og_pivs,
+        og_bars,
+    )
+    assert res_og.valid is False
+    assert res_og.validation_error == "rise_below_20pct_on_closes"
+
+    # 7) Shallow close drop (<50% giveback on closes) -> fall_below_half_rise_on_closes
+    cf_bars = [
+        (t0, 100.0, 101.0, 100.0, 100.0),
+        (t0 + 12 * HOUR, 155.0, 160.0, 155.0, 160.0),
+        # Low=130 gives 50% low retrace, non-wick (open=136 <= 130*1.05=136.5),
+        # but close=142 only gives back 18/60=30% < 50% on closes.
+        (t0 + 36 * HOUR, 136.0, 145.0, 130.0, 142.0),
+    ]
+    cf_pivs = [
+        Pivot("L", t0, 100.0),
+        Pivot("H", t0 + 12 * HOUR, 160.0),
+        Pivot("L", t0 + 36 * HOUR, 130.0),
+    ]
+    res_cf = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "end",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "shallow close drop",
+        },
+        cf_pivs,
+        cf_bars,
+    )
+    assert res_cf.valid is False
+    assert res_cf.validation_error == "fall_below_half_rise_on_closes"
+
+
+def test_validate_and_snap_overlap_rules():
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    bar_tuples = [
+        (b["hour"], b["open"], b["high"], b["low"], b["close"]) for b in _wave_bars(t0)
+    ]
+    pivs = zigzag(bar_tuples)
+    cyc = _sample_cycle(t0)
+    raw_ext = {
+        "verdict": "adjust",
+        "error": "end",
+        "start": "P1",
+        "top": "P2",
+        "end": "P5",
+        "reason": "extend end across bounce",
+    }
+
+    # Overlapping later cycle with higher top -> forbidden
+    nb_higher = {
+        "id": 202,
+        "status": "complete",
+        "start_at": t0 + 24 * HOUR,
+        "end_at": t0 + 48 * HOUR,
+        "top_price": 200.0,
+    }
+    res_hi = validate_and_snap_verdict(cyc, raw_ext, pivs, bar_tuples, [nb_higher])
+    assert res_hi.valid is False
+    assert res_hi.validation_error == "overlap_later_higher_top"
+
+    # Overlapping non-rejected lower-top cycle -> forbidden until rejected
+    nb_active = {
+        "id": 203,
+        "status": "complete",
+        "start_at": t0 + 24 * HOUR,
+        "end_at": t0 + 48 * HOUR,
+        "top_price": 140.0,
+    }
+    res_act = validate_and_snap_verdict(cyc, raw_ext, pivs, bar_tuples, [nb_active])
+    assert res_act.valid is False
+    assert res_act.validation_error == "overlap_non_rejected_cycle"
+
+    # Overlapping rejected cycle -> ALLOWED!
+    nb_rej = {**nb_active, "status": "rejected"}
+    res_ok = validate_and_snap_verdict(cyc, raw_ext, pivs, bar_tuples, [nb_rej])
+    assert res_ok.valid is True
+    assert res_ok.verdict == "adjust"
+    assert res_ok.new_bounds is not None
+    assert res_ok.new_bounds["end_at"] == (t0 + 48 * HOUR).isoformat()
+    assert res_ok.new_bounds["low_price"] == pytest.approx(95.0)
+
+
+def test_validate_and_snap_materiality_downgrade():
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    bar_tuples = [
+        (t0, 100.0, 101.0, 100.0, 100.5),
+        (t0 + 3 * HOUR, 98.0, 99.0, 97.0, 98.5),  # 3h shift, 3% price diff
+        (t0 + 12 * HOUR, 155.0, 160.0, 155.0, 158.0),
+        (t0 + 24 * HOUR, 112.0, 113.0, 110.0, 111.0),
+    ]
+    pivs = [
+        Pivot("L", t0 + 3 * HOUR, 97.0),
+        Pivot("H", t0 + 12 * HOUR, 160.0),
+        Pivot("L", t0 + 24 * HOUR, 110.0),
+    ]
+    cyc = _sample_cycle(t0)
+    # Within <=4h and <=5% -> downgraded to keep
+    res_minor = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "start",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "minor",
+        },
+        pivs,
+        bar_tuples,
+    )
+    assert res_minor.valid is True
+    assert res_minor.verdict == "keep"
+    assert res_minor.downgraded_immaterial is True
+
+    # >5% price diff (94 vs 100 = 6%) -> stays adjust
+    bar_tuples_mat = [
+        (t0, 100.0, 101.0, 100.0, 100.5),
+        (t0 + 3 * HOUR, 95.0, 96.0, 94.0, 95.0),
+        (t0 + 12 * HOUR, 155.0, 160.0, 155.0, 158.0),
+        (t0 + 24 * HOUR, 112.0, 113.0, 110.0, 111.0),
+    ]
+    pivs_mat = [
+        Pivot("L", t0 + 3 * HOUR, 94.0),
+        Pivot("H", t0 + 12 * HOUR, 160.0),
+        Pivot("L", t0 + 24 * HOUR, 110.0),
+    ]
+    res_mat = validate_and_snap_verdict(
+        cyc,
+        {
+            "verdict": "adjust",
+            "error": "start",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "material",
+        },
+        pivs_mat,
+        bar_tuples_mat,
+    )
+    assert res_mat.valid is True
+    assert res_mat.verdict == "adjust"
+    assert res_mat.downgraded_immaterial is False
+
+
+async def test_evaluate_cycle_retry_on_invalid_and_high_risk_tiebreaker():
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    bars = _wave_bars(t0)
+    now = t0 + 100 * HOUR
+
+    # 1) Invalid -> retries once -> 2nd invalid records invalid
+    calls = 0
+
+    async def always_invalid(cfg, prompt, timeout):
+        nonlocal calls
+        calls += 1
+        return {"verdict": "bogus"}
+
+    res_inv, meta_inv = await evaluate_cycle_with_ai(
+        _sample_cycle(t0, rise_pct=35.0), bars, [], None, always_invalid, now=now
+    )
+    assert calls == 2
+    assert res_inv.valid is False
+    assert res_inv.verdict == "invalid"
+    assert meta_inv["retried_invalid"] is True
+
+    # 2) Non-high-risk reject (rise_pct < 50%) -> 1 call only
+    calls = 0
+
+    async def small_reject(cfg, prompt, timeout):
+        nonlocal calls
+        calls += 1
+        return {
+            "verdict": "reject",
+            "error": "bounce",
+            "start": "",
+            "top": "",
+            "end": "",
+            "reason": "bounce",
+        }
+
+    res_rej, _ = await evaluate_cycle_with_ai(
+        _sample_cycle(t0, rise_pct=35.0), bars, [], None, small_reject, now=now
+    )
+    assert calls == 1
+    assert res_rej.verdict == "reject"
+
+    # High-risk reject (rise_pct >= 50%) -> tie-breaker disagrees -> kept
+    responses = iter(
+        [
+            {
+                "verdict": "reject",
+                "error": "bounce",
+                "start": "",
+                "top": "",
+                "end": "",
+                "reason": "r1",
+            },
+            {
+                "verdict": "keep",
+                "error": "none",
+                "start": "P1",
+                "top": "P2",
+                "end": "P3",
+                "reason": "r2",
+            },
+        ]
+    )
+    calls = 0
+
+    async def disagree_reject(cfg, prompt, timeout):
+        nonlocal calls
+        calls += 1
+        return next(responses)
+
+    res_dis, meta_dis = await evaluate_cycle_with_ai(
+        _sample_cycle(t0, rise_pct=60.0), bars, [], None, disagree_reject, now=now
+    )
+    assert calls == 2
+    assert res_dis.verdict == "keep"
+    assert meta_dis["tiebreaker_disagreed"] is True
+
+    # 4) High-risk start pullback > 24h -> tie-breaker agrees -> adjust applied
+    # Build bars starting 36h before cycle.start_at
+    cyc_late = _sample_cycle(t0, rise_pct=35.0)
+    cyc_late["start_at"] = t0 + 30 * HOUR
+    cyc_late["start_price"] = 115.0
+    cyc_late["extreme_at"] = t0 + 36 * HOUR
+    cyc_late["extreme_price"] = 140.0
+    cyc_late["top_at"] = t0 + 36 * HOUR
+    cyc_late["top_price"] = 140.0
+    cyc_late["low_at"] = t0 + 48 * HOUR
+    cyc_late["low_price"] = 95.0
+    cyc_late["end_at"] = t0 + 48 * HOUR
+    # Bars where P1 (h0, 100) -> P2 (h36, 160) -> P3 (h48, 95)
+    pull_bars = [
+        _bar(t0, 0, 100.0),
+        _bar(t0, 12, 105.0),
+        _bar(t0, 24, 110.0),
+        _bar(t0, 30, 115.0),
+        _bar(t0, 36, 160.0),
+        _bar(t0, 48, 95.0),
+    ]
+    calls = 0
+
+    async def agree_pullback(cfg, prompt, timeout):
+        nonlocal calls
+        calls += 1
+        return {
+            "verdict": "adjust",
+            "error": "start",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "true base earlier",
+        }
+
+    res_pull, meta_pull = await evaluate_cycle_with_ai(
+        cyc_late, pull_bars, [], None, agree_pullback, now=now
+    )
+    assert calls == 2
+    assert res_pull.verdict == "adjust"
+    assert meta_pull["tiebreaker_agreed"] is True
+
+
+async def test_run_pending_no_ai_key_is_noop():
+    class ExplodingDB:
+        async def fetchval(self, *args, **kwargs):
+            raise AssertionError("DB must not be touched when AI key is absent")
+
+    settings = Settings(_env_file=None, venue="binance", ai_api_key=None)
+    res = await run_pending(ExplodingDB(), settings)
+    assert res["processed"] == 0
+    assert res["skipped"] == "no_ai_key"
+
+
+def test_cli_arguments_review_and_undo():
+    rev_args = cycle_review.arguments(
+        ["--backlog", "--dry-run", "--limit", "5", "--concurrency", "3"]
+    )
+    assert rev_args.backlog is True
+    assert rev_args.dry_run is True
+    assert rev_args.limit == 5
+    assert rev_args.concurrency == 3
+
+    undo_id = undo_cycle_review.arguments(["--review-id", "7", "--dry-run"])
+    assert undo_id.review_id == 7
+    assert undo_id.all is False
+    assert undo_id.dry_run is True
+
+    undo_all = undo_cycle_review.arguments(["--all"])
+    assert undo_all.all is True
+    assert undo_all.review_id is None
+
+
+async def test_json_mode_text_thinking_enabled_vs_disabled(monkeypatch):
+    seen_kwargs: list[dict] = []
+
+    class FakeBound:
+        async def ainvoke(self, _messages):
+            return SimpleNamespace(content='{"ok": true}')
+
+    class FakeChatOpenAI:
+        def __init__(self, **kwargs):
+            seen_kwargs.append(kwargs)
+
+        def bind(self, **kwargs):
+            return FakeBound()
+
+    class FakePrompt:
+        def __or__(self, other):
+            return other
+
+    monkeypatch.setattr(analysis_service, "ChatOpenAI", FakeChatOpenAI)
+    cfg = SimpleNamespace(
+        model="deepseek-v4-pro",
+        api_key=SimpleNamespace(get_secret_value=lambda: "secret"),
+        base_url="https://example.invalid/v1",
+    )
+
+    out_on = await analysis_service.json_mode_text(
+        cfg, FakePrompt(), {}, 180.0, deepseek=True, thinking=True, max_retries=1
+    )
+    assert json.loads(out_on) == {"ok": True}
+    assert "temperature" not in seen_kwargs[-1]
+    assert seen_kwargs[-1]["extra_body"] == {"thinking": {"type": "enabled"}}
+    assert seen_kwargs[-1]["max_retries"] == 1
+
+    out_off = await analysis_service.json_mode_text(
+        cfg, FakePrompt(), {}, 45.0, deepseek=True
+    )
+    assert json.loads(out_off) == {"ok": True}
+    assert seen_kwargs[-1]["temperature"] == 0
+    assert seen_kwargs[-1]["extra_body"] == {"thinking": {"type": "disabled"}}
+
+
+# ---------------------------------------------------------------------------
+# Disposable TimescaleDB integration tests
+# ---------------------------------------------------------------------------
+
+
+async def _write_hourly(conn, symbol: str, bars: list[dict]):
+    await conn.executemany(
+        "INSERT INTO bn.feature_hourly "
+        "(symbol, hour, open, high, low, close, volume_usd, oi_usd, "
+        "long_liq_usd, short_liq_usd, minutes, final_minutes, trade_minutes, "
+        "oi_minutes, funding_minutes, basis_minutes, obi_minutes) "
+        "VALUES ($1, $2, $3, $4, $5, $6, 1000000, 5000000, "
+        "0, 0, 60, 60, 0, 60, 0, 0, 0) "
+        "ON CONFLICT (symbol, hour) DO UPDATE SET open=EXCLUDED.open, "
+        "high=EXCLUDED.high, low=EXCLUDED.low, close=EXCLUDED.close",
+        [(symbol, r["hour"], r["open"], r["high"], r["low"], r["close"]) for r in bars],
+    )
+
+
+async def _write_minute(conn, symbol: str, minute: datetime, price: float = 100.0):
+    await conn.execute(
+        """
+        INSERT INTO bn.market_features_1m
+            (symbol, time, price_close, is_final, quality, coverage,
+             age_seconds, source_flags)
+        VALUES ($1, $2, $3, TRUE, 1, 1, 0, 0)
+        ON CONFLICT (symbol, time) DO NOTHING
+        """,
+        symbol,
+        minute,
+        price,
+    )
+
+
+def _bn_settings(api_key: str = "test-deepseek-key") -> Settings:
+    return Settings(
+        _env_file=None,
+        venue="binance",
+        ai_provider="deepseek",
+        ai_model="deepseek-v4-pro",
+        ai_api_key=api_key,
+        ai_base_url="https://api.deepseek.invalid/v1",
+    )
+
+
+@pytest.fixture
+async def rev_db():
+    dsn = os.getenv("TEST_M2_DATABASE_URL")
+    if not dsn:
+        pytest.skip("Requires dedicated M2 test database")
+    conn = await asyncpg.connect(dsn)
+    symbols: list[str] = []
+    ref_minutes: list[datetime] = []
+    try:
+        await conn.execute("SET search_path TO bn, public")
+        await conn.execute("DELETE FROM bn.library_cycle_reviews")
+        await cycles_backfill._clear_binance_tables(conn)
+        yield conn, symbols, ref_minutes
+    finally:
+        await conn.execute("SET search_path TO bn, public")
+        await conn.execute("DELETE FROM bn.library_cycle_reviews")
+        await cycles_backfill._clear_binance_tables(conn)
+        if symbols:
+            await conn.execute(
+                "DELETE FROM bn.feature_hourly WHERE symbol = ANY($1::text[])",
+                symbols,
+            )
+            await conn.execute(
+                "DELETE FROM bn.market_features_1m WHERE symbol = ANY($1::text[])",
+                symbols,
+            )
+        if ref_minutes:
+            await conn.execute(
+                "DELETE FROM bn.market_features_1m "
+                "WHERE symbol = 'BTC-USDT-SWAP' AND time = ANY($1::timestamptz[])",
+                ref_minutes,
+            )
+        await conn.close()
+
+
+async def _insert_complete_cycle(
+    conn,
+    symbol: str,
+    *,
+    start_at: datetime,
+    start_price: float,
+    trigger_at: datetime,
+    extreme_at: datetime,
+    extreme_price: float,
+    low_at: datetime,
+    low_price: float,
+    end_at: datetime,
+    evaluated_at: datetime,
+    copied_through: datetime,
+    snapshot_through: datetime,
+    status: str = "complete",
+) -> dict:
+    move_pct = extreme_price / start_price - 1.0
+    fall_pct = 100.0 * (1.0 - low_price / extreme_price)
+    hours_up = (extreme_at - start_at) / HOUR
+    hours_down = (low_at - extreme_at) / HOUR
+    kind = "fast" if extreme_at - start_at <= DAY else "multi"
+    row = await conn.fetchrow(
+        """
+        INSERT INTO bn.library_cycles (
+            symbol, direction, kind, status,
+            start_at, start_price, trigger_at,
+            extreme_at, extreme_price, low_at, low_price,
+            end_at, end_reason, evaluated_at,
+            move_pct, fall_pct, hours_up, hours_down,
+            copied_through, snapshot_through, profile, sources
+        ) VALUES (
+            $1, 'up', $2, $3,
+            $4, $5, $6,
+            $7, $8, $9, $10,
+            $11, 'round_trip', $12,
+            $13, $14, $15, $16,
+            $17, $18, $19::jsonb, ARRAY['detector']
+        )
+        RETURNING *
+        """,
+        symbol,
+        kind,
+        status,
+        start_at,
+        start_price,
+        trigger_at,
+        extreme_at,
+        extreme_price,
+        low_at,
+        low_price,
+        end_at,
+        evaluated_at,
+        move_pct,
+        fall_pct,
+        hours_up,
+        hours_down,
+        copied_through,
+        snapshot_through,
+        json.dumps(
+            {
+                "pre": {"price_change_pct": 1.0},
+                "launch": {"price_change_pct": 25.0},
+                "rise": {"price_change_pct": 60.0},
+                "top": {"price_change_pct": 0.0},
+                "fall": {"price_change_pct": -31.0},
+            }
+        ),
+    )
+    return dict(row)
+
+
+async def test_detector_guard_stuck_open_cycle_preserves_reviewed_and_rejected(rev_db):
+    """Advisor A1: stuck open cycle pulls start back >48h; reviewed rows stay intact."""
+    conn, symbols, _ = rev_db
+    adj_sym = f"ADJGRD-{uuid4().hex[:6]}-USDT-SWAP"
+    rej_sym = f"REJGRD-{uuid4().hex[:6]}-USDT-SWAP"
+    stuck_sym = f"STUCK-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([adj_sym, rej_sym, stuck_sym])
+
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+
+    def pump_bars(base_t: datetime):
+        bars = [_bar(base_t, i, 100.0) for i in range(25)]
+        bars.append(_bar(base_t, 25, 130.0))
+        bars.append(_bar(base_t, 30, 160.0))
+        bars.append(_bar(base_t, 31, 100.0))
+        bars.extend(_bar(base_t, 31 + h, 100.0) for h in range(1, 200))
+        return bars
+
+    await _write_hourly(conn, adj_sym, pump_bars(t0))
+    await _write_hourly(conn, rej_sym, pump_bars(t0))
+    # Stuck open cycle on another symbol whose evaluated_at is 8 days ago
+    await _write_hourly(conn, stuck_sym, [_bar(t0, i, 100.0) for i in range(30)])
+    await conn.execute(
+        """
+        INSERT INTO bn.library_cycles (
+            symbol, direction, kind, status,
+            start_at, start_price, trigger_at,
+            extreme_at, extreme_price, low_at, low_price,
+            end_at, end_reason, evaluated_at,
+            move_pct, fall_pct, hours_up, hours_down, sources
+        ) VALUES (
+            $1, 'up', 'fast', 'open',
+            $2, 100.0, $3,
+            $4, 150.0, NULL, NULL,
+            NULL, NULL, $5,
+            0.5, NULL, 2.0, NULL, ARRAY['detector']
+        )
+        """,
+        stuck_sym,
+        t0 + 10 * HOUR,
+        t0 + 12 * HOUR,
+        t0 + 14 * HOUR,
+        t0 + 20 * HOUR,
+    )
+
+    # First run detects adj_sym & rej_sym cycles and completes them after 48h dump tail
+    t_complete = t0 + 82 * HOUR + timedelta(minutes=16)
+    await cycles_mod.run(conn, t_complete, venue="binance")
+    adj_row = dict(
+        await conn.fetchrow(
+            "SELECT * FROM bn.library_cycles WHERE symbol = $1", adj_sym
+        )
+    )
+    rej_row = dict(
+        await conn.fetchrow(
+            "SELECT * FROM bn.library_cycles WHERE symbol = $1", rej_sym
+        )
+    )
+    assert adj_row["status"] == "complete"
+    assert rej_row["status"] == "complete"
+
+    # Manually mark adj_row adjusted + review, and rej_row rejected + review
+    adjusted_start = adj_row["start_at"] - 6 * HOUR
+    await conn.execute(
+        "UPDATE bn.library_cycles SET start_at = $2, start_price = 92.0 WHERE id = $1",
+        adj_row["id"],
+        adjusted_start,
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, model, "
+        "prompt_version, applied) VALUES "
+        "($1, $2, $3, 'adjust', 'start', 'deepseek-v4-pro', 'cycle-review-v2', TRUE)",
+        adj_row["id"],
+        adj_sym,
+        adj_row["trigger_at"],
+    )
+    await conn.execute(
+        "UPDATE bn.library_cycles SET status = 'rejected' WHERE id = $1",
+        rej_row["id"],
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, model, "
+        "prompt_version, applied) VALUES "
+        "($1, $2, $3, 'reject', 'bounce', 'deepseek-v4-pro', 'cycle-review-v2', TRUE)",
+        rej_row["id"],
+        rej_sym,
+        rej_row["trigger_at"],
+    )
+
+    # Run cycles.run 9 days later: stuck_sym pulls global start back >48h!
+    t_later = t0 + 210 * HOUR + timedelta(minutes=16)
+    await cycles_mod.run(conn, t_later, venue="binance")
+
+    adj_after = await conn.fetchrow(
+        "SELECT status, start_at, start_price FROM bn.library_cycles WHERE id = $1",
+        adj_row["id"],
+    )
+    rej_after = await conn.fetchrow(
+        "SELECT status FROM bn.library_cycles WHERE id = $1",
+        rej_row["id"],
+    )
+    assert adj_after["status"] == "complete"
+    assert adj_after["start_at"] == adjusted_start
+    assert adj_after["start_price"] == pytest.approx(92.0)
+    assert rej_after["status"] == "rejected"
+
+
+async def test_gate_reverse_chronological_and_extend_across_rejected_bounce(rev_db):
+    """Advisor D: Cycle 1 waits for Cycle 2; rejected Cycle 2 lets Cycle 1 extend."""
+    conn, symbols, _ = rev_db
+    sym = f"REVORD-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.append(sym)
+
+    t0 = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+    bars = [
+        *(_bar(t0, h, 100.0) for h in range(-120, 0)),
+        *_wave_bars(t0),
+        *(_bar(t0, h, 105.0) for h in range(61, 240)),
+    ]
+    await _write_hourly(conn, sym, bars)
+
+    now = t0 + 300 * HOUR
+    # Cycle 1: h0 (100) -> h12 (160) -> h24 (110)
+    c1 = await _insert_complete_cycle(
+        conn,
+        sym,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+    # Cycle 2 (bounce): h24 (110) -> h36 (140) -> h48 (95)
+    c2 = await _insert_complete_cycle(
+        conn,
+        sym,
+        start_at=t0 + 24 * HOUR,
+        start_price=110.0,
+        trigger_at=t0 + 28 * HOUR,
+        extreme_at=t0 + 36 * HOUR,
+        extreme_price=140.0,
+        low_at=t0 + 48 * HOUR,
+        low_price=95.0,
+        end_at=t0 + 48 * HOUR,
+        evaluated_at=t0 + 96 * HOUR,
+        copied_through=t0 + 220 * HOUR,
+        snapshot_through=t0 + 220 * HOUR,
+    )
+
+    order_seen: list[str] = []
+
+    async def mock_ai(cfg, prompt, timeout):
+        if "顶 12-02 20:00 140" in prompt:  # Cycle 2 (UTC 12-02 12:00 = BJT 20:00)
+            order_seen.append("c2")
+            return {
+                "verdict": "reject",
+                "error": "bounce",
+                "start": "",
+                "top": "",
+                "end": "",
+                "reason": "下跌途中的反抽",
+            }
+        order_seen.append("c1")
+        assert "[rejected]" in prompt
+        # Find exact pivot numbers for P(start=h0), P(top=h12), P(end=h48)
+        piv_s = piv_t = piv_e = None
+        for line in prompt.splitlines():
+            if line.startswith("P") and " L " in line and "12-01 08:00" in line:
+                piv_s = line.split()[0]
+            if line.startswith("P") and " H " in line and "12-01 20:00" in line:
+                piv_t = line.split()[0]
+            if line.startswith("P") and " L " in line and "12-03 08:00" in line:
+                piv_e = line.split()[0]
+        assert piv_s and piv_t and piv_e
+        return {
+            "verdict": "adjust",
+            "error": "end",
+            "start": piv_s,
+            "top": piv_t,
+            "end": piv_e,
+            "reason": "吸收反抽并延长结束点到真正低点",
+        }
+
+    report = await run_pending(
+        conn, _bn_settings(), provider=mock_ai, now=now, concurrency=2
+    )
+    assert report["processed"] == 2
+    assert order_seen == ["c2", "c1"]
+
+    c2_after = await conn.fetchrow(
+        "SELECT status FROM bn.library_cycles WHERE id = $1", c2["id"]
+    )
+    c1_after = await conn.fetchrow(
+        "SELECT status, end_at, low_price FROM bn.library_cycles WHERE id = $1",
+        c1["id"],
+    )
+    assert c2_after["status"] == "rejected"
+    assert c1_after["status"] == "complete"
+    assert c1_after["end_at"] == t0 + 48 * HOUR
+    assert c1_after["low_price"] == pytest.approx(95.0)
+
+
+async def test_apply_adjust_reject_minutes_labels_live_events_and_undo_roundtrip(
+    rev_db,
+):
+    """Apply adjust & reject, verify minutes copy, live events untouched, and undo."""
+    import httpx
+    from fastapi import FastAPI
+
+    from backend.api.dependencies import get_db
+    from backend.api.routes.library_cycles import router
+
+    conn, symbols, ref_minutes = rev_db
+    adj_sym = f"ADJLIVE-{uuid4().hex[:6]}-USDT-SWAP"
+    rej_sym = f"REJLIVE-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([adj_sym, rej_sym])
+
+    # Post-live timestamps (>= 2026-12-21 09:00 UTC)
+    t0 = LIVE_HOURLY_START + 24 * HOUR  # 2026-12-22 09:00 UTC
+    bars = [
+        *(_bar(t0, h, 100.0) for h in range(-120, 0)),
+        *_wave_bars(t0),
+        *(_bar(t0, h, 105.0) for h in range(61, 240)),
+    ]
+    await _write_hourly(conn, adj_sym, bars)
+    await _write_hourly(conn, rej_sym, bars)
+
+    old_ws, old_we = case_window(t0, t0 + 24 * HOUR, earliest=t0 - 120 * HOUR)
+    assert old_we - old_ws == CASE_MIN_WINDOW
+    c_adj = await _insert_complete_cycle(
+        conn,
+        adj_sym,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=old_we,
+        snapshot_through=old_we,
+    )
+    c_rej = await _insert_complete_cycle(
+        conn,
+        rej_sym,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=old_we,
+        snapshot_through=old_we,
+    )
+
+    # Seed a late minute after old win_end (for adjust forward copy) + BTC ref,
+    # and live signal rows (cycle_type_events + case_anchors) that MUST NOT be touched!
+    late_min = old_we + 6 * HOUR  # inside adjusted new win_end (t0 + 108h)
+    await _write_minute(conn, adj_sym, late_min, 105.0)
+    await _write_minute(conn, "BTC-USDT-SWAP", late_min, 90000.0)
+    ref_minutes.append(late_min)
+
+    # Seed one minute for c_rej so we verify reject keeps minute copies
+    rej_min = t0 + 6 * HOUR
+    await _write_minute(conn, rej_sym, rej_min, 125.0)
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_minutes (cycle_id, symbol, time, price_close, "
+        "is_final, quality, coverage, age_seconds, source_flags) "
+        "VALUES ($1, $2, $3, 125.0, TRUE, 1, 1, 0, 0)",
+        c_rej["id"],
+        rej_sym,
+        rej_min,
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_analyses (cycle_id, status) "
+        "VALUES ($1, 'pending')",
+        c_rej["id"],
+    )
+    await conn.execute(
+        "INSERT INTO bn.cycle_type_events (cycle_id, symbol, event_kind, cycle_type, "
+        "detected_at, price) VALUES ($1, $2, 'rise', 'S2', $3, 130.0)",
+        c_adj["id"],
+        adj_sym,
+        t0 + 6 * HOUR,
+    )
+    await conn.execute(
+        "INSERT INTO bn.case_anchors "
+        "(side, symbol, cycle_id, anchor_kind, anchor_hour, entry_price) "
+        "VALUES ('long', $2, $1, 'chk0', $3, 160.0)",
+        c_adj["id"],
+        adj_sym,
+        t0 + 12 * HOUR,
+    )
+
+    now = t0 + 300 * HOUR
+
+    async def mock_ai(cfg, prompt, timeout):
+        if rej_sym.removesuffix("-USDT-SWAP") in prompt:
+            return {
+                "verdict": "reject",
+                "error": "bounce",
+                "start": "",
+                "top": "",
+                "end": "",
+                "reason": "假反弹",
+            }
+        # Extend end to h48 (95)
+        piv_s = piv_t = piv_e = None
+        for line in prompt.splitlines():
+            if line.startswith("P") and " L " in line and "100" in line:
+                piv_s = piv_s or line.split()[0]
+            if line.startswith("P") and " H " in line and "160" in line:
+                piv_t = line.split()[0]
+            if line.startswith("P") and " L " in line and "95" in line:
+                piv_e = line.split()[0]
+        return {
+            "verdict": "adjust",
+            "error": "end",
+            "start": piv_s,
+            "top": piv_t,
+            "end": piv_e,
+            "reason": "延长结束点到真正底部",
+        }
+
+    # Note: c_rej has rise_pct=60% (>=50%), so tie-breaker runs and agrees (both reject)
+    res = await run_pending(conn, _bn_settings(), provider=mock_ai, now=now)
+    assert res["processed"] == 2
+    assert res["verdicts"] == {"adjust": 1, "reject": 1}
+
+    # Verify adjust applied cleanly
+    adj_after = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycles WHERE id = $1", c_adj["id"]
+    )
+    assert adj_after["trigger_at"] == c_adj["trigger_at"]  # NEVER modified!
+    assert adj_after["end_at"] == t0 + 48 * HOUR
+    assert adj_after["low_price"] == pytest.approx(95.0)
+    assert adj_after["fall_type"] is not None
+    assert adj_after["st_type_basis"] is not None
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_minutes "
+            "WHERE cycle_id = $1 AND time = $2",
+            c_adj["id"],
+            late_min,
+        )
+        == 1
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_reference_minutes "
+            "WHERE symbol = 'BTC-USDT-SWAP' AND time = $1",
+            late_min,
+        )
+        == 1
+    )
+    # Live tables untouched
+    assert (
+        await conn.fetchval(
+            "SELECT cycle_type FROM bn.cycle_type_events WHERE cycle_id = $1",
+            c_adj["id"],
+        )
+        == "S2"
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.case_anchors WHERE cycle_id = $1", c_adj["id"]
+        )
+        == 1
+    )
+    # Analysis reset/enqueued to pending for adjusted live cycle
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycle_analyses WHERE cycle_id = $1",
+            c_adj["id"],
+        )
+        == "pending"
+    )
+
+    # Verify reject kept row + minutes, deleted pending analysis, hidden from API
+    rej_after = await conn.fetchrow(
+        "SELECT status FROM bn.library_cycles WHERE id = $1", c_rej["id"]
+    )
+    assert rej_after["status"] == "rejected"
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_minutes WHERE cycle_id = $1",
+            c_rej["id"],
+        )
+        == 1
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_analyses WHERE cycle_id = $1",
+            c_rej["id"],
+        )
+        == 0
+    )
+
+    app = FastAPI()
+    app.state.settings = SimpleNamespace(venue="binance")
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: conn
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        assert (await client.get(f"/library/cycles/{c_rej['id']}")).status_code == 404
+        assert (await client.get(f"/library/cycles/{c_adj['id']}")).status_code == 200
+
+    # Undo dry-run changes nothing; real undo restores both cycles
+    adj_rev_id = await conn.fetchval(
+        "SELECT id FROM bn.library_cycle_reviews WHERE cycle_id = $1", c_adj["id"]
+    )
+    dry_undo = await undo_cycle_review.run_undo(
+        conn, review_id=adj_rev_id, dry_run=True, now=now
+    )
+    assert dry_undo["undone_count"] == 1
+    assert (
+        await conn.fetchval(
+            "SELECT end_at FROM bn.library_cycles WHERE id = $1", c_adj["id"]
+        )
+        == t0 + 48 * HOUR
+    )
+
+    real_undo = await undo_cycle_review.run_undo(conn, undo_all=True, now=now)
+    assert real_undo["undone_count"] == 2
+    adj_restored = await conn.fetchrow(
+        "SELECT status, end_at, low_price FROM bn.library_cycles WHERE id = $1",
+        c_adj["id"],
+    )
+    rej_restored = await conn.fetchrow(
+        "SELECT status FROM bn.library_cycles WHERE id = $1", c_rej["id"]
+    )
+    assert adj_restored["status"] == "complete"
+    assert adj_restored["end_at"] == t0 + 24 * HOUR
+    assert adj_restored["low_price"] == pytest.approx(110.0)
+    assert rej_restored["status"] == "complete"
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_reviews WHERE applied IS TRUE"
+        )
+        == 0
+    )
+
+
+async def test_adjust_pulling_start_into_pre_live_clears_labels_and_analysis(rev_db):
+    """Advisor C3: pulling start before LIVE_HOURLY_START clears labels & analysis."""
+    conn, symbols, _ = rev_db
+    sym = f"PRECLR-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.append(sym)
+
+    # Pre-live true start at LIVE_HOURLY_START - 6h; detector started at +3h
+    pre_t = LIVE_HOURLY_START - 6 * HOUR
+    bars = [
+        *(_bar(pre_t, h, 100.0) for h in range(-120, 0)),
+        _bar(pre_t, 0, 90.0),
+        _bar(pre_t, 9, 110.0),  # LIVE_HOURLY_START + 3h
+        _bar(pre_t, 18, 170.0),
+        _bar(pre_t, 30, 100.0),
+        *(_bar(pre_t, h, 102.0) for h in range(31, 220)),
+    ]
+    await _write_hourly(conn, sym, bars)
+
+    old_ws, old_we = case_window(
+        LIVE_HOURLY_START + 3 * HOUR,
+        pre_t + 30 * HOUR,
+        earliest=pre_t - 120 * HOUR,
+    )
+    cyc = await _insert_complete_cycle(
+        conn,
+        sym,
+        start_at=LIVE_HOURLY_START + 3 * HOUR,
+        start_price=110.0,
+        trigger_at=LIVE_HOURLY_START + 5 * HOUR,
+        extreme_at=pre_t + 18 * HOUR,
+        extreme_price=170.0,
+        low_at=pre_t + 30 * HOUR,
+        low_price=100.0,
+        end_at=pre_t + 30 * HOUR,
+        evaluated_at=pre_t + 78 * HOUR,
+        copied_through=old_we,
+        snapshot_through=old_we,
+    )
+    # Seed a minute in [new_ws, old_ws) to prove adjust backfills earlier minutes too
+    early_min = old_ws - 2 * HOUR
+    await _write_minute(conn, sym, early_min, 100.0)
+    await conn.execute(
+        "UPDATE bn.library_cycles SET fall_type='F1', fall_type_basis='live', "
+        "rise_type='S1', top_type='T1', st_type_basis='live' WHERE id = $1",
+        cyc["id"],
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_analyses (cycle_id, status) "
+        "VALUES ($1, 'pending')",
+        cyc["id"],
+    )
+
+    now = pre_t + 260 * HOUR
+
+    async def mock_ai(cfg, prompt, timeout):
+        piv_s = piv_t = piv_e = None
+        for line in prompt.splitlines():
+            if line.startswith("P") and " L " in line and " 90" in line:
+                piv_s = line.split()[0]
+            if line.startswith("P") and " H " in line and " 170" in line:
+                piv_t = line.split()[0]
+            if line.startswith("P") and " L " in line and " 100" in line:
+                piv_e = line.split()[0]
+        return {
+            "verdict": "adjust",
+            "error": "start",
+            "start": piv_s,
+            "top": piv_t,
+            "end": piv_e,
+            "reason": "起点在更早低点",
+        }
+
+    res = await run_pending(conn, _bn_settings(), provider=mock_ai, now=now)
+    assert res["processed"] == 1
+    assert res["verdicts"] == {"adjust": 1}
+
+    after = await conn.fetchrow(
+        "SELECT start_at, fall_type, fall_type_basis, rise_type, "
+        "top_type, st_type_basis FROM bn.library_cycles WHERE id = $1",
+        cyc["id"],
+    )
+    assert after["start_at"] == pre_t
+    assert after["fall_type"] is None
+    assert after["fall_type_basis"] is None
+    assert after["rise_type"] is None
+    assert after["top_type"] is None
+    assert after["st_type_basis"] is None
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_minutes "
+            "WHERE cycle_id = $1 AND time = $2",
+            cyc["id"],
+            early_min,
+        )
+        == 1
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_analyses WHERE cycle_id = $1",
+            cyc["id"],
+        )
+        == 0
+    )
+
+
+async def test_analysis_gate_binance_only_after_keep_or_adjust_not_rejected(rev_db):
+    """Req 7: Binance cycle_analysis runs only after applied keep/adjust."""
+    import httpx
+    from fastapi import FastAPI
+
+    from backend.api.dependencies import get_db
+    from backend.api.routes.library_cycles import router
+
+    conn, symbols, _ = rev_db
+    s_unrev = f"ANUNREV-{uuid4().hex[:6]}-USDT-SWAP"
+    s_rej = f"ANREJ-{uuid4().hex[:6]}-USDT-SWAP"
+    s_keep = f"ANKEEP-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([s_unrev, s_rej, s_keep])
+
+    t0 = LIVE_HOURLY_START + 24 * HOUR
+    bars = [*(_bar(t0, h, 100.0) for h in range(-120, 0)), *_wave_bars(t0)]
+    for s in (s_unrev, s_rej, s_keep):
+        await _write_hourly(conn, s, bars)
+
+    c_unrev = await _insert_complete_cycle(
+        conn,
+        s_unrev,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+    c_rej = await _insert_complete_cycle(
+        conn,
+        s_rej,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+        status="rejected",
+    )
+    c_keep = await _insert_complete_cycle(
+        conn,
+        s_keep,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+
+    # Insert reviews for c_rej (reject) and c_keep (keep); leave c_unrev unreviewed
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, model, "
+        "prompt_version, applied) VALUES "
+        "($1, $2, $3, 'reject', 'bounce', 'deepseek-v4-pro', 'cycle-review-v2', TRUE)",
+        c_rej["id"],
+        s_rej,
+        c_rej["trigger_at"],
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, model, "
+        "prompt_version, applied) VALUES "
+        "($1, $2, $3, 'keep', 'none', 'deepseek-v4-pro', 'cycle-review-v2', TRUE)",
+        c_keep["id"],
+        s_keep,
+        c_keep["trigger_at"],
+    )
+
+    # Seed pending analyses on all three (simulating stale rows for unreviewed/rejected)
+    for cid in (c_unrev["id"], c_rej["id"], c_keep["id"]):
+        await conn.execute(
+            "INSERT INTO bn.library_cycle_analyses (cycle_id, status) "
+            "VALUES ($1, 'pending')",
+            cid,
+        )
+
+    async def fake_story(cfg, payload, timeout):
+        return {
+            "overview": "测试币种在当日完成拉升回落。",
+            "phases": [
+                {"phase": "蓄势", "text": "横盘蓄势。"},
+                {"phase": "起爆", "text": "放量起爆。"},
+                {"phase": "拉升", "text": "持续拉升。"},
+                {"phase": "见顶", "text": "冲高回落。"},
+                {"phase": "下跌", "text": "回吐涨幅。"},
+            ],
+        }
+
+    done = await cycle_analysis.run_pending(conn, _bn_settings(), provider=fake_story)
+    assert done == 1
+    statuses = dict(
+        await conn.fetch("SELECT cycle_id, status FROM bn.library_cycle_analyses")
+    )
+    assert statuses[c_keep["id"]] == "completed"
+    assert statuses[c_unrev["id"]] == "pending"
+    assert statuses[c_rej["id"]] == "pending"
+
+    # API regenerate endpoint enforces the same gate on Binance
+    app = FastAPI()
+    app.state.settings = SimpleNamespace(venue="binance")
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: conn
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        assert (
+            await client.post(f"/library/cycles/{c_unrev['id']}/analysis")
+        ).status_code == 404
+        assert (
+            await client.post(f"/library/cycles/{c_rej['id']}/analysis")
+        ).status_code == 404
+        assert (
+            await client.post(f"/library/cycles/{c_keep['id']}/analysis")
+        ).status_code == 202
+
+
+async def test_backfill_replace_preserves_and_reapplies_reviews_and_dry_run_backlog(
+    rev_db,
+):
+    """Req 8 & 9: dry-run writes nothing; backfill --replace re-applies reviews."""
+    conn, symbols, _ = rev_db
+    s_rej = f"BFREJ-{uuid4().hex[:6]}-USDT-SWAP"
+    s_adj = f"BFADJ-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([s_rej, s_adj])
+
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+
+    def pump_with_earlier_low(base_t: datetime):
+        bars = [_bar(base_t, i, 100.0) for i in range(-120, 0)]
+        bars.append(_bar(base_t, 0, 85.0))  # true base 30h before trigger
+        for h in range(1, 30):
+            # Gradual climb 85 -> 100 (never >= 1.2x 24h low)
+            bars.append(_bar(base_t, h, 85.0 + 15.0 * (h / 30.0)))
+        bars.append(_bar(base_t, 30, 128.0))  # trigger >= 1.2 * 24h low (~94)
+        bars.append(_bar(base_t, 35, 165.0))  # top
+        bars.append(_bar(base_t, 38, 95.0))  # dump
+        bars.extend(_bar(base_t, i, 96.0) for i in range(39, 260))
+        return bars
+
+    await _write_hourly(conn, s_rej, pump_with_earlier_low(t0))
+    await _write_hourly(conn, s_adj, pump_with_earlier_low(t0))
+
+    now = t0 + 280 * HOUR
+    first_bf = await cycles_backfill.backfill(
+        conn,
+        now,
+        apply=True,
+        venue="binance",
+        replace=True,
+        start=t0 - 120 * HOUR,
+    )
+    assert first_bf["total"] == 2
+    assert first_bf["counts_by_status"]["rejected"] == 0
+
+    async def mock_ai(cfg, prompt, timeout):
+        if s_rej.removesuffix("-USDT-SWAP") in prompt:
+            return {
+                "verdict": "reject",
+                "error": "bounce",
+                "start": "",
+                "top": "",
+                "end": "",
+                "reason": "反弹",
+            }
+        piv_s = piv_t = piv_e = None
+        for line in prompt.splitlines():
+            if line.startswith("P") and " L " in line and " 85" in line:
+                piv_s = line.split()[0]
+            if line.startswith("P") and " H " in line and " 165" in line:
+                piv_t = line.split()[0]
+            if line.startswith("P") and " L " in line and " 95" in line:
+                piv_e = line.split()[0]
+        return {
+            "verdict": "adjust",
+            "error": "start",
+            "start": piv_s,
+            "top": piv_t,
+            "end": piv_e,
+            "reason": "起涨点应前移至真正低点",
+        }
+
+    # 1) Dry-run backlog evaluates both cycles and writes NOTHING to DB
+    dry_rev = await run_pending(
+        conn, _bn_settings(), provider=mock_ai, now=now, dry_run=True
+    )
+    assert dry_rev["processed"] == 2
+    assert dry_rev["dry_run"] is True
+    assert await conn.fetchval("SELECT count(*) FROM bn.library_cycle_reviews") == 0
+
+    # 2) Real run writes both reviews (adjust + reject)
+    real_rev = await run_pending(
+        conn, _bn_settings(), provider=mock_ai, now=now, dry_run=False
+    )
+    assert real_rev["processed"] == 2
+    assert real_rev["verdicts"] == {"reject": 1, "adjust": 1}
+
+    # 3) Backfill --replace deletes bn.library_cycles (ON DELETE SET NULL on reviews),
+    #    rebuilds cycles, and re-applies stored reviews with 0 AI calls!
+    rebuilt = await cycles_backfill.backfill(
+        conn,
+        now,
+        apply=True,
+        venue="binance",
+        replace=True,
+        start=t0 - 120 * HOUR,
+    )
+    assert rebuilt["reviews_reapplied"] == {
+        "matched": 2,
+        "keep": 0,
+        "adjust": 1,
+        "reject": 1,
+    }
+    assert rebuilt["counts_by_status"]["rejected"] == 1
+    assert rebuilt["counts_by_status"]["complete"] == 1
+
+    rej_row = await conn.fetchrow(
+        "SELECT id, status FROM bn.library_cycles WHERE symbol = $1", s_rej
+    )
+    adj_row = await conn.fetchrow(
+        "SELECT id, status, start_at, start_price "
+        "FROM bn.library_cycles WHERE symbol = $1",
+        s_adj,
+    )
+    assert rej_row["status"] == "rejected"
+    assert adj_row["status"] == "complete"
+    assert adj_row["start_at"] == t0
+    assert adj_row["start_price"] == pytest.approx(85.0)
+    # Review rows were preserved and re-linked to the new cycle_ids!
+    linked_rej = await conn.fetchval(
+        "SELECT cycle_id FROM bn.library_cycle_reviews WHERE symbol = $1", s_rej
+    )
+    linked_adj = await conn.fetchval(
+        "SELECT cycle_id FROM bn.library_cycle_reviews WHERE symbol = $1", s_adj
+    )
+    assert linked_rej == rej_row["id"]
+    assert linked_adj == adj_row["id"]
