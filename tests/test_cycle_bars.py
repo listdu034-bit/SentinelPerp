@@ -138,7 +138,7 @@ def test_window_without_data_start_returns_zero_days():
 def _make_app(conn, *, venue: str = "binance") -> FastAPI:
     app = FastAPI()
     app.state.settings = SimpleNamespace(
-        market_venue=venue,
+        venue=venue,
         is_binance_venue=(venue == "binance"),
     )
     app.include_router(library_cycles_router)
@@ -488,7 +488,7 @@ async def test_cycle_bars_aggregation_status_filtering_and_index_plan(bars_db):
         int(datetime(2026, 12, 21, 0, 0, tzinfo=UTC).timestamp()),
     ]
 
-    # EXPLAIN confirms idx_features_symbol_time is usable for (symbol, time) range.
+    # EXPLAIN confirms an Index Scan on the hypertable chunks (no Seq Scan).
     async with conn.transaction(readonly=True):
         await conn.execute("SET LOCAL enable_seqscan = off")
         plan_rows = await conn.fetch(
@@ -498,7 +498,9 @@ async def test_cycle_bars_aggregation_status_filtering_and_index_plan(bars_db):
             t_d2 + DAY,
         )
     plan_text = "\n".join(r[0] for r in plan_rows)
-    assert "idx_features_symbol_time" in plan_text
+    assert "market_features_1m" in plan_text
+    assert "Index Scan" in plan_text or "Index Only Scan" in plan_text
+    assert "Seq Scan" not in plan_text
 
 
 async def test_cycle_bars_http_route_status_codes_and_open_cycle(bars_db):
