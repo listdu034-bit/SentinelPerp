@@ -75,6 +75,9 @@ _VALID_VERDICTS = frozenset({"keep", "adjust", "reject"})
 _VALID_ERRORS = frozenset(
     {"start", "top", "end", "bounce", "too_small", "other", "none"}
 )
+_SPAN_WICK_VALIDATION_ERRORS = frozenset(
+    {"top_exceeded_in_span", "start_undercut_before_top"}
+)
 _PIVOT_RE = re.compile(r"^P(\d+)$", re.IGNORECASE)
 
 SYSTEM_PROMPT = (
@@ -558,6 +561,76 @@ def _is_upper_wick(bar: tuple[datetime, float, float, float, float]) -> bool:
     return h > max(o, c) * WICK_BODY_RATIO
 
 
+def _non_wick_high(bar: tuple[datetime, float, float, float, float]) -> float:
+    """Non-wick high extreme: upper-wick bars contribute max(open, close)."""
+    return max(bar[1], bar[4]) if _is_upper_wick(bar) else bar[2]
+
+
+def _non_wick_low(bar: tuple[datetime, float, float, float, float]) -> float:
+    """Non-wick low extreme: lower-wick bars contribute min(open, close)."""
+    return min(bar[1], bar[4]) if _is_lower_wick(bar) else bar[3]
+
+
+def check_detector_baseline(
+    cycle: Mapping[str, Any],
+    bars: Sequence[tuple[datetime, float, float, float, float]],
+) -> tuple[bool, str, dict[str, Any]]:
+    """Verify detector bounds pass baseline non-wick start & close-based rise/fall."""
+    if not bars or cycle.get("end_at") is None:
+        return True, "", {}
+
+    start_t = _as_utc(cycle["start_at"])
+    top_t = _as_utc(cycle.get("top_at") or cycle["extreme_at"])
+    end_t = _as_utc(cycle["end_at"])
+    bar_by_time = {b[0]: b for b in bars}
+    start_bar = bar_by_time.get(start_t)
+
+    reasons: list[str] = []
+    metrics: dict[str, Any] = {}
+
+    start_is_wick = start_bar is not None and _is_lower_wick(start_bar)
+    metrics["start_is_wick"] = start_is_wick
+    if start_is_wick:
+        reasons.append("起涨点是插针")
+
+    start_region_closes = [
+        b[4] for b in bars if start_t - SNAP_TOLERANCE <= b[0] <= start_t
+    ]
+    start_close = (
+        min(start_region_closes)
+        if start_region_closes
+        else (start_bar[4] if start_bar is not None else None)
+    )
+    rise_bars = [b for b in bars if start_t <= b[0] <= top_t]
+    fall_bars = [b for b in bars if top_t < b[0] <= end_t]
+    if not fall_bars:
+        fall_bars = [b for b in bars if top_t <= b[0] <= end_t]
+
+    if start_close is not None and start_close > 0 and rise_bars and fall_bars:
+        max_close_to_top = max(b[4] for b in rise_bars)
+        min_close_in_fall = min(b[4] for b in fall_bars)
+        close_rise_ratio = max_close_to_top / start_close - 1.0
+        metrics["close_rise_pct"] = round(close_rise_ratio * 100.0, 2)
+        if close_rise_ratio < MIN_RISE_RATIO:
+            reasons.append(f"按收盘价只涨了 {max(0.0, close_rise_ratio) * 100:.0f}%")
+        else:
+            close_rise_abs = max_close_to_top - start_close
+            giveback = (
+                (max_close_to_top - min_close_in_fall) / close_rise_abs
+                if close_rise_abs > 0
+                else 0.0
+            )
+            metrics["close_fall_giveback_pct"] = round(giveback * 100.0, 2)
+            if giveback < MIN_FALL_GIVEBACK:
+                reasons.append(
+                    f"按收盘价回吐不足一半（仅 {max(0.0, giveback) * 100:.0f}%）"
+                )
+
+    if reasons:
+        return False, "，".join(reasons), metrics
+    return True, "", metrics
+
+
 def _snap_within_tolerance(
     bars: Sequence[tuple[datetime, float, float, float, float]],
     target_time: datetime,
@@ -714,17 +787,15 @@ def validate_and_snap_verdict(
         return ValidationResult(
             False, "invalid", error, reason, validation_error="empty_span"
         )
-    # Allow moving top off an upper-wick bar to a non-wick high while still rejecting
-    # any genuine non-wick higher peak inside [start_t, end_t].
-    max_non_wick_high = max(
-        (max(b[1], b[4]) if _is_upper_wick(b) else b[2]) for b in span_bars
-    )
+    # Ignore wick bars in span extremes: upper-wick bars contribute max(open, close)
+    # and lower-wick bars contribute min(open, close).
+    max_non_wick_high = max(_non_wick_high(b) for b in span_bars)
     if max_non_wick_high > top_p * TOP_EXCEED_TOLERANCE:
         return ValidationResult(
             False, "invalid", error, reason, validation_error="top_exceeded_in_span"
         )
-    min_low_before_top = min(b[3] for b in rise_bars)
-    if min_low_before_top < start_p * START_UNDERCUT_TOLERANCE:
+    min_non_wick_low = min(_non_wick_low(b) for b in rise_bars)
+    if min_non_wick_low < start_p * START_UNDERCUT_TOLERANCE:
         return ValidationResult(
             False,
             "invalid",
@@ -993,6 +1064,21 @@ async def evaluate_cycle_with_ai(
             res = ValidationResult(False, "error", "other", "", validation_error=err)
             return res, {"exception": err}
 
+    def _enforce_baseline(
+        res: ValidationResult, meta: dict[str, Any]
+    ) -> tuple[ValidationResult, dict[str, Any]]:
+        if res.verdict not in ("keep", "invalid"):
+            return res, meta
+        ok, fail_reason, fail_metrics = check_detector_baseline(cycle, bars)
+        if ok:
+            return res, meta
+        enriched = {
+            **meta,
+            "baseline_rule_fail": fail_metrics,
+            "original_verdict": res.verdict,
+        }
+        return ValidationResult(True, "reject", "rule_fail", fail_reason), enriched
+
     first, meta1 = await _one_call()
     calls.append(meta1)
     if first.verdict == "error":
@@ -1003,7 +1089,7 @@ async def evaluate_cycle_with_ai(
         if retry.verdict == "error":
             return retry, {"calls": calls, "call_error": True}
         if not retry.valid:
-            return retry, {"calls": calls, "retried_invalid": True}
+            return _enforce_baseline(retry, {"calls": calls, "retried_invalid": True})
         first = retry
 
     if _needs_tiebreaker(cycle, first):
@@ -1022,14 +1108,17 @@ async def evaluate_cycle_with_ai(
                 "none",
                 first.reason or "二次复核意见不一致，保持原划分。",
             )
-            return kept, {
-                "calls": calls,
-                "tiebreaker_disagreed": True,
-                "initial_verdict": first.verdict,
-            }
-        return first, {"calls": calls, "tiebreaker_agreed": True}
+            return _enforce_baseline(
+                kept,
+                {
+                    "calls": calls,
+                    "tiebreaker_disagreed": True,
+                    "initial_verdict": first.verdict,
+                },
+            )
+        return _enforce_baseline(first, {"calls": calls, "tiebreaker_agreed": True})
 
-    return first, {"calls": calls}
+    return _enforce_baseline(first, {"calls": calls})
 
 
 async def _apply_bounds_and_recompute(
@@ -1545,12 +1634,211 @@ async def run_pending(
     }
 
 
+def _is_only_span_wick_invalid(raw_value: Any) -> bool:
+    """True when an invalid review failed solely on span wick extreme checks."""
+    payload = json.loads(raw_value) if isinstance(raw_value, str) else raw_value
+    if not isinstance(payload, Mapping):
+        return False
+    calls = payload.get("calls")
+    if not isinstance(calls, list) or not calls:
+        return False
+    return all(
+        isinstance(call, Mapping)
+        and call.get("exception") is None
+        and call.get("validation_error") in _SPAN_WICK_VALIDATION_ERRORS
+        for call in calls
+    )
+
+
+async def recheck_reviews(
+    db: Any,
+    *,
+    now: datetime | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Re-apply baseline rules to applied keep / invalid reviews without AI calls."""
+    now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    scanned = 0
+    rejected_rule_fail = 0
+    deleted_invalid = 0
+    kept = 0
+    details: list[dict[str, Any]] = []
+
+    async with _acquire(db) as lock_conn:
+        if not await lock_conn.fetchval("SELECT pg_try_advisory_lock($1)", LOCK):
+            return {
+                "mode": "dry-run" if dry_run else "apply",
+                "skipped": "locked",
+                "scanned": 0,
+                "rejected_rule_fail": 0,
+                "deleted_invalid": 0,
+                "kept": 0,
+                "details": [],
+            }
+        try:
+            async with _acquire(db) as conn:
+                rows = await conn.fetch(
+                    """
+                    SELECT r.id AS review_id, r.verdict AS review_verdict,
+                           r.model AS review_model, r.raw AS review_raw,
+                           r.applied AS review_applied,
+                           c.*
+                    FROM library_cycle_reviews r
+                    JOIN library_cycles c ON c.id = r.cycle_id
+                    WHERE c.direction = 'up'
+                      AND c.status = 'complete'
+                      AND c.end_at IS NOT NULL
+                      AND (
+                          (r.verdict = 'keep' AND r.applied IS TRUE)
+                          OR r.verdict = 'invalid'
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM library_cycle_reviews newer
+                          WHERE newer.cycle_id = r.cycle_id
+                            AND newer.id > r.id
+                            AND newer.verdict <> 'error'
+                      )
+                    ORDER BY r.id ASC
+                    """
+                )
+            for row in rows:
+                scanned += 1
+                cycle = dict(row)
+                bar_lo = _as_utc(cycle["start_at"]) - WINDOW_PAD
+                bar_hi = min(now_utc, _as_utc(cycle["end_at"]) + WINDOW_PAD)
+                async with _acquire(db) as conn:
+                    bar_rows = await conn.fetch(
+                        BARS_SQL, cycle["symbol"], bar_lo, bar_hi
+                    )
+                bars = _bar_tuples(bar_rows)
+                ok, fail_reason, fail_metrics = check_detector_baseline(cycle, bars)
+                if not ok:
+                    rejected_rule_fail += 1
+                    details.append(
+                        {
+                            "action": "reject_rule_fail",
+                            "review_id": int(row["review_id"]),
+                            "cycle_id": int(cycle["id"]),
+                            "symbol": cycle["symbol"],
+                            "from_verdict": row["review_verdict"],
+                            "reason": fail_reason,
+                            "metrics": fail_metrics,
+                            "dry_run": dry_run,
+                        }
+                    )
+                    if not dry_run:
+                        raw_old = row["review_raw"]
+                        parsed_raw = (
+                            json.loads(raw_old)
+                            if isinstance(raw_old, str)
+                            else (dict(raw_old) if isinstance(raw_old, Mapping) else {})
+                        )
+                        merged_raw = {
+                            **parsed_raw,
+                            "baseline_rule_fail": fail_metrics,
+                            "rechecked_from_review_id": int(row["review_id"]),
+                            "rechecked_from_verdict": row["review_verdict"],
+                        }
+                        async with _acquire(db) as conn:
+                            async with conn.transaction():
+                                await conn.execute(
+                                    "SELECT pg_advisory_xact_lock($1)", CYCLES_LOCK
+                                )
+                                locked = await conn.fetchrow(
+                                    "SELECT * FROM library_cycles "
+                                    "WHERE id = $1 FOR UPDATE",
+                                    cycle["id"],
+                                )
+                                if locked is None or locked["status"] != "complete":
+                                    continue
+                                old_bounds = snapshot_bounds(locked)
+                                await conn.execute(
+                                    "UPDATE library_cycles SET status = 'rejected', "
+                                    "updated_at = now() WHERE id = $1",
+                                    cycle["id"],
+                                )
+                                await conn.execute(
+                                    "DELETE FROM library_cycle_analyses "
+                                    "WHERE cycle_id = $1 "
+                                    "AND status IN ('pending', 'running')",
+                                    cycle["id"],
+                                )
+                                if row["review_applied"]:
+                                    await conn.execute(
+                                        "UPDATE library_cycle_reviews "
+                                        "SET applied = FALSE WHERE id = $1",
+                                        row["review_id"],
+                                    )
+                                await conn.execute(
+                                    INSERT_REVIEW_SQL,
+                                    cycle["id"],
+                                    locked["symbol"],
+                                    locked["trigger_at"],
+                                    "reject",
+                                    "rule_fail",
+                                    json.dumps(old_bounds, allow_nan=False),
+                                    None,
+                                    fail_reason,
+                                    row["review_model"] or REVIEW_MODEL,
+                                    PROMPT_VERSION,
+                                    json.dumps(
+                                        merged_raw, default=str, allow_nan=False
+                                    ),
+                                    now_utc,
+                                    True,
+                                )
+                elif row["review_verdict"] == "invalid" and _is_only_span_wick_invalid(
+                    row["review_raw"]
+                ):
+                    deleted_invalid += 1
+                    details.append(
+                        {
+                            "action": "delete_span_wick_invalid",
+                            "review_id": int(row["review_id"]),
+                            "cycle_id": int(cycle["id"]),
+                            "symbol": cycle["symbol"],
+                            "dry_run": dry_run,
+                        }
+                    )
+                    if not dry_run:
+                        async with _acquire(db) as conn:
+                            async with conn.transaction():
+                                await conn.execute(
+                                    "SELECT pg_advisory_xact_lock($1)", CYCLES_LOCK
+                                )
+                                await conn.execute(
+                                    "DELETE FROM library_cycle_reviews WHERE id = $1",
+                                    row["review_id"],
+                                )
+                else:
+                    kept += 1
+        finally:
+            await lock_conn.execute("SELECT pg_advisory_unlock($1)", LOCK)
+
+    return {
+        "mode": "dry-run" if dry_run else "apply",
+        "scanned": scanned,
+        "rejected_rule_fail": rejected_rule_fail,
+        "deleted_invalid": deleted_invalid,
+        "kept": kept,
+        "details": details,
+    }
+
+
 def arguments(argv: Sequence[str] | None = None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--backlog",
         action="store_true",
         help="drain all eligible final Binance cycles without the scheduler",
+    )
+    parser.add_argument(
+        "--recheck",
+        action="store_true",
+        help=(
+            "re-run baseline rules on keep/invalid reviews and drop "
+            "span-wick invalid rows (no AI)"
+        ),
     )
     parser.add_argument(
         "--dry-run",
@@ -1574,26 +1862,31 @@ def arguments(argv: Sequence[str] | None = None):
 
 async def main(argv: Sequence[str] | None = None) -> int:
     args = arguments(argv)
-    settings = get_settings()
     pool = await asyncpg.create_pool(
         os.environ["DATABASE_URL"],
         min_size=1,
         max_size=max(2, min(args.concurrency, MAX_CONCURRENCY) + 2),
         server_settings={
-            "application_name": "cycle_review_backlog",
+            "application_name": "cycle_review_recheck"
+            if args.recheck
+            else "cycle_review_backlog",
             "search_path": "bn,public",
         },
     )
     try:
-        budget = 0.0 if args.backlog else TICK_BUDGET_SECONDS
-        report = await run_pending(
-            pool,
-            settings,
-            budget_seconds=budget,
-            concurrency=args.concurrency,
-            limit=args.limit,
-            dry_run=args.dry_run,
-        )
+        if args.recheck:
+            report = await recheck_reviews(pool, dry_run=args.dry_run)
+        else:
+            settings = get_settings()
+            budget = 0.0 if args.backlog else TICK_BUDGET_SECONDS
+            report = await run_pending(
+                pool,
+                settings,
+                budget_seconds=budget,
+                concurrency=args.concurrency,
+                limit=args.limit,
+                dry_run=args.dry_run,
+            )
         print(json.dumps(report, indent=2, ensure_ascii=False))
     finally:
         await pool.close()
