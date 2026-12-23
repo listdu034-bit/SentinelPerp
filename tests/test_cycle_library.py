@@ -431,7 +431,12 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db, monkeypatch, c
            delta_usd=2000, funding_avg=0.0001, funding_minutes=60, oi_usd=12000"""
     )
     dry = await backfill(db, NOW)
-    assert dry["counts_by_status"] == {"open": 1, "complete": 1, "abandoned": 1}
+    assert dry["counts_by_status"] == {
+        "open": 1,
+        "complete": 1,
+        "abandoned": 1,
+        "rejected": 0,
+    }
     assert dry["analysis_estimate"]["maximum_new_jobs"] == 1
     assert await db.fetchval("SELECT count(*) FROM library_cycles") == 1
     assert await db.fetchval("SELECT end_reason FROM library_cycles") == "unverified"

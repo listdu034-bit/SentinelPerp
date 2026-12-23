@@ -810,7 +810,12 @@ async def test_run_pending_no_ai_key_is_noop():
         async def fetchval(self, *args, **kwargs):
             raise AssertionError("DB must not be touched when AI key is absent")
 
-    settings = Settings(_env_file=None, venue="binance", ai_api_key=None)
+    settings = Settings(
+        _env_file=None,
+        venue="binance",
+        ai_settings_dir="/nonexistent-ai-settings",
+    )
+    assert settings.ai_config() is None
     res = await run_pending(ExplodingDB(), settings)
     assert res["processed"] == 0
     assert res["skipped"] == "no_ai_key"
@@ -910,14 +915,18 @@ async def _write_minute(conn, symbol: str, minute: datetime, price: float = 100.
     )
 
 
-def _bn_settings(api_key: str = "test-deepseek-key") -> Settings:
-    return Settings(
-        _env_file=None,
+def _bn_settings():
+    config = SimpleNamespace(
+        provider="deepseek",
+        model="deepseek-v4-pro",
+        api_key=SimpleNamespace(get_secret_value=lambda: "test-deepseek-key"),
+        base_url="https://api.deepseek.invalid/v1",
+    )
+    return SimpleNamespace(
         venue="binance",
-        ai_provider="deepseek",
-        ai_model="deepseek-v4-pro",
-        ai_api_key=api_key,
-        ai_base_url="https://api.deepseek.invalid/v1",
+        is_binance_venue=True,
+        ai_config=lambda: config,
+        ai_timeout_seconds=30,
     )
 
 
@@ -1145,7 +1154,7 @@ async def test_gate_reverse_chronological_and_extend_across_rejected_bounce(rev_
 
     t0 = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
     bars = [
-        *(_bar(t0, h, 100.0) for h in range(-120, 0)),
+        *(_bar(t0, h, 102.0) for h in range(-120, 0)),
         *_wave_bars(t0),
         *(_bar(t0, h, 105.0) for h in range(61, 240)),
     ]
@@ -1256,7 +1265,7 @@ async def test_apply_adjust_reject_minutes_labels_live_events_and_undo_roundtrip
     # Post-live timestamps (>= 2026-12-21 09:00 UTC)
     t0 = LIVE_HOURLY_START + 24 * HOUR  # 2026-12-22 09:00 UTC
     bars = [
-        *(_bar(t0, h, 100.0) for h in range(-120, 0)),
+        *(_bar(t0, h, 102.0) for h in range(-120, 0)),
         *_wave_bars(t0),
         *(_bar(t0, h, 105.0) for h in range(61, 240)),
     ]
@@ -1320,8 +1329,10 @@ async def test_apply_adjust_reject_minutes_labels_live_events_and_undo_roundtrip
         c_rej["id"],
     )
     await conn.execute(
-        "INSERT INTO bn.cycle_type_events (cycle_id, symbol, event_kind, cycle_type, "
-        "detected_at, price) VALUES ($1, $2, 'rise', 'S2', $3, 130.0)",
+        "INSERT INTO bn.cycle_type_events "
+        "(cycle_id, symbol, kind, type, first_at, price_at, "
+        "ref_high, ref_high_at, entry_bar_time) "
+        "VALUES ($1, $2, 'rise', 's2_rocket', $3, 130.0, 130.0, $3, $3)",
         c_adj["id"],
         adj_sym,
         t0 + 6 * HOUR,
@@ -1399,10 +1410,10 @@ async def test_apply_adjust_reject_minutes_labels_live_events_and_undo_roundtrip
     # Live tables untouched
     assert (
         await conn.fetchval(
-            "SELECT cycle_type FROM bn.cycle_type_events WHERE cycle_id = $1",
+            "SELECT type FROM bn.cycle_type_events WHERE cycle_id = $1",
             c_adj["id"],
         )
-        == "S2"
+        == "s2_rocket"
     )
     assert (
         await conn.fetchval(
@@ -1527,8 +1538,9 @@ async def test_adjust_pulling_start_into_pre_live_clears_labels_and_analysis(rev
     early_min = old_ws - 2 * HOUR
     await _write_minute(conn, sym, early_min, 100.0)
     await conn.execute(
-        "UPDATE bn.library_cycles SET fall_type='F1', fall_type_basis='live', "
-        "rise_type='S1', top_type='T1', st_type_basis='live' WHERE id = $1",
+        "UPDATE bn.library_cycles SET fall_type='f1_waterfall', "
+        "fall_type_basis='full', rise_type='s1_slow', top_type='t1_blowoff', "
+        "st_type_basis='full' WHERE id = $1",
         cyc["id"],
     )
     await conn.execute(
@@ -1737,13 +1749,13 @@ async def test_backfill_replace_preserves_and_reapplies_reviews_and_dry_run_back
 
     def pump_with_earlier_low(base_t: datetime):
         bars = [_bar(base_t, i, 100.0) for i in range(-120, 0)]
-        bars.append(_bar(base_t, 0, 85.0))  # true base 30h before trigger
+        bars.append(_bar(base_t, 0, 85.0))  # true base 6h before detector start (h6)
         for h in range(1, 30):
             # Gradual climb 85 -> 100 (never >= 1.2x 24h low)
             bars.append(_bar(base_t, h, 85.0 + 15.0 * (h / 30.0)))
-        bars.append(_bar(base_t, 30, 128.0))  # trigger >= 1.2 * 24h low (~94)
+        bars.append(_bar(base_t, 30, 128.0))  # trigger >= 1.2 * 24h low (h6=88)
         bars.append(_bar(base_t, 35, 165.0))  # top
-        bars.append(_bar(base_t, 38, 95.0))  # dump
+        bars.append(_bar(base_t, 38, 86.0))  # round_trip dump <= 88
         bars.extend(_bar(base_t, i, 96.0) for i in range(39, 260))
         return bars
 
@@ -1778,7 +1790,7 @@ async def test_backfill_replace_preserves_and_reapplies_reviews_and_dry_run_back
                 piv_s = line.split()[0]
             if line.startswith("P") and " H " in line and " 165" in line:
                 piv_t = line.split()[0]
-            if line.startswith("P") and " L " in line and " 95" in line:
+            if line.startswith("P") and " L " in line and " 86" in line:
                 piv_e = line.split()[0]
         return {
             "verdict": "adjust",
