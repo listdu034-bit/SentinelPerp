@@ -57,7 +57,10 @@ _LIMIT_PATTERNS = (
     "quota exceeded",
     "too many requests",
     "overloaded",
-    "429",
+    "http 429",
+    "status 429",
+    "error 429",
+    "code 429",
 )
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
@@ -75,48 +78,48 @@ def is_subscription_limit(text: str) -> bool:
 
 def extract_verdict_object(
     stdout_text: str,
-) -> tuple[dict[str, Any] | None, str | None]:
+) -> tuple[dict[str, Any] | None, str | None, bool, bool]:
     """Parse `claude -p --output-format json --json-schema ...` output.
 
-    Returns (verdict_dict, error_message).
+    Returns (verdict_dict, error_message, envelope_is_error, is_valid_json_envelope).
     """
     raw = stdout_text.strip()
     if not raw:
-        return None, "empty claude output"
+        return None, "empty claude output", False, False
     try:
         envelope = json.loads(raw)
     except json.JSONDecodeError as exc:
-        return None, f"non-json claude output: {exc}"
+        return None, f"non-json claude output: {exc}", False, False
 
     if not isinstance(envelope, dict):
-        return None, "unexpected non-object json output"
+        return None, "unexpected non-object json output", False, False
 
     if envelope.get("is_error"):
         err_text = str(envelope.get("result") or envelope.get("error") or "is_error")
-        return None, err_text
+        return None, err_text, True, True
 
     # 1) Direct structured_output from --json-schema (Claude Code 2.x standard)
     structured = envelope.get("structured_output")
     if isinstance(structured, dict):
-        return structured, None
+        return structured, None, False, True
 
     # 2) Direct verdict object (if CLI returned raw verdict JSON)
     if "verdict" in envelope and "error" in envelope:
-        return envelope, None
+        return envelope, None, False, True
 
     # 3) Fallback: parse envelope["result"] JSON text (strip optional markdown fences)
     result_val = envelope.get("result")
     if isinstance(result_val, dict):
-        return result_val, None
+        return result_val, None, False, True
     if isinstance(result_val, str) and result_val.strip():
         cleaned = _CODE_FENCE_RE.sub("", result_val.strip()).strip()
         try:
             parsed = json.loads(cleaned)
         except json.JSONDecodeError as exc:
-            return None, f"result field is not valid json: {exc}"
+            return None, f"result field is not valid json: {exc}", False, True
         if isinstance(parsed, dict):
-            return parsed, None
-    return None, "missing structured_output/result in claude envelope"
+            return parsed, None, False, True
+    return None, "missing structured_output/result in claude envelope", False, True
 
 
 def build_claude_command(
@@ -188,14 +191,24 @@ async def run_one(
     )
 
     _log(f"start cycle_id={cycle_id} symbol={symbol} attempt={attempt} stage={stage}")
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        cwd="/tmp",
-        env=_subprocess_env(),
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd="/tmp",
+            env=_subprocess_env(),
+        )
+    except OSError as exc:
+        detail = f"{type(exc).__name__}: {exc}"[:200]
+        _log(f"spawn_failed cycle_id={cycle_id} symbol={symbol} detail={detail}")
+        return {
+            "cycle_id": cycle_id,
+            "error": detail,
+            "model": model_label,
+        }, False
+
     try:
         stdout_b, stderr_b = await asyncio.wait_for(
             proc.communicate(str(item["user_prompt"]).encode("utf-8")),
@@ -213,9 +226,10 @@ async def run_one(
 
     stdout_text = stdout_b.decode("utf-8", errors="replace")
     stderr_text = stderr_b.decode("utf-8", errors="replace")
-    combined_for_limit = f"{stderr_text}\n{stdout_text}"
 
-    verdict, err = extract_verdict_object(stdout_text)
+    verdict, err, envelope_is_error, is_json_envelope = extract_verdict_object(
+        stdout_text
+    )
     if verdict is not None and proc.returncode == 0:
         _log(
             f"done cycle_id={cycle_id} symbol={symbol} "
@@ -227,9 +241,15 @@ async def run_one(
             "model": model_label,
         }, False
 
-    if is_subscription_limit(combined_for_limit) or (
-        err is not None and is_subscription_limit(err)
-    ):
+    # Only scan stderr, an explicit is_error envelope message, or plain non-JSON
+    # stdout error text — never scan the full JSON envelope (token counts / IDs).
+    limit_sources = [stderr_text]
+    if envelope_is_error and err is not None:
+        limit_sources.append(err)
+    elif not is_json_envelope and stdout_text.strip():
+        limit_sources.append(stdout_text)
+
+    if any(is_subscription_limit(src) for src in limit_sources):
         limit_hit.set()
         snippet = (err or stderr_text or stdout_text).strip().replace("\n", " ")[:200]
         _log(f"subscription_limit cycle_id={cycle_id} symbol={symbol} detail={snippet}")

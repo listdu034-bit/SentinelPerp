@@ -1171,16 +1171,16 @@ def test_cli_arguments_review_and_undo():
     assert undo_all.review_id is None
 
 
-def test_host_claude_helper_command_parsing_and_limit_detection():
+async def test_host_claude_helper_command_parsing_and_limit_detection(tmp_path):
     import importlib.util
     from pathlib import Path
 
-    helper_path = (
-        Path(__file__).resolve().parents[1]
-        / "ops"
-        / "claude_cycle_review"
-        / "claude_cycle_review_helper.py"
-    )
+    ops_dir = Path(__file__).resolve().parents[1] / "ops" / "claude_cycle_review"
+    helper_path = ops_dir / "claude_cycle_review_helper.py"
+    service_text = (ops_dir / "claude-cycle-review.service").read_text()
+    assert "/root/.local/bin" in service_text
+    assert "CLAUDE_BIN=/root/.local/bin/claude" in service_text
+
     spec = importlib.util.spec_from_file_location(
         "claude_cycle_review_helper", helper_path
     )
@@ -1189,8 +1189,9 @@ def test_host_claude_helper_command_parsing_and_limit_detection():
     spec.loader.exec_module(helper)
 
     assert helper.VERDICT_JSON_SCHEMA == cycle_review.VERDICT_JSON_SCHEMA
+    assert cycle_review.CLAIM_LEASE_DURATION == timedelta(minutes=30)
     cmd = helper.build_claude_command(
-        claude_bin="claude",
+        claude_bin="/root/.local/bin/claude",
         model="claude-opus-5-5",
         system_prompt="sys",
     )
@@ -1204,7 +1205,7 @@ def test_host_claude_helper_command_parsing_and_limit_detection():
     assert cmd[cmd.index("--output-format") + 1] == "json"
 
     # Parse structured_output envelope
-    v1, e1 = helper.extract_verdict_object(
+    v1, e1, is_err1, is_json1 = helper.extract_verdict_object(
         json.dumps(
             {
                 "type": "result",
@@ -1220,10 +1221,11 @@ def test_host_claude_helper_command_parsing_and_limit_detection():
             }
         )
     )
-    assert e1 is None and v1 is not None and v1["verdict"] == "keep"
+    assert (e1, is_err1, is_json1) == (None, False, True)
+    assert v1 is not None and v1["verdict"] == "keep"
 
     # Fallback: fenced JSON in result string
-    v2, e2 = helper.extract_verdict_object(
+    v2, e2, is_err2, is_json2 = helper.extract_verdict_object(
         json.dumps(
             {
                 "type": "result",
@@ -1235,17 +1237,93 @@ def test_host_claude_helper_command_parsing_and_limit_detection():
             }
         )
     )
-    assert e2 is None and v2 is not None and v2["verdict"] == "reject"
+    assert (e2, is_err2, is_json2) == (None, False, True)
+    assert v2 is not None and v2["verdict"] == "reject"
 
-    # is_error envelope
-    v3, e3 = helper.extract_verdict_object(
+    # is_error envelope with usage limit vs bare "429" token count
+    v3, e3, is_err3, is_json3 = helper.extract_verdict_object(
         json.dumps({"is_error": True, "result": "You've hit your usage limit"})
     )
-    assert v3 is None and e3 is not None
+    assert v3 is None and is_err3 is True and is_json3 is True and e3 is not None
     assert helper.is_subscription_limit(e3) is True
-    assert helper.is_subscription_limit("429 Too many requests") is True
+    assert helper.is_subscription_limit("HTTP 429 Too many requests") is True
+    assert helper.is_subscription_limit("status 429") is True
     assert helper.is_subscription_limit("rate limit exceeded") is True
+    # Bare "429" (e.g. token counts or session IDs) must NOT trigger limit detection!
+    assert helper.is_subscription_limit('{"output_tokens": 429, "id": "429"}') is False
     assert helper.is_subscription_limit("normal syntax failure") is False
+
+    # Missing binary -> caught as per-item OSError/FileNotFoundError (no crash/strand)
+    outputs_missing, hit_missing = await helper.process_batch(
+        [
+            {
+                "cycle_id": 1,
+                "symbol": "A-USDT-SWAP",
+                "system_prompt": "s",
+                "user_prompt": "u",
+            },
+            {
+                "cycle_id": 2,
+                "symbol": "B-USDT-SWAP",
+                "system_prompt": "s",
+                "user_prompt": "u",
+            },
+        ],
+        claude_bin="/nonexistent-claude-bin-xyz",
+        parallel=2,
+        timeout=5.0,
+    )
+    assert hit_missing is False
+    assert len(outputs_missing) == 2
+    assert all("FileNotFoundError" in item["error"] for item in outputs_missing)
+
+    # Non-error JSON envelope containing bare 429 token count with missing verdict
+    # must produce a normal error item, NOT a false subscription-limit exit 75.
+    fake_cli = tmp_path / "fake_claude.sh"
+    fake_cli.write_text(
+        "#!/usr/bin/env bash\n"
+        'printf \'{"type":"result","is_error":false,"usage":{"output_tokens":429}}\'\n'
+        "exit 1\n"
+    )
+    fake_cli.chmod(0o755)
+    outputs_tok, hit_tok = await helper.process_batch(
+        [
+            {
+                "cycle_id": 9,
+                "symbol": "C-USDT-SWAP",
+                "system_prompt": "s",
+                "user_prompt": "u",
+            }
+        ],
+        claude_bin=str(fake_cli),
+        parallel=1,
+        timeout=5.0,
+    )
+    assert hit_tok is False
+    assert len(outputs_tok) == 1
+    assert "error" in outputs_tok[0]
+
+    # Real HTTP 429 on stderr DOES trigger subscription-limit flag (hit_limit=True)
+    fake_limit = tmp_path / "fake_claude_limit.sh"
+    fake_limit.write_text(
+        '#!/usr/bin/env bash\necho "HTTP 429: rate limit exceeded" >&2\nexit 1\n'
+    )
+    fake_limit.chmod(0o755)
+    outputs_lim, hit_lim = await helper.process_batch(
+        [
+            {
+                "cycle_id": 10,
+                "symbol": "D-USDT-SWAP",
+                "system_prompt": "s",
+                "user_prompt": "u",
+            }
+        ],
+        claude_bin=str(fake_limit),
+        parallel=1,
+        timeout=5.0,
+    )
+    assert hit_lim is True
+    assert outputs_lim == []
 
 
 async def test_json_mode_text_thinking_enabled_vs_disabled(monkeypatch):
@@ -3175,22 +3253,22 @@ async def test_export_lease_excludes_active_claims_and_reclaims_after_expiry(rev
     assert b1[0]["prompt_version"] == cycle_review.PROMPT_VERSION
     assert b1[0]["system_prompt"] == SYSTEM_PROMPT
 
-    # Second concurrent exporter within 20m lease gets ONLY c3 (c2 leased, c1 deferred)
+    # Second concurrent exporter within 30m lease gets ONLY c3 (c2 leased, c1 deferred)
     b2 = await cycle_review.export_review_tasks(
         conn, 3, now=t_now + timedelta(minutes=5)
     )
     assert [item["cycle_id"] for item in b2] == [c3["id"]]
     assert c1["id"] not in [item["cycle_id"] for item in b2]
 
-    # Third exporter within lease gets nothing
+    # Third exporter at +25m (still inside 30m lease) gets nothing
     b3 = await cycle_review.export_review_tasks(
-        conn, 3, now=t_now + timedelta(minutes=10)
+        conn, 3, now=t_now + timedelta(minutes=25)
     )
     assert b3 == []
 
-    # After 20m lease expires, both c2 and c3 are reclaimable again
+    # After 30m lease expires (+36m), both c2 and c3 are reclaimable again
     b4 = await cycle_review.export_review_tasks(
-        conn, 3, now=t_now + timedelta(minutes=26)
+        conn, 3, now=t_now + timedelta(minutes=36)
     )
     assert {item["cycle_id"] for item in b4} == {c2["id"], c3["id"]}
 

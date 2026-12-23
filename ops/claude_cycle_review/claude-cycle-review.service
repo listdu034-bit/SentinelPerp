@@ -9,7 +9,8 @@ User=root
 Group=root
 WorkingDirectory=/root/ops-tools
 Environment=HOME=/root
-Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=CLAUDE_BIN=/root/.local/bin/claude
 Environment=COMPOSE_FILE=/root/SentinelPerp/docker-compose.yml
 Environment=EXPORT_BATCH=3
 Environment=PARALLEL=2

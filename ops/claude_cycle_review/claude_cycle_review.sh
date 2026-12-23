@@ -14,8 +14,9 @@ ERROR_SLEEP="${ERROR_SLEEP:-60}"
 LOG_DIR="${LOG_DIR:-/root/ops-tools/logs}"
 LOG_FILE="${LOG_FILE:-$LOG_DIR/claude_cycle_review.log}"
 HELPER="${HELPER:-/root/ops-tools/claude_cycle_review_helper.py}"
+export PATH="/root/.local/bin:${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 CLAUDE_MODEL="${CLAUDE_MODEL:-claude-opus-5-5}"
-CLAUDE_BIN="${CLAUDE_BIN:-claude}"
+CLAUDE_BIN="${CLAUDE_BIN:-/root/.local/bin/claude}"
 
 mkdir -p "$LOG_DIR"
 

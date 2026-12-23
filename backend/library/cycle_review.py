@@ -53,7 +53,7 @@ CLAUDE_REVIEW_MODEL = "claude-opus-5-5 (claude-code)"
 PROMPT_VERSION = "cycle-review-v3"
 REVIEW_TIMEOUT_SECONDS = 420.0
 TICK_BUDGET_SECONDS = 300.0
-CLAIM_LEASE_DURATION = timedelta(minutes=20)
+CLAIM_LEASE_DURATION = timedelta(minutes=30)
 MAX_EXTERNAL_ATTEMPTS = 3
 DEFAULT_CONCURRENCY = 4
 MAX_CONCURRENCY = 12
@@ -2391,7 +2391,7 @@ def arguments(argv: Sequence[str] | None = None):
         type=int,
         default=None,
         metavar="N",
-        help="claim up to N eligible cycles with a 20m lease and print JSONL prompts",
+        help="claim up to N eligible cycles with a 30m lease and print JSONL prompts",
     )
     parser.add_argument(
         "--apply-responses",
