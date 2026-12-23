@@ -1,0 +1,6 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_live_book_gate.sql:7: NOTICE:  column "entry_spread_bps" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_live_book_gate.sql:7: NOTICE:  column "entry_impact_bps" of relation "trade_bot_trades" already exists, skipping
+ALTER TABLE
+COMMIT
