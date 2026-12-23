@@ -1,0 +1,164 @@
+The files belonging to this database system will be owned by user "postgres".
+This user must also own the server process.
+
+The database cluster will be initialized with locale "en_US.utf8".
+The default database encoding has accordingly been set to "UTF8".
+The default text search configuration will be set to "english".
+
+Data page checksums are disabled.
+
+fixing permissions on existing directory /var/lib/postgresql/data ... ok
+creating subdirectories ... ok
+selecting dynamic shared memory implementation ... posix
+selecting default max_connections ... 100
+selecting default shared_buffers ... 128MB
+selecting default time zone ... UTC
+creating configuration files ... ok
+running bootstrap script ... ok
+sh: locale: not found
+2026-12-23 14:43:03.186 UTC [35] WARNING:  no usable system locales were found
+performing post-bootstrap initialization ... ok
+syncing data to disk ... ok
+
+
+Success. You can now start the database server using:
+
+    pg_ctl -D /var/lib/postgresql/data -l logfile start
+
+initdb: warning: enabling "trust" authentication for local connections
+initdb: hint: You can change this by editing pg_hba.conf or using the option -A, or --auth-local and --auth-host, the next time you run initdb.
+waiting for server to start....2026-12-23 14:43:03.782 UTC [41] LOG:  starting PostgreSQL 15.10 on x86_64-pc-linux-musl, compiled by gcc (Alpine 13.2.1_git20240309) 13.2.1 20240309, 64-bit
+2026-12-23 14:43:03.783 UTC [41] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2026-12-23 14:43:03.787 UTC [44] LOG:  database system was shut down at 2026-12-23 14:43:03 UTC
+2026-12-23 14:43:03.793 UTC [41] LOG:  database system is ready to accept connections
+2026-12-23 14:43:03.794 UTC [47] LOG:  TimescaleDB background worker launcher connected to shared catalogs
+ done
+server started
+CREATE DATABASE
+
+
+/usr/local/bin/docker-entrypoint.sh: sourcing /docker-entrypoint-initdb.d/000_install_timescaledb.sh
+CREATE EXTENSION
+2026-12-23 14:43:04.481 UTC [68] LOG:  the "timescaledb" extension is not up-to-date
+2026-12-23 14:43:04.481 UTC [68] HINT:  The most up-to-date version is 2.32.3, the installed version is 2.17.2.
+CREATE EXTENSION
+2026-12-23 14:43:04.574 UTC [70] ERROR:  TimescaleDB background worker connected to template database, exiting
+2026-12-23 14:43:04.577 UTC [41] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 70) exited with exit code 1
+CREATE EXTENSION
+
+/usr/local/bin/docker-entrypoint.sh: running /docker-entrypoint-initdb.d/001_timescaledb_tune.sh
+[37;1mUsing postgresql.conf at this path:
+[0m/var/lib/postgresql/data/postgresql.conf
+
+[37;1mWriting backup to:
+[0m/tmp/timescaledb_tune.backup202612231443
+
+[37;1mRecommendations based on 3.00 GB of available memory and 4 CPUs for PostgreSQL 15
+shared_buffers = 768MB
+effective_cache_size = 2304MB
+maintenance_work_mem = 384MB
+work_mem = 3932kB
+timescaledb.max_background_workers = 16
+max_worker_processes = 23
+max_parallel_workers_per_gather = 2
+max_parallel_workers = 4
+wal_buffers = 16MB
+min_wal_size = 512MB
+default_statistics_target = 100
+random_page_cost = 1.1
+checkpoint_completion_target = 0.9
+max_connections = 50
+max_locks_per_transaction = 128
+autovacuum_max_workers = 10
+autovacuum_naptime = 10
+default_toast_compression = lz4
+jit = off
+effective_io_concurrency = 256
+timescaledb.last_tuned = '2026-12-23T14:43:04Z'
+timescaledb.last_tuned_version = '0.18.0'
+[0m[37;1mSaving changes to: /var/lib/postgresql/data/postgresql.conf
+
+waiting for server to shut down...2026-12-23 14:43:04.802 UTC [41] LOG:  received fast shutdown request
+.2026-12-23 14:43:04.802 UTC [41] LOG:  aborting any active transactions
+2026-12-23 14:43:04.803 UTC [73] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-23 14:43:04.803 UTC [64] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-23 14:43:04.803 UTC [47] FATAL:  terminating background worker "TimescaleDB Background Worker Launcher" due to administrator command
+2026-12-23 14:43:04.806 UTC [41] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 64) exited with exit code 1
+2026-12-23 14:43:04.806 UTC [88] FATAL:  terminating background worker "Job History Log Retention Policy [3]" due to administrator command
+2026-12-23 14:43:04.806 UTC [88] CONTEXT:  SQL statement "DELETE
+	    FROM _timescaledb_internal.bgw_job_stat_history
+	    WHERE execution_finish < (now() - drop_after)"
+	PL/pgSQL function _timescaledb_functions.policy_job_stat_history_retention(integer,jsonb) line 8 at SQL statement
+2026-12-23 14:43:04.808 UTC [41] LOG:  background worker "TimescaleDB Background Worker Launcher" (PID 47) exited with exit code 1
+2026-12-23 14:43:04.808 UTC [41] LOG:  background worker "logical replication launcher" (PID 48) exited with exit code 1
+2026-12-23 14:43:04.808 UTC [41] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 73) exited with exit code 1
+2026-12-23 14:43:04.809 UTC [41] LOG:  background worker "Job History Log Retention Policy [3]" (PID 88) exited with exit code 1
+2026-12-23 14:43:04.885 UTC [87] FATAL:  terminating background worker "Telemetry Reporter [1]" due to administrator command
+2026-12-23 14:43:04.887 UTC [41] LOG:  background worker "Telemetry Reporter [1]" (PID 87) exited with exit code 1
+2026-12-23 14:43:04.887 UTC [42] LOG:  shutting down
+2026-12-23 14:43:04.888 UTC [42] LOG:  checkpoint starting: shutdown immediate
+2026-12-23 14:43:04.960 UTC [42] LOG:  checkpoint complete: wrote 1722 buffers (5.3%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.065 s, sync=0.007 s, total=0.074 s; sync files=769, longest=0.004 s, average=0.001 s; distance=9719 kB, estimate=9719 kB
+2026-12-23 14:43:04.971 UTC [41] LOG:  database system is shut down
+ done
+server stopped
+
+PostgreSQL init process complete; ready for start up.
+
+[0m2026-12-23 14:43:05.034 UTC [1] LOG:  starting PostgreSQL 15.10 on x86_64-pc-linux-musl, compiled by gcc (Alpine 13.2.1_git20240309) 13.2.1 20240309, 64-bit
+2026-12-23 14:43:05.034 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
+2026-12-23 14:43:05.034 UTC [1] LOG:  listening on IPv6 address "::", port 5432
+2026-12-23 14:43:05.035 UTC [1] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2026-12-23 14:43:05.037 UTC [93] LOG:  database system was shut down at 2026-12-23 14:43:04 UTC
+2026-12-23 14:43:05.143 UTC [1] LOG:  database system is ready to accept connections
+2026-12-23 14:43:05.144 UTC [96] LOG:  TimescaleDB background worker launcher connected to shared catalogs
+2026-12-23 14:43:06.832 UTC [98] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-23 14:43:06.834 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 98) exited with exit code 1
+2026-12-23 14:43:07.017 UTC [128] LOG:  the "timescaledb" extension is not up-to-date
+2026-12-23 14:43:07.017 UTC [128] HINT:  The most up-to-date version is 2.32.3, the installed version is 2.17.2.
+2026-12-23 14:43:11.983 UTC [127] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-23 14:43:11.985 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 127) exited with exit code 1
+2026-12-23 14:45:28.926 UTC [1148] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_40"
+2026-12-23 14:45:28.926 UTC [1148] STATEMENT:  CALL refresh_continuous_aggregate('market_features_status_1h',$1::timestamptz,$2::timestamptz)
+2026-12-23 14:45:29.002 UTC [1148] LOG:  inserted 960 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_40"
+2026-12-23 14:45:29.002 UTC [1148] STATEMENT:  CALL refresh_continuous_aggregate('market_features_status_1h',$1::timestamptz,$2::timestamptz)
+2026-12-23 14:45:29.613 UTC [1148] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_40"
+2026-12-23 14:45:29.613 UTC [1148] STATEMENT:  CALL refresh_continuous_aggregate('market_features_status_1h',$1::timestamptz,$2::timestamptz)
+2026-12-23 14:45:29.615 UTC [1148] LOG:  inserted 12 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_40"
+2026-12-23 14:45:29.615 UTC [1148] STATEMENT:  CALL refresh_continuous_aggregate('market_features_status_1h',$1::timestamptz,$2::timestamptz)
+2026-12-23 14:45:30.567 UTC [1148] LOG:  deleted 12 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_40"
+2026-12-23 14:45:30.567 UTC [1148] STATEMENT:  CALL refresh_continuous_aggregate('market_features_status_1h',$1::timestamptz,$2::timestamptz)
+2026-12-23 14:45:30.569 UTC [1148] LOG:  inserted 12 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_40"
+2026-12-23 14:45:30.569 UTC [1148] STATEMENT:  CALL refresh_continuous_aggregate('market_features_status_1h',$1::timestamptz,$2::timestamptz)
+2026-12-23 14:45:30.646 UTC [1148] ERROR:  invalid input syntax for type integer: "Expected one market_features_status_1h catalog entry; found 0"
+2026-12-23 14:45:30.646 UTC [1148] STATEMENT:  
+	SELECT _timescaledb_functions.to_timestamp(
+	    _timescaledb_functions.cagg_watermark(
+	        CASE WHEN count(*) = 1 THEN max(mat_hypertable_id)
+	        ELSE ('Expected one market_features_status_1h catalog entry; found '
+	              || count(*))::integer END
+	    )
+	) AS wm
+	FROM _timescaledb_catalog.continuous_agg
+	WHERE user_view_name = 'market_features_status_1h'
+	AND user_view_schema = (
+	    SELECT n.nspname FROM pg_class c
+	    JOIN pg_namespace n ON n.oid = c.relnamespace
+	    WHERE c.oid = 'market_features_status_1h'::regclass
+	)
+	
+2026-12-23 14:45:33.621 UTC [1175] ERROR:  Drain feature_cvd_invalidations before rollback
+2026-12-23 14:45:33.621 UTC [1175] CONTEXT:  PL/pgSQL function inline_code_block line 7 at RAISE
+2026-12-23 14:45:33.621 UTC [1175] STATEMENT:  -- Roll collector back first, drain the CVD queue with the new API, then stop it.
+	-- Do not discard pending CVD work or rewrite existing feature_invalidations.
+	DO $rollback$
+	BEGIN
+	    IF to_regclass('feature_cvd_invalidations') IS NULL THEN
+	        RETURN;
+	    END IF;
+	    IF EXISTS (SELECT 1 FROM feature_cvd_invalidations) THEN
+	        RAISE EXCEPTION 'Drain feature_cvd_invalidations before rollback';
+	    END IF;
+	    DROP TABLE feature_cvd_invalidations;
+	END
+	$rollback$;
+	
