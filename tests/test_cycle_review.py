@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -1010,14 +1011,16 @@ async def test_run_pending_no_ai_key_is_noop():
 
 
 def test_cli_arguments_review_and_undo():
+    assert cycle_review.DEFAULT_CONCURRENCY == 4
+    assert cycle_review.MAX_CONCURRENCY == 12
     rev_args = cycle_review.arguments(
-        ["--backlog", "--dry-run", "--limit", "5", "--concurrency", "3"]
+        ["--backlog", "--dry-run", "--limit", "5", "--concurrency", "12"]
     )
     assert rev_args.backlog is True
     assert rev_args.recheck is False
     assert rev_args.dry_run is True
     assert rev_args.limit == 5
-    assert rev_args.concurrency == 3
+    assert rev_args.concurrency == 12
 
     recheck_args = cycle_review.arguments(["--recheck", "--dry-run"])
     assert recheck_args.recheck is True
@@ -2536,3 +2539,142 @@ async def test_recheck_cli_rejects_baseline_failures_and_clears_span_wick_invali
         )
         == "complete"
     )
+
+
+async def test_continuous_worker_pool_refills_immediately_and_uses_real_reviewed_at(
+    rev_db,
+):
+    """Continuous worker pool refills freed slots before slow calls finish, preserves
+    per-symbol reverse order, and stamps reviewed_at with real insert-time now().
+    """
+    conn, symbols, _ = rev_db
+    s_slow = f"POOLSLOW-{uuid4().hex[:6]}-USDT-SWAP"
+    s_pair = f"POOLPAIR-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([s_slow, s_pair])
+
+    # Historical timestamps well before real wall-clock now() (>48h final).
+    t0 = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+    t_slow = t0 + 48 * HOUR
+    bars = [
+        *(_bar(t0, h, 102.0) for h in range(-120, 0)),
+        *_wave_bars(t0),
+        *(_bar(t0, h, 105.0) for h in range(61, 200)),
+    ]
+    slow_bars = [
+        *(_bar(t_slow, h, 102.0) for h in range(-120, 0)),
+        *_wave_bars(t_slow),
+        *(_bar(t_slow, h, 105.0) for h in range(61, 200)),
+    ]
+    await _write_hourly(conn, s_slow, slow_bars)
+    await _write_hourly(conn, s_pair, bars)
+
+    # Newest trigger_at -> s_slow starts in initial concurrency=2 slots with c2.
+    c_slow = await _insert_complete_cycle(
+        conn,
+        s_slow,
+        start_at=t_slow,
+        start_price=100.0,
+        trigger_at=t_slow + 4 * HOUR,
+        extreme_at=t_slow + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t_slow + 24 * HOUR,
+        low_price=110.0,
+        end_at=t_slow + 24 * HOUR,
+        evaluated_at=t_slow + 72 * HOUR,
+        copied_through=t_slow + 200 * HOUR,
+        snapshot_through=t_slow + 200 * HOUR,
+    )
+    c_pair_1 = await _insert_complete_cycle(
+        conn,
+        s_pair,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+    c_pair_2 = await _insert_complete_cycle(
+        conn,
+        s_pair,
+        start_at=t0 + 24 * HOUR,
+        start_price=110.0,
+        trigger_at=t0 + 28 * HOUR,
+        extreme_at=t0 + 36 * HOUR,
+        extreme_price=140.0,
+        low_at=t0 + 48 * HOUR,
+        low_price=95.0,
+        end_at=t0 + 48 * HOUR,
+        evaluated_at=t0 + 96 * HOUR,
+        copied_through=t0 + 220 * HOUR,
+        snapshot_through=t0 + 220 * HOUR,
+    )
+
+    allow_slow_finish = asyncio.Event()
+    events: list[str] = []
+
+    async def staggered_ai(cfg, prompt, timeout):
+        if s_slow.removesuffix("-USDT-SWAP") in prompt:
+            events.append("slow_start")
+            # Would deadlock under wave+gather: only released once pair_1 refills!
+            await asyncio.wait_for(allow_slow_finish.wait(), timeout=5.0)
+            await asyncio.sleep(0.05)
+            events.append("slow_end")
+            return {
+                "verdict": "keep",
+                "error": "none",
+                "start": "P1",
+                "top": "P2",
+                "end": "P3",
+                "reason": "ok",
+            }
+        current_line = next(
+            line for line in prompt.splitlines() if line.startswith("程序当前划分：")
+        )
+        if "顶 12-02 20:00 140" in current_line:
+            events.append("pair2")
+            return {
+                "verdict": "reject",
+                "error": "bounce",
+                "start": "",
+                "top": "",
+                "end": "",
+                "reason": "反抽",
+            }
+        # pair1 is refilled immediately after pair2 applies, while slow is still active!
+        events.append("pair1")
+        assert "[rejected]" in prompt
+        await asyncio.sleep(0.01)
+        allow_slow_finish.set()
+        return {
+            "verdict": "keep",
+            "error": "none",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "ok",
+        }
+
+    # now=None -> production path: reviewed_at uses real DB now() at insert time.
+    report = await run_pending(
+        conn, _bn_settings(), provider=staggered_ai, now=None, concurrency=2
+    )
+    assert report["processed"] == 3
+    assert report["verdicts"] == {"reject": 1, "keep": 2}
+    # pair2 applied -> pair1 refilled and ran BEFORE slow finished!
+    assert events.index("pair2") < events.index("pair1") < events.index("slow_end")
+
+    # Verify reviewed_at reflects real apply order (not identical run_start timestamp)
+    times = dict(
+        await conn.fetch(
+            "SELECT cycle_id, reviewed_at FROM bn.library_cycle_reviews "
+            "WHERE cycle_id = ANY($1)",
+            [c_slow["id"], c_pair_1["id"], c_pair_2["id"]],
+        )
+    )
+    assert times[c_pair_2["id"]] < times[c_pair_1["id"]] < times[c_slow["id"]]

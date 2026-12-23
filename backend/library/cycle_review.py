@@ -51,7 +51,7 @@ PROMPT_VERSION = "cycle-review-v3"
 REVIEW_TIMEOUT_SECONDS = 180.0
 TICK_BUDGET_SECONDS = 300.0
 DEFAULT_CONCURRENCY = 4
-MAX_CONCURRENCY = 6
+MAX_CONCURRENCY = 12
 FINAL_DELAY = timedelta(hours=48)
 ERROR_RETRY_COOLDOWN = timedelta(hours=1)
 MAX_ERROR_ROWS = 3
@@ -142,6 +142,7 @@ candidates AS (
       AND c.copied_through >= win.win_end
       AND c.snapshot_through >= win.win_end
       AND coalesce(c.evaluated_at, c.end_at) < $1::timestamptz
+      AND NOT (c.id = ANY($3::bigint[]))
       AND NOT EXISTS (
           SELECT 1 FROM library_cycle_reviews r
           WHERE r.cycle_id = c.id
@@ -187,7 +188,7 @@ candidates AS (
 SELECT * FROM candidates
 WHERE sym_rank = 1
 ORDER BY trigger_at DESC, id DESC
-LIMIT $3
+LIMIT $4
 """
 
 BARS_SQL = """
@@ -220,7 +221,7 @@ INSERT INTO library_cycle_reviews (
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6::jsonb, $7::jsonb, $8, $9, $10,
-    $11::jsonb, $12, $13
+    $11::jsonb, coalesce($12::timestamptz, now()), $13
 )
 RETURNING *
 """
@@ -1243,6 +1244,7 @@ async def apply_review_decision(
     raw_payload: Mapping[str, Any],
     *,
     now: datetime,
+    reviewed_at: datetime | None = None,
     model: str = REVIEW_MODEL,
     prompt_version: str = PROMPT_VERSION,
     venue: str = "binance",
@@ -1326,7 +1328,7 @@ async def apply_review_decision(
                 model,
                 prompt_version,
                 json.dumps(raw_payload, default=str, allow_nan=False),
-                now,
+                reviewed_at,
                 applied,
             )
             return dict(review_row)
@@ -1489,19 +1491,20 @@ async def _fetch_wave_inputs(
     exclude_ids: set[int] | None = None,
 ) -> list[tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]]:
     """Read eligible cycles + bounded bars + neighbours in a short read-only tx."""
+    if limit <= 0:
+        return []
     cutoff = now_utc - FINAL_DELAY
     error_retry_before = now_utc - ERROR_RETRY_COOLDOWN
+    excluded = sorted(exclude_ids) if exclude_ids else []
     async with _acquire(db) as conn:
         async with conn.transaction(readonly=True):
             rows = await conn.fetch(
-                ELIGIBLE_CYCLES_SQL, cutoff, error_retry_before, limit
+                ELIGIBLE_CYCLES_SQL, cutoff, error_retry_before, excluded, limit
             )
             items: list[
                 tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]
             ] = []
             for row in rows:
-                if exclude_ids and int(row["id"]) in exclude_ids:
-                    continue
                 cycle = dict(row)
                 bar_lo = _as_utc(cycle["start_at"]) - WINDOW_PAD
                 nb_rows = [
@@ -1546,73 +1549,86 @@ async def run_pending(
     limit: int | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Drain eligible final Binance cycles under a session advisory lock."""
+    """Drain eligible final Binance cycles via a continuous worker pool."""
     config = settings.ai_config()
     if config is None or config.provider != "deepseek":
         return {"processed": 0, "skipped": "no_ai_key", "verdicts": {}, "details": []}
 
     eff_conc = max(1, min(int(concurrency), MAX_CONCURRENCY))
-    now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    simulated_now = now is not None
+    now_utc = _as_utc(now) if simulated_now else datetime.now(timezone.utc)
     deadline = clock() + budget_seconds if budget_seconds > 0 else float("inf")
     verdicts: dict[str, int] = {}
     details: list[dict[str, Any]] = []
     processed = 0
+    started = 0
     seen_dry: set[int] = set()
+    in_flight: dict[asyncio.Task[Any], int] = {}
+    in_flight_ids: set[int] = set()
+
+    async def _eval_one(
+        cyc: dict[str, Any],
+        bars: list[dict[str, Any]],
+        nbs: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], ValidationResult, dict[str, Any]]:
+        res, raw = await evaluate_cycle_with_ai(
+            cyc,
+            bars,
+            nbs,
+            config,
+            provider,
+            now=now_utc,
+            timeout=REVIEW_TIMEOUT_SECONDS,
+        )
+        return cyc, res, raw
 
     async with _acquire(db) as lock_conn:
         if not await lock_conn.fetchval("SELECT pg_try_advisory_lock($1)", LOCK):
             return {"processed": 0, "skipped": "locked", "verdicts": {}, "details": []}
         try:
-            while clock() < deadline:
-                remaining = None if limit is None else max(0, limit - processed)
-                if remaining == 0:
-                    break
-                wave_limit = eff_conc if remaining is None else min(eff_conc, remaining)
-                fetch_cap = wave_limit + len(seen_dry) if dry_run else wave_limit
-                wave = await _fetch_wave_inputs(
-                    db, now_utc, fetch_cap, exclude_ids=seen_dry if dry_run else None
-                )
-                if dry_run:
-                    wave = wave[:wave_limit]
-                if not wave:
-                    break
-
-                # Run AI HTTP calls outside any DB transaction or cycles.LOCK
-                sem = asyncio.Semaphore(eff_conc)
-
-                async def _eval_one(
-                    entry: tuple[
-                        dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]
-                    ],
-                ):
-                    cyc, bars, nbs = entry
-                    async with sem:
-                        res, raw = await evaluate_cycle_with_ai(
-                            cyc,
-                            bars,
-                            nbs,
-                            config,
-                            provider,
-                            now=now_utc,
-                            timeout=REVIEW_TIMEOUT_SECONDS,
+            while True:
+                # Refill any free worker slots while within budget and limit.
+                if clock() < deadline and len(in_flight) < eff_conc:
+                    slots = eff_conc - len(in_flight)
+                    if limit is not None:
+                        slots = min(slots, max(0, limit - started))
+                    if slots > 0:
+                        exclude = in_flight_ids | seen_dry if dry_run else in_flight_ids
+                        batch = await _fetch_wave_inputs(
+                            db, now_utc, slots, exclude_ids=exclude
                         )
-                    return cyc, res, raw
+                        for cyc, bars, nbs in batch:
+                            cid = int(cyc["id"])
+                            in_flight_ids.add(cid)
+                            started += 1
+                            task = asyncio.create_task(_eval_one(cyc, bars, nbs))
+                            in_flight[task] = cid
 
-                evaluated = await asyncio.gather(*(_eval_one(item) for item in wave))
-                for cyc, res, raw in evaluated:
-                    seen_dry.add(int(cyc["id"]))
+                if not in_flight:
+                    break
+
+                # Wait for the first finishing call, apply immediately, then refill.
+                done, _ = await asyncio.wait(
+                    in_flight.keys(), return_when=asyncio.FIRST_COMPLETED
+                )
+                for task in done:
+                    cid = in_flight.pop(task)
+                    in_flight_ids.discard(cid)
+                    cyc, res, raw = task.result()
+                    seen_dry.add(cid)
                     if not dry_run:
                         await apply_review_decision(
                             db,
-                            int(cyc["id"]),
+                            cid,
                             res,
                             raw,
                             now=now_utc,
+                            reviewed_at=now_utc if simulated_now else None,
                         )
                     verdicts[res.verdict] = verdicts.get(res.verdict, 0) + 1
                     details.append(
                         {
-                            "cycle_id": int(cyc["id"]),
+                            "cycle_id": cid,
                             "symbol": cyc["symbol"],
                             "verdict": res.verdict,
                             "error": res.error,
@@ -1621,9 +1637,11 @@ async def run_pending(
                         }
                     )
                     processed += 1
-                if dry_run and not wave:
-                    break
         finally:
+            if in_flight:
+                for task in list(in_flight):
+                    task.cancel()
+                await asyncio.gather(*in_flight, return_exceptions=True)
             await lock_conn.execute("SELECT pg_advisory_unlock($1)", LOCK)
 
     return {
@@ -1657,7 +1675,8 @@ async def recheck_reviews(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Re-apply baseline rules to applied keep / invalid reviews without AI calls."""
-    now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    simulated_now = now is not None
+    now_utc = _as_utc(now) if simulated_now else datetime.now(timezone.utc)
     scanned = 0
     rejected_rule_fail = 0
     deleted_invalid = 0
@@ -1784,7 +1803,7 @@ async def recheck_reviews(
                                     json.dumps(
                                         merged_raw, default=str, allow_nan=False
                                     ),
-                                    now_utc,
+                                    now_utc if simulated_now else None,
                                     True,
                                 )
                 elif row["review_verdict"] == "invalid" and _is_only_span_wick_invalid(
