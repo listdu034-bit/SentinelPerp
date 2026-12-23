@@ -712,16 +712,44 @@ async def _read_live_auto_enabled(db: Any) -> bool:
     return bool(live_row and dict(live_row).get("jev_enabled"))
 
 
-async def read_library_rules(db: Any, *, now: datetime | None = None) -> dict[str, Any]:
+_BINANCE_NOT_USER_FLAGGED_SQL = """
+  AND NOT EXISTS (
+      SELECT 1 FROM library_cycle_feedback f
+      WHERE f.cycle_id = library_cycles.id
+        AND f.source = 'user'
+        AND f.resolved_at IS NULL
+  )"""
+
+
+def _with_binance_feedback_filter(sql: str, *, venue: str) -> str:
+    if venue != "binance":
+        return sql
+    if "GROUP BY" in sql:
+        head, tail = sql.split("GROUP BY", 1)
+        return f"{head.rstrip()}{_BINANCE_NOT_USER_FLAGGED_SQL}\nGROUP BY{tail}"
+    return f"{sql.rstrip()}{_BINANCE_NOT_USER_FLAGGED_SQL}\n"
+
+
+async def read_library_rules(
+    db: Any, *, now: datetime | None = None, venue: str = "okx"
+) -> dict[str, Any]:
     """Read hindsight library stats and live forward evidence (4s readonly tx)."""
     as_of = now or datetime.now(timezone.utc)
     excluded = list(EXCLUDED_SYMBOLS)
     async with db.transaction(readonly=True):
         await db.execute(RULES_TIMEOUT_SQL)
-        denominators_row = await db.fetchrow(DENOMINATORS_SQL, excluded)
-        rise_stats = await db.fetch(RISE_STATS_SQL, excluded)
-        top_stats = await db.fetch(TOP_STATS_SQL, excluded)
-        fall_stats = await db.fetch(FALL_STATS_SQL, excluded)
+        denominators_row = await db.fetchrow(
+            _with_binance_feedback_filter(DENOMINATORS_SQL, venue=venue), excluded
+        )
+        rise_stats = await db.fetch(
+            _with_binance_feedback_filter(RISE_STATS_SQL, venue=venue), excluded
+        )
+        top_stats = await db.fetch(
+            _with_binance_feedback_filter(TOP_STATS_SQL, venue=venue), excluded
+        )
+        fall_stats = await db.fetch(
+            _with_binance_feedback_filter(FALL_STATS_SQL, venue=venue), excluded
+        )
         type_events = await db.fetch(TYPE_EVENTS_FORWARD_SQL)
         # pick_slot_events stays removed; skip slot_x2 query.
         slot_x2_rows: list[Any] = []

@@ -646,8 +646,8 @@ def test_desk_and_quality_routes_use_venue_prefixed_redis_keys(monkeypatch):
         seen_venues.append(f"open:{venue}")
         return {"cycles": [], "total": 0, "as_of": NOW.isoformat()}
 
-    async def _fake_rules(db):
-        seen_venues.append("rules")
+    async def _fake_rules(db, *, venue="okx"):
+        seen_venues.append(f"rules:{venue}")
         return {"as_of": NOW.isoformat(), "sections": []}
 
     monkeypatch.setattr(desk, "pipeline_status", _fake_pipeline)

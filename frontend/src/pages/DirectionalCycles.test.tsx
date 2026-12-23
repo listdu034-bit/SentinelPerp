@@ -289,6 +289,51 @@ it.each([false, true])('renders stored story paragraphs (structured: %s)', async
     .toEqual(structured ? labels.map(label => `${label}：`) : []);
 });
 
+it('shows 判错了 button only on Binance complete detail and submits optional note', async () => {
+  // OKX / no venue: button must not render
+  mock.onGet('/library/cycles/1').reply(200, detail);
+  mountDetail();
+  await screen.findByRole('heading', { name: 'BICO：涨 116% → 跌 60%，9 天' });
+  expect(screen.queryByRole('button', { name: '判错了' })).toBeNull();
+
+  // Binance complete detail: open note box, submit note, show toast + flagged badge
+  cleanup();
+  client.clear();
+  mock.reset();
+  mock.onGet('/library/cycles/1').replyOnce(200, {
+    ...detail,
+    venue: 'binance',
+    user_flagged: false,
+  });
+  mock.onGet('/library/cycles/1').reply(200, {
+    ...detail,
+    venue: 'binance',
+    user_flagged: true,
+    user_feedback_note: '25% 震荡不算周期',
+  });
+  mock.onPost('/library/cycles/1/feedback').reply(200, {
+    id: 10,
+    cycle_id: 1,
+    user_flagged: true,
+    note: '25% 震荡不算周期',
+    updated: false,
+  });
+  mountDetail();
+  const flagBtn = await screen.findByRole('button', { name: '判错了' });
+  fireEvent.click(flagBtn);
+  const textarea = screen.getByLabelText('补充说明（可选，最多 300 字）') as HTMLTextAreaElement;
+  expect(textarea.maxLength).toBe(300);
+  fireEvent.change(textarea, { target: { value: '25% 震荡不算周期' } });
+  fireEvent.click(screen.getByRole('button', { name: '确认提交' }));
+
+  await screen.findByText('已记下，会重新判断');
+  await screen.findByText('已标记，等待重新判断');
+  expect(screen.queryByRole('button', { name: '判错了' })).toBeNull();
+  const feedbackPost = mock.history.post.find(r => r.url === '/library/cycles/1/feedback');
+  expect(feedbackPost).toBeTruthy();
+  expect(JSON.parse(feedbackPost?.data ?? '{}')).toEqual({ note: '25% 震荡不算周期' });
+});
+
 const caseId = '6b56bc33-ca47-4d63-8123-1261d851dab5';
 it.each([
   [`/library/cases/${caseId}`, 200, '/library/cycles/1'],

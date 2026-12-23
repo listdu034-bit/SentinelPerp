@@ -114,11 +114,19 @@ def midpoint(cycles, field):
 async def record_matches(db, cycle_ids, hour, *, venue: str = "okx"):
     if not cycle_ids:
         return
+    complete_flag_gate = (
+        " AND NOT EXISTS ("
+        "SELECT 1 FROM library_cycle_feedback f "
+        "WHERE f.cycle_id = c.id AND f.source = 'user' AND f.resolved_at IS NULL"
+        ")"
+        if venue == "binance"
+        else ""
+    )
     complete = [
         row
         for row in await db.fetch(
             f"""SELECT {COLUMNS} FROM library_cycles c
-                WHERE c.direction='up' AND c.status='complete'"""
+                WHERE c.direction='up' AND c.status='complete'{complete_flag_gate}"""
         )
         if not is_pre_live_cycle(row["start_at"], venue=venue)
     ]
@@ -180,12 +188,23 @@ async def bucket_stats(db, rise_pct, *, venue: str = "okx"):
         if venue == "binance"
         else ""
     )
+    complete_gate = (
+        " AND NOT EXISTS ("
+        "SELECT 1 FROM library_cycle_feedback f "
+        "WHERE f.cycle_id = library_cycles.id "
+        "AND f.source = 'user' AND f.resolved_at IS NULL"
+        ")"
+        if venue == "binance"
+        else ""
+    )
     row = await db.fetchrow(
-        f"""SELECT count(*) FILTER (WHERE status='complete') AS count,
+        f"""SELECT count(*) FILTER (WHERE status='complete'{complete_gate}) AS count,
                    percentile_cont(0.5) WITHIN GROUP (ORDER BY fall_pct)
-                       FILTER (WHERE status='complete') AS median_fall_pct,
+                       FILTER (WHERE status='complete'{complete_gate})
+                       AS median_fall_pct,
                    percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_down)
-                       FILTER (WHERE status='complete') AS median_hours_down,
+                       FILTER (WHERE status='complete'{complete_gate})
+                       AS median_hours_down,
                    count(*) FILTER (WHERE status='open'{open_gate}
                        AND top_at < now() - interval '72 hours')
                        AS open_topped_over_72h
@@ -235,10 +254,18 @@ async def latest_match(db, cycle_id, *, venue: str = "okx"):
     if row is None:
         return None
     matches = decode(row["matches"])
+    matched_flag_gate = (
+        " AND NOT EXISTS ("
+        "SELECT 1 FROM library_cycle_feedback f "
+        "WHERE f.cycle_id = c.id AND f.source = 'user' AND f.resolved_at IS NULL"
+        ")"
+        if venue == "binance"
+        else ""
+    )
     matched = await db.fetch(
         f"""SELECT {COLUMNS} FROM library_cycles c
             WHERE c.id=ANY($1::bigint[]) AND c.direction='up'
-              AND c.status='complete'""",
+              AND c.status='complete'{matched_flag_gate}""",
         [match["id"] for match in matches],
     )
     by_id = {cycle["id"]: cycle for cycle in matched}

@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel
 from redis.exceptions import RedisError
 
 from backend.api.dependencies import get_db, get_redis
@@ -13,8 +14,25 @@ from backend.api.pipeline import request_venue
 from backend.binance.features import LIVE_HOURLY_START, is_pre_live_cycle
 from backend.config.settings import venue_cache_key
 from backend.library.cycle_detector import DAY
+from backend.library.cycle_feedback import (
+    INSERT_FEEDBACK_SQL,
+    MAX_USER_NOTE_LEN,
+    build_pivots_summary,
+    compute_cycle_signature,
+    sanitize_user_note,
+)
 from backend.library.cycle_matches import RISE_BUCKETS, latest_match
 from backend.library.cycle_profiles import first_hour, segments
+from backend.library.cycle_review import (
+    BARS_SQL as REVIEW_BARS_SQL,
+)
+from backend.library.cycle_review import (
+    REBOUND_LOOKBACK,
+    WINDOW_PAD,
+    _bar_tuples,
+    snapshot_bounds,
+    zigzag,
+)
 from backend.library.cycle_types import CYCLE_TYPE_SQL
 from backend.library.cycles import (
     BINANCE_EARLIEST_CTE_SQL,
@@ -218,6 +236,14 @@ _BINANCE_REVIEWED_SQL = (
     "AND r.verdict IN ('keep', 'adjust')"
     ")"
 )
+_BINANCE_NOT_USER_FLAGGED_SQL = (
+    "NOT EXISTS ("
+    "SELECT 1 FROM library_cycle_feedback f "
+    "WHERE f.cycle_id = c.id "
+    "AND f.source = 'user' "
+    "AND f.resolved_at IS NULL"
+    ")"
+)
 BINANCE_STATS = f"""
 WITH {BINANCE_EARLIEST_CTE_SQL},
 windowed AS (
@@ -226,6 +252,7 @@ windowed AS (
            c.rise_pct, c.fall_pct, c.hours_up, c.hours_down,
            win.win_end,
            {_BINANCE_REVIEWED_SQL} AS reviewed,
+           {_BINANCE_NOT_USER_FLAGGED_SQL} AS not_user_flagged,
            CASE WHEN c.start_at < $1::timestamptz THEN NULL
                 ELSE {CYCLE_TYPE_SQL} END AS type
     FROM library_cycles c
@@ -239,6 +266,7 @@ windowed AS (
       AND end_at IS NOT NULL
       AND copied_through >= win_end
       AND reviewed
+      AND not_user_flagged
 ), overall AS (
     SELECT count(*) AS total,
            percentile_cont(0.5) WITHIN GROUP (ORDER BY rise_pct) AS median_rise_pct,
@@ -360,6 +388,7 @@ async def list_cycles(
                   AND c.end_at IS NOT NULL
                   AND c.copied_through >= win.win_end
                   AND {_BINANCE_REVIEWED_SQL}
+                  AND {_BINANCE_NOT_USER_FLAGGED_SQL}
                   AND ($1::text IS NULL OR position(upper($1) in upper(c.symbol)) > 0)
             )"""
     else:
@@ -480,7 +509,11 @@ async def library_rules(request: Request, db: DB, redis: Redis):
         except (RedisError, OSError):
             log.warning("library_rules redis get failed; falling back to DB")
     if payload is None:
-        payload = await read_library_rules(db)
+        payload = (
+            await read_library_rules(db, venue="binance")
+            if venue == "binance"
+            else await read_library_rules(db)
+        )
         if venue == "binance" and isinstance(payload, dict):
             payload = {**payload, "venue": "binance"}
         if redis is not None:
@@ -542,9 +575,20 @@ async def cycle_detail(
                        a.text AS analysis_text, a.error AS analysis_error,
                        old.result AS legacy_analysis,
                        win.win_start AS window_start,
-                       win.win_end AS window_end
+                       win.win_end AS window_end,
+                       uf.id IS NOT NULL AS user_flagged,
+                       uf.note AS user_feedback_note
                 FROM library_cycles c
                 LEFT JOIN library_cycle_analyses a ON a.cycle_id=c.id
+                LEFT JOIN LATERAL (
+                    SELECT f.id, f.note
+                    FROM library_cycle_feedback f
+                    WHERE f.cycle_id = c.id
+                      AND f.source = 'user'
+                      AND f.resolved_at IS NULL
+                    ORDER BY f.id DESC
+                    LIMIT 1
+                ) uf ON true
                 {_BINANCE_SINGLE_WIN_JOINS}
                 {RISE_EVENT_JOIN}
                 {TOP_EVENT_JOIN}
@@ -582,6 +626,8 @@ async def cycle_detail(
     series_lo = cycle["segments"]["pre"][0]
     series_hi = cycle["low_at"] + DAY
     if venue == "binance":
+        cycle["venue"] = "binance"
+        cycle["user_flagged"] = bool(cycle.get("user_flagged"))
         if cycle.get("window_start") is not None:
             series_lo = min(series_lo, cycle["window_start"])
         if cycle.get("window_end") is not None:
@@ -596,6 +642,106 @@ async def cycle_detail(
         )
     ]
     return cycle
+
+
+class CycleFeedbackRequest(BaseModel):
+    note: str | None = None
+
+
+@router.post("/{cycle_id}/feedback")
+async def submit_cycle_feedback(
+    cycle_id: int,
+    db: DB,
+    redis: Redis,
+    body: CycleFeedbackRequest | None = None,
+    request: Request = None,  # type: ignore[assignment]
+):
+    venue = request_venue(request) if request is not None else "okx"
+    if venue != "binance":
+        raise HTTPException(404, "Cycle not found")
+    raw_note = body.note if body is not None else None
+    if raw_note is not None and len(raw_note.strip()) > MAX_USER_NOTE_LEN:
+        raise HTTPException(422, f"补充说明最多 {MAX_USER_NOTE_LEN} 字")
+    clean_note = sanitize_user_note(raw_note)
+    note_val = clean_note or None
+
+    async with db.transaction():
+        cycle_row = await db.fetchrow(
+            f"""SELECT c.*
+                FROM library_cycles c
+                {_BINANCE_SINGLE_WIN_JOINS}
+                WHERE c.id = $1 AND {COMPLETE}
+                  AND c.end_at IS NOT NULL
+                  AND c.copied_through >= win.win_end
+                FOR UPDATE OF c""",
+            cycle_id,
+        )
+        if cycle_row is None:
+            raise HTTPException(404, "Cycle not found")
+
+        existing = await db.fetchrow(
+            "SELECT id, note FROM library_cycle_feedback "
+            "WHERE cycle_id = $1 AND source = 'user' AND resolved_at IS NULL "
+            "ORDER BY id DESC LIMIT 1 FOR UPDATE",
+            cycle_id,
+        )
+        if existing is not None:
+            updated_row = await db.fetchrow(
+                "UPDATE library_cycle_feedback SET note = $2 WHERE id = $1 "
+                "RETURNING id, note",
+                existing["id"],
+                note_val,
+            )
+            fb_id = int(updated_row["id"])
+            stored_note = updated_row["note"]
+            updated = True
+        else:
+            cycle = dict(cycle_row)
+            bar_lo = cycle["start_at"] - REBOUND_LOOKBACK
+            bar_hi = cycle["end_at"] + WINDOW_PAD
+            bar_rows = await db.fetch(REVIEW_BARS_SQL, cycle["symbol"], bar_lo, bar_hi)
+            bars = _bar_tuples(bar_rows)
+            sig = compute_cycle_signature(cycle, bars)
+            piv_sum = build_pivots_summary(
+                zigzag(bars), cycle["start_at"], cycle.get("end_at")
+            )
+            prev_rev = await db.fetchrow(
+                "SELECT verdict, reason FROM library_cycle_reviews "
+                "WHERE cycle_id = $1 AND verdict <> 'error' "
+                "ORDER BY id DESC LIMIT 1",
+                cycle_id,
+            )
+            inserted = await db.fetchrow(
+                INSERT_FEEDBACK_SQL,
+                cycle_id,
+                cycle["symbol"],
+                cycle["trigger_at"],
+                "user",
+                "wrong",
+                note_val,
+                json.dumps(snapshot_bounds(cycle), allow_nan=False),
+                json.dumps(sig, allow_nan=False),
+                piv_sum or None,
+                prev_rev["verdict"] if prev_rev is not None else None,
+                prev_rev["reason"] if prev_rev is not None else None,
+            )
+            fb_id = int(inserted["id"])
+            stored_note = inserted["note"]
+            updated = False
+
+    if redis is not None:
+        try:
+            await redis.delete(venue_cache_key(LIBRARY_RULES_CACHE_KEY, venue))
+        except (RedisError, OSError):
+            log.warning("library_rules redis delete failed after feedback")
+
+    return {
+        "id": fb_id,
+        "cycle_id": cycle_id,
+        "user_flagged": True,
+        "note": stored_note,
+        "updated": updated,
+    }
 
 
 @router.post("/{cycle_id}/analysis", status_code=202)
