@@ -50,7 +50,7 @@ log = structlog.get_logger(__name__)
 LOCK = 420231
 REVIEW_MODEL = "deepseek-v4-pro"
 CLAUDE_REVIEW_MODEL = "claude-opus-5-5 (claude-code)"
-PROMPT_VERSION = "cycle-review-v3"
+PROMPT_VERSION = "cycle-review-v4"
 REVIEW_TIMEOUT_SECONDS = 420.0
 TICK_BUDGET_SECONDS = 300.0
 CLAIM_LEASE_DURATION = timedelta(minutes=30)
@@ -66,6 +66,8 @@ FINAL_DELAY = timedelta(hours=48)
 ERROR_RETRY_COOLDOWN = timedelta(hours=1)
 MAX_ERROR_ROWS = 3
 WINDOW_PAD = 5 * DAY
+REBOUND_LOOKBACK = 7 * DAY
+REBOUND_MIN_PRIOR_BARS = 72
 ZIGZAG_THRESHOLD = 0.07
 SNAP_TOLERANCE = timedelta(hours=2)
 MATERIAL_TIME = timedelta(hours=4)
@@ -74,6 +76,7 @@ TOP_EXCEED_TOLERANCE = 1.005
 START_UNDERCUT_TOLERANCE = 0.995
 WICK_BODY_RATIO = 1.05
 MAX_START_EARLIER = timedelta(hours=48)
+PRIOR_BAR_PAD = REBOUND_LOOKBACK + MAX_START_EARLIER
 MAX_END_LATER = 7 * DAY
 MIN_RISE_RATIO = 0.20
 MIN_FALL_GIVEBACK = 0.50
@@ -83,7 +86,7 @@ HIGH_RISK_START_PULLBACK = timedelta(hours=24)
 
 _VALID_VERDICTS = frozenset({"keep", "adjust", "reject"})
 _VALID_ERRORS = frozenset(
-    {"start", "top", "end", "bounce", "too_small", "other", "none"}
+    {"start", "top", "end", "bounce", "rebound", "too_small", "other", "none"}
 )
 _SPAN_WICK_VALIDATION_ERRORS = frozenset(
     {"top_exceeded_in_span", "start_undercut_before_top"}
@@ -98,7 +101,16 @@ VERDICT_JSON_SCHEMA: dict[str, Any] = {
         "verdict": {"type": "string", "enum": ["keep", "adjust", "reject"]},
         "error": {
             "type": "string",
-            "enum": ["start", "top", "end", "bounce", "too_small", "other", "none"],
+            "enum": [
+                "start",
+                "top",
+                "end",
+                "bounce",
+                "rebound",
+                "too_small",
+                "other",
+                "none",
+            ],
         },
         "start": {"type": "string"},
         "top": {"type": "string"},
@@ -129,18 +141,22 @@ SYSTEM_PROMPT = (
     "结束点最多比程序的结束点往后挪 7 天；结束点之后另起的一轮暴跌"
     "（比如整个市场一起大跌）不属于这个周期。\n"
     "7. 如果这段只是一轮大跌途中的反弹（之前刚从更高的位置大跌下来，"
-    "这段的顶远低于之前的高点，随后又继续下跌），不是独立周期，判 reject。\n\n"
+    "这段的顶远低于之前的高点，随后又继续下跌），不是独立周期，判 reject。\n"
+    "8. 新周期必须创出 7 日收盘新高：从起涨到顶的最高小时收盘价，必须严格高于"
+    "起涨点之前 7 天内的最高小时收盘价（上市不足 72 小时的新币除外）。"
+    "如果顶部收盘价没超过起涨前 7 天的最高收盘价，这只是暴跌后的反弹或震荡反抽，"
+    "不是新周期，判 reject（error 填 rebound）。\n\n"
     "输入：4 小时 K 线（北京时间，开 高 低 收），和按 1 小时高低点算出的转折点 "
     "P1..Pn（L=低点，H=高点，带时间、价格、相对上一个转折点的涨跌幅），"
     "同币种相邻周期范围（如有）。程序当前的划分映射到了最近的转折点。\n\n"
     "只返回 JSON：\n"
     '{"verdict":"keep|adjust|reject",'
-    '"error":"start|top|end|bounce|too_small|other|none",'
+    '"error":"start|top|end|bounce|rebound|too_small|other|none",'
     '"start":"P编号","top":"P编号","end":"P编号","reason":"一两句中文"}\n'
     "- keep：start/top/end 填程序当前对应的转折点，error 填 none。\n"
     "- adjust：start 和 end 必须是 L 点，top 必须是 H 点，"
     "start 在 top 之前，top 在 end 之前。error 填主要划错的地方。\n"
-    "- reject：start/top/end 填空字符串，error 填 bounce、too_small 或 other。"
+    "- reject：start/top/end 填空字符串，error 填 bounce、rebound、too_small 或 other。"
 )
 
 _CHAT_PROMPT = ChatPromptTemplate.from_messages(
@@ -629,11 +645,44 @@ def _non_wick_low(bar: tuple[datetime, float, float, float, float]) -> float:
     return min(bar[1], bar[4]) if _is_lower_wick(bar) else bar[3]
 
 
+def _check_rebound_rule(
+    start_t: datetime,
+    top_t: datetime,
+    bars: Sequence[tuple[datetime, float, float, float, float]],
+) -> tuple[bool, str, dict[str, Any]]:
+    """Fail if max close in [start, top] <= max close in [start - 7d, start).
+
+    Exempts new listings with fewer than 72 hourly bars in [start - 7d, start).
+    """
+    prior_lo = start_t - REBOUND_LOOKBACK
+    prior_bars = [b for b in bars if prior_lo <= b[0] < start_t]
+    if len(prior_bars) < REBOUND_MIN_PRIOR_BARS:
+        return True, "", {"prior_bars": len(prior_bars)}
+    rise_bars = [b for b in bars if start_t <= b[0] <= top_t]
+    if not rise_bars:
+        return True, "", {"prior_bars": len(prior_bars)}
+    prior_hi = max(b[4] for b in prior_bars)
+    top_close = max(b[4] for b in rise_bars)
+    metrics: dict[str, Any] = {
+        "prior_bars": len(prior_bars),
+        "prior_7d_high_close": prior_hi,
+        "top_close": top_close,
+    }
+    if top_close <= prior_hi:
+        metrics["rebound_failed"] = True
+        reason = (
+            f"顶部收盘价 {_fmt_p(top_close)} 没超过起涨前 7 天的最高收盘价 "
+            f"{_fmt_p(prior_hi)}，是暴跌后的反弹"
+        )
+        return False, reason, metrics
+    return True, "", metrics
+
+
 def check_detector_baseline(
     cycle: Mapping[str, Any],
     bars: Sequence[tuple[datetime, float, float, float, float]],
 ) -> tuple[bool, str, dict[str, Any]]:
-    """Verify detector bounds pass baseline non-wick start & close-based rise/fall."""
+    """Verify bounds pass non-wick start, close rise/fall, and 7d rebound rules."""
     if not bars or cycle.get("end_at") is None:
         return True, "", {}
 
@@ -683,6 +732,11 @@ def check_detector_baseline(
                 reasons.append(
                     f"按收盘价回吐不足一半（仅 {max(0.0, giveback) * 100:.0f}%）"
                 )
+
+    reb_ok, reb_reason, reb_metrics = _check_rebound_rule(start_t, top_t, bars)
+    metrics.update(reb_metrics)
+    if not reb_ok:
+        reasons.append(reb_reason)
 
     if reasons:
         return False, "，".join(reasons), metrics
@@ -906,6 +960,15 @@ def validate_and_snap_verdict(
     if end_t > top_t + MAX_END_AFTER_TOP:
         return ValidationResult(
             False, "invalid", error, reason, validation_error="end_exceeds_30d"
+        )
+    reb_ok, reb_reason, _ = _check_rebound_rule(start_t, top_t, bars)
+    if not reb_ok:
+        return ValidationResult(
+            False,
+            "invalid",
+            "rebound",
+            reb_reason,
+            validation_error="rebound_below_prior_7d_high",
         )
 
     # Overlap check on inner [start_t, end_t] against non-rejected neighbours
@@ -1237,12 +1300,13 @@ async def evaluate_cycle_with_ai(
         ok, fail_reason, fail_metrics = check_detector_baseline(cycle, bars)
         if ok:
             return res, meta
+        fail_err = "rebound" if fail_metrics.get("rebound_failed") else "rule_fail"
         enriched = {
             **meta,
             "baseline_rule_fail": fail_metrics,
             "original_verdict": res.verdict,
         }
-        return ValidationResult(True, "reject", "rule_fail", fail_reason), enriched
+        return ValidationResult(True, "reject", fail_err, fail_reason), enriched
 
     first, meta1 = await _one_call()
     calls.append(meta1)
@@ -1656,7 +1720,7 @@ async def _load_cycle_context(
     now_utc: datetime,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Load bounded hourly bars (causal <= now_utc) and same-symbol neighbours."""
-    bar_lo = _as_utc(cycle["start_at"]) - WINDOW_PAD
+    bar_lo = _as_utc(cycle["start_at"]) - PRIOR_BAR_PAD
     nb_rows = [
         dict(r)
         for r in await conn.fetch(
@@ -1920,8 +1984,9 @@ async def apply_exported_responses(
             ok, fail_reason, fail_metrics = check_detector_baseline(cycle, bars)
             if ok:
                 return final_res, meta
+            fail_err = "rebound" if fail_metrics.get("rebound_failed") else "rule_fail"
             return (
-                ValidationResult(True, "reject", "rule_fail", fail_reason),
+                ValidationResult(True, "reject", fail_err, fail_reason),
                 {
                     **meta,
                     "baseline_rule_fail": fail_metrics,
@@ -2201,7 +2266,7 @@ async def recheck_reviews(
     now: datetime | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Re-apply baseline rules to applied keep / invalid reviews without AI calls."""
+    """Re-apply baseline rules to applied keep / adjust / invalid reviews without AI."""
     simulated_now = now is not None
     now_utc = _as_utc(now) if simulated_now else datetime.now(timezone.utc)
     scanned = 0
@@ -2235,7 +2300,7 @@ async def recheck_reviews(
                       AND c.status = 'complete'
                       AND c.end_at IS NOT NULL
                       AND (
-                          (r.verdict = 'keep' AND r.applied IS TRUE)
+                          (r.verdict IN ('keep', 'adjust') AND r.applied IS TRUE)
                           OR r.verdict = 'invalid'
                       )
                       AND NOT EXISTS (
@@ -2250,7 +2315,7 @@ async def recheck_reviews(
             for row in rows:
                 scanned += 1
                 cycle = dict(row)
-                bar_lo = _as_utc(cycle["start_at"]) - WINDOW_PAD
+                bar_lo = _as_utc(cycle["start_at"]) - REBOUND_LOOKBACK
                 bar_hi = min(now_utc, _as_utc(cycle["end_at"]) + WINDOW_PAD)
                 async with _acquire(db) as conn:
                     bar_rows = await conn.fetch(
@@ -2259,14 +2324,18 @@ async def recheck_reviews(
                 bars = _bar_tuples(bar_rows)
                 ok, fail_reason, fail_metrics = check_detector_baseline(cycle, bars)
                 if not ok:
+                    fail_err = (
+                        "rebound" if fail_metrics.get("rebound_failed") else "rule_fail"
+                    )
                     rejected_rule_fail += 1
                     details.append(
                         {
-                            "action": "reject_rule_fail",
+                            "action": f"reject_{fail_err}",
                             "review_id": int(row["review_id"]),
                             "cycle_id": int(cycle["id"]),
                             "symbol": cycle["symbol"],
                             "from_verdict": row["review_verdict"],
+                            "error": fail_err,
                             "reason": fail_reason,
                             "metrics": fail_metrics,
                             "dry_run": dry_run,
@@ -2321,7 +2390,7 @@ async def recheck_reviews(
                                     locked["symbol"],
                                     locked["trigger_at"],
                                     "reject",
-                                    "rule_fail",
+                                    fail_err,
                                     json.dumps(old_bounds, allow_nan=False),
                                     None,
                                     fail_reason,
@@ -2382,7 +2451,7 @@ def arguments(argv: Sequence[str] | None = None):
         "--recheck",
         action="store_true",
         help=(
-            "re-run baseline rules on keep/invalid reviews and drop "
+            "re-run baseline rules on keep/adjust/invalid reviews and drop "
             "span-wick invalid rows (no AI)"
         ),
     )

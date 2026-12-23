@@ -152,7 +152,9 @@ def test_build_review_prompt_causal_cutoff_neighbours_and_crash_wick_rule():
     assert "暴跌插针" in SYSTEM_PROMPT
     assert "48 小时" in SYSTEM_PROMPT
     assert "7 天" in SYSTEM_PROMPT
-    assert cycle_review.PROMPT_VERSION == "cycle-review-v3"
+    assert "7 日收盘新高" in SYSTEM_PROMPT
+    assert "rebound" in SYSTEM_PROMPT
+    assert cycle_review.PROMPT_VERSION == "cycle-review-v4"
     assert len(pivots) >= 3
 
     # Prompt v3 wick markers on both L and H wick pivots, including the 1.05x
@@ -992,6 +994,171 @@ async def test_baseline_rule_check_rejects_og_wick_and_towns_close_failures():
     assert res_shallow.verdict == "reject"
     assert res_shallow.error == "rule_fail"
     assert "回吐不足一半" in res_shallow.reason
+
+
+async def test_rebound_rule_rejects_crash_rebound_allows_new_high_and_new_listing():
+    """Deterministic 7d rebound rule: reject crash rebound, keep new high & new coin."""
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    now = t0 + 100 * HOUR
+
+    async def keep_ai(cfg, prompt, timeout):
+        return {
+            "verdict": "keep",
+            "error": "none",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "ok",
+        }
+
+    # 1) C (#400)-like crash rebound: prior 7d high close 0.058 at -140h (6d before
+    #    start, outside old 5d pad), crash to 0.040, rebound top close 0.0519 <= 0.058,
+    #    fall to 0.042. Close rise (+29.8%) and fall giveback (83%) both pass, so ONLY
+    #    the 7d rebound rule rejects it.
+    prior_168h = [
+        _bar(t0, h, 0.058 if h == -140 else (0.044 if h == -1 else 0.050))
+        for h in range(-168, 0)
+    ]
+    c_bars = [
+        *prior_168h,
+        _bar(t0, 0, 0.040),
+        _bar(t0, 6, 0.043),
+        _bar(t0, 12, 0.0519),
+        _bar(t0, 24, 0.042),
+        _bar(t0, 36, 0.043),
+    ]
+    c_cycle = {
+        "id": 400,
+        "symbol": "C-USDT-SWAP",
+        "status": "complete",
+        "start_at": t0,
+        "start_price": 0.040,
+        "trigger_at": t0 + 6 * HOUR,
+        "extreme_at": t0 + 12 * HOUR,
+        "extreme_price": 0.0519,
+        "top_at": t0 + 12 * HOUR,
+        "top_price": 0.0519,
+        "low_at": t0 + 24 * HOUR,
+        "low_price": 0.042,
+        "end_at": t0 + 24 * HOUR,
+        "rise_pct": 29.75,
+        "fall_pct": 19.08,
+    }
+
+    res_keep, meta_keep = await evaluate_cycle_with_ai(
+        c_cycle, c_bars, [], None, keep_ai, now=now
+    )
+    assert res_keep.valid is True
+    assert res_keep.verdict == "reject"
+    assert res_keep.error == "rebound"
+    assert "0.0519" in res_keep.reason
+    assert "0.058" in res_keep.reason
+    assert meta_keep["original_verdict"] == "keep"
+    assert meta_keep["baseline_rule_fail"]["rebound_failed"] is True
+
+    # Also rejected in validate_and_snap_verdict when AI tries to adjust start to
+    # the crash low (0.040 at t0) from detector start at t0 + 6h (0.043).
+    c_cycle_shifted = {
+        **c_cycle,
+        "start_at": t0 + 6 * HOUR,
+        "start_price": 0.043,
+    }
+    _, c_pivots, c_tuples = build_review_prompt(c_cycle_shifted, c_bars, [], now=now)
+    piv_s = next(
+        f"P{i}" for i, p in enumerate(c_pivots, 1) if p.kind == "L" and p.time == t0
+    )
+    piv_t = next(
+        f"P{i}"
+        for i, p in enumerate(c_pivots, 1)
+        if p.kind == "H" and p.time == t0 + 12 * HOUR
+    )
+    piv_e = next(
+        f"P{i}"
+        for i, p in enumerate(c_pivots, 1)
+        if p.kind == "L" and p.time == t0 + 24 * HOUR
+    )
+    val_adj = validate_and_snap_verdict(
+        c_cycle_shifted,
+        {
+            "verdict": "adjust",
+            "error": "start",
+            "start": piv_s,
+            "top": piv_t,
+            "end": piv_e,
+            "reason": "移到暴跌低点",
+        },
+        c_pivots,
+        c_tuples,
+        now=now,
+    )
+    assert val_adj.valid is False
+    assert val_adj.verdict == "invalid"
+    assert val_adj.error == "rebound"
+    assert val_adj.validation_error == "rebound_below_prior_7d_high"
+    assert "0.0519" in val_adj.reason
+    assert "0.058" in val_adj.reason
+
+    async def adjust_ai(cfg, prompt, timeout):
+        return {
+            "verdict": "adjust",
+            "error": "start",
+            "start": piv_s,
+            "top": piv_t,
+            "end": piv_e,
+            "reason": "移到暴跌低点",
+        }
+
+    res_adj, meta_adj = await evaluate_cycle_with_ai(
+        c_cycle_shifted, c_bars, [], None, adjust_ai, now=now
+    )
+    assert res_adj.valid is True
+    assert res_adj.verdict == "reject"
+    assert res_adj.error == "rebound"
+    assert meta_adj["original_verdict"] == "invalid"
+
+    # 2) Real pump making a new 7d high (0.066 > 0.058) is kept.
+    pump_bars = [
+        *prior_168h,
+        _bar(t0, 0, 0.040),
+        _bar(t0, 12, 0.066),
+        _bar(t0, 24, 0.046),
+        _bar(t0, 36, 0.047),
+    ]
+    pump_cycle = {
+        **c_cycle,
+        "id": 401,
+        "extreme_price": 0.066,
+        "top_price": 0.066,
+        "low_price": 0.046,
+    }
+    res_pump, _ = await evaluate_cycle_with_ai(
+        pump_cycle, pump_bars, [], None, keep_ai, now=now
+    )
+    assert res_pump.valid is True
+    assert res_pump.verdict == "keep"
+    assert res_pump.error == "none"
+
+    # 3) New listing with < 72h prior bars is exempt (71h kept; 72h enforced).
+    new_bars_71 = [
+        *(_bar(t0, h, 0.080) for h in range(-71, 0)),
+        _bar(t0, 0, 0.040),
+        _bar(t0, 12, 0.0519),
+        _bar(t0, 24, 0.042),
+        _bar(t0, 36, 0.043),
+    ]
+    res_new, _ = await evaluate_cycle_with_ai(
+        c_cycle, new_bars_71, [], None, keep_ai, now=now
+    )
+    assert res_new.valid is True
+    assert res_new.verdict == "keep"
+
+    bars_72 = [_bar(t0, -72, 0.080), *new_bars_71]
+    res_72, _ = await evaluate_cycle_with_ai(
+        c_cycle, bars_72, [], None, keep_ai, now=now
+    )
+    assert res_72.valid is True
+    assert res_72.verdict == "reject"
+    assert res_72.error == "rebound"
 
 
 async def test_rate_limit_429_backoff_and_exhaustion():
@@ -3425,3 +3592,165 @@ async def test_apply_exported_responses_retry_tiebreaker_cap_and_error(rev_db):
     assert (
         await conn.fetchval("SELECT count(*) FROM bn.library_cycle_review_claims") == 0
     )
+
+
+async def test_recheck_scans_applied_adjust_for_rebound_and_apply_exported_rebound(
+    rev_db,
+):
+    """--recheck scans applied adjust for 7d rebound; export/apply enforces it too."""
+    conn, symbols, _ = rev_db
+    s_reb = f"REBADJ-{uuid4().hex[:6]}-USDT-SWAP"
+    s_pump = f"PMPADJ-{uuid4().hex[:6]}-USDT-SWAP"
+    s_new = f"NEWADJ-{uuid4().hex[:6]}-USDT-SWAP"
+    s_exp = f"REBEXP-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([s_reb, s_pump, s_new, s_exp])
+
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    now = t0 + 300 * HOUR
+
+    # Peak 0.058 at -140h (between 5d and 7d before start): proves 7d bar fetch.
+    prior_168h = [
+        _bar(t0, h, 0.058 if h == -140 else (0.044 if h == -1 else 0.050))
+        for h in range(-168, 0)
+    ]
+    reb_bars = [
+        *prior_168h,
+        _bar(t0, 0, 0.040),
+        _bar(t0, 12, 0.0519),
+        _bar(t0, 24, 0.042),
+        *(_bar(t0, h, 0.043) for h in range(25, 200)),
+    ]
+    pump_bars = [
+        *prior_168h,
+        _bar(t0, 0, 0.040),
+        _bar(t0, 12, 0.066),
+        _bar(t0, 24, 0.046),
+        *(_bar(t0, h, 0.047) for h in range(25, 200)),
+    ]
+    new_bars = [
+        *(_bar(t0, h, 0.080) for h in range(-48, 0)),
+        _bar(t0, 0, 0.040),
+        _bar(t0, 12, 0.0519),
+        _bar(t0, 24, 0.042),
+        *(_bar(t0, h, 0.043) for h in range(25, 200)),
+    ]
+    await _write_hourly(conn, s_reb, reb_bars)
+    await _write_hourly(conn, s_pump, pump_bars)
+    await _write_hourly(conn, s_new, new_bars)
+    await _write_hourly(conn, s_exp, reb_bars)
+
+    async def _seed_cycle(sym: str, top_p: float, low_p: float) -> dict:
+        return await _insert_complete_cycle(
+            conn,
+            sym,
+            start_at=t0,
+            start_price=0.040,
+            trigger_at=t0 + 4 * HOUR,
+            extreme_at=t0 + 12 * HOUR,
+            extreme_price=top_p,
+            low_at=t0 + 24 * HOUR,
+            low_price=low_p,
+            end_at=t0 + 24 * HOUR,
+            evaluated_at=t0 + 72 * HOUR,
+            copied_through=t0 + 200 * HOUR,
+            snapshot_through=t0 + 200 * HOUR,
+        )
+
+    c_reb = await _seed_cycle(s_reb, 0.0519, 0.042)
+    c_pump = await _seed_cycle(s_pump, 0.066, 0.046)
+    c_new = await _seed_cycle(s_new, 0.0519, 0.042)
+    c_exp = await _seed_cycle(s_exp, 0.0519, 0.042)
+
+    for cyc, sym in ((c_reb, s_reb), (c_pump, s_pump), (c_new, s_new)):
+        await conn.execute(
+            "INSERT INTO bn.library_cycle_reviews "
+            "(cycle_id, symbol, trigger_at, verdict, error, model, prompt_version, "
+            "raw, applied) VALUES "
+            "($1, $2, $3, 'adjust', 'start', 'deepseek-v4-pro', 'cycle-review-v3', "
+            "$4::jsonb, TRUE)",
+            cyc["id"],
+            sym,
+            cyc["trigger_at"],
+            json.dumps({"calls": [{"response": {"verdict": "adjust"}}]}),
+        )
+
+    # 1) --recheck --dry-run scans all 3 applied adjust reviews and flags only s_reb
+    dry = await cycle_review.recheck_reviews(conn, now=now, dry_run=True)
+    assert dry["scanned"] == 3
+    assert dry["rejected_rule_fail"] == 1
+    assert dry["kept"] == 2
+    assert dry["details"][0]["symbol"] == s_reb
+    assert dry["details"][0]["error"] == "rebound"
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycles WHERE id = $1", c_reb["id"]
+        )
+        == "complete"
+    )
+
+    # 2) --recheck apply rejects s_reb with error='rebound', keeps s_pump and s_new
+    applied = await cycle_review.recheck_reviews(conn, now=now, dry_run=False)
+    assert applied["scanned"] == 3
+    assert applied["rejected_rule_fail"] == 1
+    assert applied["kept"] == 2
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycles WHERE id = $1", c_reb["id"]
+        )
+        == "rejected"
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycles WHERE id = $1", c_pump["id"]
+        )
+        == "complete"
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycles WHERE id = $1", c_new["id"]
+        )
+        == "complete"
+    )
+    reb_rev = await conn.fetchrow(
+        "SELECT verdict, error, reason FROM bn.library_cycle_reviews "
+        "WHERE cycle_id = $1 AND applied IS TRUE",
+        c_reb["id"],
+    )
+    assert reb_rev["verdict"] == "reject"
+    assert reb_rev["error"] == "rebound"
+    assert "0.0519" in reb_rev["reason"]
+    assert "0.058" in reb_rev["reason"]
+
+    # 3) export + apply_exported_responses also fetches 7d prior bars and rejects
+    #    s_exp with error='rebound' even when host Claude responds keep.
+    exported = await cycle_review.export_review_tasks(conn, 10, now=now)
+    assert [e["cycle_id"] for e in exported] == [c_exp["id"]]
+    assert exported[0]["prompt_version"] == "cycle-review-v4"
+    res_exp = await cycle_review.apply_exported_responses(
+        conn,
+        [
+            {
+                "cycle_id": c_exp["id"],
+                "response": {
+                    "verdict": "keep",
+                    "error": "none",
+                    "start": "P1",
+                    "top": "P2",
+                    "end": "P3",
+                    "reason": "ok",
+                },
+            }
+        ],
+        now=now,
+    )
+    assert res_exp["applied"] == 1
+    assert res_exp["verdicts"] == {"reject": 1}
+    exp_rev = await conn.fetchrow(
+        "SELECT verdict, error, reason FROM bn.library_cycle_reviews "
+        "WHERE cycle_id = $1 AND applied IS TRUE",
+        c_exp["id"],
+    )
+    assert exp_rev["verdict"] == "reject"
+    assert exp_rev["error"] == "rebound"
+    assert "0.0519" in exp_rev["reason"]
+    assert "0.058" in exp_rev["reason"]

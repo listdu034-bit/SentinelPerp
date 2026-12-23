@@ -40,7 +40,16 @@ VERDICT_JSON_SCHEMA: dict[str, Any] = {
         "verdict": {"type": "string", "enum": ["keep", "adjust", "reject"]},
         "error": {
             "type": "string",
-            "enum": ["start", "top", "end", "bounce", "too_small", "other", "none"],
+            "enum": [
+                "start",
+                "top",
+                "end",
+                "bounce",
+                "rebound",
+                "too_small",
+                "other",
+                "none",
+            ],
         },
         "start": {"type": "string"},
         "top": {"type": "string"},
