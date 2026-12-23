@@ -53,6 +53,7 @@ BINANCE_REPLACE_TABLES = (
     "library_cycle_minutes",
     "library_cycle_legacy_cases",
     "library_reference_minutes",
+    "library_cycle_review_claims",
     "library_cycles",
 )
 

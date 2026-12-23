@@ -1143,6 +1143,8 @@ def test_cli_arguments_review_and_undo():
     )
     assert rev_args.backlog is True
     assert rev_args.recheck is False
+    assert rev_args.export is None
+    assert rev_args.apply_responses is False
     assert rev_args.dry_run is True
     assert rev_args.limit == 5
     assert rev_args.concurrency == 12
@@ -1150,6 +1152,14 @@ def test_cli_arguments_review_and_undo():
     recheck_args = cycle_review.arguments(["--recheck", "--dry-run"])
     assert recheck_args.recheck is True
     assert recheck_args.dry_run is True
+
+    export_args = cycle_review.arguments(["--export", "3"])
+    assert export_args.export == 3
+    assert export_args.apply_responses is False
+
+    apply_args = cycle_review.arguments(["--apply-responses"])
+    assert apply_args.apply_responses is True
+    assert apply_args.export is None
 
     undo_id = undo_cycle_review.arguments(["--review-id", "7", "--dry-run"])
     assert undo_id.review_id == 7
@@ -1161,35 +1171,213 @@ def test_cli_arguments_review_and_undo():
     assert undo_all.review_id is None
 
 
-async def test_json_mode_text_thinking_enabled_vs_disabled(monkeypatch):
-    seen_kwargs: list[dict] = []
+async def test_host_claude_helper_command_parsing_and_limit_detection(tmp_path):
+    import importlib.util
+    from pathlib import Path
 
-    class FakeBound:
-        async def ainvoke(self, _messages):
-            return SimpleNamespace(content='{"ok": true}')
+    ops_dir = Path(__file__).resolve().parents[1] / "ops" / "claude_cycle_review"
+    helper_path = ops_dir / "claude_cycle_review_helper.py"
+    service_text = (ops_dir / "claude-cycle-review.service").read_text()
+    assert "/root/.local/bin" in service_text
+    assert "CLAUDE_BIN=/root/.local/bin/claude" in service_text
+
+    spec = importlib.util.spec_from_file_location(
+        "claude_cycle_review_helper", helper_path
+    )
+    assert spec is not None and spec.loader is not None
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+
+    assert helper.VERDICT_JSON_SCHEMA == cycle_review.VERDICT_JSON_SCHEMA
+    assert cycle_review.CLAIM_LEASE_DURATION == timedelta(minutes=30)
+    cmd = helper.build_claude_command(
+        claude_bin="/root/.local/bin/claude",
+        model="claude-opus-5-5",
+        system_prompt="sys",
+    )
+    assert "-p" in cmd
+    assert "--bare" not in cmd
+    assert "--safe-mode" in cmd
+    assert "--strict-mcp-config" in cmd
+    assert "--no-session-persistence" in cmd
+    assert cmd[cmd.index("--tools") + 1] == ""
+    assert cmd[cmd.index("--model") + 1] == "claude-opus-5-5"
+    assert cmd[cmd.index("--output-format") + 1] == "json"
+
+    # Parse structured_output envelope
+    v1, e1, is_err1, is_json1 = helper.extract_verdict_object(
+        json.dumps(
+            {
+                "type": "result",
+                "is_error": False,
+                "structured_output": {
+                    "verdict": "keep",
+                    "error": "none",
+                    "start": "P1",
+                    "top": "P2",
+                    "end": "P3",
+                    "reason": "准确",
+                },
+            }
+        )
+    )
+    assert (e1, is_err1, is_json1) == (None, False, True)
+    assert v1 is not None and v1["verdict"] == "keep"
+
+    # Fallback: fenced JSON in result string
+    v2, e2, is_err2, is_json2 = helper.extract_verdict_object(
+        json.dumps(
+            {
+                "type": "result",
+                "is_error": False,
+                "result": (
+                    '```json\n{"verdict":"reject","error":"bounce",'
+                    '"start":"","top":"","end":"","reason":"反抽"}\n```'
+                ),
+            }
+        )
+    )
+    assert (e2, is_err2, is_json2) == (None, False, True)
+    assert v2 is not None and v2["verdict"] == "reject"
+
+    # is_error envelope with usage limit vs bare "429" token count
+    v3, e3, is_err3, is_json3 = helper.extract_verdict_object(
+        json.dumps({"is_error": True, "result": "You've hit your usage limit"})
+    )
+    assert v3 is None and is_err3 is True and is_json3 is True and e3 is not None
+    assert helper.is_subscription_limit(e3) is True
+    assert helper.is_subscription_limit("HTTP 429 Too many requests") is True
+    assert helper.is_subscription_limit("status 429") is True
+    assert helper.is_subscription_limit("rate limit exceeded") is True
+    # Bare "429" (e.g. token counts or session IDs) must NOT trigger limit detection!
+    assert helper.is_subscription_limit('{"output_tokens": 429, "id": "429"}') is False
+    assert helper.is_subscription_limit("normal syntax failure") is False
+
+    # Missing binary -> caught as per-item OSError/FileNotFoundError (no crash/strand)
+    outputs_missing, hit_missing = await helper.process_batch(
+        [
+            {
+                "cycle_id": 1,
+                "symbol": "A-USDT-SWAP",
+                "system_prompt": "s",
+                "user_prompt": "u",
+            },
+            {
+                "cycle_id": 2,
+                "symbol": "B-USDT-SWAP",
+                "system_prompt": "s",
+                "user_prompt": "u",
+            },
+        ],
+        claude_bin="/nonexistent-claude-bin-xyz",
+        parallel=2,
+        timeout=5.0,
+    )
+    assert hit_missing is False
+    assert len(outputs_missing) == 2
+    assert all("FileNotFoundError" in item["error"] for item in outputs_missing)
+
+    # Non-error JSON envelope containing bare 429 token count with missing verdict
+    # must produce a normal error item, NOT a false subscription-limit exit 75.
+    fake_cli = tmp_path / "fake_claude.sh"
+    fake_cli.write_text(
+        "#!/usr/bin/env bash\n"
+        'printf \'{"type":"result","is_error":false,"usage":{"output_tokens":429}}\'\n'
+        "exit 1\n"
+    )
+    fake_cli.chmod(0o755)
+    outputs_tok, hit_tok = await helper.process_batch(
+        [
+            {
+                "cycle_id": 9,
+                "symbol": "C-USDT-SWAP",
+                "system_prompt": "s",
+                "user_prompt": "u",
+            }
+        ],
+        claude_bin=str(fake_cli),
+        parallel=1,
+        timeout=5.0,
+    )
+    assert hit_tok is False
+    assert len(outputs_tok) == 1
+    assert "error" in outputs_tok[0]
+
+    # Real HTTP 429 on stderr DOES trigger subscription-limit flag (hit_limit=True)
+    fake_limit = tmp_path / "fake_claude_limit.sh"
+    fake_limit.write_text(
+        '#!/usr/bin/env bash\necho "HTTP 429: rate limit exceeded" >&2\nexit 1\n'
+    )
+    fake_limit.chmod(0o755)
+    outputs_lim, hit_lim = await helper.process_batch(
+        [
+            {
+                "cycle_id": 10,
+                "symbol": "D-USDT-SWAP",
+                "system_prompt": "s",
+                "user_prompt": "u",
+            }
+        ],
+        claude_bin=str(fake_limit),
+        parallel=1,
+        timeout=5.0,
+    )
+    assert hit_lim is True
+    assert outputs_lim == []
+
+
+async def test_json_mode_text_thinking_enabled_vs_disabled(monkeypatch):
+    from langchain_core.runnables import RunnableLambda
+
+    seen_kwargs: list[dict] = []
+    seen_client_timeouts: list[float] = []
 
     class FakeChatOpenAI:
         def __init__(self, **kwargs):
             seen_kwargs.append(kwargs)
 
         def bind(self, **kwargs):
-            return FakeBound()
+            return RunnableLambda(
+                lambda _messages: SimpleNamespace(content='{"ok": true}')
+            )
+
+    class FakeAsyncClient:
+        def __init__(self, *, timeout):
+            seen_client_timeouts.append(timeout)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
 
     class FakePrompt:
         def __or__(self, other):
             return other
 
     monkeypatch.setattr(analysis_service, "ChatOpenAI", FakeChatOpenAI)
+    monkeypatch.setattr(analysis_service.httpx, "AsyncClient", FakeAsyncClient)
     cfg = SimpleNamespace(
         model="deepseek-v4-pro",
         api_key=SimpleNamespace(get_secret_value=lambda: "secret"),
         base_url="https://example.invalid/v1",
     )
 
+    assert cycle_review.REVIEW_TIMEOUT_SECONDS == 420.0
+    out_call = await cycle_review.call_review_ai(cfg, "test prompt")
+    assert out_call == {"ok": True}
+    assert seen_client_timeouts[-1] == 420.0
+    assert seen_kwargs[-1]["timeout"] == 420.0
+    assert "temperature" not in seen_kwargs[-1]
+    assert seen_kwargs[-1]["extra_body"] == {"thinking": {"type": "enabled"}}
+    assert seen_kwargs[-1]["max_retries"] == 1
+
     out_on = await analysis_service.json_mode_text(
-        cfg, FakePrompt(), {}, 180.0, deepseek=True, thinking=True, max_retries=1
+        cfg, FakePrompt(), {}, 420.0, deepseek=True, thinking=True, max_retries=1
     )
     assert json.loads(out_on) == {"ok": True}
+    assert seen_client_timeouts[-1] == 420.0
+    assert seen_kwargs[-1]["timeout"] == 420.0
     assert "temperature" not in seen_kwargs[-1]
     assert seen_kwargs[-1]["extra_body"] == {"thinking": {"type": "enabled"}}
     assert seen_kwargs[-1]["max_retries"] == 1
@@ -2912,4 +3100,328 @@ async def test_run_pending_429_reduces_concurrency_retries_without_error_row(rev
             cycle_ids[fail_sym],
         )
         == "error"
+    )
+
+
+async def test_run_pending_deadline_stops_new_calls_and_drains_in_flight(rev_db):
+    """Tick deadline stops starting new calls while letting in-flight calls finish."""
+    conn, symbols, _ = rev_db
+    t0 = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+    bars = [
+        *(_bar(t0, h, 102.0) for h in range(-120, 0)),
+        *_wave_bars(t0),
+        *(_bar(t0, h, 105.0) for h in range(61, 200)),
+    ]
+    syms = [f"BUDGET{i}-{uuid4().hex[:5]}-USDT-SWAP" for i in range(3)]
+    symbols.extend(syms)
+
+    cycle_ids: list[int] = []
+    for idx, sym in enumerate(syms):
+        await _write_hourly(conn, sym, bars)
+        row = await _insert_complete_cycle(
+            conn,
+            sym,
+            start_at=t0,
+            start_price=100.0,
+            trigger_at=t0 + (4 + idx) * HOUR,
+            extreme_at=t0 + 12 * HOUR,
+            extreme_price=160.0,
+            low_at=t0 + 24 * HOUR,
+            low_price=110.0,
+            end_at=t0 + 24 * HOUR,
+            evaluated_at=t0 + 72 * HOUR,
+            copied_through=t0 + 200 * HOUR,
+            snapshot_through=t0 + 200 * HOUR,
+        )
+        cycle_ids.append(row["id"])
+
+    fake_now = 0.0
+    started_count = 0
+    both_started = asyncio.Event()
+    seen_timeouts: list[float] = []
+
+    def fake_clock() -> float:
+        return fake_now
+
+    async def slow_in_flight_ai(cfg, prompt, timeout):
+        nonlocal fake_now, started_count
+        seen_timeouts.append(timeout)
+        started_count += 1
+        if started_count == 2:
+            fake_now = cycle_review.TICK_BUDGET_SECONDS + 10.0
+            both_started.set()
+        await asyncio.wait_for(both_started.wait(), timeout=5.0)
+        return {
+            "verdict": "keep",
+            "error": "none",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "ok",
+        }
+
+    report = await run_pending(
+        conn,
+        _bn_settings(),
+        provider=slow_in_flight_ai,
+        now=t0 + 300 * HOUR,
+        clock=fake_clock,
+        budget_seconds=cycle_review.TICK_BUDGET_SECONDS,
+        concurrency=2,
+    )
+    assert report["processed"] == 2
+    assert report["verdicts"] == {"keep": 2}
+    assert seen_timeouts == [420.0, 420.0]
+
+    reviewed = await conn.fetchval(
+        "SELECT count(*) FROM bn.library_cycle_reviews "
+        "WHERE cycle_id = ANY($1) AND verdict = 'keep' AND applied IS TRUE",
+        cycle_ids,
+    )
+    assert reviewed == 2
+
+
+async def test_export_lease_excludes_active_claims_and_reclaims_after_expiry(rev_db):
+    """--export leases claimed cycles for 20m, preserves per-symbol order, reclaims."""
+    conn, symbols, _ = rev_db
+    s_pair = f"EXPPAIR-{uuid4().hex[:5]}-USDT-SWAP"
+    s_solo = f"EXPSOLO-{uuid4().hex[:5]}-USDT-SWAP"
+    symbols.extend([s_pair, s_solo])
+
+    t0 = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+    bars = [
+        *(_bar(t0, h, 102.0) for h in range(-120, 0)),
+        *_wave_bars(t0),
+        *(_bar(t0, h, 105.0) for h in range(61, 200)),
+    ]
+    await _write_hourly(conn, s_pair, bars)
+    await _write_hourly(conn, s_solo, bars)
+
+    c1 = await _insert_complete_cycle(
+        conn,
+        s_pair,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+    c2 = await _insert_complete_cycle(
+        conn,
+        s_pair,
+        start_at=t0 + 24 * HOUR,
+        start_price=110.0,
+        trigger_at=t0 + 28 * HOUR,
+        extreme_at=t0 + 36 * HOUR,
+        extreme_price=140.0,
+        low_at=t0 + 48 * HOUR,
+        low_price=95.0,
+        end_at=t0 + 48 * HOUR,
+        evaluated_at=t0 + 96 * HOUR,
+        copied_through=t0 + 220 * HOUR,
+        snapshot_through=t0 + 220 * HOUR,
+    )
+    c3 = await _insert_complete_cycle(
+        conn,
+        s_solo,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 10 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+
+    t_now = t0 + 300 * HOUR
+    # First exporter takes 1 (newest eligible = c2)
+    b1 = await cycle_review.export_review_tasks(conn, 1, now=t_now)
+    assert len(b1) == 1
+    assert b1[0]["cycle_id"] == c2["id"]
+    assert b1[0]["attempt"] == 1
+    assert b1[0]["stage"] == "initial"
+    assert b1[0]["prompt_version"] == cycle_review.PROMPT_VERSION
+    assert b1[0]["system_prompt"] == SYSTEM_PROMPT
+
+    # Second concurrent exporter within 30m lease gets ONLY c3 (c2 leased, c1 deferred)
+    b2 = await cycle_review.export_review_tasks(
+        conn, 3, now=t_now + timedelta(minutes=5)
+    )
+    assert [item["cycle_id"] for item in b2] == [c3["id"]]
+    assert c1["id"] not in [item["cycle_id"] for item in b2]
+
+    # Third exporter at +25m (still inside 30m lease) gets nothing
+    b3 = await cycle_review.export_review_tasks(
+        conn, 3, now=t_now + timedelta(minutes=25)
+    )
+    assert b3 == []
+
+    # After 30m lease expires (+36m), both c2 and c3 are reclaimable again
+    b4 = await cycle_review.export_review_tasks(
+        conn, 3, now=t_now + timedelta(minutes=36)
+    )
+    assert {item["cycle_id"] for item in b4} == {c2["id"], c3["id"]}
+
+
+async def test_apply_exported_responses_retry_tiebreaker_cap_and_error(rev_db):
+    """--apply-responses handles keep, invalid retry, tie-breaker, cap, and error."""
+    conn, symbols, _ = rev_db
+    s_keep = f"APKEEP-{uuid4().hex[:5]}-USDT-SWAP"
+    s_inv = f"APINV-{uuid4().hex[:5]}-USDT-SWAP"
+    s_tb_ok = f"APTBOK-{uuid4().hex[:5]}-USDT-SWAP"
+    s_tb_no = f"APTBNO-{uuid4().hex[:5]}-USDT-SWAP"
+    s_err = f"APERR-{uuid4().hex[:5]}-USDT-SWAP"
+    symbols.extend([s_keep, s_inv, s_tb_ok, s_tb_no, s_err])
+
+    t0 = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+    bars = [
+        *(_bar(t0, h, 102.0) for h in range(-120, 0)),
+        *_wave_bars(t0),
+        *(_bar(t0, h, 105.0) for h in range(61, 200)),
+    ]
+    cycles: dict[str, dict] = {}
+    for idx, sym in enumerate([s_keep, s_inv, s_tb_ok, s_tb_no, s_err]):
+        await _write_hourly(conn, sym, bars)
+        cycles[sym] = await _insert_complete_cycle(
+            conn,
+            sym,
+            start_at=t0,
+            start_price=100.0,
+            trigger_at=t0 + (4 + idx) * HOUR,
+            extreme_at=t0 + 12 * HOUR,
+            extreme_price=160.0,  # rise_pct=60% >= 50% -> tie-breaker on reject
+            low_at=t0 + 24 * HOUR,
+            low_price=110.0,
+            end_at=t0 + 24 * HOUR,
+            evaluated_at=t0 + 72 * HOUR,
+            copied_through=t0 + 200 * HOUR,
+            snapshot_through=t0 + 200 * HOUR,
+        )
+
+    t_now = t0 + 300 * HOUR
+    # Export all 5 initial prompts
+    batch1 = await cycle_review.export_review_tasks(conn, 10, now=t_now)
+    assert len(batch1) == 5
+
+    keep_resp = {
+        "verdict": "keep",
+        "error": "none",
+        "start": "P1",
+        "top": "P2",
+        "end": "P3",
+        "reason": "划分准确",
+    }
+    rej_resp = {
+        "verdict": "reject",
+        "error": "bounce",
+        "start": "",
+        "top": "",
+        "end": "",
+        "reason": "反弹假周期",
+    }
+    bad_resp = {"verdict": "not_a_verdict"}
+
+    # Round 1:
+    # - s_keep -> applied immediately with claude model
+    # - s_inv -> requeued (attempt 2, invalid_retry)
+    # - s_tb_ok -> invalid first -> requeued (attempt 2, invalid_retry)
+    # - s_tb_no -> high-risk reject -> requeued (attempt 2, tiebreaker)
+    # - s_err -> error recorded, claim deleted
+    r1 = await cycle_review.apply_exported_responses(
+        conn,
+        [
+            {"cycle_id": cycles[s_keep]["id"], "response": keep_resp},
+            {"cycle_id": cycles[s_inv]["id"], "response": bad_resp},
+            {"cycle_id": cycles[s_tb_ok]["id"], "response": bad_resp},
+            {"cycle_id": cycles[s_tb_no]["id"], "response": rej_resp},
+            {"cycle_id": cycles[s_err]["id"], "error": "TimeoutError: 600s"},
+        ],
+        now=t_now,
+    )
+    assert r1["applied"] == 2
+    assert r1["requeued"] == 3
+    assert r1["verdicts"] == {"keep": 1, "error": 1}
+
+    # Verify claude model label stored
+    keep_model = await conn.fetchval(
+        "SELECT model FROM bn.library_cycle_reviews WHERE cycle_id = $1",
+        cycles[s_keep]["id"],
+    )
+    assert keep_model == cycle_review.CLAUDE_REVIEW_MODEL
+
+    # Round 2 export: picks up the 3 requeued cycles at attempt=2
+    batch2 = await cycle_review.export_review_tasks(conn, 10, now=t_now)
+    by_id2 = {item["cycle_id"]: item for item in batch2}
+    assert set(by_id2) == {
+        cycles[s_inv]["id"],
+        cycles[s_tb_ok]["id"],
+        cycles[s_tb_no]["id"],
+    }
+    assert by_id2[cycles[s_inv]["id"]]["attempt"] == 2
+    assert by_id2[cycles[s_inv]["id"]]["stage"] == "invalid_retry"
+    assert by_id2[cycles[s_tb_ok]["id"]]["attempt"] == 2
+    assert by_id2[cycles[s_tb_ok]["id"]]["stage"] == "invalid_retry"
+    assert by_id2[cycles[s_tb_no]["id"]]["attempt"] == 2
+    assert by_id2[cycles[s_tb_no]["id"]]["stage"] == "tiebreaker"
+
+    # Round 2 apply:
+    # - s_inv -> still invalid -> finalized as verdict='invalid'
+    # - s_tb_ok -> valid high-risk reject -> requeued for attempt 3 (tiebreaker)
+    # - s_tb_no -> keep disagrees with reject -> downgraded to keep and applied
+    r2 = await cycle_review.apply_exported_responses(
+        conn,
+        [
+            {"cycle_id": cycles[s_inv]["id"], "response": bad_resp},
+            {"cycle_id": cycles[s_tb_ok]["id"], "response": rej_resp},
+            {"cycle_id": cycles[s_tb_no]["id"], "response": keep_resp},
+        ],
+        now=t_now,
+    )
+    assert r2["applied"] == 2
+    assert r2["requeued"] == 1
+    assert r2["verdicts"] == {"invalid": 1, "keep": 1}
+
+    # Round 3 export: ONLY s_tb_ok at attempt=3, stage="tiebreaker"
+    batch3 = await cycle_review.export_review_tasks(conn, 10, now=t_now)
+    assert len(batch3) == 1
+    assert batch3[0]["cycle_id"] == cycles[s_tb_ok]["id"]
+    assert batch3[0]["attempt"] == 3
+    assert batch3[0]["stage"] == "tiebreaker"
+
+    # Round 3 apply: agrees on reject -> finalized as rejected (attempt cap = 3)
+    r3 = await cycle_review.apply_exported_responses(
+        conn,
+        [{"cycle_id": cycles[s_tb_ok]["id"], "response": rej_resp}],
+        now=t_now,
+    )
+    assert r3["applied"] == 1
+    assert r3["requeued"] == 0
+    assert r3["verdicts"] == {"reject": 1}
+
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycles WHERE id = $1",
+            cycles[s_tb_ok]["id"],
+        )
+        == "rejected"
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycles WHERE id = $1",
+            cycles[s_tb_no]["id"],
+        )
+        == "complete"
+    )
+    assert (
+        await conn.fetchval("SELECT count(*) FROM bn.library_cycle_review_claims") == 0
     )
