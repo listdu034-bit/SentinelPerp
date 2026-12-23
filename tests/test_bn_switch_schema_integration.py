@@ -89,7 +89,7 @@ def test_venue_guard_constants_disjoint_and_complete():
     assert bn_set.isdisjoint(PUBLIC_ALLOWED_TABLES)
     assert bn_set.isdisjoint(PUBLIC_UNUSED_ROLLUPS)
     assert PUBLIC_ALLOWED_TABLES.isdisjoint(PUBLIC_UNUSED_ROLLUPS)
-    assert len(BN_DERIVED_TABLES) == 28
+    assert len(BN_DERIVED_TABLES) == 29
     for required in (
         "market_features_1m",
         "feature_hourly",
@@ -116,6 +116,7 @@ def test_venue_guard_constants_disjoint_and_complete():
         "library_reference_minutes",
         "library_cycle_matches",
         "library_cycle_analyses",
+        "library_cycle_reviews",
         "cycle_watch_squeeze",
         "cycle_watch_rocket",
         "cycle_type_events",

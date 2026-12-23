@@ -29,6 +29,7 @@ from backend.library.case_anchors import (
     run_case_anchors_hourly,
 )
 from backend.library.cycle_analysis import run_pending as run_cycle_analysis
+from backend.library.cycle_review import run_pending as run_cycle_review
 from backend.library.cycles import LOCK as CYCLE_LIBRARY_LOCK
 from backend.library.cycles import run as run_cycle_library
 from backend.opportunities.cycle_watch import LOCK as CYCLE_WATCH_LOCK
@@ -818,6 +819,24 @@ class M2Runtime:
         finally:
             self.running.discard(task)
 
+    async def cycle_review_tick(self):
+        if self.stopping or not self._is_binance_venue:
+            return
+        task = asyncio.current_task()
+        self.running.add(task)
+        try:
+            summary = await run_cycle_review(self.pool, self.settings)
+            if summary.get("processed"):
+                log.info(
+                    "cycle_review processed=%d verdicts=%s",
+                    summary["processed"],
+                    summary.get("verdicts"),
+                )
+        except Exception:
+            log.exception("cycle_review failed")
+        finally:
+            self.running.discard(task)
+
     async def pipeline_hours_tick(self):
         began = monotonic()
         stats = dict(refreshed=0, skipped=0, failed=0, error=None)
@@ -867,7 +886,12 @@ class M2Runtime:
                 ("cycle_analysis", self.cycle_analysis_tick, 1, 55),
                 ("cycle_watch", self.cycle_watch_tick, 1, 52),
             ]
-            if not self._is_binance_venue:
+            if self._is_binance_venue:
+                periodic = [
+                    ("cycle_review", self.cycle_review_tick, 1, 35),
+                    *periodic,
+                ]
+            else:
                 periodic = [
                     ("features", self.feature_tick, 1, 10),
                     *periodic,

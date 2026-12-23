@@ -1,0 +1,1604 @@
+"""AI review queue, validation, apply/re-apply, and backlog CLI for Binance cycles."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import math
+import os
+import re
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from time import monotonic
+from typing import Any
+
+import asyncpg
+import structlog
+from langchain_core.prompts import ChatPromptTemplate
+
+from backend.analysis.service import json_mode_text
+from backend.binance.features import is_pre_live_cycle
+from backend.config.settings import get_settings
+from backend.features.hourly import HOUR
+from backend.library.cycle_detector import DAY
+from backend.library.cycle_profiles import REFERENCES
+from backend.library.cycles import (
+    BINANCE_EARLIEST_CTE_SQL,
+    binance_case_window_joins,
+    case_window,
+    copy_minutes,
+    copy_reference_windows,
+    coverage,
+    earliest_hours,
+    final_minute,
+    finish_snapshot,
+    minute_columns,
+    snapshot_windows,
+)
+from backend.library.cycles import LOCK as CYCLES_LOCK
+from backend.library.fall_labels import compute_and_store_fall_label
+from backend.library.st_labels import compute_and_store_st_labels
+
+log = structlog.get_logger(__name__)
+
+# Next reserved advisory lock after BN_SYMBOLS_LOCK=420230.
+LOCK = 420231
+REVIEW_MODEL = "deepseek-v4-pro"
+PROMPT_VERSION = "cycle-review-v3"
+REVIEW_TIMEOUT_SECONDS = 180.0
+TICK_BUDGET_SECONDS = 300.0
+DEFAULT_CONCURRENCY = 4
+MAX_CONCURRENCY = 6
+FINAL_DELAY = timedelta(hours=48)
+ERROR_RETRY_COOLDOWN = timedelta(hours=1)
+MAX_ERROR_ROWS = 3
+WINDOW_PAD = 5 * DAY
+ZIGZAG_THRESHOLD = 0.07
+SNAP_TOLERANCE = timedelta(hours=2)
+MATERIAL_TIME = timedelta(hours=4)
+MATERIAL_PRICE_RATIO = 0.05
+TOP_EXCEED_TOLERANCE = 1.005
+START_UNDERCUT_TOLERANCE = 0.995
+WICK_BODY_RATIO = 1.05
+MAX_START_EARLIER = timedelta(hours=48)
+MAX_END_LATER = 7 * DAY
+MIN_RISE_RATIO = 0.20
+MIN_FALL_GIVEBACK = 0.50
+MAX_END_AFTER_TOP = 30 * DAY
+HIGH_RISK_REJECT_RISE_PCT = 50.0
+HIGH_RISK_START_PULLBACK = timedelta(hours=24)
+
+_VALID_VERDICTS = frozenset({"keep", "adjust", "reject"})
+_VALID_ERRORS = frozenset(
+    {"start", "top", "end", "bounce", "too_small", "other", "none"}
+)
+_PIVOT_RE = re.compile(r"^P(\d+)$", re.IGNORECASE)
+
+SYSTEM_PROMPT = (
+    '你是加密货币永续合约的行情复核员。特征库只收录"完整周期"：'
+    "一个币从低位起涨 → 拉升到顶 → 下跌走完的一整段行情。\n"
+    "程序已经判出一个周期，你来复核。程序大体正确时选 keep，"
+    "只有明显划错或根本不是完整周期时才改。\n\n"
+    "完整周期的要求：\n"
+    "1. 起涨点：这一轮主升浪开始前的最低点（横盘或下跌结束的位置）。"
+    "程序的起涨点如果在半山腰（之前几天已经从更低的位置连续涨了 10% 以上），"
+    "要往前挪到真正的起点。几个小时内、价格差 5% 以内的差别不算错。\n"
+    "2. 顶点：起涨到结束之间的最高价。\n"
+    "3. 结束点：见顶后这一轮下跌的最低点。见顶后出现反弹、但反弹没超过顶点、"
+    "之后又跌出更低的低点，这个反弹属于同一个周期，结束点挪到更低的那个低点。"
+    "价格后来涨过顶点，就是新的周期，结束点在那之前。结束点最晚在顶点后 30 天。\n"
+    "4. 起涨到顶至少涨 20%；顶到结束至少回吐涨幅的一半。达不到就不是完整周期。\n"
+    '5. 插针（一小时内冲高或砸低又马上收回，转折点上标了"插针"）不是行情：'
+    "起涨点和结束点都不能放在插针上，插针后马上收回的涨跌也不算涨幅或跌幅。"
+    "如果整段周期就是一次插针或者暴跌后的反弹，判 reject。\n"
+    "6. 起涨点最多比程序的起涨点往前挪 48 小时；暴跌插针之后横盘了好几天才开始涨，"
+    "起涨点放在横盘结束、开始拉升的位置，不要放在暴跌的最低点。"
+    "结束点最多比程序的结束点往后挪 7 天；结束点之后另起的一轮暴跌"
+    "（比如整个市场一起大跌）不属于这个周期。\n"
+    "7. 如果这段只是一轮大跌途中的反弹（之前刚从更高的位置大跌下来，"
+    "这段的顶远低于之前的高点，随后又继续下跌），不是独立周期，判 reject。\n\n"
+    "输入：4 小时 K 线（北京时间，开 高 低 收），和按 1 小时高低点算出的转折点 "
+    "P1..Pn（L=低点，H=高点，带时间、价格、相对上一个转折点的涨跌幅），"
+    "同币种相邻周期范围（如有）。程序当前的划分映射到了最近的转折点。\n\n"
+    "只返回 JSON：\n"
+    '{"verdict":"keep|adjust|reject",'
+    '"error":"start|top|end|bounce|too_small|other|none",'
+    '"start":"P编号","top":"P编号","end":"P编号","reason":"一两句中文"}\n'
+    "- keep：start/top/end 填程序当前对应的转折点，error 填 none。\n"
+    "- adjust：start 和 end 必须是 L 点，top 必须是 H 点，"
+    "start 在 top 之前，top 在 end 之前。error 填主要划错的地方。\n"
+    "- reject：start/top/end 填空字符串，error 填 bounce、too_small 或 other。"
+)
+
+_CHAT_PROMPT = ChatPromptTemplate.from_messages(
+    [("system", "{system}"), ("user", "{user}")]
+)
+
+ELIGIBLE_CYCLES_SQL = f"""
+WITH {BINANCE_EARLIEST_CTE_SQL},
+candidates AS (
+    SELECT c.*,
+           win.win_start,
+           win.win_end,
+           ROW_NUMBER() OVER (
+               PARTITION BY c.symbol
+               ORDER BY c.trigger_at DESC, c.id DESC
+           ) AS sym_rank
+    FROM library_cycles c
+    LEFT JOIN earliest_by_sym e ON e.symbol = c.symbol
+    {binance_case_window_joins("e.earliest")}
+    WHERE c.direction = 'up'
+      AND c.status = 'complete'
+      AND c.end_reason <> 'unverified'
+      AND c.end_at IS NOT NULL
+      AND c.copied_through IS NOT NULL
+      AND c.snapshot_through IS NOT NULL
+      AND c.copied_through >= win.win_end
+      AND c.snapshot_through >= win.win_end
+      AND coalesce(c.evaluated_at, c.end_at) < $1::timestamptz
+      AND NOT EXISTS (
+          SELECT 1 FROM library_cycle_reviews r
+          WHERE r.cycle_id = c.id
+            AND r.verdict <> 'error'
+      )
+      AND (
+          NOT EXISTS (
+              SELECT 1 FROM library_cycle_reviews r
+              WHERE r.cycle_id = c.id
+                AND r.verdict = 'error'
+          )
+          OR (
+              (
+                  SELECT count(*) FROM library_cycle_reviews r
+                  WHERE r.cycle_id = c.id AND r.verdict = 'error'
+              ) < {MAX_ERROR_ROWS}
+              AND (
+                  SELECT max(r.reviewed_at) FROM library_cycle_reviews r
+                  WHERE r.cycle_id = c.id AND r.verdict = 'error'
+              ) < $2::timestamptz
+          )
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM library_cycles nxt
+          WHERE nxt.symbol = c.symbol
+            AND nxt.direction = 'up'
+            AND nxt.status = 'complete'
+            AND nxt.end_reason <> 'unverified'
+            AND (nxt.trigger_at, nxt.id) > (c.trigger_at, c.id)
+            AND nxt.start_at <= c.top_at + interval '30 days'
+            AND NOT EXISTS (
+                SELECT 1 FROM library_cycle_reviews nr
+                WHERE nr.cycle_id = nxt.id
+                  AND nr.verdict <> 'error'
+            )
+            AND (
+                SELECT count(*) FROM library_cycle_reviews nr
+                WHERE nr.cycle_id = nxt.id
+                  AND nr.verdict = 'error'
+            ) < {MAX_ERROR_ROWS}
+      )
+)
+SELECT * FROM candidates
+WHERE sym_rank = 1
+ORDER BY trigger_at DESC, id DESC
+LIMIT $3
+"""
+
+BARS_SQL = """
+SELECT hour, open, high, low, close
+FROM feature_hourly
+WHERE symbol = $1
+  AND hour >= $2::timestamptz
+  AND hour <= $3::timestamptz
+ORDER BY hour
+"""
+
+NEIGHBOURS_SQL = """
+SELECT id, symbol, status, start_at, start_price, trigger_at,
+       extreme_at, extreme_price, top_at, top_price, low_at, low_price, end_at
+FROM library_cycles
+WHERE symbol = $1
+  AND direction = 'up'
+  AND id <> $2
+  AND end_reason IS DISTINCT FROM 'unverified'
+  AND start_at <= $4::timestamptz
+  AND coalesce(end_at, evaluated_at, extreme_at) >= $3::timestamptz
+ORDER BY start_at, id
+"""
+
+INSERT_REVIEW_SQL = """
+INSERT INTO library_cycle_reviews (
+    cycle_id, symbol, trigger_at, verdict, error,
+    old_bounds, new_bounds, reason, model, prompt_version,
+    raw, reviewed_at, applied
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6::jsonb, $7::jsonb, $8, $9, $10,
+    $11::jsonb, $12, $13
+)
+RETURNING *
+"""
+
+UPDATE_ADJUSTED_CYCLE_SQL = """
+UPDATE library_cycles
+SET start_at = $2,
+    start_price = $3,
+    extreme_at = $4,
+    extreme_price = $5,
+    low_at = $6,
+    low_price = $7,
+    end_at = $8,
+    kind = $9,
+    move_pct = $10,
+    fall_pct = $11,
+    hours_up = $12,
+    hours_down = $13,
+    updated_at = now()
+WHERE id = $1
+RETURNING *
+"""
+
+CLEAR_LABELS_SQL = """
+UPDATE library_cycles
+SET fall_type = NULL,
+    fall_type_basis = NULL,
+    fall_metrics = NULL,
+    rise_type = NULL,
+    top_type = NULL,
+    st_type_basis = NULL,
+    updated_at = now()
+WHERE id = $1
+"""
+
+CLEAR_FALL_LABEL_SQL = """
+UPDATE library_cycles
+SET fall_type = NULL,
+    fall_type_basis = NULL,
+    fall_metrics = NULL,
+    updated_at = now()
+WHERE id = $1
+"""
+
+ENQUEUE_ANALYSIS_SQL = """
+INSERT INTO library_cycle_analyses (cycle_id) VALUES ($1)
+ON CONFLICT (cycle_id) DO NOTHING
+"""
+
+RESET_ANALYSIS_SQL = """
+INSERT INTO library_cycle_analyses (cycle_id) VALUES ($1)
+ON CONFLICT (cycle_id) DO UPDATE
+SET status = 'pending',
+    attempts = 0,
+    next_at = now(),
+    error = NULL
+"""
+
+LATEST_APPLIED_REVIEWS_SQL = """
+SELECT DISTINCT ON (symbol, trigger_at) *
+FROM library_cycle_reviews
+WHERE applied IS TRUE
+ORDER BY symbol, trigger_at, id DESC
+"""
+
+
+@dataclass(frozen=True)
+class Pivot:
+    kind: str  # "H" | "L"
+    time: datetime
+    price: float
+    unconfirmed: bool = False
+
+
+@dataclass(frozen=True)
+class ValidationResult:
+    valid: bool
+    verdict: str  # "keep" | "adjust" | "reject" | "invalid" | "error"
+    error: str
+    reason: str
+    new_bounds: dict[str, Any] | None = None
+    pivot_indices: tuple[int, int, int] | None = None
+    validation_error: str | None = None
+    downgraded_immaterial: bool = False
+
+
+def _is_pool(db: Any) -> bool:
+    return hasattr(db, "acquire") and callable(db.acquire)
+
+
+@asynccontextmanager
+async def _acquire(db: Any):
+    if _is_pool(db):
+        async with db.acquire() as conn:
+            yield conn
+    else:
+        yield db
+
+
+def _as_utc(ts: datetime | str) -> datetime:
+    if isinstance(ts, str):
+        ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    if ts.tzinfo is None or ts.utcoffset() is None:
+        return ts.replace(tzinfo=timezone.utc)
+    return ts.astimezone(timezone.utc)
+
+
+def _finite_pos(value: Any) -> bool:
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(num) and num > 0
+
+
+def _fmt_t(ts: datetime) -> str:
+    return (_as_utc(ts) + timedelta(hours=8)).strftime("%m-%d %H:00")
+
+
+def _fmt_p(value: float) -> str:
+    return f"{float(value):.6g}"
+
+
+def _bar_tuples(
+    rows: Sequence[Mapping[str, Any]],
+) -> list[tuple[datetime, float, float, float, float]]:
+    out: list[tuple[datetime, float, float, float, float]] = []
+    for row in rows:
+        o, h, lo, c = row.get("open"), row.get("high"), row.get("low"), row.get("close")
+        if not (_finite_pos(c)):
+            continue
+        cf = float(c)
+        of = float(o) if _finite_pos(o) else cf
+        hf = float(h) if _finite_pos(h) else max(of, cf)
+        lf = float(lo) if _finite_pos(lo) else min(of, cf)
+        out.append((_as_utc(row["hour"]), of, hf, lf, cf))
+    return out
+
+
+def intrabar_points(
+    bars: Sequence[tuple[datetime, float, float, float, float]],
+) -> list[tuple[datetime, float, str]]:
+    """Two intrabar points per hour: low then high on up bars, high then low on down."""
+    out: list[tuple[datetime, float, str]] = []
+    for t, o, h, lo, c in bars:
+        if c >= o:
+            out.append((t, lo, "l"))
+            out.append((t, h, "h"))
+        else:
+            out.append((t, h, "h"))
+            out.append((t, lo, "l"))
+    return out
+
+
+def zigzag(
+    bars: Sequence[tuple[datetime, float, float, float, float]],
+    threshold: float = ZIGZAG_THRESHOLD,
+) -> list[Pivot]:
+    """Alternating H/L pivots on hourly high/low with intrabar order preserved."""
+    if not bars:
+        return []
+    pts = intrabar_points(bars)
+    if not pts:
+        return []
+    piv: list[Pivot] = []
+    mode: str | None = None
+    hi = (0, pts[0][0], pts[0][1])
+    lo = (0, pts[0][0], pts[0][1])
+    for idx, (t, x, k) in enumerate(pts):
+        if k == "h" and x > hi[2]:
+            hi = (idx, t, x)
+        if k == "l" and x < lo[2]:
+            lo = (idx, t, x)
+        if (
+            mode in (None, "up")
+            and k == "l"
+            and x <= hi[2] * (1 - threshold)
+            and (mode == "up" or hi[2] >= lo[2] * (1 + threshold))
+        ):
+            if mode is None and lo[0] < hi[0]:
+                piv.append(Pivot("L", lo[1], lo[2]))
+            piv.append(Pivot("H", hi[1], hi[2]))
+            mode = "down"
+            lo = (idx, t, x)
+        elif (
+            mode in (None, "down")
+            and k == "h"
+            and x >= lo[2] * (1 + threshold)
+            and (mode == "down" or lo[2] <= hi[2] * (1 - threshold))
+        ):
+            if mode is None and hi[0] < lo[0]:
+                piv.append(Pivot("H", hi[1], hi[2]))
+            piv.append(Pivot("L", lo[1], lo[2]))
+            mode = "up"
+            hi = (idx, t, x)
+    last = hi if mode == "up" else lo
+    piv.append(Pivot("H" if mode == "up" else "L", last[1], last[2], unconfirmed=True))
+    return piv
+
+
+def bars_4h(
+    bars: Sequence[tuple[datetime, float, float, float, float]],
+) -> list[str]:
+    out: list[str] = []
+    for i in range(0, len(bars), 4):
+        chunk = bars[i : i + 4]
+        out.append(
+            f"{_fmt_t(chunk[0][0])} {_fmt_p(chunk[0][1])} "
+            f"{_fmt_p(max(x[2] for x in chunk))} "
+            f"{_fmt_p(min(x[3] for x in chunk))} {_fmt_p(chunk[-1][4])}"
+        )
+    return out
+
+
+def nearest_pivot(pivots: Sequence[Pivot], target: datetime, kind: str) -> int | None:
+    best: tuple[float, int] | None = None
+    target_utc = _as_utc(target)
+    for idx, piv in enumerate(pivots):
+        if piv.kind != kind:
+            continue
+        diff = abs((piv.time - target_utc).total_seconds())
+        if best is None or diff < best[0]:
+            best = (diff, idx)
+    return None if best is None else best[1]
+
+
+def build_review_prompt(
+    cycle: Mapping[str, Any],
+    bar_rows: Sequence[Mapping[str, Any]],
+    neighbours: Sequence[Mapping[str, Any]] = (),
+    *,
+    now: datetime | None = None,
+    threshold: float = ZIGZAG_THRESHOLD,
+) -> tuple[str, list[Pivot], list[tuple[datetime, float, float, float, float]]]:
+    """Build prototype-v3 user prompt + zigzag pivots using only bars <= now."""
+    cutoff = _as_utc(now) if now is not None else None
+    bars = [b for b in _bar_tuples(bar_rows) if cutoff is None or b[0] <= cutoff]
+    pivots = zigzag(bars, threshold)
+    bar_by_time = {b[0]: b for b in bars}
+    piv_lines: list[str] = []
+    prev_price: float | None = None
+    for idx, piv in enumerate(pivots, start=1):
+        chg = (
+            ""
+            if prev_price is None
+            else f" {((piv.price / prev_price) - 1) * 100:+.1f}%"
+        )
+        extra = " (未确认)" if piv.unconfirmed else ""
+        bar = bar_by_time.get(piv.time)
+        if bar is not None:
+            body_lo, body_hi = min(bar[1], bar[4]), max(bar[1], bar[4])
+            if piv.kind == "L" and body_lo > piv.price * WICK_BODY_RATIO:
+                extra += f" (插针，该小时收在 {_fmt_p(bar[4])})"
+            if piv.kind == "H" and piv.price > body_hi * WICK_BODY_RATIO:
+                extra += f" (插针，该小时收在 {_fmt_p(bar[4])})"
+        piv_lines.append(
+            f"P{idx} {piv.kind} {_fmt_t(piv.time)} {_fmt_p(piv.price)}{chg}{extra}"
+        )
+        prev_price = piv.price
+
+    start_at = _as_utc(cycle["start_at"])
+    top_at = _as_utc(cycle.get("top_at") or cycle["extreme_at"])
+    end_at = _as_utc(cycle["end_at"])
+    s_idx = nearest_pivot(pivots, start_at, "L")
+    t_idx = nearest_pivot(pivots, top_at, "H")
+    e_idx = nearest_pivot(pivots, end_at, "L")
+    top_price = float(cycle.get("top_price") or cycle["extreme_price"])
+    low_price = float(cycle["low_price"])
+    rise_pct = float(
+        cycle.get("rise_pct") or (top_price / float(cycle["start_price"]) - 1) * 100
+    )
+    fall_pct = float(cycle.get("fall_pct") or (1 - low_price / top_price) * 100)
+
+    cur = (
+        f"程序当前划分：起涨 {_fmt_t(start_at)} {_fmt_p(cycle['start_price'])}"
+        f"（≈P{s_idx + 1 if s_idx is not None else '?'}），"
+        f"顶 {_fmt_t(top_at)} {_fmt_p(top_price)}"
+        f"（≈P{t_idx + 1 if t_idx is not None else '?'}），"
+        f"结束 {_fmt_t(end_at)} {_fmt_p(low_price)}"
+        f"（≈P{e_idx + 1 if e_idx is not None else '?'}），"
+        f"涨幅 {rise_pct:.0f}%，跌幅 {fall_pct:.0f}%"
+    )
+
+    nb_lines: list[str] = []
+    for nb in neighbours:
+        nb_start = _as_utc(nb["start_at"])
+        nb_top = _as_utc(nb.get("top_at") or nb["extreme_at"])
+        nb_end = _as_utc(nb["end_at"]) if nb.get("end_at") is not None else None
+        nb_top_p = float(nb.get("top_price") or nb["extreme_price"])
+        nb_low_p = float(nb["low_price"]) if nb.get("low_price") is not None else None
+        low_part = _fmt_p(nb_low_p) if nb_low_p is not None else ""
+        end_s = (
+            f"{_fmt_t(nb_end)} {low_part}".strip() if nb_end is not None else "进行中"
+        )
+        nb_lines.append(
+            f"- [{nb['status']}] 起涨 {_fmt_t(nb_start)} {_fmt_p(nb['start_price'])} → "
+            f"顶 {_fmt_t(nb_top)} {_fmt_p(nb_top_p)} → 结束 {end_s}"
+        )
+    nb_block = (
+        "\n\n同币种相邻周期：\n" + "\n".join(nb_lines)
+        if nb_lines
+        else "\n\n同币种相邻周期：无"
+    )
+    range_str = f"{_fmt_t(bars[0][0])} 到 {_fmt_t(bars[-1][0])}" if bars else "无数据"
+    coin = str(cycle["symbol"]).removesuffix("-USDT-SWAP")
+    user = (
+        f"币种 {coin}，数据范围 {range_str}。\n"
+        f"{cur}{nb_block}\n\n"
+        "转折点：\n"
+        + "\n".join(piv_lines)
+        + "\n\n4 小时 K 线（时间 开 高 低 收）：\n"
+        + "\n".join(bars_4h(bars))
+    )
+    return user, pivots, bars
+
+
+def _parse_pivot_index(raw: Any, pivots: Sequence[Pivot]) -> int | None:
+    if not isinstance(raw, str):
+        return None
+    m = _PIVOT_RE.match(raw.strip())
+    if not m:
+        return None
+    idx = int(m.group(1)) - 1
+    if 0 <= idx < len(pivots):
+        return idx
+    return None
+
+
+def _is_lower_wick(bar: tuple[datetime, float, float, float, float]) -> bool:
+    """True when an hourly bar's body low exceeds low * 1.05 (lower wick)."""
+    _, o, _, lo, c = bar
+    return min(o, c) > lo * WICK_BODY_RATIO
+
+
+def _is_upper_wick(bar: tuple[datetime, float, float, float, float]) -> bool:
+    """True when an hourly bar's high exceeds body high * 1.05 (upper wick)."""
+    _, o, h, _, c = bar
+    return h > max(o, c) * WICK_BODY_RATIO
+
+
+def _snap_within_tolerance(
+    bars: Sequence[tuple[datetime, float, float, float, float]],
+    target_time: datetime,
+    kind: str,
+    *,
+    exclude_wick: bool = False,
+) -> tuple[datetime, float, tuple[datetime, float, float, float, float]] | None:
+    lo_t = target_time - SNAP_TOLERANCE
+    hi_t = target_time + SNAP_TOLERANCE
+    window = [b for b in bars if lo_t <= b[0] <= hi_t]
+    if not window:
+        return None
+    if exclude_wick:
+        if kind == "H":
+            non_wick = [b for b in window if not _is_upper_wick(b)]
+        else:
+            non_wick = [b for b in window if not _is_lower_wick(b)]
+        if non_wick:
+            window = non_wick
+    if kind == "H":
+        best = max(
+            window, key=lambda b: (b[2], -abs((b[0] - target_time).total_seconds()))
+        )
+        return best[0], best[2], best
+    best = min(window, key=lambda b: (b[3], abs((b[0] - target_time).total_seconds())))
+    return best[0], best[3], best
+
+
+def _moved_materially(
+    new_t: datetime, old_t: datetime, new_p: float, old_p: float
+) -> bool:
+    if abs(new_t - old_t) > MATERIAL_TIME:
+        return True
+    if old_p > 0 and abs(new_p - old_p) / old_p > MATERIAL_PRICE_RATIO:
+        return True
+    return False
+
+
+def validate_and_snap_verdict(
+    cycle: Mapping[str, Any],
+    raw: Any,
+    pivots: Sequence[Pivot],
+    bars: Sequence[tuple[datetime, float, float, float, float]],
+    neighbours: Sequence[Mapping[str, Any]] = (),
+    *,
+    now: datetime | None = None,
+) -> ValidationResult:
+    """Validate AI verdict, snap pivots within +-2h, and enforce cycle rules."""
+    if not isinstance(raw, Mapping):
+        return ValidationResult(
+            False, "invalid", "other", "", validation_error="non_object_response"
+        )
+    verdict = str(raw.get("verdict") or "").strip().lower()
+    if verdict not in _VALID_VERDICTS:
+        return ValidationResult(
+            False, "invalid", "other", "", validation_error=f"bad_verdict:{verdict}"
+        )
+    error = str(raw.get("error") or "none").strip().lower()
+    if error not in _VALID_ERRORS:
+        error = "other"
+    reason = str(raw.get("reason") or "").strip()[:500]
+
+    if verdict == "keep":
+        return ValidationResult(True, "keep", "none", reason)
+    if verdict == "reject":
+        return ValidationResult(
+            True, "reject", error if error != "none" else "other", reason
+        )
+
+    # verdict == "adjust"
+    if not bars or not pivots:
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="empty_bars_or_pivots"
+        )
+    s_idx = _parse_pivot_index(raw.get("start"), pivots)
+    t_idx = _parse_pivot_index(raw.get("top"), pivots)
+    e_idx = _parse_pivot_index(raw.get("end"), pivots)
+    if s_idx is None or t_idx is None or e_idx is None:
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="missing_pivot_id"
+        )
+    p_start, p_top, p_end = pivots[s_idx], pivots[t_idx], pivots[e_idx]
+    if p_start.kind != "L" or p_top.kind != "H" or p_end.kind != "L":
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="wrong_pivot_kinds"
+        )
+    if not (p_start.time < p_top.time < p_end.time):
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="pivot_order_invalid"
+        )
+
+    bar_by_time = {b[0]: b for b in bars}
+    start_piv_bar = bar_by_time.get(p_start.time)
+    if start_piv_bar is not None and _is_lower_wick(start_piv_bar):
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="start_is_wick_bar"
+        )
+    end_piv_bar = bar_by_time.get(p_end.time)
+    if end_piv_bar is not None and _is_lower_wick(end_piv_bar):
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="end_is_wick_bar"
+        )
+    top_piv_bar = bar_by_time.get(p_top.time)
+    top_is_non_wick = top_piv_bar is not None and not _is_upper_wick(top_piv_bar)
+
+    snapped_start = _snap_within_tolerance(bars, p_start.time, "L", exclude_wick=True)
+    snapped_top = _snap_within_tolerance(
+        bars, p_top.time, "H", exclude_wick=top_is_non_wick
+    )
+    snapped_end = _snap_within_tolerance(bars, p_end.time, "L", exclude_wick=True)
+    if snapped_start is None or snapped_top is None or snapped_end is None:
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="snap_window_empty"
+        )
+    start_t, start_p, start_bar = snapped_start
+    top_t, top_p, _top_bar = snapped_top
+    end_t, end_p, end_bar = snapped_end
+    if _is_lower_wick(start_bar):
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="start_is_wick_bar"
+        )
+    if _is_lower_wick(end_bar):
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="end_is_wick_bar"
+        )
+    if not (start_t < top_t < end_t):
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="snapped_order_invalid"
+        )
+    if not (_finite_pos(start_p) and _finite_pos(top_p) and _finite_pos(end_p)):
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="non_positive_price"
+        )
+    if start_t < bars[0][0] or end_t > bars[-1][0]:
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="outside_available_bars"
+        )
+
+    old_start_t = _as_utc(cycle["start_at"])
+    old_end_t = _as_utc(cycle["end_at"])
+    if old_start_t - start_t > MAX_START_EARLIER:
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="start_moved_too_early"
+        )
+    if end_t - old_end_t > MAX_END_LATER:
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="end_moved_too_late"
+        )
+
+    span_bars = [b for b in bars if start_t <= b[0] <= end_t]
+    rise_bars = [b for b in bars if start_t <= b[0] <= top_t]
+    fall_bars = [b for b in bars if top_t < b[0] <= end_t]
+    if not span_bars or not rise_bars or not fall_bars:
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="empty_span"
+        )
+    # Allow moving top off an upper-wick bar to a non-wick high while still rejecting
+    # any genuine non-wick higher peak inside [start_t, end_t].
+    max_non_wick_high = max(
+        (max(b[1], b[4]) if _is_upper_wick(b) else b[2]) for b in span_bars
+    )
+    if max_non_wick_high > top_p * TOP_EXCEED_TOLERANCE:
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="top_exceeded_in_span"
+        )
+    min_low_before_top = min(b[3] for b in rise_bars)
+    if min_low_before_top < start_p * START_UNDERCUT_TOLERANCE:
+        return ValidationResult(
+            False,
+            "invalid",
+            error,
+            reason,
+            validation_error="start_undercut_before_top",
+        )
+
+    move_pct = top_p / start_p - 1.0
+    if move_pct < MIN_RISE_RATIO:
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="rise_below_20pct"
+        )
+    rise_abs = top_p - start_p
+    if rise_abs <= 0 or (top_p - end_p) < MIN_FALL_GIVEBACK * rise_abs:
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="fall_below_half_rise"
+        )
+
+    # Close-based rise (>=20%) and fall (>=50% giveback) kill one-bar wick cycles.
+    start_region_closes = [
+        b[4] for b in bars if start_t - SNAP_TOLERANCE <= b[0] <= start_t
+    ]
+    start_close = min(start_region_closes) if start_region_closes else start_bar[4]
+    max_close_to_top = max(b[4] for b in rise_bars)
+    min_close_in_fall = min(b[4] for b in fall_bars)
+    close_rise_ratio = (
+        (max_close_to_top / start_close - 1.0) if start_close > 0 else 0.0
+    )
+    if close_rise_ratio < MIN_RISE_RATIO:
+        return ValidationResult(
+            False,
+            "invalid",
+            error,
+            reason,
+            validation_error="rise_below_20pct_on_closes",
+        )
+    close_rise_abs = max_close_to_top - start_close
+    if (
+        close_rise_abs <= 0
+        or (max_close_to_top - min_close_in_fall) < MIN_FALL_GIVEBACK * close_rise_abs
+    ):
+        return ValidationResult(
+            False,
+            "invalid",
+            error,
+            reason,
+            validation_error="fall_below_half_rise_on_closes",
+        )
+    if end_t > top_t + MAX_END_AFTER_TOP:
+        return ValidationResult(
+            False, "invalid", error, reason, validation_error="end_exceeds_30d"
+        )
+
+    # Overlap check on inner [start_t, end_t] against non-rejected neighbours
+    now_utc = _as_utc(now) if now is not None else bars[-1][0]
+    for nb in neighbours:
+        if nb.get("id") == cycle.get("id"):
+            continue
+        if nb.get("status") == "rejected":
+            continue
+        nb_start = _as_utc(nb["start_at"])
+        nb_end = (
+            _as_utc(nb["end_at"]) if nb.get("end_at") is not None else now_utc + HOUR
+        )
+        if nb_start < end_t and start_t < nb_end:
+            nb_top_p = float(nb.get("top_price") or nb.get("extreme_price") or 0.0)
+            if nb_start >= top_t and nb_top_p > top_p:
+                return ValidationResult(
+                    False,
+                    "invalid",
+                    error,
+                    reason,
+                    validation_error="overlap_later_higher_top",
+                )
+            return ValidationResult(
+                False,
+                "invalid",
+                error,
+                reason,
+                validation_error="overlap_non_rejected_cycle",
+            )
+
+    old_start_p = float(cycle["start_price"])
+    old_top_t = _as_utc(cycle.get("top_at") or cycle["extreme_at"])
+    old_top_p = float(cycle.get("top_price") or cycle["extreme_price"])
+    old_end_p = float(cycle["low_price"])
+
+    material = (
+        _moved_materially(start_t, old_start_t, start_p, old_start_p)
+        or _moved_materially(top_t, old_top_t, top_p, old_top_p)
+        or _moved_materially(end_t, old_end_t, end_p, old_end_p)
+    )
+    if not material:
+        return ValidationResult(
+            True,
+            "keep",
+            "none",
+            reason,
+            pivot_indices=(s_idx, t_idx, e_idx),
+            downgraded_immaterial=True,
+        )
+
+    fall_pct = 100.0 * (1.0 - end_p / top_p)
+    hours_up = (top_t - start_t) / HOUR
+    hours_down = (end_t - top_t) / HOUR
+    kind = "fast" if top_t - start_t <= DAY else "multi"
+    return ValidationResult(
+        True,
+        "adjust",
+        error if error != "none" else "other",
+        reason,
+        new_bounds={
+            "start_at": start_t.isoformat(),
+            "start_price": start_p,
+            "extreme_at": top_t.isoformat(),
+            "extreme_price": top_p,
+            "low_at": end_t.isoformat(),
+            "low_price": end_p,
+            "end_at": end_t.isoformat(),
+            "kind": kind,
+            "move_pct": move_pct,
+            "fall_pct": fall_pct,
+            "hours_up": hours_up,
+            "hours_down": hours_down,
+        },
+        pivot_indices=(s_idx, t_idx, e_idx),
+    )
+
+
+def _needs_tiebreaker(cycle: Mapping[str, Any], result: ValidationResult) -> bool:
+    if result.verdict == "reject":
+        rise_pct = float(cycle.get("rise_pct") or 0.0)
+        return rise_pct >= HIGH_RISK_REJECT_RISE_PCT
+    if result.verdict == "adjust" and result.new_bounds is not None:
+        old_start = _as_utc(cycle["start_at"])
+        new_start = _as_utc(result.new_bounds["start_at"])
+        return (old_start - new_start) > HIGH_RISK_START_PULLBACK
+    return False
+
+
+def _tiebreaker_agrees(first: ValidationResult, second: ValidationResult) -> bool:
+    if not second.valid or second.verdict != first.verdict:
+        return False
+    if first.verdict == "reject":
+        return True
+    if first.verdict == "adjust":
+        if first.pivot_indices is not None and second.pivot_indices is not None:
+            if all(
+                abs(a - b) <= 1
+                for a, b in zip(first.pivot_indices, second.pivot_indices, strict=True)
+            ):
+                return True
+        if first.new_bounds is not None and second.new_bounds is not None:
+            b1, b2 = first.new_bounds, second.new_bounds
+            return not (
+                _moved_materially(
+                    _as_utc(b1["start_at"]),
+                    _as_utc(b2["start_at"]),
+                    float(b1["start_price"]),
+                    float(b2["start_price"]),
+                )
+                or _moved_materially(
+                    _as_utc(b1["extreme_at"]),
+                    _as_utc(b2["extreme_at"]),
+                    float(b1["extreme_price"]),
+                    float(b2["extreme_price"]),
+                )
+                or _moved_materially(
+                    _as_utc(b1["end_at"]),
+                    _as_utc(b2["end_at"]),
+                    float(b1["low_price"]),
+                    float(b2["low_price"]),
+                )
+            )
+    return False
+
+
+def snapshot_bounds(cycle: Mapping[str, Any]) -> dict[str, Any]:
+    """Capture reversible snapshot of cycle bounds & status for audit/undo."""
+    return {
+        "status": cycle["status"],
+        "start_at": _as_utc(cycle["start_at"]).isoformat(),
+        "start_price": float(cycle["start_price"]),
+        "extreme_at": _as_utc(cycle["extreme_at"]).isoformat(),
+        "extreme_price": float(cycle["extreme_price"]),
+        "low_at": _as_utc(cycle["low_at"]).isoformat()
+        if cycle.get("low_at") is not None
+        else None,
+        "low_price": float(cycle["low_price"])
+        if cycle.get("low_price") is not None
+        else None,
+        "end_at": _as_utc(cycle["end_at"]).isoformat()
+        if cycle.get("end_at") is not None
+        else None,
+        "end_reason": cycle.get("end_reason"),
+        "kind": cycle.get("kind"),
+        "move_pct": float(cycle["move_pct"])
+        if cycle.get("move_pct") is not None
+        else None,
+        "fall_pct": float(cycle["fall_pct"])
+        if cycle.get("fall_pct") is not None
+        else None,
+        "hours_up": float(cycle["hours_up"])
+        if cycle.get("hours_up") is not None
+        else None,
+        "hours_down": float(cycle["hours_down"])
+        if cycle.get("hours_down") is not None
+        else None,
+    }
+
+
+async def call_review_ai(
+    config: Any,
+    user_prompt: str,
+    timeout: float = REVIEW_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    """Invoke deepseek-v4-pro with thinking enabled and json_object mode."""
+    review_cfg = (
+        config.model_copy(update={"model": REVIEW_MODEL})
+        if hasattr(config, "model_copy")
+        else config
+    )
+    raw_text = await json_mode_text(
+        review_cfg,
+        _CHAT_PROMPT,
+        {"system": SYSTEM_PROMPT, "user": user_prompt},
+        timeout,
+        deepseek=True,
+        thinking=True,
+        max_retries=1,
+    )
+    return json.loads(raw_text)
+
+
+async def evaluate_cycle_with_ai(
+    cycle: Mapping[str, Any],
+    bar_rows: Sequence[Mapping[str, Any]],
+    neighbours: Sequence[Mapping[str, Any]],
+    config: Any,
+    provider: Callable[..., Awaitable[dict[str, Any]]],
+    *,
+    now: datetime,
+    timeout: float = REVIEW_TIMEOUT_SECONDS,
+) -> tuple[ValidationResult, dict[str, Any]]:
+    """Run AI call(s) with 1 retry on invalid and conditional high-risk tie-breaker."""
+    user_prompt, pivots, bars = build_review_prompt(
+        cycle, bar_rows, neighbours, now=now
+    )
+    calls: list[dict[str, Any]] = []
+
+    async def _one_call() -> tuple[ValidationResult, dict[str, Any]]:
+        try:
+            async with asyncio.timeout(timeout):
+                resp = await provider(config, user_prompt, timeout)
+            res = validate_and_snap_verdict(
+                cycle, resp, pivots, bars, neighbours, now=now
+            )
+            return res, {"response": resp, "validation_error": res.validation_error}
+        except json.JSONDecodeError as exc:
+            err = f"{type(exc).__name__}: {str(exc)[:180]}"
+            res = ValidationResult(False, "invalid", "other", "", validation_error=err)
+            return res, {"exception": err}
+        except Exception as exc:
+            err = f"{type(exc).__name__}: {str(exc)[:180]}"
+            res = ValidationResult(False, "error", "other", "", validation_error=err)
+            return res, {"exception": err}
+
+    first, meta1 = await _one_call()
+    calls.append(meta1)
+    if first.verdict == "error":
+        return first, {"calls": calls, "call_error": True}
+    if not first.valid:
+        retry, meta2 = await _one_call()
+        calls.append(meta2)
+        if retry.verdict == "error":
+            return retry, {"calls": calls, "call_error": True}
+        if not retry.valid:
+            return retry, {"calls": calls, "retried_invalid": True}
+        first = retry
+
+    if _needs_tiebreaker(cycle, first):
+        second, meta_tb = await _one_call()
+        calls.append(meta_tb)
+        if second.verdict == "error":
+            return second, {
+                "calls": calls,
+                "call_error": True,
+                "initial_verdict": first.verdict,
+            }
+        if not _tiebreaker_agrees(first, second):
+            kept = ValidationResult(
+                True,
+                "keep",
+                "none",
+                first.reason or "二次复核意见不一致，保持原划分。",
+            )
+            return kept, {
+                "calls": calls,
+                "tiebreaker_disagreed": True,
+                "initial_verdict": first.verdict,
+            }
+        return first, {"calls": calls, "tiebreaker_agreed": True}
+
+    return first, {"calls": calls}
+
+
+async def _apply_bounds_and_recompute(
+    conn: Any,
+    cycle: Mapping[str, Any],
+    bounds: Mapping[str, Any],
+    through: datetime,
+    *,
+    venue: str = "binance",
+    reset_analysis: bool = True,
+) -> dict[str, Any]:
+    """Update cycle bounds, copy new 7d window minutes, recompute profile & labels."""
+    symbol = str(cycle["symbol"])
+    earliest = (await earliest_hours(conn, [symbol])).get(symbol)
+    previous_start = coverage(cycle, through, venue=venue, earliest=earliest)[0]
+
+    start_at = _as_utc(bounds["start_at"])
+    start_price = float(bounds["start_price"])
+    extreme_at = _as_utc(bounds["extreme_at"])
+    extreme_price = float(bounds["extreme_price"])
+    low_at = _as_utc(bounds["low_at"])
+    low_price = float(bounds["low_price"])
+    end_at = _as_utc(bounds["end_at"])
+    kind = str(
+        bounds.get("kind") or ("fast" if extreme_at - start_at <= DAY else "multi")
+    )
+    move_pct = (
+        float(bounds["move_pct"])
+        if bounds.get("move_pct") is not None
+        else extreme_price / start_price - 1.0
+    )
+    fall_pct = (
+        float(bounds["fall_pct"])
+        if bounds.get("fall_pct") is not None
+        else 100.0 * (1.0 - low_price / extreme_price)
+    )
+    hours_up = (
+        float(bounds["hours_up"])
+        if bounds.get("hours_up") is not None
+        else (extreme_at - start_at) / HOUR
+    )
+    hours_down = (
+        float(bounds["hours_down"])
+        if bounds.get("hours_down") is not None
+        else (low_at - extreme_at) / HOUR
+    )
+
+    updated = await conn.fetchrow(
+        UPDATE_ADJUSTED_CYCLE_SQL,
+        cycle["id"],
+        start_at,
+        start_price,
+        extreme_at,
+        extreme_price,
+        low_at,
+        low_price,
+        end_at,
+        kind,
+        move_pct,
+        fall_pct,
+        hours_up,
+        hours_down,
+    )
+    columns = await minute_columns(conn)
+    windows = snapshot_windows(
+        updated,
+        through,
+        previous_start=previous_start,
+        venue=venue,
+        earliest=earliest,
+    )
+    if windows:
+        if symbol not in REFERENCES:
+            await copy_minutes(
+                conn,
+                [(updated["id"], symbol, lo, hi) for lo, hi in windows],
+                columns,
+                references=False,
+            )
+        await copy_reference_windows(conn, windows, columns)
+
+    await finish_snapshot(
+        conn,
+        updated,
+        through,
+        previous_start=previous_start,
+        venue=venue,
+        earliest=earliest,
+    )
+
+    if is_pre_live_cycle(updated["start_at"], venue=venue):
+        await conn.execute(CLEAR_LABELS_SQL, updated["id"])
+        await conn.execute(
+            "DELETE FROM library_cycle_analyses WHERE cycle_id = $1", updated["id"]
+        )
+    else:
+        fall_res = await compute_and_store_fall_label(
+            conn, updated, force=True, venue=venue
+        )
+        if fall_res is None:
+            await conn.execute(CLEAR_FALL_LABEL_SQL, updated["id"])
+        await compute_and_store_st_labels(conn, updated, force=True, venue=venue)
+        _, win_end = case_window(
+            updated["start_at"], updated["end_at"], earliest=earliest
+        )
+        if reset_analysis:
+            if through >= win_end:
+                await conn.execute(RESET_ANALYSIS_SQL, updated["id"])
+            else:
+                await conn.execute(
+                    "DELETE FROM library_cycle_analyses "
+                    "WHERE cycle_id = $1 AND status IN ('pending', 'running')",
+                    updated["id"],
+                )
+    return dict(updated)
+
+
+async def apply_review_decision(
+    db: Any,
+    cycle_id: int,
+    result: ValidationResult,
+    raw_payload: Mapping[str, Any],
+    *,
+    now: datetime,
+    model: str = REVIEW_MODEL,
+    prompt_version: str = PROMPT_VERSION,
+    venue: str = "binance",
+) -> dict[str, Any] | None:
+    """Apply verdict + record audit row in ONE short transaction under cycles.LOCK."""
+    through = final_minute(now)
+    async with _acquire(db) as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock($1)", CYCLES_LOCK)
+            cycle = await conn.fetchrow(
+                "SELECT * FROM library_cycles WHERE id = $1 FOR UPDATE", cycle_id
+            )
+            if cycle is None:
+                return None
+            # Guard against concurrent duplicate review (allow retry after 'error')
+            existing = await conn.fetchval(
+                "SELECT 1 FROM library_cycle_reviews "
+                "WHERE cycle_id = $1 AND verdict <> 'error'",
+                cycle_id,
+            )
+            if existing is not None:
+                return None
+            if result.verdict == "error":
+                err_count = await conn.fetchval(
+                    "SELECT count(*) FROM library_cycle_reviews "
+                    "WHERE cycle_id = $1 AND verdict = 'error'",
+                    cycle_id,
+                )
+                if err_count >= MAX_ERROR_ROWS:
+                    return None
+
+            old_bounds = snapshot_bounds(cycle)
+            applied = result.valid and result.verdict in ("keep", "adjust", "reject")
+            new_bounds_out: dict[str, Any] | None = None
+
+            if result.verdict == "keep" and applied:
+                new_bounds_out = old_bounds
+                if not is_pre_live_cycle(cycle["start_at"], venue=venue):
+                    earliest = (await earliest_hours(conn, [cycle["symbol"]])).get(
+                        cycle["symbol"]
+                    )
+                    _, win_end = case_window(
+                        cycle["start_at"], cycle["end_at"], earliest=earliest
+                    )
+                    if through >= win_end:
+                        await conn.execute(ENQUEUE_ANALYSIS_SQL, cycle_id)
+            elif result.verdict == "reject" and applied:
+                await conn.execute(
+                    "UPDATE library_cycles SET status = 'rejected', updated_at = now() "
+                    "WHERE id = $1",
+                    cycle_id,
+                )
+                await conn.execute(
+                    "DELETE FROM library_cycle_analyses "
+                    "WHERE cycle_id = $1 AND status IN ('pending', 'running')",
+                    cycle_id,
+                )
+            elif result.verdict == "adjust" and applied and result.new_bounds:
+                await _apply_bounds_and_recompute(
+                    conn,
+                    cycle,
+                    result.new_bounds,
+                    through,
+                    venue=venue,
+                    reset_analysis=True,
+                )
+                new_bounds_out = dict(result.new_bounds)
+
+            review_row = await conn.fetchrow(
+                INSERT_REVIEW_SQL,
+                cycle_id,
+                cycle["symbol"],
+                cycle["trigger_at"],
+                result.verdict,
+                result.error,
+                json.dumps(old_bounds, allow_nan=False),
+                json.dumps(new_bounds_out, allow_nan=False)
+                if new_bounds_out is not None
+                else None,
+                result.reason,
+                model,
+                prompt_version,
+                json.dumps(raw_payload, default=str, allow_nan=False),
+                now,
+                applied,
+            )
+            return dict(review_row)
+
+
+async def reapply_stored_reviews(
+    db: Any,
+    through: datetime,
+    *,
+    venue: str = "binance",
+) -> dict[str, int]:
+    """Re-apply stored applied reviews by (symbol, trigger_at) without AI calls."""
+    summary = {"matched": 0, "keep": 0, "adjust": 0, "reject": 0}
+    async with _acquire(db) as conn:
+        reviews = await conn.fetch(LATEST_APPLIED_REVIEWS_SQL)
+        for rev in reviews:
+            async with conn.transaction():
+                await conn.execute("SELECT pg_advisory_xact_lock($1)", CYCLES_LOCK)
+                cycle = await conn.fetchrow(
+                    "SELECT * FROM library_cycles "
+                    "WHERE symbol = $1 AND direction = 'up' AND trigger_at = $2 "
+                    "AND 'detector' = ANY(sources) "
+                    "AND status = 'complete' AND end_at IS NOT NULL FOR UPDATE",
+                    rev["symbol"],
+                    rev["trigger_at"],
+                )
+                if cycle is None:
+                    continue
+                await conn.execute(
+                    "UPDATE library_cycle_reviews SET cycle_id = $2 WHERE id = $1",
+                    rev["id"],
+                    cycle["id"],
+                )
+                summary["matched"] += 1
+                verdict = rev["verdict"]
+                if verdict == "reject":
+                    await conn.execute(
+                        "UPDATE library_cycles SET status = 'rejected', "
+                        "updated_at = now() WHERE id = $1",
+                        cycle["id"],
+                    )
+                    await conn.execute(
+                        "DELETE FROM library_cycle_analyses "
+                        "WHERE cycle_id = $1 AND status IN ('pending', 'running')",
+                        cycle["id"],
+                    )
+                    summary["reject"] += 1
+                elif verdict == "adjust":
+                    raw_nb = rev["new_bounds"]
+                    new_bounds = (
+                        json.loads(raw_nb) if isinstance(raw_nb, str) else raw_nb
+                    )
+                    if new_bounds:
+                        await _apply_bounds_and_recompute(
+                            conn,
+                            cycle,
+                            new_bounds,
+                            through,
+                            venue=venue,
+                            reset_analysis=True,
+                        )
+                    summary["adjust"] += 1
+                elif verdict == "keep":
+                    if not is_pre_live_cycle(cycle["start_at"], venue=venue):
+                        earliest = (await earliest_hours(conn, [cycle["symbol"]])).get(
+                            cycle["symbol"]
+                        )
+                        _, win_end = case_window(
+                            cycle["start_at"], cycle["end_at"], earliest=earliest
+                        )
+                        if through >= win_end:
+                            await conn.execute(ENQUEUE_ANALYSIS_SQL, cycle["id"])
+                    summary["keep"] += 1
+    return summary
+
+
+async def undo_review(
+    db: Any,
+    review_id: int,
+    *,
+    now: datetime | None = None,
+    venue: str = "binance",
+    dry_run: bool = False,
+) -> dict[str, Any] | None:
+    """Restore a cycle from review.old_bounds and mark review applied=FALSE."""
+    as_of = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    through = final_minute(as_of)
+    async with _acquire(db) as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock($1)", CYCLES_LOCK)
+            rev = await conn.fetchrow(
+                "SELECT * FROM library_cycle_reviews WHERE id = $1 FOR UPDATE",
+                review_id,
+            )
+            if rev is None or not rev["applied"]:
+                return None
+            cycle = None
+            if rev["cycle_id"] is not None:
+                cycle = await conn.fetchrow(
+                    "SELECT * FROM library_cycles WHERE id = $1 FOR UPDATE",
+                    rev["cycle_id"],
+                )
+            if cycle is None:
+                cycle = await conn.fetchrow(
+                    "SELECT * FROM library_cycles "
+                    "WHERE symbol = $1 AND direction = 'up' AND trigger_at = $2 "
+                    "FOR UPDATE",
+                    rev["symbol"],
+                    rev["trigger_at"],
+                )
+            if cycle is None:
+                return None
+            raw_old = rev["old_bounds"]
+            old_bounds = json.loads(raw_old) if isinstance(raw_old, str) else raw_old
+            if not old_bounds:
+                return None
+            info = {
+                "review_id": rev["id"],
+                "cycle_id": cycle["id"],
+                "symbol": cycle["symbol"],
+                "verdict": rev["verdict"],
+                "dry_run": dry_run,
+            }
+            if dry_run:
+                return info
+
+            old_status = str(old_bounds.get("status") or "complete")
+            await conn.execute(
+                "UPDATE library_cycle_reviews SET applied = FALSE WHERE id = $1",
+                rev["id"],
+            )
+            await conn.execute(
+                "UPDATE library_cycles SET status = $2, updated_at = now() "
+                "WHERE id = $1",
+                cycle["id"],
+                old_status,
+            )
+            if rev["verdict"] == "adjust":
+                await _apply_bounds_and_recompute(
+                    conn,
+                    cycle,
+                    old_bounds,
+                    through,
+                    venue=venue,
+                    reset_analysis=False,
+                )
+            await conn.execute(
+                "DELETE FROM library_cycle_analyses "
+                "WHERE cycle_id = $1 AND status IN ('pending', 'running')",
+                cycle["id"],
+            )
+            return info
+
+
+async def _fetch_wave_inputs(
+    db: Any,
+    now_utc: datetime,
+    limit: int,
+    *,
+    exclude_ids: set[int] | None = None,
+) -> list[tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]]:
+    """Read eligible cycles + bounded bars + neighbours in a short read-only tx."""
+    cutoff = now_utc - FINAL_DELAY
+    error_retry_before = now_utc - ERROR_RETRY_COOLDOWN
+    async with _acquire(db) as conn:
+        async with conn.transaction(readonly=True):
+            rows = await conn.fetch(
+                ELIGIBLE_CYCLES_SQL, cutoff, error_retry_before, limit
+            )
+            items: list[
+                tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]
+            ] = []
+            for row in rows:
+                if exclude_ids and int(row["id"]) in exclude_ids:
+                    continue
+                cycle = dict(row)
+                bar_lo = _as_utc(cycle["start_at"]) - WINDOW_PAD
+                nb_rows = [
+                    dict(r)
+                    for r in await conn.fetch(
+                        NEIGHBOURS_SQL,
+                        cycle["symbol"],
+                        cycle["id"],
+                        bar_lo,
+                        _as_utc(cycle["top_at"]) + MAX_END_AFTER_TOP,
+                    )
+                ]
+                bar_hi = min(now_utc, _as_utc(cycle["end_at"]) + WINDOW_PAD)
+                for nb in nb_rows:
+                    if nb.get("status") == "rejected" and nb.get("end_at") is not None:
+                        nb_hi = _as_utc(nb["end_at"]) + WINDOW_PAD
+                        if nb_hi > bar_hi:
+                            bar_hi = min(
+                                now_utc,
+                                nb_hi,
+                                _as_utc(cycle["top_at"])
+                                + MAX_END_AFTER_TOP
+                                + WINDOW_PAD,
+                            )
+                bar_rows = [
+                    dict(r)
+                    for r in await conn.fetch(BARS_SQL, cycle["symbol"], bar_lo, bar_hi)
+                ]
+                items.append((cycle, bar_rows, nb_rows))
+            return items
+
+
+async def run_pending(
+    db: Any,
+    settings: Any,
+    provider: Callable[..., Awaitable[dict[str, Any]]] = call_review_ai,
+    *,
+    now: datetime | None = None,
+    clock: Callable[[], float] = monotonic,
+    budget_seconds: float = TICK_BUDGET_SECONDS,
+    concurrency: int = DEFAULT_CONCURRENCY,
+    limit: int | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Drain eligible final Binance cycles under a session advisory lock."""
+    config = settings.ai_config()
+    if config is None or config.provider != "deepseek":
+        return {"processed": 0, "skipped": "no_ai_key", "verdicts": {}, "details": []}
+
+    eff_conc = max(1, min(int(concurrency), MAX_CONCURRENCY))
+    now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    deadline = clock() + budget_seconds if budget_seconds > 0 else float("inf")
+    verdicts: dict[str, int] = {}
+    details: list[dict[str, Any]] = []
+    processed = 0
+    seen_dry: set[int] = set()
+
+    async with _acquire(db) as lock_conn:
+        if not await lock_conn.fetchval("SELECT pg_try_advisory_lock($1)", LOCK):
+            return {"processed": 0, "skipped": "locked", "verdicts": {}, "details": []}
+        try:
+            while clock() < deadline:
+                remaining = None if limit is None else max(0, limit - processed)
+                if remaining == 0:
+                    break
+                wave_limit = eff_conc if remaining is None else min(eff_conc, remaining)
+                fetch_cap = wave_limit + len(seen_dry) if dry_run else wave_limit
+                wave = await _fetch_wave_inputs(
+                    db, now_utc, fetch_cap, exclude_ids=seen_dry if dry_run else None
+                )
+                if dry_run:
+                    wave = wave[:wave_limit]
+                if not wave:
+                    break
+
+                # Run AI HTTP calls outside any DB transaction or cycles.LOCK
+                sem = asyncio.Semaphore(eff_conc)
+
+                async def _eval_one(
+                    entry: tuple[
+                        dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]
+                    ],
+                ):
+                    cyc, bars, nbs = entry
+                    async with sem:
+                        res, raw = await evaluate_cycle_with_ai(
+                            cyc,
+                            bars,
+                            nbs,
+                            config,
+                            provider,
+                            now=now_utc,
+                            timeout=REVIEW_TIMEOUT_SECONDS,
+                        )
+                    return cyc, res, raw
+
+                evaluated = await asyncio.gather(*(_eval_one(item) for item in wave))
+                for cyc, res, raw in evaluated:
+                    seen_dry.add(int(cyc["id"]))
+                    if not dry_run:
+                        await apply_review_decision(
+                            db,
+                            int(cyc["id"]),
+                            res,
+                            raw,
+                            now=now_utc,
+                        )
+                    verdicts[res.verdict] = verdicts.get(res.verdict, 0) + 1
+                    details.append(
+                        {
+                            "cycle_id": int(cyc["id"]),
+                            "symbol": cyc["symbol"],
+                            "verdict": res.verdict,
+                            "error": res.error,
+                            "reason": res.reason,
+                            "dry_run": dry_run,
+                        }
+                    )
+                    processed += 1
+                if dry_run and not wave:
+                    break
+        finally:
+            await lock_conn.execute("SELECT pg_advisory_unlock($1)", LOCK)
+
+    return {
+        "processed": processed,
+        "verdicts": verdicts,
+        "dry_run": dry_run,
+        "details": details,
+    }
+
+
+def arguments(argv: Sequence[str] | None = None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--backlog",
+        action="store_true",
+        help="drain all eligible final Binance cycles without the scheduler",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="evaluate and print verdicts without writing to the database",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="maximum number of cycles to review",
+    )
+    parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=DEFAULT_CONCURRENCY,
+        help=f"parallel AI calls (1..{MAX_CONCURRENCY}, default {DEFAULT_CONCURRENCY})",
+    )
+    return parser.parse_args(argv)
+
+
+async def main(argv: Sequence[str] | None = None) -> int:
+    args = arguments(argv)
+    settings = get_settings()
+    pool = await asyncpg.create_pool(
+        os.environ["DATABASE_URL"],
+        min_size=1,
+        max_size=max(2, min(args.concurrency, MAX_CONCURRENCY) + 2),
+        server_settings={
+            "application_name": "cycle_review_backlog",
+            "search_path": "bn,public",
+        },
+    )
+    try:
+        budget = 0.0 if args.backlog else TICK_BUDGET_SECONDS
+        report = await run_pending(
+            pool,
+            settings,
+            budget_seconds=budget,
+            concurrency=args.concurrency,
+            limit=args.limit,
+            dry_run=args.dry_run,
+        )
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    finally:
+        await pool.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))
