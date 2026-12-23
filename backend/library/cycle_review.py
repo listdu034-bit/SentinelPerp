@@ -51,6 +51,14 @@ from backend.library.cycles import (
 )
 from backend.library.cycles import LOCK as CYCLES_LOCK
 from backend.library.fall_labels import compute_and_store_fall_label
+from backend.library.review_lessons import (
+    apply_lessons_replay,
+    compose_system_prompt,
+    compute_prompt_version,
+    export_lessons_replay,
+    export_lessons_synthesis,
+    load_active_lessons,
+)
 from backend.library.st_labels import compute_and_store_st_labels
 
 log = structlog.get_logger(__name__)
@@ -2074,6 +2082,13 @@ async def export_review_tasks(
     async with _acquire(db) as conn:
         async with conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+            active_lessons = await load_active_lessons(conn)
+            effective_system_prompt = compose_system_prompt(
+                SYSTEM_PROMPT, active_lessons
+            )
+            effective_prompt_version = compute_prompt_version(
+                PROMPT_VERSION, active_lessons
+            )
             rows = await conn.fetch(
                 ELIGIBLE_CYCLES_SQL, cutoff, error_retry_before, [], now_utc, limit
             )
@@ -2127,9 +2142,9 @@ async def export_review_tasks(
                     {
                         "cycle_id": int(cycle["id"]),
                         "symbol": str(cycle["symbol"]),
-                        "system_prompt": SYSTEM_PROMPT,
+                        "system_prompt": effective_system_prompt,
                         "user_prompt": user_prompt,
-                        "prompt_version": PROMPT_VERSION,
+                        "prompt_version": effective_prompt_version,
                         "attempt": int(claim["attempts"]) + 1,
                         "stage": str(claim["stage"]),
                         "is_rereview": uf_row is not None,
@@ -2158,10 +2173,16 @@ async def apply_exported_responses(
     verdicts: dict[str, int] = {}
     details: list[dict[str, Any]] = []
 
+    async with _acquire(db) as conn:
+        default_prompt_version = compute_prompt_version(
+            PROMPT_VERSION, await load_active_lessons(conn)
+        )
+
     for item in items:
         processed += 1
         cycle_id = int(item["cycle_id"])
         item_model = str(item.get("model") or model)
+        item_prompt_version = str(item.get("prompt_version") or default_prompt_version)
 
         async with _acquire(db) as conn:
             cycle_row = await conn.fetchrow(
@@ -2221,6 +2242,7 @@ async def apply_exported_responses(
                 now=now_utc,
                 reviewed_at=reviewed_at_arg,
                 model=item_model,
+                prompt_version=item_prompt_version,
                 venue=venue,
             )
             if row is not None:
@@ -2359,6 +2381,7 @@ async def apply_exported_responses(
             now=now_utc,
             reviewed_at=reviewed_at_arg,
             model=item_model,
+            prompt_version=item_prompt_version,
             venue=venue,
         )
         if row is not None:
@@ -2943,6 +2966,47 @@ def arguments(argv: Sequence[str] | None = None):
         help="read JSONL model responses from stdin, validate, and apply (no AI)",
     )
     parser.add_argument(
+        "--lessons-export",
+        action="store_true",
+        help=(
+            "export ONE synthesis prompt JSON when event-driven trigger, "
+            "24h cooldown, and idle live-queue checks all pass (no AI)"
+        ),
+    )
+    parser.add_argument(
+        "--lessons-replay-export",
+        action="store_true",
+        help=(
+            "export JSONL held-out replay prompts for --candidate and "
+            "--stage (1 or 2) with held-out cycles excluded from 4-shot (no AI)"
+        ),
+    )
+    parser.add_argument(
+        "--lessons-apply-replay",
+        action="store_true",
+        help=(
+            "read JSONL replay answers from stdin for --candidate and --stage, "
+            "apply Stage 1/2 gates, and activate or reject lessons (no AI)"
+        ),
+    )
+    parser.add_argument(
+        "--candidate",
+        default=None,
+        help="candidate lessons JSON string or path to a JSON file",
+    )
+    parser.add_argument(
+        "--stage",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="two-stage replay stage (1 or 2, default 1)",
+    )
+    parser.add_argument(
+        "--stage1-metrics",
+        default=None,
+        help="Stage 1 apply report JSON string or file path (for --stage 2)",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="evaluate and print verdicts without writing to the database",
@@ -2962,12 +3026,32 @@ def arguments(argv: Sequence[str] | None = None):
     return parser.parse_args(argv)
 
 
+def _load_json_arg(raw: str | None) -> dict[str, Any]:
+    if not raw:
+        raise ValueError("missing required JSON argument")
+    text = raw.strip()
+    if text.startswith("{"):
+        parsed = json.loads(text)
+    else:
+        with open(text, encoding="utf-8") as handle:
+            parsed = json.load(handle)
+    if not isinstance(parsed, dict):
+        raise ValueError("expected a JSON object")
+    return parsed
+
+
 async def main(argv: Sequence[str] | None = None) -> int:
     args = arguments(argv)
     if args.export is not None:
         app_name = "cycle_review_export"
     elif args.apply_responses:
         app_name = "cycle_review_apply"
+    elif args.lessons_export:
+        app_name = "cycle_review_lessons_export"
+    elif args.lessons_replay_export:
+        app_name = "cycle_review_lessons_replay_export"
+    elif args.lessons_apply_replay:
+        app_name = "cycle_review_lessons_apply_replay"
     elif args.recheck:
         app_name = "cycle_review_recheck"
     elif args.backfill_feedback:
@@ -2992,6 +3076,32 @@ async def main(argv: Sequence[str] | None = None) -> int:
         if args.apply_responses:
             items = [json.loads(line) for line in sys.stdin if line.strip()]
             report = await apply_exported_responses(pool, items)
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+            return 0
+        if args.lessons_export:
+            task = await export_lessons_synthesis(pool)
+            if task is not None:
+                print(json.dumps(task, ensure_ascii=False))
+            return 0
+        if args.lessons_replay_export:
+            candidate = _load_json_arg(args.candidate)
+            tasks = await export_lessons_replay(pool, candidate, stage=args.stage)
+            for task in tasks:
+                print(json.dumps(task, ensure_ascii=False))
+            return 0
+        if args.lessons_apply_replay:
+            candidate = _load_json_arg(args.candidate)
+            s1_metrics = (
+                _load_json_arg(args.stage1_metrics) if args.stage1_metrics else None
+            )
+            items = [json.loads(line) for line in sys.stdin if line.strip()]
+            report = await apply_lessons_replay(
+                pool,
+                candidate,
+                items,
+                stage=args.stage,
+                stage1_metrics=s1_metrics,
+            )
             print(json.dumps(report, indent=2, ensure_ascii=False))
             return 0
         if args.recheck:

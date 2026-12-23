@@ -89,7 +89,7 @@ def test_venue_guard_constants_disjoint_and_complete():
     assert bn_set.isdisjoint(PUBLIC_ALLOWED_TABLES)
     assert bn_set.isdisjoint(PUBLIC_UNUSED_ROLLUPS)
     assert PUBLIC_ALLOWED_TABLES.isdisjoint(PUBLIC_UNUSED_ROLLUPS)
-    assert len(BN_DERIVED_TABLES) == 31
+    assert len(BN_DERIVED_TABLES) == 32
     for required in (
         "market_features_1m",
         "feature_hourly",

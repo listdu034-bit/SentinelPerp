@@ -24,14 +24,22 @@ STOP=0
 SLEEP_PID=""
 EXPORT_TMP=""
 RESP_TMP=""
+SYNTH_TMP=""
+CAND_TMP=""
+REPLAY1_TMP=""
+RESP1_TMP=""
+REPLAY2_TMP=""
+RESP2_TMP=""
 
 log() {
   printf '%s [claude_cycle_review] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG_FILE"
 }
 
 cleanup() {
-  [[ -n "$EXPORT_TMP" && -f "$EXPORT_TMP" ]] && rm -f "$EXPORT_TMP"
-  [[ -n "$RESP_TMP" && -f "$RESP_TMP" ]] && rm -f "$RESP_TMP"
+  for f in "$EXPORT_TMP" "$RESP_TMP" "$SYNTH_TMP" "$CAND_TMP" \
+           "$REPLAY1_TMP" "$RESP1_TMP" "$REPLAY2_TMP" "$RESP2_TMP"; do
+    [[ -n "$f" && -f "$f" ]] && rm -f "$f"
+  done
 }
 
 on_signal() {
@@ -53,6 +61,135 @@ sleep_interruptible() {
 trap cleanup EXIT
 trap on_signal SIGTERM SIGINT
 
+run_lessons_step() {
+  SYNTH_TMP=$(mktemp /tmp/claude_lessons_synth.XXXXXX.json)
+  CAND_TMP=$(mktemp /tmp/claude_lessons_cand.XXXXXX.json)
+  REPLAY1_TMP=$(mktemp /tmp/claude_lessons_r1.XXXXXX.jsonl)
+  RESP1_TMP=$(mktemp /tmp/claude_lessons_resp1.XXXXXX.jsonl)
+  REPLAY2_TMP=$(mktemp /tmp/claude_lessons_r2.XXXXXX.jsonl)
+  RESP2_TMP=$(mktemp /tmp/claude_lessons_resp2.XXXXXX.jsonl)
+
+  if ! docker compose -f "$COMPOSE_FILE" exec -T api \
+      python -m backend.library.cycle_review --lessons-export \
+      > "$SYNTH_TMP" 2>> "$LOG_FILE"; then
+    log "lessons-export failed"
+    return 1
+  fi
+  if [[ ! -s "$SYNTH_TMP" ]]; then
+    return 0
+  fi
+
+  log "lessons synthesis triggered; calling claude -p"
+  local rc=0
+  set +e
+  python3 "$HELPER" --synthesize \
+    --timeout "$CALL_TIMEOUT" \
+    --model "$CLAUDE_MODEL" \
+    --claude-bin "$CLAUDE_BIN" \
+    < "$SYNTH_TMP" > "$CAND_TMP" 2>> "$LOG_FILE"
+  rc=$?
+  set -e
+  if (( rc == 75 )); then
+    return 75
+  elif (( rc != 0 )) || [[ ! -s "$CAND_TMP" ]]; then
+    log "lessons synthesis failed rc=$rc"
+    return 1
+  fi
+
+  local cand_json
+  cand_json=$(cat "$CAND_TMP")
+  local lesson_count
+  lesson_count=$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1]).get("lessons") or []))' "$cand_json" 2>/dev/null || echo 0)
+  if (( lesson_count == 0 )); then
+    if noop_out=$(docker compose -f "$COMPOSE_FILE" exec -T api \
+        python -m backend.library.cycle_review --lessons-apply-replay \
+        --stage 1 --candidate "$cand_json" < /dev/null 2>> "$LOG_FILE"); then
+      log "lessons noop recorded: $(printf '%s' "$noop_out" | tr '\n' ' ' | tr -s ' ')"
+    fi
+    return 0
+  fi
+
+  # Stage 1 replay: target mistakes + 15 borderline kept canaries
+  if ! docker compose -f "$COMPOSE_FILE" exec -T api \
+      python -m backend.library.cycle_review --lessons-replay-export \
+      --stage 1 --candidate "$cand_json" \
+      > "$REPLAY1_TMP" 2>> "$LOG_FILE"; then
+    log "lessons stage 1 replay-export failed"
+    return 1
+  fi
+  if [[ -s "$REPLAY1_TMP" ]]; then
+    set +e
+    python3 "$HELPER" \
+      --parallel "$PARALLEL" \
+      --timeout "$CALL_TIMEOUT" \
+      --model "$CLAUDE_MODEL" \
+      --claude-bin "$CLAUDE_BIN" \
+      < "$REPLAY1_TMP" > "$RESP1_TMP" 2>> "$LOG_FILE"
+    rc=$?
+    set -e
+    if (( rc == 75 )); then
+      return 75
+    elif (( rc != 0 )); then
+      log "lessons stage 1 helper failed rc=$rc"
+      return 1
+    fi
+  fi
+
+  local s1_out
+  if ! s1_out=$(docker compose -f "$COMPOSE_FILE" exec -T api \
+      python -m backend.library.cycle_review --lessons-apply-replay \
+      --stage 1 --candidate "$cand_json" \
+      < "$RESP1_TMP" 2>> "$LOG_FILE"); then
+    log "lessons stage 1 apply-replay failed"
+    return 1
+  fi
+  log "lessons stage 1 result: $(printf '%s' "$s1_out" | tr '\n' ' ' | tr -s ' ')"
+
+  local s1_passed
+  s1_passed=$(python3 -c 'import json,sys; print("1" if json.loads(sys.argv[1]).get("passed") else "0")' "$s1_out" 2>/dev/null || echo 0)
+  if [[ "$s1_passed" != "1" ]]; then
+    return 0
+  fi
+
+  # Stage 2 replay: 25-30 additional held-out kept cycles
+  if ! docker compose -f "$COMPOSE_FILE" exec -T api \
+      python -m backend.library.cycle_review --lessons-replay-export \
+      --stage 2 --candidate "$cand_json" \
+      > "$REPLAY2_TMP" 2>> "$LOG_FILE"; then
+    log "lessons stage 2 replay-export failed"
+    return 1
+  fi
+  if [[ -s "$REPLAY2_TMP" ]]; then
+    set +e
+    python3 "$HELPER" \
+      --parallel "$PARALLEL" \
+      --timeout "$CALL_TIMEOUT" \
+      --model "$CLAUDE_MODEL" \
+      --claude-bin "$CLAUDE_BIN" \
+      < "$REPLAY2_TMP" > "$RESP2_TMP" 2>> "$LOG_FILE"
+    rc=$?
+    set -e
+    if (( rc == 75 )); then
+      return 75
+    elif (( rc != 0 )); then
+      log "lessons stage 2 helper failed rc=$rc"
+      return 1
+    fi
+  fi
+
+  local s2_out
+  if s2_out=$(docker compose -f "$COMPOSE_FILE" exec -T api \
+      python -m backend.library.cycle_review --lessons-apply-replay \
+      --stage 2 --candidate "$cand_json" --stage1-metrics "$s1_out" \
+      < "$RESP2_TMP" 2>> "$LOG_FILE"); then
+    log "lessons stage 2 result: $(printf '%s' "$s2_out" | tr '\n' ' ' | tr -s ' ')"
+  else
+    log "lessons stage 2 apply-replay failed"
+    return 1
+  fi
+  return 0
+}
+
 log "started compose=$COMPOSE_FILE batch=$EXPORT_BATCH parallel=$PARALLEL timeout=${CALL_TIMEOUT}s model=$CLAUDE_MODEL"
 
 while (( STOP == 0 )); do
@@ -69,8 +206,17 @@ while (( STOP == 0 )); do
   fi
 
   if [[ ! -s "$EXPORT_TMP" ]]; then
-    log "no eligible cycles; sleeping ${IDLE_SLEEP}s"
+    set +e
+    run_lessons_step
+    lessons_rc=$?
+    set -e
     cleanup
+    if (( lessons_rc == 75 )); then
+      log "subscription usage/rate limit hit during lessons; backing off ${LIMIT_SLEEP}s"
+      sleep_interruptible "$LIMIT_SLEEP"
+      continue
+    fi
+    log "no eligible cycles; sleeping ${IDLE_SLEEP}s"
     sleep_interruptible "$IDLE_SLEEP"
     continue
   fi
