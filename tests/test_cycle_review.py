@@ -154,14 +154,16 @@ def test_build_review_prompt_causal_cutoff_neighbours_and_crash_wick_rule():
     assert cycle_review.PROMPT_VERSION == "cycle-review-v3"
     assert len(pivots) >= 3
 
-    # Prompt v3 wick markers on both L and H wick pivots
+    # Prompt v3 wick markers on both L and H wick pivots, including the 1.05x
+    # boundary band (body_lo=105.1, low=100.0 -> 105.1 > 100.0 * 1.05) aligned
+    # with _is_lower_wick / _is_upper_wick.
     wick_bars = [
-        _bar(t0, 0, 100.0, open_p=100.0, high=101.0, low=88.0),  # L wick (< 100*0.95)
+        _bar(t0, 0, 105.1, open_p=105.2, high=106.0, low=100.0),  # 1.051x L wick
         _bar(t0, 6, 120.0, open_p=118.0, high=145.0, low=117.0),  # H wick (> 120*1.05)
         _bar(t0, 12, 102.0, open_p=103.0, high=104.0, low=101.0),
     ]
     w_prompt, _, _ = build_review_prompt(cyc, wick_bars, [], now=t0 + 20 * HOUR)
-    assert "(插针，该小时收在 100)" in w_prompt
+    assert "(插针，该小时收在 105.1)" in w_prompt
     assert "(插针，该小时收在 120)" in w_prompt
 
 
@@ -803,6 +805,50 @@ async def test_evaluate_cycle_retry_on_invalid_and_high_risk_tiebreaker():
     assert calls == 2
     assert res_pull.verdict == "adjust"
     assert meta_pull["tiebreaker_agreed"] is True
+
+    # 5) Transient AI exception (timeout / 5xx / network) -> verdict='error'
+    #    (not permanent 'invalid'), 1 call without immediate retry
+    calls = 0
+
+    async def timeout_provider(cfg, prompt, timeout):
+        nonlocal calls
+        calls += 1
+        raise TimeoutError("deepseek 504 timeout")
+
+    res_err, meta_err = await evaluate_cycle_with_ai(
+        _sample_cycle(t0, rise_pct=35.0), bars, [], None, timeout_provider, now=now
+    )
+    assert calls == 1
+    assert res_err.valid is False
+    assert res_err.verdict == "error"
+    assert meta_err["call_error"] is True
+
+    # 6) Tie-breaker transient exception -> verdict='error' (not silent 'keep')
+    tb_responses = iter(
+        [
+            {
+                "verdict": "reject",
+                "error": "bounce",
+                "start": "",
+                "top": "",
+                "end": "",
+                "reason": "r1",
+            }
+        ]
+    )
+
+    async def tb_error_provider(cfg, prompt, timeout):
+        try:
+            return next(tb_responses)
+        except StopIteration:
+            raise ConnectionError("network drop on tie-breaker") from None
+
+    res_tb_err, meta_tb_err = await evaluate_cycle_with_ai(
+        _sample_cycle(t0, rise_pct=60.0), bars, [], None, tb_error_provider, now=now
+    )
+    assert res_tb_err.valid is False
+    assert res_tb_err.verdict == "error"
+    assert meta_tb_err["call_error"] is True
 
 
 async def test_run_pending_no_ai_key_is_noop():
@@ -1878,3 +1924,236 @@ async def test_backfill_replace_preserves_and_reapplies_reviews_and_dry_run_back
     )
     assert linked_rej == rej_row["id"]
     assert linked_adj == adj_row["id"]
+
+
+async def test_error_verdict_cooldown_max_three_and_next_cycle_deferral(rev_db):
+    """Advisor note 4: transient AI errors retry after 1h (max 3 rows)."""
+    conn, symbols, _ = rev_db
+    sym_pair = f"ERRPAIR-{uuid4().hex[:6]}-USDT-SWAP"
+    sym_cap = f"ERRCAP-{uuid4().hex[:6]}-USDT-SWAP"
+    sym_inv = f"ERRINV-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([sym_pair, sym_cap, sym_inv])
+
+    t0 = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+    bars = [
+        *(_bar(t0, h, 102.0) for h in range(-120, 0)),
+        *_wave_bars(t0),
+        *(_bar(t0, h, 105.0) for h in range(61, 240)),
+    ]
+    for s in (sym_pair, sym_cap, sym_inv):
+        await _write_hourly(conn, s, bars)
+
+    # Pair on sym_pair: c1 (earlier) + c2 (later bounce within 30d)
+    c1 = await _insert_complete_cycle(
+        conn,
+        sym_pair,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+    c2 = await _insert_complete_cycle(
+        conn,
+        sym_pair,
+        start_at=t0 + 24 * HOUR,
+        start_price=110.0,
+        trigger_at=t0 + 28 * HOUR,
+        extreme_at=t0 + 36 * HOUR,
+        extreme_price=140.0,
+        low_at=t0 + 48 * HOUR,
+        low_price=95.0,
+        end_at=t0 + 48 * HOUR,
+        evaluated_at=t0 + 96 * HOUR,
+        copied_through=t0 + 220 * HOUR,
+        snapshot_through=t0 + 220 * HOUR,
+    )
+    # Independent cycle on sym_cap that will keep timing out (hits max 3 error rows)
+    c_cap = await _insert_complete_cycle(
+        conn,
+        sym_cap,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+    # Independent cycle on sym_inv that fails validation -> permanent 'invalid'
+    c_inv = await _insert_complete_cycle(
+        conn,
+        sym_inv,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+
+    fail_pair_once = True
+    seen_ids: list[str] = []
+
+    async def flaky_ai(cfg, prompt, timeout):
+        nonlocal fail_pair_once
+        if sym_cap.removesuffix("-USDT-SWAP") in prompt:
+            seen_ids.append("cap")
+            raise TimeoutError("simulated 503 outage")
+        if sym_inv.removesuffix("-USDT-SWAP") in prompt:
+            seen_ids.append("inv")
+            return {"verdict": "not-a-verdict"}
+        current_line = next(
+            line for line in prompt.splitlines() if line.startswith("程序当前划分：")
+        )
+        if "顶 12-02 20:00 140" in current_line:
+            seen_ids.append("c2")
+            if fail_pair_once:
+                fail_pair_once = False
+                raise RuntimeError("transient 502 bad gateway")
+            return {
+                "verdict": "reject",
+                "error": "bounce",
+                "start": "",
+                "top": "",
+                "end": "",
+                "reason": "反抽",
+            }
+        seen_ids.append("c1")
+        return {
+            "verdict": "keep",
+            "error": "none",
+            "start": "P1",
+            "top": "P2",
+            "end": "P3",
+            "reason": "准确",
+        }
+
+    t_run = t0 + 300 * HOUR
+    # Tick 1 at T: c2 -> error #1 (c1 deferred!), c_cap -> error #1, c_inv -> invalid
+    r1 = await run_pending(conn, _bn_settings(), provider=flaky_ai, now=t_run)
+    assert r1["processed"] == 3
+    assert r1["verdicts"] == {"error": 2, "invalid": 1}
+    assert "c1" not in seen_ids
+
+    # Tick 2 at T + 30m (inside 1h cooldown): NOTHING eligible (c1 still deferred!)
+    r2 = await run_pending(
+        conn, _bn_settings(), provider=flaky_ai, now=t_run + timedelta(minutes=30)
+    )
+    assert r2["processed"] == 0
+
+    # Tick 3 at T + 61m: c2 re-picked -> reject, unblocking c1 -> keep;
+    # c_cap -> error #2; c_inv stays permanently invalid (NOT re-picked!)
+    r3 = await run_pending(
+        conn, _bn_settings(), provider=flaky_ai, now=t_run + timedelta(minutes=61)
+    )
+    assert r3["processed"] == 3
+    assert r3["verdicts"] == {"reject": 1, "keep": 1, "error": 1}
+    assert seen_ids.count("inv") == 2  # only initial + 1 immediate retry in Tick 1
+
+    # Tick 4 at T + 122m: c_cap -> error #3 (hits cap)
+    r4 = await run_pending(
+        conn, _bn_settings(), provider=flaky_ai, now=t_run + timedelta(minutes=122)
+    )
+    assert r4["processed"] == 1
+    assert r4["verdicts"] == {"error": 1}
+
+    # Tick 5 at T + 200m: c_cap now has 3 error rows -> NOT re-picked!
+    r5 = await run_pending(
+        conn, _bn_settings(), provider=flaky_ai, now=t_run + timedelta(minutes=200)
+    )
+    assert r5["processed"] == 0
+
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_reviews "
+            "WHERE cycle_id = $1 AND verdict = 'error'",
+            c_cap["id"],
+        )
+        == 3
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycles WHERE id = $1", c2["id"]
+        )
+        == "rejected"
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT verdict FROM bn.library_cycle_reviews "
+            "WHERE cycle_id = $1 AND applied IS TRUE",
+            c1["id"],
+        )
+        == "keep"
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT verdict FROM bn.library_cycle_reviews WHERE cycle_id = $1",
+            c_inv["id"],
+        )
+        == "invalid"
+    )
+
+
+async def test_reapply_stored_reviews_skips_open_cycle(rev_db):
+    """Advisor note 1: reapply_stored_reviews only matches complete cycles."""
+    conn, symbols, _ = rev_db
+    sym = f"OPENREAP-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.append(sym)
+
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    open_id = await conn.fetchval(
+        """
+        INSERT INTO bn.library_cycles (
+            symbol, direction, kind, status,
+            start_at, start_price, trigger_at,
+            extreme_at, extreme_price, low_at, low_price,
+            end_at, end_reason, evaluated_at,
+            move_pct, fall_pct, hours_up, hours_down, sources
+        ) VALUES (
+            $1, 'up', 'fast', 'open',
+            $2, 100.0, $3,
+            $4, 150.0, NULL, NULL,
+            NULL, NULL, $4,
+            0.5, NULL, 4.0, NULL, ARRAY['detector']
+        )
+        RETURNING id
+        """,
+        sym,
+        t0,
+        t0 + 2 * HOUR,
+        t0 + 4 * HOUR,
+    )
+    # Seed a stored applied 'reject' review matching (sym, trigger_at)
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, model, "
+        "prompt_version, applied) VALUES (NULL, $1, $2, 'reject', "
+        "'bounce', 'deepseek-v4-pro', 'cycle-review-v3', TRUE)",
+        sym,
+        t0 + 2 * HOUR,
+    )
+
+    summary = await cycle_review.reapply_stored_reviews(
+        conn, t0 + 10 * DAY, venue="binance"
+    )
+    assert summary == {"matched": 0, "keep": 0, "adjust": 0, "reject": 0}
+    status = await conn.fetchval(
+        "SELECT status FROM bn.library_cycles WHERE id = $1", open_id
+    )
+    assert status == "open"

@@ -38,7 +38,9 @@ BEGIN
             '    symbol TEXT NOT NULL,'
             '    trigger_at TIMESTAMPTZ NOT NULL,'
             '    verdict TEXT NOT NULL '
-            '        CHECK (verdict IN (''keep'', ''adjust'', ''reject'', ''invalid'')),'
+            '        CONSTRAINT library_cycle_reviews_verdict_check '
+            '        CHECK (verdict IN '
+            '            (''keep'', ''adjust'', ''reject'', ''invalid'', ''error'')),'
             '    error TEXT,'
             '    old_bounds JSONB,'
             '    new_bounds JSONB,'
@@ -50,6 +52,18 @@ BEGIN
             '    applied BOOLEAN NOT NULL DEFAULT FALSE'
             ')',
             sch,
+            sch
+        );
+        EXECUTE format(
+            'ALTER TABLE %I.library_cycle_reviews '
+            'DROP CONSTRAINT IF EXISTS library_cycle_reviews_verdict_check',
+            sch
+        );
+        EXECUTE format(
+            'ALTER TABLE %I.library_cycle_reviews '
+            'ADD CONSTRAINT library_cycle_reviews_verdict_check '
+            'CHECK (verdict IN '
+            '    (''keep'', ''adjust'', ''reject'', ''invalid'', ''error''))',
             sch
         );
 

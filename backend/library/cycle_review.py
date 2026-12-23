@@ -53,6 +53,8 @@ TICK_BUDGET_SECONDS = 300.0
 DEFAULT_CONCURRENCY = 4
 MAX_CONCURRENCY = 6
 FINAL_DELAY = timedelta(hours=48)
+ERROR_RETRY_COOLDOWN = timedelta(hours=1)
+MAX_ERROR_ROWS = 3
 WINDOW_PAD = 5 * DAY
 ZIGZAG_THRESHOLD = 0.07
 SNAP_TOLERANCE = timedelta(hours=2)
@@ -138,7 +140,26 @@ candidates AS (
       AND c.snapshot_through >= win.win_end
       AND coalesce(c.evaluated_at, c.end_at) < $1::timestamptz
       AND NOT EXISTS (
-          SELECT 1 FROM library_cycle_reviews r WHERE r.cycle_id = c.id
+          SELECT 1 FROM library_cycle_reviews r
+          WHERE r.cycle_id = c.id
+            AND r.verdict <> 'error'
+      )
+      AND (
+          NOT EXISTS (
+              SELECT 1 FROM library_cycle_reviews r
+              WHERE r.cycle_id = c.id
+                AND r.verdict = 'error'
+          )
+          OR (
+              (
+                  SELECT count(*) FROM library_cycle_reviews r
+                  WHERE r.cycle_id = c.id AND r.verdict = 'error'
+              ) < {MAX_ERROR_ROWS}
+              AND (
+                  SELECT max(r.reviewed_at) FROM library_cycle_reviews r
+                  WHERE r.cycle_id = c.id AND r.verdict = 'error'
+              ) < $2::timestamptz
+          )
       )
       AND NOT EXISTS (
           SELECT 1 FROM library_cycles nxt
@@ -149,14 +170,21 @@ candidates AS (
             AND (nxt.trigger_at, nxt.id) > (c.trigger_at, c.id)
             AND nxt.start_at <= c.top_at + interval '30 days'
             AND NOT EXISTS (
-                SELECT 1 FROM library_cycle_reviews nr WHERE nr.cycle_id = nxt.id
+                SELECT 1 FROM library_cycle_reviews nr
+                WHERE nr.cycle_id = nxt.id
+                  AND nr.verdict <> 'error'
             )
+            AND (
+                SELECT count(*) FROM library_cycle_reviews nr
+                WHERE nr.cycle_id = nxt.id
+                  AND nr.verdict = 'error'
+            ) < {MAX_ERROR_ROWS}
       )
 )
 SELECT * FROM candidates
 WHERE sym_rank = 1
 ORDER BY trigger_at DESC, id DESC
-LIMIT $2
+LIMIT $3
 """
 
 BARS_SQL = """
@@ -267,7 +295,7 @@ class Pivot:
 @dataclass(frozen=True)
 class ValidationResult:
     valid: bool
-    verdict: str  # "keep" | "adjust" | "reject" | "invalid"
+    verdict: str  # "keep" | "adjust" | "reject" | "invalid" | "error"
     error: str
     reason: str
     new_bounds: dict[str, Any] | None = None
@@ -441,9 +469,9 @@ def build_review_prompt(
         bar = bar_by_time.get(piv.time)
         if bar is not None:
             body_lo, body_hi = min(bar[1], bar[4]), max(bar[1], bar[4])
-            if piv.kind == "L" and piv.price < body_lo * 0.95:
+            if piv.kind == "L" and body_lo > piv.price * WICK_BODY_RATIO:
                 extra += f" (插针，该小时收在 {_fmt_p(bar[4])})"
-            if piv.kind == "H" and piv.price > body_hi * 1.05:
+            if piv.kind == "H" and piv.price > body_hi * WICK_BODY_RATIO:
                 extra += f" (插针，该小时收在 {_fmt_p(bar[4])})"
         piv_lines.append(
             f"P{idx} {piv.kind} {_fmt_t(piv.time)} {_fmt_p(piv.price)}{chg}{extra}"
@@ -956,16 +984,24 @@ async def evaluate_cycle_with_ai(
                 cycle, resp, pivots, bars, neighbours, now=now
             )
             return res, {"response": resp, "validation_error": res.validation_error}
-        except Exception as exc:
+        except json.JSONDecodeError as exc:
             err = f"{type(exc).__name__}: {str(exc)[:180]}"
             res = ValidationResult(False, "invalid", "other", "", validation_error=err)
+            return res, {"exception": err}
+        except Exception as exc:
+            err = f"{type(exc).__name__}: {str(exc)[:180]}"
+            res = ValidationResult(False, "error", "other", "", validation_error=err)
             return res, {"exception": err}
 
     first, meta1 = await _one_call()
     calls.append(meta1)
+    if first.verdict == "error":
+        return first, {"calls": calls, "call_error": True}
     if not first.valid:
         retry, meta2 = await _one_call()
         calls.append(meta2)
+        if retry.verdict == "error":
+            return retry, {"calls": calls, "call_error": True}
         if not retry.valid:
             return retry, {"calls": calls, "retried_invalid": True}
         first = retry
@@ -973,6 +1009,12 @@ async def evaluate_cycle_with_ai(
     if _needs_tiebreaker(cycle, first):
         second, meta_tb = await _one_call()
         calls.append(meta_tb)
+        if second.verdict == "error":
+            return second, {
+                "calls": calls,
+                "call_error": True,
+                "initial_verdict": first.verdict,
+            }
         if not _tiebreaker_agrees(first, second):
             kept = ValidationResult(
                 True,
@@ -1126,12 +1168,22 @@ async def apply_review_decision(
             )
             if cycle is None:
                 return None
-            # Guard against concurrent duplicate review
+            # Guard against concurrent duplicate review (allow retry after 'error')
             existing = await conn.fetchval(
-                "SELECT 1 FROM library_cycle_reviews WHERE cycle_id = $1", cycle_id
+                "SELECT 1 FROM library_cycle_reviews "
+                "WHERE cycle_id = $1 AND verdict <> 'error'",
+                cycle_id,
             )
             if existing is not None:
                 return None
+            if result.verdict == "error":
+                err_count = await conn.fetchval(
+                    "SELECT count(*) FROM library_cycle_reviews "
+                    "WHERE cycle_id = $1 AND verdict = 'error'",
+                    cycle_id,
+                )
+                if err_count >= MAX_ERROR_ROWS:
+                    return None
 
             old_bounds = snapshot_bounds(cycle)
             applied = result.valid and result.verdict in ("keep", "adjust", "reject")
@@ -1207,7 +1259,8 @@ async def reapply_stored_reviews(
                 cycle = await conn.fetchrow(
                     "SELECT * FROM library_cycles "
                     "WHERE symbol = $1 AND direction = 'up' AND trigger_at = $2 "
-                    "AND 'detector' = ANY(sources) FOR UPDATE",
+                    "AND 'detector' = ANY(sources) "
+                    "AND status = 'complete' AND end_at IS NOT NULL FOR UPDATE",
                     rev["symbol"],
                     rev["trigger_at"],
                 )
@@ -1348,9 +1401,12 @@ async def _fetch_wave_inputs(
 ) -> list[tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]]:
     """Read eligible cycles + bounded bars + neighbours in a short read-only tx."""
     cutoff = now_utc - FINAL_DELAY
+    error_retry_before = now_utc - ERROR_RETRY_COOLDOWN
     async with _acquire(db) as conn:
         async with conn.transaction(readonly=True):
-            rows = await conn.fetch(ELIGIBLE_CYCLES_SQL, cutoff, limit)
+            rows = await conn.fetch(
+                ELIGIBLE_CYCLES_SQL, cutoff, error_retry_before, limit
+            )
             items: list[
                 tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]
             ] = []
