@@ -488,10 +488,12 @@ async def bn_db():
     try:
         # Ensure clean bn cycle tables before test
         await conn.execute("SET search_path TO bn, public")
+        await conn.execute("DELETE FROM bn.library_cycle_reviews")
         await cycles_backfill._clear_binance_tables(conn)
         yield conn, okx_symbol, bn_symbols
     finally:
         await conn.execute("SET search_path TO bn, public")
+        await conn.execute("DELETE FROM bn.library_cycle_reviews")
         await cycles_backfill._clear_binance_tables(conn)
         if bn_symbols:
             await conn.execute(
@@ -585,9 +587,9 @@ async def test_binance_live_run_keeps_pre_live_cycles_without_labels(bn_db):
     assert len(matching_open) == 1
     assert matching_open[0]["padding_until"] == win_end.isoformat()
 
-    # Once a later hourly tick advances copied_through >= win_end, it moves into
-    # completed list + detail with window_start/window_end, type_insufficient=True,
-    # and still 0 AI analyses (pre-live).
+    # Once a later hourly tick advances copied_through >= win_end, it stays hidden
+    # from 已完成 until AI cycle_review approves it (keep/adjust), then appears with
+    # window_start/window_end, type_insufficient=True, and still 0 AI analyses.
     await cycles_mod.run(conn, win_end + 16 * timedelta(minutes=1), venue="binance")
     assert (
         await conn.fetchval(
@@ -600,6 +602,21 @@ async def test_binance_live_run_keeps_pre_live_cycles_without_labels(bn_db):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
+        assert (await client.get("/library/cycles", params={"symbol": pre_sym})).json()[
+            "cycles"
+        ] == []
+        assert (await client.get(f"/library/cycles/{row['id']}")).status_code == 404
+
+        await conn.execute(
+            "INSERT INTO bn.library_cycle_reviews "
+            "(cycle_id, symbol, trigger_at, verdict, error, model, "
+            "prompt_version, applied) VALUES "
+            "($1, $2, $3, 'keep', 'none', 'claude-opus-5-5', 'cycle-review-v4', TRUE)",
+            row["id"],
+            pre_sym,
+            row["trigger_at"],
+        )
+
         listed = await client.get("/library/cycles", params={"symbol": pre_sym})
         assert listed.status_code == 200
         items = listed.json()["cycles"]
@@ -1041,6 +1058,24 @@ async def test_binance_7d_case_window_lifecycle_api_and_open_cycles(bn_db):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
+            # Still hidden from 已完成 until reviewed with applied keep/adjust
+            assert (await client.get("/library/cycles")).json()["total"] == 0
+            stats_unrev = (await client.get("/library/cycles/stats")).json()
+            assert stats_unrev["total"] == 0
+            assert stats_unrev["open"]["total"] == 0
+            assert (await client.get(f"/library/cycles/{row['id']}")).status_code == 404
+
+            await conn.execute(
+                "INSERT INTO bn.library_cycle_reviews "
+                "(cycle_id, symbol, trigger_at, verdict, error, model, "
+                "prompt_version, applied) VALUES "
+                "($1, $2, $3, 'keep', 'none', 'claude-opus-5-5', "
+                "'cycle-review-v4', TRUE)",
+                row["id"],
+                sym,
+                row["trigger_at"],
+            )
+
             listed = (await client.get("/library/cycles")).json()
             assert listed["total"] == 1
             assert listed["cycles"][0]["id"] == row["id"]

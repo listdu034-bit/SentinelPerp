@@ -210,6 +210,14 @@ _BINANCE_SINGLE_WIN_JOINS = (
     "SELECT min(hour) AS earliest FROM feature_hourly WHERE symbol = c.symbol"
     ") e ON true\n" + _BINANCE_WIN_JOINS
 )
+_BINANCE_REVIEWED_SQL = (
+    "EXISTS ("
+    "SELECT 1 FROM library_cycle_reviews r "
+    "WHERE r.cycle_id = c.id "
+    "AND r.applied IS TRUE "
+    "AND r.verdict IN ('keep', 'adjust')"
+    ")"
+)
 BINANCE_STATS = f"""
 WITH {BINANCE_EARLIEST_CTE_SQL},
 windowed AS (
@@ -217,6 +225,7 @@ windowed AS (
            c.prior_high_close, c.breakout_at,
            c.rise_pct, c.fall_pct, c.hours_up, c.hours_down,
            win.win_end,
+           {_BINANCE_REVIEWED_SQL} AS reviewed,
            CASE WHEN c.start_at < $1::timestamptz THEN NULL
                 ELSE {CYCLE_TYPE_SQL} END AS type
     FROM library_cycles c
@@ -226,7 +235,10 @@ windowed AS (
 ), completed AS (
     SELECT rise_pct, fall_pct, hours_up, hours_down, end_reason, type
     FROM windowed
-    WHERE status = 'complete' AND end_at IS NOT NULL AND copied_through >= win_end
+    WHERE status = 'complete'
+      AND end_at IS NOT NULL
+      AND copied_through >= win_end
+      AND reviewed
 ), overall AS (
     SELECT count(*) AS total,
            percentile_cont(0.5) WITHIN GROUP (ORDER BY rise_pct) AS median_rise_pct,
@@ -347,6 +359,7 @@ async def list_cycles(
                 WHERE {COMPLETE}
                   AND c.end_at IS NOT NULL
                   AND c.copied_through >= win.win_end
+                  AND {_BINANCE_REVIEWED_SQL}
                   AND ($1::text IS NULL OR position(upper($1) in upper(c.symbol)) > 0)
             )"""
     else:
@@ -538,7 +551,8 @@ async def cycle_detail(
                 {LEGACY}
                 WHERE c.id=$1 AND {COMPLETE}
                   AND c.end_at IS NOT NULL
-                  AND c.copied_through >= win.win_end""",
+                  AND c.copied_through >= win.win_end
+                  AND {_BINANCE_REVIEWED_SQL}""",
             cycle_id,
         )
     else:
@@ -599,12 +613,7 @@ async def regenerate(
                     WHERE c.id=$1 AND {COMPLETE}
                       AND c.end_at IS NOT NULL
                       AND c.copied_through >= win.win_end
-                      AND EXISTS (
-                          SELECT 1 FROM library_cycle_reviews r
-                          WHERE r.cycle_id = c.id
-                            AND r.applied IS TRUE
-                            AND r.verdict IN ('keep', 'adjust')
-                      )
+                      AND {_BINANCE_REVIEWED_SQL}
                 )""",
             cycle_id,
         )
