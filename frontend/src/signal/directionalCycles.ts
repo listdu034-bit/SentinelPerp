@@ -316,15 +316,15 @@ export interface CycleBarsColumns {
   l: (number | null)[];
   c: (number | null)[];
   volume_usd: (number | null)[];
-  buy_volume_usd: (number | null)[];
-  sell_volume_usd: (number | null)[];
+  buy_volume_usd?: (number | null)[];
+  sell_volume_usd?: (number | null)[];
   oi_usd: (number | null)[];
   funding_bps: (number | null)[];
   account_ls: (number | null)[];
   top_position_ls: (number | null)[];
   long_liq_usd: (number | null)[];
   short_liq_usd: (number | null)[];
-  is_final: boolean[];
+  is_final?: boolean[];
 }
 
 export interface CycleBarsResponse {

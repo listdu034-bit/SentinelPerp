@@ -901,8 +901,12 @@ it('shows 等待补足 7 天 badge on open tab rows with padding_until only', as
 
 it('renders CycleBarsChart timeframe buttons, switches tf, and displays the Beijing date line', async () => {
   mock.onGet('/library/cycles/1').reply(200, { ...detail, venue: 'binance' });
+  let resolve1m!: (value: [number, CycleBarsResponse]) => void;
   mock.onGet('/library/cycles/1/bars').reply(config => {
     const tf = (config.params?.tf as BarTf | undefined) ?? '1h';
+    if (tf === '1m') {
+      return new Promise(resolve => { resolve1m = resolve; });
+    }
     if (tf === '1d') {
       return [
         200,
@@ -954,9 +958,12 @@ it('renders CycleBarsChart timeframe buttons, switches tf, and displays the Beij
     );
   });
 
-  // Switch to 1分钟
+  // Switch to 1分钟 -> shows dedicated 1m loading message while pending
   fireEvent.click(screen.getByRole('button', { name: '1分钟' }));
+  expect(await screen.findByText('正在加载 1 分钟数据…')).toBeTruthy();
+  resolve1m([200, makeBarsResponse({ tf: '1m' })]);
   await waitFor(() => {
+    expect(screen.queryByText('正在加载 1 分钟数据…')).toBeNull();
     expect(
       mock.history.get.filter(r => r.url === '/library/cycles/1/bars').at(-1)?.params,
     ).toEqual({ tf: '1m' });
