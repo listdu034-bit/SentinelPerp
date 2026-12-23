@@ -58,6 +58,28 @@ VERDICT_JSON_SCHEMA: dict[str, Any] = {
     },
 }
 
+SYNTHESIS_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["lessons"],
+    "properties": {
+        "lessons": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["text", "replaces_lesson_id", "why"],
+                "properties": {
+                    "text": {"type": "string", "maxLength": 100},
+                    "replaces_lesson_id": {"type": ["integer", "null"]},
+                    "why": {"type": "string"},
+                },
+            },
+        }
+    },
+}
+
 _LIMIT_PATTERNS = (
     "usage limit",
     "rate limit",
@@ -85,12 +107,14 @@ def is_subscription_limit(text: str) -> bool:
     return any(pat in low for pat in _LIMIT_PATTERNS)
 
 
-def extract_verdict_object(
+def extract_json_object(
     stdout_text: str,
+    *,
+    direct_keys: tuple[str, ...] = ("verdict", "error"),
 ) -> tuple[dict[str, Any] | None, str | None, bool, bool]:
     """Parse `claude -p --output-format json --json-schema ...` output.
 
-    Returns (verdict_dict, error_message, envelope_is_error, is_valid_json_envelope).
+    Returns (payload_dict, error_message, envelope_is_error, is_valid_json_envelope).
     """
     raw = stdout_text.strip()
     if not raw:
@@ -112,8 +136,8 @@ def extract_verdict_object(
     if isinstance(structured, dict):
         return structured, None, False, True
 
-    # 2) Direct verdict object (if CLI returned raw verdict JSON)
-    if "verdict" in envelope and "error" in envelope:
+    # 2) Direct payload object (if CLI returned raw structured JSON)
+    if direct_keys and all(key in envelope for key in direct_keys):
         return envelope, None, False, True
 
     # 3) Fallback: parse envelope["result"] JSON text (strip optional markdown fences)
@@ -131,12 +155,21 @@ def extract_verdict_object(
     return None, "missing structured_output/result in claude envelope", False, True
 
 
+def extract_verdict_object(
+    stdout_text: str,
+) -> tuple[dict[str, Any] | None, str | None, bool, bool]:
+    """Parse verdict JSON from `claude -p` envelope."""
+    return extract_json_object(stdout_text, direct_keys=("verdict", "error"))
+
+
 def build_claude_command(
     *,
     claude_bin: str,
     model: str,
     system_prompt: str,
+    json_schema: dict[str, Any] | None = None,
 ) -> list[str]:
+    schema = VERDICT_JSON_SCHEMA if json_schema is None else json_schema
     return [
         claude_bin,
         "-p",
@@ -145,7 +178,7 @@ def build_claude_command(
         "--output-format",
         "json",
         "--json-schema",
-        json.dumps(VERDICT_JSON_SCHEMA, separators=(",", ":"), ensure_ascii=False),
+        json.dumps(schema, separators=(",", ":"), ensure_ascii=False),
         "--system-prompt",
         system_prompt,
         "--tools",
@@ -239,16 +272,20 @@ async def run_one(
     verdict, err, envelope_is_error, is_json_envelope = extract_verdict_object(
         stdout_text
     )
+    prompt_version = item.get("prompt_version")
     if verdict is not None and proc.returncode == 0:
         _log(
             f"done cycle_id={cycle_id} symbol={symbol} "
             f"verdict={verdict.get('verdict')} error={verdict.get('error')}"
         )
-        return {
+        out_item: dict[str, Any] = {
             "cycle_id": cycle_id,
             "response": verdict,
             "model": model_label,
-        }, False
+        }
+        if prompt_version:
+            out_item["prompt_version"] = str(prompt_version)
+        return out_item, False
 
     # Only scan stderr, an explicit is_error envelope message, or plain non-JSON
     # stdout error text — never scan the full JSON envelope (token counts / IDs).
@@ -277,7 +314,89 @@ async def run_one(
         "cycle_id": cycle_id,
         "error": f"claude_error(rc={proc.returncode}): {detail}"[:200],
         "model": model_label,
+        **({"prompt_version": str(prompt_version)} if prompt_version else {}),
     }, False
+
+
+async def run_synthesis(
+    item: dict[str, Any],
+    *,
+    claude_bin: str = "claude",
+    model: str = DEFAULT_MODEL,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> tuple[dict[str, Any] | None, bool]:
+    """Run one lesson-synthesis prompt via `claude -p` with synthesis JSON schema."""
+    model_label = f"{model}{MODEL_LABEL_SUFFIX}"
+    schema = item.get("json_schema")
+    if not isinstance(schema, dict):
+        schema = SYNTHESIS_JSON_SCHEMA
+    cmd = build_claude_command(
+        claude_bin=claude_bin,
+        model=model,
+        system_prompt=str(item["system_prompt"]),
+        json_schema=schema,
+    )
+    _log("start lessons_synthesis")
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd="/tmp",
+            env=_subprocess_env(),
+        )
+    except OSError as exc:
+        _log(f"synthesis_spawn_failed detail={type(exc).__name__}: {exc}")
+        return None, False
+
+    try:
+        stdout_b, stderr_b = await asyncio.wait_for(
+            proc.communicate(str(item["user_prompt"]).encode("utf-8")),
+            timeout=timeout,
+        )
+    except TimeoutError:
+        proc.kill()
+        await proc.communicate()
+        _log(f"synthesis_timeout after {timeout:.0f}s")
+        return None, False
+
+    stdout_text = stdout_b.decode("utf-8", errors="replace")
+    stderr_text = stderr_b.decode("utf-8", errors="replace")
+
+    payload, err, envelope_is_error, is_json_envelope = extract_json_object(
+        stdout_text, direct_keys=("lessons",)
+    )
+    if (
+        payload is not None
+        and proc.returncode == 0
+        and isinstance(payload.get("lessons"), list)
+    ):
+        _log(f"done lessons_synthesis proposed={len(payload['lessons'])}")
+        return {
+            "lessons": payload["lessons"],
+            "trigger": item.get("trigger"),
+            "model": model_label,
+        }, False
+
+    limit_sources = [stderr_text]
+    if envelope_is_error and err is not None:
+        limit_sources.append(err)
+    elif not is_json_envelope and stdout_text.strip():
+        limit_sources.append(stdout_text)
+
+    if any(is_subscription_limit(src) for src in limit_sources):
+        snippet = (err or stderr_text or stdout_text).strip().replace("\n", " ")[:200]
+        _log(f"synthesis_subscription_limit detail={snippet}")
+        return None, True
+
+    detail = (
+        err
+        or stderr_text.strip().replace("\n", " ")[:200]
+        or f"claude exited with code {proc.returncode}"
+    )
+    _log(f"synthesis_failed rc={proc.returncode} detail={detail}")
+    return None, False
 
 
 async def process_batch(
@@ -339,11 +458,37 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
         default="claude",
         help="path to claude CLI binary (default: claude)",
     )
+    parser.add_argument(
+        "--synthesize",
+        action="store_true",
+        help="read ONE synthesis JSON prompt from stdin and print candidate JSON",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = arguments(argv)
+    if args.synthesize:
+        raw = sys.stdin.read().strip()
+        if not raw:
+            return 0
+        item = json.loads(raw)
+        candidate, hit_limit = asyncio.run(
+            run_synthesis(
+                item,
+                claude_bin=args.claude_bin,
+                model=args.model,
+                timeout=args.timeout,
+            )
+        )
+        if hit_limit:
+            return EXIT_RATE_LIMITED
+        if candidate is None:
+            return 1
+        sys.stdout.write(json.dumps(candidate, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+        return 0
+
     items = [json.loads(line) for line in sys.stdin if line.strip()]
     if not items:
         return 0
