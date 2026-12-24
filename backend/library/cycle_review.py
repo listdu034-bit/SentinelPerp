@@ -67,7 +67,7 @@ log = structlog.get_logger(__name__)
 LOCK = 420231
 REVIEW_MODEL = "deepseek-v4-pro"
 CLAUDE_REVIEW_MODEL = "claude-opus-5-5 (claude-code)"
-PROMPT_VERSION = "cycle-review-v5"
+PROMPT_VERSION = "cycle-review-v6"
 REVIEW_TIMEOUT_SECONDS = 420.0
 TICK_BUDGET_SECONDS = 300.0
 CLAIM_LEASE_DURATION = timedelta(minutes=30)
@@ -86,6 +86,9 @@ WINDOW_PAD = 5 * DAY
 CONTEXT_LOOKBACK = 30 * DAY
 REBOUND_LOOKBACK = 7 * DAY
 REBOUND_MIN_PRIOR_BARS = 72
+PRIOR_14D_LOOKBACK = 14 * DAY
+PRIOR_14D_RATIO = 1.15
+PRIOR_14D_MAX_RISE_PCT = 50.0
 ZIGZAG_THRESHOLD = 0.07
 SNAP_TOLERANCE = timedelta(hours=2)
 MATERIAL_TIME = timedelta(hours=4)
@@ -330,6 +333,31 @@ SET claimed_until = EXCLUDED.claimed_until,
 WHERE library_cycle_review_claims.claimed_until IS NULL
    OR library_cycle_review_claims.claimed_until <= $3::timestamptz
 RETURNING attempts, stage
+"""
+
+CLAIM_REREVIEW_CYCLE_SQL = """
+INSERT INTO library_cycle_review_claims (
+    cycle_id, claimed_until, attempts, stage, state, updated_at
+) VALUES ($1, $2, 0, 'initial', '{"force_rereview": true}'::jsonb, now())
+ON CONFLICT (cycle_id) DO UPDATE
+SET claimed_until = EXCLUDED.claimed_until,
+    state = coalesce(library_cycle_review_claims.state, '{}'::jsonb)
+        || '{"force_rereview": true}'::jsonb,
+    updated_at = now()
+WHERE library_cycle_review_claims.claimed_until IS NULL
+   OR library_cycle_review_claims.claimed_until <= $3::timestamptz
+RETURNING attempts, stage
+"""
+
+TARGET_CYCLES_SQL = """
+SELECT c.*
+FROM library_cycles c
+WHERE c.id = ANY($1::bigint[])
+  AND c.direction = 'up'
+  AND c.status = 'complete'
+  AND c.end_at IS NOT NULL
+ORDER BY array_position($1::bigint[], c.id)
+LIMIT $2
 """
 
 REQUEUE_CLAIM_SQL = """
@@ -725,10 +753,16 @@ def build_review_prompt(
     e_idx = nearest_pivot(pivots, end_at, "L")
     top_price = float(cycle.get("top_price") or cycle["extreme_price"])
     low_price = float(cycle["low_price"])
-    rise_pct = float(
-        cycle.get("rise_pct") or (top_price / float(cycle["start_price"]) - 1) * 100
+    rise_pct = (
+        float(cycle["rise_pct"])
+        if cycle.get("rise_pct") is not None
+        else (top_price / float(cycle["start_price"]) - 1) * 100
     )
-    fall_pct = float(cycle.get("fall_pct") or (1 - low_price / top_price) * 100)
+    fall_pct = (
+        float(cycle["fall_pct"])
+        if cycle.get("fall_pct") is not None
+        else (1 - low_price / top_price) * 100
+    )
 
     cur = (
         f"程序当前划分：起涨 {_fmt_t(start_at)} {_fmt_p(cycle['start_price'])}"
@@ -739,6 +773,8 @@ def build_review_prompt(
         f"（≈P{e_idx + 1 if e_idx is not None else '?'}），"
         f"涨幅 {rise_pct:.0f}%，跌幅 {fall_pct:.0f}%"
     )
+    prior_14d_note = _prior_14d_context_note(start_at, top_at, rise_pct, bars)
+    prior_14d_block = f"\n\n{prior_14d_note}" if prior_14d_note else ""
 
     nb_lines: list[str] = []
     for nb in neighbours:
@@ -808,7 +844,7 @@ def build_review_prompt(
     coin = str(cycle["symbol"]).removesuffix("-USDT-SWAP")
     user = (
         f"币种 {coin}，数据范围 {range_str}。\n"
-        f"{cur}{nb_block}{feedback_block}{few_shot_block}{far_block}\n\n"
+        f"{cur}{prior_14d_block}{nb_block}{feedback_block}{few_shot_block}{far_block}\n\n"
         "转折点：\n"
         + "\n".join(piv_lines)
         + "\n\n4 小时 K 线（时间 开 高 低 收）：\n"
@@ -849,6 +885,45 @@ def _non_wick_high(bar: tuple[datetime, float, float, float, float]) -> float:
 def _non_wick_low(bar: tuple[datetime, float, float, float, float]) -> float:
     """Non-wick low extreme: lower-wick bars contribute min(open, close)."""
     return min(bar[1], bar[4]) if _is_lower_wick(bar) else bar[3]
+
+
+def _is_wick_bar(bar: tuple[datetime, float, float, float, float]) -> bool:
+    """True when an hourly bar is either an upper-wick or lower-wick spike."""
+    return _is_upper_wick(bar) or _is_lower_wick(bar)
+
+
+def _prior_14d_context_note(
+    start_at: datetime,
+    top_at: datetime,
+    rise_pct: float,
+    bars: Sequence[tuple[datetime, float, float, float, float]],
+) -> str:
+    """Soft hint when 14d non-wick prior close >= 1.15x top close and rise < 50%."""
+    if not math.isfinite(rise_pct) or rise_pct >= PRIOR_14D_MAX_RISE_PCT:
+        return ""
+    prior_lo = start_at - PRIOR_14D_LOOKBACK
+    prior_bars = [
+        b for b in bars if prior_lo <= b[0] < start_at and not _is_wick_bar(b)
+    ]
+    if not prior_bars:
+        return ""
+    rise_bars = [b for b in bars if start_at <= b[0] <= top_at]
+    if not rise_bars:
+        return ""
+    rise_non_wick = [b for b in rise_bars if not _is_wick_bar(b)]
+    top_close = max(b[4] for b in (rise_non_wick or rise_bars))
+    if top_close <= 0:
+        return ""
+    prior_hi = max(b[4] for b in prior_bars)
+    if prior_hi < top_close * PRIOR_14D_RATIO * (1.0 - 1e-12):
+        return ""
+    pct_above = (prior_hi / top_close - 1.0) * 100.0
+    return (
+        f"14-day prior high close {_fmt_p(prior_hi)} is {pct_above:.0f}% above "
+        "this cycle's top; the rise may be a dead-cat bounce inside a longer "
+        "downtrend; judge with the 30-day context "
+        "(reject if it is a bounce, keep if it is an independent pump)."
+    )
 
 
 def _check_rebound_rule(
@@ -1690,6 +1765,7 @@ async def apply_review_decision(
     model: str = REVIEW_MODEL,
     prompt_version: str = PROMPT_VERSION,
     venue: str = "binance",
+    allow_rereview: bool = False,
 ) -> dict[str, Any] | None:
     """Apply verdict + record audit row in ONE short transaction under cycles.LOCK."""
     through = final_minute(now)
@@ -1707,9 +1783,9 @@ async def apply_review_decision(
                 "ORDER BY id DESC LIMIT 1 FOR UPDATE",
                 cycle_id,
             )
-            # Guard against concurrent duplicate review (allow retry after 'error'
-            # or re-review while an unresolved user feedback row exists).
-            if open_user_fb is None:
+            # Guard against concurrent duplicate review (allow retry after 'error',
+            # unresolved user feedback re-review, or explicit targeted re-review).
+            if open_user_fb is None and not allow_rereview:
                 existing = await conn.fetchval(
                     "SELECT 1 FROM library_cycle_reviews "
                     "WHERE cycle_id = $1 AND verdict <> 'error'",
@@ -1727,6 +1803,26 @@ async def apply_review_decision(
                         cycle_id,
                         open_user_fb["created_at"],
                     )
+                elif allow_rereview:
+                    last_non_err_at = await conn.fetchval(
+                        "SELECT max(reviewed_at) FROM library_cycle_reviews "
+                        "WHERE cycle_id = $1 AND verdict <> 'error'",
+                        cycle_id,
+                    )
+                    if last_non_err_at is not None:
+                        err_count = await conn.fetchval(
+                            "SELECT count(*) FROM library_cycle_reviews "
+                            "WHERE cycle_id = $1 AND verdict = 'error' "
+                            "AND reviewed_at >= $2",
+                            cycle_id,
+                            last_non_err_at,
+                        )
+                    else:
+                        err_count = await conn.fetchval(
+                            "SELECT count(*) FROM library_cycle_reviews "
+                            "WHERE cycle_id = $1 AND verdict = 'error'",
+                            cycle_id,
+                        )
                 else:
                     err_count = await conn.fetchval(
                         "SELECT count(*) FROM library_cycle_reviews "
@@ -1772,7 +1868,7 @@ async def apply_review_decision(
             )
             new_bounds_out: dict[str, Any] | None = None
 
-            if open_user_fb is not None and applied:
+            if (open_user_fb is not None or allow_rereview) and applied:
                 # Preserve immutable prior review rows while superseding applied flag.
                 await conn.execute(
                     "UPDATE library_cycle_reviews SET applied = FALSE "
@@ -2172,20 +2268,46 @@ def _deserialize_validation_result(raw: Mapping[str, Any]) -> ValidationResult:
     )
 
 
+def parse_cycle_ids(raw: str | None) -> list[int] | None:
+    """Parse a comma-separated list of positive cycle IDs preserving order."""
+    if raw is None:
+        return None
+    parts = [part.strip() for part in raw.split(",")]
+    ids: list[int] = []
+    seen: set[int] = set()
+    for part in parts:
+        if not part:
+            continue
+        try:
+            cid = int(part)
+        except ValueError as exc:
+            raise ValueError(f"invalid cycle id: {part!r}") from exc
+        if cid <= 0:
+            raise ValueError(f"cycle id must be positive: {cid}")
+        if cid not in seen:
+            seen.add(cid)
+            ids.append(cid)
+    if not ids:
+        raise ValueError("at least one cycle id is required")
+    return ids
+
+
 async def export_review_tasks(
     db: Any,
     limit: int,
     *,
+    cycle_ids: Sequence[int] | None = None,
     now: datetime | None = None,
     lease_duration: timedelta = CLAIM_LEASE_DURATION,
 ) -> list[dict[str, Any]]:
-    """Claim up to N eligible cycles with a lease and build prompts (no AI calls)."""
+    """Claim up to N eligible (or targeted) cycles with a lease and build prompts."""
     if limit <= 0:
         return []
     now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
     cutoff = now_utc - FINAL_DELAY
     error_retry_before = now_utc - ERROR_RETRY_COOLDOWN
     lease_until = now_utc + lease_duration
+    target_ids = [int(cid) for cid in cycle_ids] if cycle_ids else None
     exported: list[dict[str, Any]] = []
 
     async with _acquire(db) as conn:
@@ -2198,13 +2320,18 @@ async def export_review_tasks(
             effective_prompt_version = compute_prompt_version(
                 PROMPT_VERSION, active_lessons
             )
-            rows = await conn.fetch(
-                ELIGIBLE_CYCLES_SQL, cutoff, error_retry_before, [], now_utc, limit
-            )
+            if target_ids is not None:
+                rows = await conn.fetch(TARGET_CYCLES_SQL, target_ids, limit)
+                claim_sql = CLAIM_REREVIEW_CYCLE_SQL
+            else:
+                rows = await conn.fetch(
+                    ELIGIBLE_CYCLES_SQL, cutoff, error_retry_before, [], now_utc, limit
+                )
+                claim_sql = CLAIM_CYCLE_SQL
             for row in rows:
                 cycle = dict(row)
                 claim = await conn.fetchrow(
-                    CLAIM_CYCLE_SQL, cycle["id"], lease_until, now_utc
+                    claim_sql, cycle["id"], lease_until, now_utc
                 )
                 if claim is None:
                     continue
@@ -2256,7 +2383,7 @@ async def export_review_tasks(
                         "prompt_version": effective_prompt_version,
                         "attempt": int(claim["attempts"]) + 1,
                         "stage": str(claim["stage"]),
-                        "is_rereview": uf_row is not None,
+                        "is_rereview": uf_row is not None or target_ids is not None,
                     }
                 )
     return exported
@@ -2266,6 +2393,7 @@ async def apply_exported_responses(
     db: Any,
     items: Sequence[Mapping[str, Any]],
     *,
+    allow_rereview_ids: set[int] | None = None,
     now: datetime | None = None,
     model: str = CLAUDE_REVIEW_MODEL,
     venue: str = "binance",
@@ -2307,11 +2435,29 @@ async def apply_exported_responses(
                 "WHERE cycle_id = $1 AND source = 'user' AND resolved_at IS NULL",
                 cycle_id,
             )
+            claim = await conn.fetchrow(
+                "SELECT attempts, stage, state FROM library_cycle_review_claims "
+                "WHERE cycle_id = $1",
+                cycle_id,
+            )
+            raw_state = claim["state"] if claim is not None else {}
+            state = (
+                json.loads(raw_state)
+                if isinstance(raw_state, str)
+                else (dict(raw_state) if isinstance(raw_state, Mapping) else {})
+            )
+            force_rereview = bool(state.get("force_rereview")) or (
+                allow_rereview_ids is not None and cycle_id in allow_rereview_ids
+            )
             if (
                 cycle_row is None
                 or cycle_row["status"] != "complete"
                 or cycle_row["end_at"] is None
-                or (existing_non_err is not None and has_open_user_fb is None)
+                or (
+                    existing_non_err is not None
+                    and has_open_user_fb is None
+                    and not force_rereview
+                )
             ):
                 await conn.execute(DELETE_CLAIM_SQL, cycle_id)
                 skipped += 1
@@ -2319,21 +2465,10 @@ async def apply_exported_responses(
                 continue
 
             cycle = dict(cycle_row)
-            claim = await conn.fetchrow(
-                "SELECT attempts, stage, state FROM library_cycle_review_claims "
-                "WHERE cycle_id = $1",
-                cycle_id,
-            )
             bar_rows, nb_rows = await _load_cycle_context(conn, cycle, now_utc)
 
         prev_attempts = int(claim["attempts"]) if claim is not None else 0
         stage = str(claim["stage"]) if claim is not None else "initial"
-        raw_state = claim["state"] if claim is not None else {}
-        state = (
-            json.loads(raw_state)
-            if isinstance(raw_state, str)
-            else (dict(raw_state) if isinstance(raw_state, Mapping) else {})
-        )
         calls: list[dict[str, Any]] = list(state.get("calls") or [])
         attempt_num = prev_attempts + 1
 
@@ -2353,6 +2488,7 @@ async def apply_exported_responses(
                 model=item_model,
                 prompt_version=item_prompt_version,
                 venue=venue,
+                allow_rereview=force_rereview,
             )
             if row is not None:
                 applied += 1
@@ -2432,7 +2568,9 @@ async def apply_exported_responses(
                 )
         elif not res.valid:
             if stage == "initial" and attempt_num < MAX_EXTERNAL_ATTEMPTS:
-                next_state = {"calls": calls}
+                next_state: dict[str, Any] = {"calls": calls}
+                if force_rereview:
+                    next_state["force_rereview"] = True
                 async with _acquire(db) as conn:
                     await conn.execute(
                         REQUEUE_CLAIM_SQL,
@@ -2460,6 +2598,8 @@ async def apply_exported_responses(
                 "calls": calls,
                 "first": _serialize_validation_result(res),
             }
+            if force_rereview:
+                next_state["force_rereview"] = True
             async with _acquire(db) as conn:
                 await conn.execute(
                     REQUEUE_CLAIM_SQL,
@@ -2492,6 +2632,7 @@ async def apply_exported_responses(
             model=item_model,
             prompt_version=item_prompt_version,
             venue=venue,
+            allow_rereview=force_rereview,
         )
         if row is not None:
             applied += 1
@@ -3070,6 +3211,15 @@ def arguments(argv: Sequence[str] | None = None):
         help="claim up to N eligible cycles with a 30m lease and print JSONL prompts",
     )
     parser.add_argument(
+        "--cycle-ids",
+        default=None,
+        metavar="IDS",
+        help=(
+            "comma-separated cycle IDs to target for re-review with the current "
+            "prompt (used with --export and/or --apply-responses, or alone to export)"
+        ),
+    )
+    parser.add_argument(
         "--apply-responses",
         action="store_true",
         help="read JSONL model responses from stdin, validate, and apply (no AI)",
@@ -3151,7 +3301,19 @@ def _load_json_arg(raw: str | None) -> dict[str, Any]:
 
 async def main(argv: Sequence[str] | None = None) -> int:
     args = arguments(argv)
-    if args.export is not None:
+    target_ids = parse_cycle_ids(args.cycle_ids)
+    export_only_targets = (
+        target_ids is not None
+        and args.export is None
+        and not args.apply_responses
+        and not args.lessons_export
+        and not args.lessons_replay_export
+        and not args.lessons_apply_replay
+        and not args.recheck
+        and not args.backfill_feedback
+        and not args.backlog
+    )
+    if args.export is not None or export_only_targets:
         app_name = "cycle_review_export"
     elif args.apply_responses:
         app_name = "cycle_review_apply"
@@ -3177,14 +3339,21 @@ async def main(argv: Sequence[str] | None = None) -> int:
         },
     )
     try:
-        if args.export is not None:
-            tasks = await export_review_tasks(pool, args.export)
+        if args.export is not None or export_only_targets:
+            export_limit = (
+                args.export if args.export is not None else len(target_ids or ())
+            )
+            tasks = await export_review_tasks(pool, export_limit, cycle_ids=target_ids)
             for task in tasks:
                 print(json.dumps(task, ensure_ascii=False))
             return 0
         if args.apply_responses:
             items = [json.loads(line) for line in sys.stdin if line.strip()]
-            report = await apply_exported_responses(pool, items)
+            report = await apply_exported_responses(
+                pool,
+                items,
+                allow_rereview_ids=set(target_ids) if target_ids else None,
+            )
             print(json.dumps(report, indent=2, ensure_ascii=False))
             return 0
         if args.lessons_export:
