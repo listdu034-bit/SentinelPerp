@@ -1117,13 +1117,17 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     assert by_sym[s_norm]["long_rule_signals"] == []
 
     # 7) EXPLAIN confirms indexed scans on shadow_bars15, market_features_1m,
-    #    and partial indexes on shadow_signal_events.
+    #    and partial indexes on shadow_signal_events (and no 30d state SQL).
+    assert not hasattr(ss, "STATE_METRICS_SQL")
     async with conn.transaction(readonly=True):
         await conn.execute("SET LOCAL enable_seqscan = off")
-        p_state = "\n".join(
+        p_load = "\n".join(
             r[0]
             for r in await conn.fetch(
-                f"EXPLAIN {ss.STATE_METRICS_SQL}", [s_keg, s_top], tb_now
+                f"EXPLAIN {ss.LOAD_BARS15_SQL}",
+                [s_keg, s_top],
+                tb_now - BAR15,
+                tb_now,
             )
         )
         p_recent = "\n".join(
@@ -1144,9 +1148,8 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
                 f"EXPLAIN {ss.PENDING_PAIRED_SQL}", mark + 4 * DAY, 50
             )
         )
-    assert "Index Scan" in p_state or "Index Only Scan" in p_state
-    assert "shadow_bars15_pkey" in p_state
-    assert "array_agg" not in ss.STATE_METRICS_SQL.lower()
+    assert "Index Scan" in p_load or "Index Only Scan" in p_load
+    assert "shadow_bars15_pkey" in p_load
     assert "Index Scan" in p_recent or "Index Only Scan" in p_recent
     assert "idx_shadow_signal_events_pending_outcome" in p_pending
     assert "idx_shadow_signal_events_pending_paired" in p_paired
@@ -1269,30 +1272,26 @@ LEFT JOIN dv7_agg d7 ON d7.symbol = cur.symbol
 """
 
 
-def _iter_plan_nodes(node: dict):
-    yield node
-    for child in node.get("Plans", ()):
-        yield from _iter_plan_nodes(child)
-
-
-async def test_db_state_metrics_sql_parity_plan_and_per_mark_cache(shadow_db):
-    """Optimized STATE_METRICS_SQL matches legacy SQL, avoids sorts, caches per mark."""
+async def test_db_state_metrics_in_memory_parity_incremental_and_cache(shadow_db):
+    """In-memory numpy store matches legacy SQL, appends incrementally, caches/mark."""
     conn, symbols = shadow_db
     tag = uuid4().hex[:6].upper()
     s_full = f"SFUL{tag}-USDT-SWAP"
     s_gap = f"SGAP{tag}-USDT-SWAP"
     s_empty = f"SEMP{tag}-USDT-SWAP"
-    symbols.extend([s_full, s_gap, s_empty])
+    s_new = f"SNEW{tag}-USDT-SWAP"
+    symbols.extend([s_full, s_gap, s_empty, s_new])
 
     mark = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
     tb_now = mark - BAR15
-    total_bars = 30 * 96
+    # Seed 32 days + 1 expired bar so pruning (>32d) is verified on incremental tick.
+    total_bars = 32 * 96 + 1
     start_tb = tb_now - (total_bars - 1) * BAR15
 
     bar_rows: list[tuple] = []
     for i in range(total_bars):
         tb = start_tb + i * BAR15
-        # s_full: complete 30d with acc ties, varying vol_usd, and <15 valid_mins gaps
+        # s_full: complete history with acc ties, varying vol_usd, <15 valid_mins gaps
         c_f = 100.0 + (i % 40) * 0.5
         acc_f = 0.8 + (i % 15) * 0.05
         vol_f = 15_000.0 + (i % 96) * 250.0
@@ -1314,8 +1313,8 @@ async def test_db_state_metrics_sql_parity_plan_and_per_mark_cache(shadow_db):
             )
         )
 
-        # s_gap: missing tb_now bar (tests b0/b1 fallback to tb_now - 15m),
-        # frh only present >= 5h ago (within 600m), oic only present at tb_now - 24h15m.
+        # s_gap: missing tb_now bar (tests fallback to tb_now - 15m),
+        # frh only present >= 5h ago (within 600m), oic missing at tb_now - 24h.
         if tb == tb_now:
             continue
         c_g = 50.0 + (i % 20) * 0.25
@@ -1340,10 +1339,14 @@ async def test_db_state_metrics_sql_parity_plan_and_per_mark_cache(shadow_db):
         r["symbol"]: dict(r)
         for r in await conn.fetch(LEGACY_STATE_METRICS_SQL, test_syms, tb_now)
     }
-    new_rows = {
-        r["symbol"]: dict(r)
-        for r in await conn.fetch(ss.STATE_METRICS_SQL, test_syms, tb_now)
-    }
+
+    # 1) Cold start loads once in memory & matches legacy SQL column-for-column
+    store = ss.Bars15Store()
+    sync1 = await store.sync(conn, test_syms, tb_now)
+    assert sync1["mode"] == "full"
+    assert sync1["queries"] == 1
+    assert store.by_sym[s_full].tb.size == 32 * 96  # expired bar >32d excluded
+    new_rows = {r["symbol"]: r for r in store.compute_state_rows(test_syms, tb_now)}
 
     assert set(new_rows) == {s_full, s_gap}
     assert set(new_rows) == set(old_rows)
@@ -1355,29 +1358,60 @@ async def test_db_state_metrics_sql_parity_plan_and_per_mark_cache(shadow_db):
             else:
                 assert got == exp, (sym, col)
 
-    # Plan verification: NO array_agg in SQL, uses shadow_bars15_pkey, and WindowAgg
-    # streams directly from PK order with NO Sort child node.
-    assert "array_agg" not in ss.STATE_METRICS_SQL.lower()
-    async with conn.transaction(readonly=True):
-        await conn.execute("SET LOCAL enable_seqscan = off")
-        plan_json = json.loads(
-            await conn.fetchval(
-                f"EXPLAIN (FORMAT JSON) {ss.STATE_METRICS_SQL}", test_syms, tb_now
-            )
-        )
-    root = plan_json[0]["Plan"]
-    nodes = list(_iter_plan_nodes(root))
-    assert any(n.get("Index Name") == "shadow_bars15_pkey" for n in nodes)
-    window_nodes = [n for n in nodes if n.get("Node Type") == "WindowAgg"]
-    assert window_nodes, "expected WindowAgg for 8d dv24 running sums"
-    for wn in window_nodes:
-        child_types = [c.get("Node Type") for c in wn.get("Plans", ())]
-        assert "Sort" not in child_types, f"WindowAgg must not Sort: {child_types}"
+    # 2) Incremental append on next 15-min bar: fetches ONLY new bars (NOT 30d),
+    #    drops bars older than 32d, and still matches legacy SQL verbatim.
+    tb_next = tb_now + BAR15
+    await conn.executemany(
+        """
+        INSERT INTO bn.shadow_bars15 (
+            symbol, tb, c, h, l, vol_usd, acc, frh, oic, valid_mins
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        """,
+        [
+            (s_full, tb_next, 125.0, 127.0, 123.0, 22_000.0, 0.90, -0.7, 1650.0, 15),
+            (s_gap, tb_next, 56.0, 57.0, 55.0, 9_500.0, 1.20, -0.8, 505.0, 15),
+        ],
+    )
+    sync2 = await store.sync(conn, test_syms, tb_next)
+    assert sync2["mode"] == "incremental"
+    assert sync2["rows"] == 2  # ONLY the 2 newly appended bars!
+    assert sync2["queries"] == 1
+    assert store.by_sym[s_full].tb.size == 32 * 96  # oldest bar pruned at 32d
+    assert store.by_sym[s_full].tb[0] > int((tb_next - 32 * DAY).timestamp())
 
-    # Per-mark cache: 1st call executes SQL; 2nd call at same mark skips DB entirely;
-    # next 15-min mark refreshes and bounds cache size.
+    old_next = {
+        r["symbol"]: dict(r)
+        for r in await conn.fetch(LEGACY_STATE_METRICS_SQL, test_syms, tb_next)
+    }
+    new_next = {r["symbol"]: r for r in store.compute_state_rows(test_syms, tb_next)}
+    assert set(new_next) == set(old_next)
+    for sym in (s_full, s_gap):
+        for col, exp in old_next[sym].items():
+            got = new_next[sym][col]
+            if isinstance(exp, float):
+                assert got == pytest.approx(exp, rel=1e-12, abs=1e-12), (sym, col)
+            else:
+                assert got == exp, (sym, col)
+
+    # 3) Symbol list change: adding s_new loads ONLY s_new; removing s_gap prunes it.
+    await conn.execute(
+        """
+        INSERT INTO bn.shadow_bars15 (
+            symbol, tb, c, h, l, vol_usd, acc, frh, oic, valid_mins
+        ) VALUES ($1, $2, 10.0, 10.5, 9.5, 1000.0, 1.0, -0.1, 100.0, 15)
+        """,
+        s_new,
+        tb_next,
+    )
+    sync3 = await store.sync(conn, [s_full, s_new], tb_next)
+    assert sync3["rows"] == 1  # ONLY s_new fetched
+    assert s_new in store.by_sym
+    assert s_gap not in store.by_sym
+
+    # 4) Per-mark cache + module store: 2nd call at same mark skips DB entirely;
+    #    subsequent marks do ONLY 1-bar incremental fetches and bound cache size.
     ss.clear_state_cache()
-    fetch_calls = 0
+    fetch_logs: list[tuple[list[str], datetime, datetime]] = []
 
     class CountingConn:
         def transaction(self, **kwargs):
@@ -1386,31 +1420,33 @@ async def test_db_state_metrics_sql_parity_plan_and_per_mark_cache(shadow_db):
         async def execute(self, *args, **kwargs):
             return await conn.execute(*args, **kwargs)
 
-        async def fetch(self, *args, **kwargs):
-            nonlocal fetch_calls
-            fetch_calls += 1
-            return await conn.fetch(*args, **kwargs)
+        async def fetch(self, sql, *args, **kwargs):
+            if sql == ss.LOAD_BARS15_SQL:
+                fetch_logs.append((list(args[0]), args[1], args[2]))
+            return await conn.fetch(sql, *args, **kwargs)
 
     wrapped = CountingConn()
     st1, hit1 = await ss._load_state_by_sym(wrapped, test_syms, mark, tb_now)
     assert hit1 is False
-    assert fetch_calls == 1
+    assert len(fetch_logs) == 1
+    assert fetch_logs[0][1] == tb_now - 32 * DAY
+
     st2, hit2 = await ss._load_state_by_sym(wrapped, test_syms, mark, tb_now)
     assert hit2 is True
-    assert fetch_calls == 1  # zero DB queries on cache hit
+    assert len(fetch_logs) == 1  # zero DB queries on cache hit
     assert st2 == st1
 
-    # Next marks refresh and prune cache to _STATE_CACHE_MAX_MARKS
-    _, hit3 = await ss._load_state_by_sym(
-        wrapped, test_syms, mark + BAR15, tb_now + BAR15
-    )
+    # Next marks: incremental query strictly bounded to (tb_now, tb_next]
+    _, hit3 = await ss._load_state_by_sym(wrapped, test_syms, mark + BAR15, tb_next)
     assert hit3 is False
-    assert fetch_calls == 2
+    assert len(fetch_logs) == 2
+    assert fetch_logs[1][1] == tb_now
+    assert fetch_logs[1][2] == tb_next
+
     _, hit4 = await ss._load_state_by_sym(
         wrapped, test_syms, mark + 2 * BAR15, tb_now + 2 * BAR15
     )
     assert hit4 is False
-    assert fetch_calls == 3
     assert len(ss._STATE_CACHE) == ss._STATE_CACHE_MAX_MARKS
     assert mark not in ss._STATE_CACHE
 
