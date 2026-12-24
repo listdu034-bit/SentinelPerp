@@ -1,35 +1,35 @@
-"""Read-only shadow log for S7 Signal A (doc 75), Signal B (doc 76), and Signal C.
+"""Formal Binance long entry (R1) and long exit (R2) rules engine (docs 75 + 76).
 
 Cadence & Architecture
 ----------------------
-- Scheduled every 15 minutes on the Binance venue only (``minute='2,17,32,47'``,
-  ``second=20`` in ``backend/features/runtime.py``) when ``shadow_signals_enabled``
-  is true. No orders, no UI changes, no new API routes.
+- Scheduled every minute on the Binance venue only (``minute='*/1'``,
+  ``second=25`` in ``backend/features/runtime.py``) when ``shadow_signals_enabled``
+  is true. Paper tracking only; no live orders.
 - Universe (user amendment 12-24): active ``public.bn_symbols`` excluding ONLY
   base ``BTC``, ``ETH``, and coins in ``public.collection_modes`` with
   ``mode = 'candles_only'``. No ``$1M`` liquidity gate; every row stores
   ``dv7_usd`` plus ``liq_1m`` (``>= $1M``) and ``liq_5m`` (``>= $5M``) flags.
 - State table ``bn.shadow_bars15`` stores compact 15-minute rollups of finalized
   1m rows from ``bn.market_features_1m`` (seeded once over 32 days, appended
-  incrementally each tick), so 500 coins x 30 days are never rescanned from the
-  1-minute hypertable.
-- Signal C (amendment — rising coin, main log): evaluated at each 15-minute mark
-  ``t = mark``, logging every coin whose 24h rise ``r24h = c(t)/c(t-24h) - 1``
-  first reaches ``>= +10%`` (not also ``>= +10%`` at ``t - 15m``), deduped 1 per
-  symbol per 24 hours, with ``a_state`` (``short_keg`` true at ``t``) and
-  ``b_state`` (Signal B ``crowded`` true at ``t``) flags.
-- Signal A (doc 75 — cascade in crowded-short keg): scans every newly finalized
-  1-minute row ``t`` inside the latest 15-minute window ``[mark - 15m, mark)``
-  for the first minute where ``|r15(t)| >= 3%`` (and not also at ``t - 1m``),
-  measuring state at ``s = t - 15m``, logging all up and down pushes (including
-  ``normal`` controls), deduped 1 per ``(symbol, side)`` per 24 hours.
-- Signal B (doc 76 — high + big 7d pump + retail crowded short warning):
-  evaluated at each 15-minute mark ``t = mark`` (using the closed 15-minute bar
-  ``tb = mark - 15m``), logging ``crowded`` and ``control`` episodes, deduped
-  1 per ``(symbol, group)`` per 24 hours.
-- Outcome pass fills Signal A rows once ``t + 24h + 2m`` of final 1m rows exist
-  and Signal B / C rows once ``t + 72h + 2m`` of final 1m rows exist, using entry
-  ``open(t + 2m)`` and discrete settlement funding carry over the actual hold.
+  incrementally whenever a 15-min bar closes), so 500 coins x 30 days are never
+  rescanned from the 1-minute hypertable.
+- R1 (Signal A ``short_keg`` up push — 做多进场「空头拥挤点火」): evaluated in
+  real time every minute on finalized 1m rows for the first minute where
+  ``|r15(t)| >= 3%`` (not also at ``t - 1m``), measuring state at ``s = t - 15m``;
+  deduped 1 per ``(symbol, side)`` per 24h. Control rows (``normal`` / ``long_keg``
+  and down pushes) are stored for statistics only and never displayed as rules.
+- R2 (Signal B ``crowded`` — 做多离场 / 别追高「高位杀空结束」): evaluated in
+  real time every minute on finalized 1m rows (using live 1m close against 30d
+  range and 7d close plus trailing 7d 15m ``accL_q`` and live ``frh``); deduped
+  1 per ``(symbol, group)`` per 24h. Control rows (``control``) are stored for
+  statistics only and never displayed as rules.
+- Paired paper-long trade per R1 entry: entry ``open(t + 2m)``; exits at the
+  first of (1) 15% trailing stop, (2) R2 firing on that coin (exit at open of
+  next minute), or (3) 72h timeout; records exit reason, price return, discrete
+  settlement carry, net return (after 0.3% fee), and hold duration.
+- Outcome passes fill Signal A 24h outcomes (``t + 24h + 2m``), Signal A 48h/72h
+  returns vs control (``t + 72h + 2m``), Signal B 72h outcomes (``t + 72h + 2m``),
+  and R1 paired paper-long trades progressively every minute.
 
 Query Plans / Index Notes (EXPLAIN verified in tests/test_shadow_signals.py)
 ----------------------------------------------------------------------------
@@ -101,7 +101,7 @@ MIN_DV24_MINS = 1200
 MIN_DV7_WINDOWS = 288  # 3 days * 96 15-min bars
 
 PUSH_THRESHOLD = 0.03
-RISING_24H_THRESHOLD = 0.10
+PAIRED_TRAIL_PCT = 0.15
 DEDUPE_WINDOW = timedelta(hours=24)
 FEE_ROUND_TRIP = 0.003
 
@@ -252,21 +252,6 @@ cur AS (
                 WHERE c IS NOT NULL
                   AND tb = $2::timestamptz - INTERVAL '7 days'
             ))[1] AS c_7d,
-        (array_agg(c ORDER BY tb DESC)
-            FILTER (
-                WHERE c IS NOT NULL
-                  AND tb = $2::timestamptz - INTERVAL '24 hours'
-            ))[1] AS c_24h,
-        (array_agg(c ORDER BY tb DESC)
-            FILTER (
-                WHERE c IS NOT NULL
-                  AND tb = $2::timestamptz - INTERVAL '15 minutes'
-            ))[1] AS c_prev,
-        (array_agg(c ORDER BY tb DESC)
-            FILTER (
-                WHERE c IS NOT NULL
-                  AND tb = $2::timestamptz - INTERVAL '24 hours 15 minutes'
-            ))[1] AS c_prev_24h,
         (array_agg(oic ORDER BY tb DESC)
             FILTER (
                 WHERE oic IS NOT NULL
@@ -330,9 +315,6 @@ SELECT
     cur.max30,
     cur.cnt30,
     cur.c_7d,
-    cur.c_24h,
-    cur.c_prev,
-    cur.c_prev_24h,
     cur.oic_24h,
     cur.hi24,
     cur.lo24,
@@ -383,11 +365,11 @@ INSERT_EVENT_SQL = """
 INSERT INTO shadow_signal_events (
     signal, signal_group, side, symbol, t,
     price_c, dv7_usd, liq_1m, liq_5m, rng24, frh, acc, acc_q, oi24,
-    r15, r24h, p30, r7d, a_state, b_state, snapshot
+    r15, p30, r7d, snapshot
 ) VALUES (
     $1, $2, $3, $4, $5::timestamptz,
     $6, $7, $8, $9, $10, $11, $12, $13, $14,
-    $15, $16, $17, $18, $19, $20, $21::jsonb
+    $15, $16, $17, $18::jsonb
 )
 ON CONFLICT (signal, signal_group, side, symbol, t) DO NOTHING
 RETURNING id
@@ -399,10 +381,44 @@ FROM shadow_signal_events
 WHERE outcome_done_at IS NULL
   AND (
       (signal = 'A' AND t + INTERVAL '24 hours 2 minutes' <= $1::timestamptz)
-      OR (signal IN ('B', 'C') AND t + INTERVAL '72 hours 2 minutes' <= $1::timestamptz)
+      OR (signal = 'B' AND t + INTERVAL '72 hours 2 minutes' <= $1::timestamptz)
   )
 ORDER BY t ASC, id ASC
 LIMIT $2
+"""
+
+PENDING_H72_SQL = """
+SELECT id, side, symbol, t, snapshot
+FROM shadow_signal_events
+WHERE signal = 'A'
+  AND side = 1
+  AND horizon72_done_at IS NULL
+  AND t + INTERVAL '72 hours 2 minutes' <= $1::timestamptz
+ORDER BY t ASC, id ASC
+LIMIT $2
+"""
+
+PENDING_PAIRED_SQL = """
+SELECT id, symbol, t, snapshot, paired_entry_price
+FROM shadow_signal_events
+WHERE signal = 'A'
+  AND signal_group = 'short_keg'
+  AND side = 1
+  AND paired_done_at IS NULL
+  AND t + INTERVAL '2 minutes' <= $1::timestamptz
+ORDER BY t ASC, id ASC
+LIMIT $2
+"""
+
+R2_TIMES_SQL = """
+SELECT symbol, t
+FROM shadow_signal_events
+WHERE signal = 'B'
+  AND signal_group = 'crowded'
+  AND symbol = ANY($1::text[])
+  AND t > $2::timestamptz
+  AND t <= $3::timestamptz
+ORDER BY symbol, t ASC
 """
 
 UPDATE_SIGNAL_A_OUTCOME_SQL = """
@@ -416,8 +432,23 @@ SET entry_price = $2,
     net = $8,
     p4h = $9,
     p24h = $10,
-    outcome_meta = $11::jsonb,
-    outcome_done_at = $12::timestamptz
+    carry24h = $11,
+    tot24h = $12,
+    outcome_meta = $13::jsonb,
+    outcome_done_at = $14::timestamptz
+WHERE id = $1
+"""
+
+UPDATE_SIGNAL_A_H72_SQL = """
+UPDATE shadow_signal_events
+SET entry_price = coalesce(entry_price, $2),
+    p48h = $3,
+    p72h = $4,
+    carry48h = $5,
+    carry72h = $6,
+    tot48h = $7,
+    tot72h = $8,
+    horizon72_done_at = $9::timestamptz
 WHERE id = $1
 """
 
@@ -433,37 +464,35 @@ SET entry_price = $2,
     tot24h = $9,
     tot48h = $10,
     tot72h = $11,
-    max_rise_72h = $12,
-    max_dd_72h = $13,
-    dn10_48h = $14,
-    missed_up10_48h = $15,
-    exit_now_tot = $16,
-    exit_trail8_tot = $17,
-    exit_trail15_tot = $18,
-    outcome_meta = $19::jsonb,
-    outcome_done_at = $20::timestamptz
+    dn10_48h = $12,
+    missed_up10_48h = $13,
+    exit_now_tot = $14,
+    exit_trail8_tot = $15,
+    exit_trail15_tot = $16,
+    outcome_meta = $17::jsonb,
+    outcome_done_at = $18::timestamptz
 WHERE id = $1
 """
 
-UPDATE_SIGNAL_C_OUTCOME_SQL = """
+UPDATE_PAIRED_CLOSED_SQL = """
 UPDATE shadow_signal_events
-SET entry_price = $2,
-    p24h = $3,
-    p48h = $4,
-    p72h = $5,
-    carry24h = $6,
-    carry48h = $7,
-    carry72h = $8,
-    tot24h = $9,
-    tot48h = $10,
-    tot72h = $11,
-    max_rise_72h = $12,
-    max_dd_72h = $13,
-    dn10_48h = $14,
-    missed_up10_48h = $15,
-    outcome_meta = $16::jsonb,
-    outcome_done_at = $17::timestamptz
+SET paired_entry_price = $2,
+    paired_exit_at = $3::timestamptz,
+    paired_exit_price = $4,
+    paired_exit_reason = $5,
+    paired_hold_minutes = $6,
+    paired_ret = $7,
+    paired_carry = $8,
+    paired_net = $9,
+    paired_done_at = $10::timestamptz
 WHERE id = $1
+"""
+
+UPDATE_PAIRED_ENTRY_SQL = """
+UPDATE shadow_signal_events
+SET paired_entry_price = $2
+WHERE id = $1
+  AND paired_entry_price IS NULL
 """
 
 
@@ -595,12 +624,6 @@ def compute_r7d(c_now: float | None, c_7d: float | None) -> float | None:
     return c_now / c_7d - 1.0
 
 
-def compute_r24h(c_now: float | None, c_24h: float | None) -> float | None:
-    if c_now is None or c_24h is None or c_24h <= 0:
-        return None
-    return c_now / c_24h - 1.0
-
-
 def compute_oi24(oic_now: float | None, oic_24h: float | None) -> float | None:
     if oic_now is None or oic_24h is None or oic_24h <= 0:
         return None
@@ -717,21 +740,6 @@ def detect_signal_a_edges(
         if cur_hit and not prev_hit:
             sides.append(side)
     return sides
-
-
-def detect_signal_c_edge(
-    r24h_prev: float | None,
-    r24h_cur: float | None,
-    *,
-    threshold: float = RISING_24H_THRESHOLD,
-) -> bool:
-    """Return True when 24h rise first crosses ``>= threshold`` at the 15-min mark."""
-    if r24h_cur is None or not math.isfinite(r24h_cur) or r24h_cur < threshold:
-        return False
-    prev_hit = (
-        r24h_prev is not None and math.isfinite(r24h_prev) and r24h_prev >= threshold
-    )
-    return not prev_hit
 
 
 def extract_1m_grid(
@@ -976,6 +984,14 @@ def compute_signal_a_outcome(
         side=side,
         default_interval_hours=default_interval_hours,
     )
+    carry24, _ = compute_settlement_carry(
+        rows_by_ts,
+        entry_t,
+        entry_t + SIGNAL_A_HORIZON_MINS * MINUTE,
+        side=side,
+        default_interval_hours=default_interval_hours,
+    )
+    tot24 = (p24h + carry24) if p24h is not None else None
     net = (ret + carry - FEE_ROUND_TRIP) if ret is not None else None
     return {
         "entry_price": entry,
@@ -987,12 +1003,196 @@ def compute_signal_a_outcome(
         "net": net,
         "p4h": p4h,
         "p24h": p24h,
+        "carry24h": carry24,
+        "tot24h": tot24,
         "outcome_meta": {
             "settlements": settlements,
             "hit_tp10": follow10,
             "hit_sl5": (not follow10) and (z5 < 999_999),
         },
     }
+
+
+def compute_signal_a_horizon72(
+    t: datetime,
+    side: int,
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    default_interval_hours: int = 8,
+) -> dict[str, Any] | None:
+    """Evaluate 48h/72h price & total returns for Signal A (for R1 vs control)."""
+    t_utc = _as_utc(t)
+    entry_t = t_utc + ENTRY_DELAY_MINS * MINUTE
+    rows_by_ts = {_as_utc(r["time"]): r for r in rows}
+    entry = _entry_price_at(rows_by_ts, entry_t)
+    if entry is None:
+        return None
+
+    c48 = _horizon_close(rows_by_ts, entry_t + (SIGNAL_B_48H_MINS - 1) * MINUTE)
+    c72 = _horizon_close(rows_by_ts, entry_t + (SIGNAL_B_HORIZON_MINS - 1) * MINUTE)
+    p48 = side * (c48 / entry - 1.0) if c48 is not None else None
+    p72 = side * (c72 / entry - 1.0) if c72 is not None else None
+    carry48, _ = compute_settlement_carry(
+        rows_by_ts,
+        entry_t,
+        entry_t + SIGNAL_B_48H_MINS * MINUTE,
+        side=side,
+        default_interval_hours=default_interval_hours,
+    )
+    carry72, _ = compute_settlement_carry(
+        rows_by_ts,
+        entry_t,
+        entry_t + SIGNAL_B_HORIZON_MINS * MINUTE,
+        side=side,
+        default_interval_hours=default_interval_hours,
+    )
+    tot48 = (p48 + carry48) if p48 is not None else None
+    tot72 = (p72 + carry72) if p72 is not None else None
+    return {
+        "entry_price": entry,
+        "p48h": p48,
+        "p72h": p72,
+        "carry48h": carry48,
+        "carry72h": carry72,
+        "tot48h": tot48,
+        "tot72h": tot72,
+    }
+
+
+def compute_paired_long_trade(
+    t: datetime,
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    r2_times: Sequence[datetime],
+    latest_final: datetime,
+    trail_pct: float = PAIRED_TRAIL_PCT,
+    horizon_mins: int = SIGNAL_B_HORIZON_MINS,
+    default_interval_hours: int = 8,
+) -> dict[str, Any] | None:
+    """Evaluate paired paper-long trade for an R1 trigger.
+
+    Entry: ``open(t + 2m)``.
+    Exit: earliest of:
+      1. 15% trailing stop (conservative intrabar check vs prior peak),
+      2. R2 firing on the same coin (exit at open of ``t_r2 + 1m``),
+      3. 72h timeout (close at ``entry_t + 72h - 1m``).
+    Returns ``{"done": False, "paired_entry_price": entry}`` while still holding.
+    """
+    t_utc = _as_utc(t)
+    entry_t = t_utc + ENTRY_DELAY_MINS * MINUTE
+    latest_utc = _as_utc(latest_final)
+    rows_by_ts = {_as_utc(r["time"]): r for r in rows}
+    entry = _entry_price_at(rows_by_ts, entry_t)
+    if entry is None:
+        return None
+
+    timeout_t = entry_t + horizon_mins * MINUTE
+    r2_exit_t: datetime | None = None
+    for cand in sorted(_as_utc(ts) for ts in r2_times):
+        if cand > t_utc and cand < timeout_t:
+            r2_exit_t = max(entry_t, cand + MINUTE)
+            break
+
+    avail_mins = int((latest_utc - entry_t).total_seconds() // 60) + 1
+    scan_mins = min(horizon_mins, max(0, avail_mins))
+
+    peak = entry
+    last_c: float | None = entry
+    miss = 0
+    for k in range(scan_mins):
+        bar_t = entry_t + k * MINUTE
+        r = rows_by_ts.get(bar_t)
+        c = _finite_pos(r.get("price_close")) if r is not None else None
+        if c is not None:
+            last_c = c
+            miss = 0
+        else:
+            miss += 1
+            if miss > FFILL_PRICE_MINS:
+                last_c = None
+        h = _finite_pos(r.get("price_high")) if r is not None else None
+        lo = _finite_pos(r.get("price_low")) if r is not None else None
+        h_eff = h if h is not None else last_c
+        l_eff = lo if lo is not None else last_c
+
+        # 1) 15% trailing stop against peak established prior to bar_t
+        stop_level = peak * (1.0 - trail_pct)
+        if l_eff is not None and l_eff <= stop_level:
+            ret = stop_level / entry - 1.0
+            carry, _ = compute_settlement_carry(
+                rows_by_ts,
+                entry_t,
+                bar_t,
+                side=1,
+                default_interval_hours=default_interval_hours,
+            )
+            return {
+                "done": True,
+                "paired_entry_price": entry,
+                "paired_exit_at": bar_t,
+                "paired_exit_price": stop_level,
+                "paired_exit_reason": "trail15",
+                "paired_hold_minutes": int(k),
+                "paired_ret": ret,
+                "paired_carry": carry,
+                "paired_net": ret + carry - FEE_ROUND_TRIP,
+            }
+
+        # 2) R2 firing on the same coin -> exit at open of next minute
+        if r2_exit_t is not None and bar_t == r2_exit_t:
+            exit_px = _entry_price_at(rows_by_ts, bar_t)
+            if exit_px is None:
+                exit_px = last_c
+            if exit_px is not None:
+                ret = exit_px / entry - 1.0
+                carry, _ = compute_settlement_carry(
+                    rows_by_ts,
+                    entry_t,
+                    bar_t,
+                    side=1,
+                    default_interval_hours=default_interval_hours,
+                )
+                return {
+                    "done": True,
+                    "paired_entry_price": entry,
+                    "paired_exit_at": bar_t,
+                    "paired_exit_price": exit_px,
+                    "paired_exit_reason": "r2_exit",
+                    "paired_hold_minutes": int(k),
+                    "paired_ret": ret,
+                    "paired_carry": carry,
+                    "paired_net": ret + carry - FEE_ROUND_TRIP,
+                }
+
+        if h_eff is not None and h_eff > peak:
+            peak = h_eff
+
+    # 3) 72h timeout once full horizon of final 1m bars exists
+    if latest_utc >= timeout_t:
+        end_c = _horizon_close(rows_by_ts, entry_t + (horizon_mins - 1) * MINUTE)
+        if end_c is None:
+            return {"done": False, "paired_entry_price": entry}
+        ret = end_c / entry - 1.0
+        carry, _ = compute_settlement_carry(
+            rows_by_ts,
+            entry_t,
+            timeout_t,
+            side=1,
+            default_interval_hours=default_interval_hours,
+        )
+        return {
+            "done": True,
+            "paired_entry_price": entry,
+            "paired_exit_at": timeout_t,
+            "paired_exit_price": end_c,
+            "paired_exit_reason": "timeout_72h",
+            "paired_hold_minutes": int(horizon_mins),
+            "paired_ret": ret,
+            "paired_carry": carry,
+            "paired_net": ret + carry - FEE_ROUND_TRIP,
+        }
+
+    return {"done": False, "paired_entry_price": entry}
 
 
 def simulate_long_trailing_stop(
@@ -1055,13 +1255,13 @@ def simulate_long_trailing_stop(
     return price_ret + carry, horizon_mins, False
 
 
-def _compute_72h_long_outcome(
+def compute_signal_b_outcome(
     t: datetime,
     rows: Sequence[Mapping[str, Any]],
     *,
     default_interval_hours: int = 8,
-) -> tuple[dict[str, Any], float, datetime, dict[datetime, Mapping[str, Any]]] | None:
-    """Shared 72h long-horizon metrics from ``open(t + 2m)`` for Signals B and C."""
+) -> dict[str, Any] | None:
+    """Evaluate Signal B outcomes (entry = open of t+2m; 24/48/72h + shadow exits)."""
     t_utc = _as_utc(t)
     entry_t = t_utc + ENTRY_DELAY_MINS * MINUTE
     rows_by_ts = {_as_utc(r["time"]): r for r in rows}
@@ -1103,13 +1303,9 @@ def _compute_72h_long_outcome(
 
     hh48: list[float | None] = []
     ll48: list[float | None] = []
-    max_rise_72h: float | None = None
-    max_dd_72h: float | None = None
-    peak_to_trough_dd_72h: float | None = None
-    running_peak = entry
     last_c: float | None = entry
     miss = 0
-    for k in range(SIGNAL_B_HORIZON_MINS):
+    for k in range(SIGNAL_B_48H_MINS):
         r = rows_by_ts.get(entry_t + k * MINUTE)
         c = _finite_pos(r.get("price_close")) if r is not None else None
         if c is not None:
@@ -1123,67 +1319,13 @@ def _compute_72h_long_outcome(
         lo = _finite_pos(r.get("price_low")) if r is not None else None
         h_eff = h if h is not None else last_c
         l_eff = lo if lo is not None else last_c
-        h_rel = (h_eff / entry - 1.0) if h_eff is not None else None
-        l_rel = (l_eff / entry - 1.0) if l_eff is not None else None
-        if k < SIGNAL_B_48H_MINS:
-            hh48.append(h_rel)
-            ll48.append(l_rel)
-        if h_rel is not None:
-            if max_rise_72h is None or h_rel > max_rise_72h:
-                max_rise_72h = h_rel
-            if h_eff is not None and h_eff > running_peak:
-                running_peak = h_eff
-        if l_rel is not None:
-            if max_dd_72h is None or l_rel < max_dd_72h:
-                max_dd_72h = l_rel
-            if l_eff is not None and running_peak > 0:
-                ptd = l_eff / running_peak - 1.0
-                if peak_to_trough_dd_72h is None or ptd < peak_to_trough_dd_72h:
-                    peak_to_trough_dd_72h = ptd
+        hh48.append((h_eff / entry - 1.0) if h_eff is not None else None)
+        ll48.append((l_eff / entry - 1.0) if l_eff is not None else None)
 
     up10_k = _first_hit(hh48, 0.10, above=True)
     dn10_k = _first_hit(ll48, -0.10, above=False)
     dn10_48h = dn10_k < 999_999
     missed_up10_48h = up10_k < dn10_k
-
-    base = {
-        "entry_price": entry,
-        "p24h": p24,
-        "p48h": p48,
-        "p72h": p72,
-        "carry24h": carry24,
-        "carry48h": carry48,
-        "carry72h": carry72,
-        "tot24h": tot24,
-        "tot48h": tot48,
-        "tot72h": tot72,
-        "max_rise_72h": max_rise_72h,
-        "max_dd_72h": max_dd_72h,
-        "dn10_48h": bool(dn10_48h),
-        "missed_up10_48h": bool(missed_up10_48h),
-        "outcome_meta": {
-            "settlements_24h": s24,
-            "settlements_48h": s48,
-            "settlements_72h": s72,
-            "peak_to_trough_dd_72h": peak_to_trough_dd_72h,
-        },
-    }
-    return base, entry, entry_t, rows_by_ts
-
-
-def compute_signal_b_outcome(
-    t: datetime,
-    rows: Sequence[Mapping[str, Any]],
-    *,
-    default_interval_hours: int = 8,
-) -> dict[str, Any] | None:
-    """Evaluate Signal B outcomes (entry = open of t+2m; 24/48/72h + shadow exits)."""
-    shared = _compute_72h_long_outcome(
-        t, rows, default_interval_hours=default_interval_hours
-    )
-    if shared is None:
-        return None
-    res, entry, entry_t, rows_by_ts = shared
 
     trail8_tot, trail8_m, trail8_hit = simulate_long_trailing_stop(
         entry,
@@ -1201,33 +1343,33 @@ def compute_signal_b_outcome(
         horizon_mins=SIGNAL_B_HORIZON_MINS,
         default_interval_hours=default_interval_hours,
     )
-    res["exit_now_tot"] = 0.0
-    res["exit_trail8_tot"] = trail8_tot
-    res["exit_trail15_tot"] = trail15_tot
-    res["outcome_meta"].update(
-        {
+
+    return {
+        "entry_price": entry,
+        "p24h": p24,
+        "p48h": p48,
+        "p72h": p72,
+        "carry24h": carry24,
+        "carry48h": carry48,
+        "carry72h": carry72,
+        "tot24h": tot24,
+        "tot48h": tot48,
+        "tot72h": tot72,
+        "dn10_48h": bool(dn10_48h),
+        "missed_up10_48h": bool(missed_up10_48h),
+        "exit_now_tot": 0.0,
+        "exit_trail8_tot": trail8_tot,
+        "exit_trail15_tot": trail15_tot,
+        "outcome_meta": {
+            "settlements_24h": s24,
+            "settlements_48h": s48,
+            "settlements_72h": s72,
             "trail8_exit_min": trail8_m,
             "trail8_stopped": trail8_hit,
             "trail15_exit_min": trail15_m,
             "trail15_stopped": trail15_hit,
-        }
-    )
-    return res
-
-
-def compute_signal_c_outcome(
-    t: datetime,
-    rows: Sequence[Mapping[str, Any]],
-    *,
-    default_interval_hours: int = 8,
-) -> dict[str, Any] | None:
-    """Evaluate Signal C rising-coin outcomes (entry = open of t+2m; 72h horizon)."""
-    shared = _compute_72h_long_outcome(
-        t, rows, default_interval_hours=default_interval_hours
-    )
-    if shared is None:
-        return None
-    return shared[0]
+        },
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1452,13 +1594,11 @@ async def run_outcomes_pass(
     limit: int = DEFAULT_OUTCOME_BATCH,
     now: datetime | None = None,
 ) -> int:
-    """Fill outcomes for matured Signal A (>=24h+2m) and Signal B/C (>=72h+2m) rows."""
+    """Fill outcomes for matured Signal A (24h & 72h) and Signal B (72h) rows."""
     done_at = _as_utc(now) if now is not None else datetime.now(UTC)
     async with conn.transaction(readonly=True):
         await conn.execute("SET LOCAL statement_timeout = '10s'")
         pending = await conn.fetch(PENDING_OUTCOMES_SQL, latest_final, limit)
-    if not pending:
-        return 0
 
     filled = 0
     for ev in pending:
@@ -1501,11 +1641,13 @@ async def run_outcomes_pass(
                 res["net"],
                 res["p4h"],
                 res["p24h"],
+                res["carry24h"],
+                res["tot24h"],
                 json.dumps(res["outcome_meta"], allow_nan=False),
                 done_at,
             )
             filled += 1
-        elif sig == "B":
+        else:
             res = compute_signal_b_outcome(
                 ev_t,
                 m_rows,
@@ -1526,8 +1668,6 @@ async def run_outcomes_pass(
                 res["tot24h"],
                 res["tot48h"],
                 res["tot72h"],
-                res["max_rise_72h"],
-                res["max_dd_72h"],
                 res["dn10_48h"],
                 res["missed_up10_48h"],
                 res["exit_now_tot"],
@@ -1537,36 +1677,124 @@ async def run_outcomes_pass(
                 done_at,
             )
             filled += 1
-        else:
-            res = compute_signal_c_outcome(
-                ev_t,
-                m_rows,
-                default_interval_hours=default_iv,
-            )
-            if res is None:
-                continue
+
+    # Also backfill 48h/72h returns on matured Signal A up-pushes (R1 + normal control).
+    async with conn.transaction(readonly=True):
+        await conn.execute("SET LOCAL statement_timeout = '10s'")
+        pending_h72 = await conn.fetch(PENDING_H72_SQL, latest_final, limit)
+
+    for ev in pending_h72:
+        sym = str(ev["symbol"])
+        ev_t = _as_utc(ev["t"])
+        lo = ev_t
+        hi = ev_t + (ENTRY_DELAY_MINS + SIGNAL_B_HORIZON_MINS + 2) * MINUTE
+        snap = (
+            json.loads(ev["snapshot"])
+            if isinstance(ev["snapshot"], str)
+            else (dict(ev["snapshot"]) if isinstance(ev["snapshot"], Mapping) else {})
+        )
+        default_iv = int((snap.get("at_t") or {}).get("funding_interval_hours") or 8)
+        async with conn.transaction(readonly=True):
+            await conn.execute("SET LOCAL statement_timeout = '10s'")
+            m_rows = await conn.fetch(OUTCOME_1M_SQL, sym, lo, hi)
+        h72 = compute_signal_a_horizon72(
+            ev_t, int(ev["side"]), m_rows, default_interval_hours=default_iv
+        )
+        if h72 is None:
+            continue
+        await conn.execute(
+            UPDATE_SIGNAL_A_H72_SQL,
+            ev["id"],
+            h72["entry_price"],
+            h72["p48h"],
+            h72["p72h"],
+            h72["carry48h"],
+            h72["carry72h"],
+            h72["tot48h"],
+            h72["tot72h"],
+            done_at,
+        )
+        filled += 1
+
+    return filled
+
+
+async def run_paired_trades_pass(
+    conn: Any,
+    latest_final: datetime,
+    *,
+    limit: int = DEFAULT_OUTCOME_BATCH,
+    now: datetime | None = None,
+) -> int:
+    """Evaluate open R1 paired paper-long trades (R2 exit / 15% trail / 72h)."""
+    done_at = _as_utc(now) if now is not None else datetime.now(UTC)
+    latest_utc = _as_utc(latest_final)
+    async with conn.transaction(readonly=True):
+        await conn.execute("SET LOCAL statement_timeout = '10s'")
+        pending = await conn.fetch(PENDING_PAIRED_SQL, latest_utc, limit)
+    if not pending:
+        return 0
+
+    syms = sorted({str(r["symbol"]) for r in pending})
+    min_t = min(_as_utc(r["t"]) for r in pending)
+    max_hi = min(
+        latest_utc,
+        max(_as_utc(r["t"]) for r in pending)
+        + (ENTRY_DELAY_MINS + SIGNAL_B_HORIZON_MINS) * MINUTE,
+    )
+    async with conn.transaction(readonly=True):
+        await conn.execute("SET LOCAL statement_timeout = '5s'")
+        r2_rows = await conn.fetch(R2_TIMES_SQL, syms, min_t, max_hi)
+    r2_by_sym: dict[str, list[datetime]] = {}
+    for r in r2_rows:
+        r2_by_sym.setdefault(str(r["symbol"]), []).append(_as_utc(r["t"]))
+
+    closed = 0
+    for ev in pending:
+        sym = str(ev["symbol"])
+        ev_t = _as_utc(ev["t"])
+        entry_t = ev_t + ENTRY_DELAY_MINS * MINUTE
+        hi = min(latest_utc, entry_t + (SIGNAL_B_HORIZON_MINS + 2) * MINUTE)
+        snap = (
+            json.loads(ev["snapshot"])
+            if isinstance(ev["snapshot"], str)
+            else (dict(ev["snapshot"]) if isinstance(ev["snapshot"], Mapping) else {})
+        )
+        default_iv = int((snap.get("at_t") or {}).get("funding_interval_hours") or 8)
+
+        async with conn.transaction(readonly=True):
+            await conn.execute("SET LOCAL statement_timeout = '10s'")
+            m_rows = await conn.fetch(OUTCOME_1M_SQL, sym, entry_t, hi)
+
+        res = compute_paired_long_trade(
+            ev_t,
+            m_rows,
+            r2_times=r2_by_sym.get(sym, ()),
+            latest_final=latest_utc,
+            default_interval_hours=default_iv,
+        )
+        if res is None:
+            continue
+        if res["done"]:
             await conn.execute(
-                UPDATE_SIGNAL_C_OUTCOME_SQL,
+                UPDATE_PAIRED_CLOSED_SQL,
                 ev["id"],
-                res["entry_price"],
-                res["p24h"],
-                res["p48h"],
-                res["p72h"],
-                res["carry24h"],
-                res["carry48h"],
-                res["carry72h"],
-                res["tot24h"],
-                res["tot48h"],
-                res["tot72h"],
-                res["max_rise_72h"],
-                res["max_dd_72h"],
-                res["dn10_48h"],
-                res["missed_up10_48h"],
-                json.dumps(res["outcome_meta"], allow_nan=False),
+                res["paired_entry_price"],
+                res["paired_exit_at"],
+                res["paired_exit_price"],
+                res["paired_exit_reason"],
+                res["paired_hold_minutes"],
+                res["paired_ret"],
+                res["paired_carry"],
+                res["paired_net"],
                 done_at,
             )
-            filled += 1
-    return filled
+            closed += 1
+        elif ev["paired_entry_price"] is None:
+            await conn.execute(
+                UPDATE_PAIRED_ENTRY_SQL, ev["id"], res["paired_entry_price"]
+            )
+    return closed
 
 
 async def run_shadow_signals_tick(
@@ -1576,7 +1804,7 @@ async def run_shadow_signals_tick(
     seed_days: int = SEED_DAYS,
     outcome_batch_limit: int = DEFAULT_OUTCOME_BATCH,
 ) -> dict[str, Any]:
-    """Run one 15-min shadow-signals tick (sync state, log A/B/C, fill outcomes)."""
+    """Run one real-time rules tick (sync bars15, check R1/R2 every min, outcomes)."""
     now_utc = _as_utc(now) if now is not None else datetime.now(UTC)
     async with _acquire(db) as lock_conn:
         if not await lock_conn.fetchval("SELECT pg_try_advisory_lock($1)", LOCK):
@@ -1585,8 +1813,8 @@ async def run_shadow_signals_tick(
                 "bars15_chunks": 0,
                 "signal_a_inserted": 0,
                 "signal_b_inserted": 0,
-                "signal_c_inserted": 0,
                 "outcomes_filled": 0,
+                "paired_closed": 0,
             }
         try:
             async with _acquire(db) as conn:
@@ -1601,24 +1829,25 @@ async def run_shadow_signals_tick(
                         "bars15_chunks": 0,
                         "signal_a_inserted": 0,
                         "signal_b_inserted": 0,
-                        "signal_c_inserted": 0,
                         "outcomes_filled": 0,
+                        "paired_closed": 0,
                     }
                 latest_final_utc = _as_utc(latest_final)
                 # Bar [mark - 15m, mark) is complete once mark - 1m is final.
                 mark = floor_15m(latest_final_utc + MINUTE)
                 tb_now = mark - BAR15
 
-                universe = await load_active_universe(conn, mark)
+                universe = await load_active_universe(conn, latest_final_utc)
                 symbols = sorted(universe)
                 if not symbols:
                     return {
                         "mark": mark.isoformat(),
+                        "latest_final": latest_final_utc.isoformat(),
                         "bars15_chunks": 0,
                         "signal_a_inserted": 0,
                         "signal_b_inserted": 0,
-                        "signal_c_inserted": 0,
                         "outcomes_filled": 0,
+                        "paired_closed": 0,
                     }
 
                 bars15_chunks = await sync_bars15(
@@ -1637,9 +1866,10 @@ async def run_shadow_signals_tick(
                         else None
                     )
                     c_cur = _finite_pos(r["c_cur"])
-                    c_24h = _finite_pos(r["c_24h"])
-                    c_prev = _finite_pos(r["c_prev"])
-                    c_prev_24h = _finite_pos(r["c_prev_24h"])
+                    c_7d = _finite_pos(r["c_7d"])
+                    min30 = _finite(r["min30"])
+                    max30 = _finite(r["max30"])
+                    cnt30 = int(r["cnt30"]) if r["cnt30"] is not None else 0
                     acc_cur = _finite(r["acc_cur"])
                     frh_cur = _finite(r["frh_cur"])
                     oic_cur = _finite_pos(r["oic_cur"])
@@ -1647,12 +1877,8 @@ async def run_shadow_signals_tick(
                     acc_q = compute_acc_rank_from_counts(
                         r["acc_cnt"], r["acc_less"], r["acc_eq"]
                     )
-                    p30 = compute_p30(
-                        c_cur, _finite(r["min30"]), _finite(r["max30"]), r["cnt30"]
-                    )
-                    r7d = compute_r7d(c_cur, _finite_pos(r["c_7d"]))
-                    r24h = compute_r24h(c_cur, c_24h)
-                    r24h_prev = compute_r24h(c_prev, c_prev_24h)
+                    p30 = compute_p30(c_cur, min30, max30, cnt30)
+                    r7d = compute_r7d(c_cur, c_7d)
                     oi24 = compute_oi24(oic_cur, oic_24h)
                     rng24 = compute_rng24(
                         _finite(r["hi24"]),
@@ -1660,13 +1886,12 @@ async def run_shadow_signals_tick(
                         c_cur,
                         r["mins24"],
                     )
-                    a_state = (
-                        classify_signal_a_group(frh_cur, acc_q, oi24) == "short_keg"
-                    )
-                    b_group = classify_signal_b_group(p30, r7d, acc_q, frh_cur)
-                    b_state = b_group == "crowded"
                     state_by_sym[sym] = {
                         "c": c_cur,
+                        "c_7d": c_7d,
+                        "min30": min30,
+                        "max30": max30,
+                        "cnt30": cnt30,
                         "acc": acc_cur,
                         "acc_q": acc_q,
                         "frh": frh_cur,
@@ -1675,28 +1900,27 @@ async def run_shadow_signals_tick(
                         "oi24": oi24,
                         "p30": p30,
                         "r7d": r7d,
-                        "r24h": r24h,
-                        "r24h_prev": r24h_prev,
                         "rng24": rng24,
                         "dv7_usd": dv7,
                         "liq_1m": bool(dv7 is not None and dv7 >= LIQ_FLAG_1M_USD),
                         "liq_5m": bool(dv7 is not None and dv7 >= LIQ_FLAG_5M_USD),
-                        "a_state": a_state,
-                        "b_group": b_group,
-                        "b_state": b_state,
                     }
 
-                # Load recent 1m rows covering [mark - 45m, mark) for Signal A edges
-                # and microstructure snapshots at s = t - 15m and t (all active coins;
-                # $1M gate dropped per user amendment, liq_1m/liq_5m stored as flags).
-                win_1m_lo = mark - timedelta(minutes=45)
+                # Load finalized 1m rows over [scan_start_t - 30m, latest_final]
+                # to evaluate R1 and R2 in real time every minute (plus at_s/at_t
+                # microstructure snapshots).
+                scan_start_t = latest_final_utc - timedelta(minutes=14)
+                win_1m_lo = scan_start_t - timedelta(minutes=30)
                 active_syms = sorted(state_by_sym)
                 rows_1m_by_sym: dict[str, list[dict[str, Any]]] = {}
                 if active_syms:
                     async with conn.transaction(readonly=True):
                         await conn.execute("SET LOCAL statement_timeout = '10s'")
                         recent_rows = await conn.fetch(
-                            RECENT_1M_SQL, active_syms, win_1m_lo, mark
+                            RECENT_1M_SQL,
+                            active_syms,
+                            win_1m_lo,
+                            latest_final_utc + MINUTE,
                         )
                     for r in recent_rows:
                         rows_1m_by_sym.setdefault(str(r["symbol"]), []).append(dict(r))
@@ -1711,12 +1935,11 @@ async def run_shadow_signals_tick(
                         WHERE t >= $1::timestamptz AND t <= $2::timestamptz
                         GROUP BY signal, signal_group, side, symbol
                         """,
-                        mark - DEDUPE_WINDOW - BAR15,
-                        mark,
+                        scan_start_t - DEDUPE_WINDOW,
+                        latest_final_utc,
                     )
                 last_a: dict[tuple[str, int], datetime] = {}
                 last_b: dict[tuple[str, str], datetime] = {}
-                last_c: dict[str, datetime] = {}
                 for r in recent_ev_rows:
                     ts = _as_utc(r["last_t"])
                     if r["signal"] == "A":
@@ -1727,102 +1950,84 @@ async def run_shadow_signals_tick(
                         key_b = (str(r["symbol"]), str(r["signal_group"]))
                         if key_b not in last_b or ts > last_b[key_b]:
                             last_b[key_b] = ts
-                    elif r["signal"] == "C":
-                        sym_c = str(r["symbol"])
-                        if sym_c not in last_c or ts > last_c[sym_c]:
-                            last_c[sym_c] = ts
 
-                # Collect candidate A, B, and C triggers before loading live state.
+                # Collect candidate R1/A and R2/B triggers across finalized 1m bars.
                 pending_a: list[dict[str, Any]] = []
                 pending_b: list[dict[str, Any]] = []
-                pending_c: list[dict[str, Any]] = []
-                scan_start_t = mark - BAR15
 
                 for sym in active_syms:
                     st = state_by_sym[sym]
                     dv7 = st["dv7_usd"]
                     liq_1m = st["liq_1m"]
                     liq_5m = st["liq_5m"]
-
-                    # Signal C (main log): first 15-min mark where 24h rise >= +10%.
-                    if detect_signal_c_edge(st["r24h_prev"], st["r24h"]):
-                        prev_c = last_c.get(sym)
-                        if prev_c is None or mark - prev_c >= DEDUPE_WINDOW:
-                            last_c[sym] = mark
-                            pending_c.append(
-                                {
-                                    "signal": "C",
-                                    "signal_group": "rising",
-                                    "side": 1,
-                                    "symbol": sym,
-                                    "t": mark,
-                                    "price_c": st["c"],
-                                    "dv7_usd": dv7,
-                                    "liq_1m": liq_1m,
-                                    "liq_5m": liq_5m,
-                                    "rng24": st["rng24"],
-                                    "frh": st["frh"],
-                                    "acc": st["acc"],
-                                    "acc_q": st["acc_q"],
-                                    "oi24": st["oi24"],
-                                    "r15": None,
-                                    "r24h": st["r24h"],
-                                    "p30": st["p30"],
-                                    "r7d": st["r7d"],
-                                    "a_state": st["a_state"],
-                                    "b_state": st["b_state"],
-                                }
-                            )
-
-                    # Signal B at 15-min mark t = mark
-                    grp_b = st["b_group"]
-                    if grp_b is not None:
-                        prev_b = last_b.get((sym, grp_b))
-                        if prev_b is None or mark - prev_b >= DEDUPE_WINDOW:
-                            last_b[(sym, grp_b)] = mark
-                            pending_b.append(
-                                {
-                                    "signal": "B",
-                                    "signal_group": grp_b,
-                                    "side": 1,
-                                    "symbol": sym,
-                                    "t": mark,
-                                    "price_c": st["c"],
-                                    "dv7_usd": dv7,
-                                    "liq_1m": liq_1m,
-                                    "liq_5m": liq_5m,
-                                    "rng24": st["rng24"],
-                                    "frh": st["frh"],
-                                    "acc": st["acc"],
-                                    "acc_q": st["acc_q"],
-                                    "oi24": st["oi24"],
-                                    "r15": None,
-                                    "r24h": st["r24h"],
-                                    "p30": st["p30"],
-                                    "r7d": st["r7d"],
-                                    "a_state": st["a_state"],
-                                    "b_state": st["b_state"],
-                                }
-                            )
-
-                    # Signal A across every 1m bar t in [mark - 15m, mark)
                     sym_1m = rows_1m_by_sym.get(sym)
                     if not sym_1m:
                         continue
                     grid, series = extract_1m_grid(
                         sym_1m,
                         win_1m_lo,
-                        mark - MINUTE,
+                        latest_final_utc,
                         seed_frh=st["frh"],
                     )
                     c_arr = series["c"]
                     frh_arr = series["frh"]
                     oic_arr = series["oic"]
                     acc_arr = series["acc"]
+
                     for idx, cur_t in enumerate(grid):
                         if cur_t < scan_start_t or idx < 16:
                             continue
                         c_cur = c_arr[idx]
+                        frh_cur = frh_arr[idx]
+                        acc_cur = acc_arr[idx]
+                        lo30 = (
+                            min(st["min30"], c_cur)
+                            if (st["min30"] is not None and c_cur is not None)
+                            else st["min30"]
+                        )
+                        hi30 = (
+                            max(st["max30"], c_cur)
+                            if (st["max30"] is not None and c_cur is not None)
+                            else st["max30"]
+                        )
+                        p30_cur = compute_p30(c_cur, lo30, hi30, st["cnt30"])
+                        r7d_cur = compute_r7d(c_cur, st["c_7d"])
+
+                        # Signal B (R2 crowded + control) checked in real time every min
+                        grp_b = classify_signal_b_group(
+                            p30_cur, r7d_cur, st["acc_q"], frh_cur
+                        )
+                        if grp_b is not None:
+                            prev_b = last_b.get((sym, grp_b))
+                            if prev_b is None or cur_t - prev_b >= DEDUPE_WINDOW:
+                                last_b[(sym, grp_b)] = cur_t
+                                pending_b.append(
+                                    {
+                                        "signal": "B",
+                                        "signal_group": grp_b,
+                                        "side": 1,
+                                        "symbol": sym,
+                                        "t": cur_t,
+                                        "price_c": c_cur,
+                                        "dv7_usd": dv7,
+                                        "liq_1m": liq_1m,
+                                        "liq_5m": liq_5m,
+                                        "rng24": st["rng24"],
+                                        "frh": frh_cur,
+                                        "acc": (
+                                            acc_cur
+                                            if acc_cur is not None
+                                            else st["acc"]
+                                        ),
+                                        "acc_q": st["acc_q"],
+                                        "oi24": st["oi24"],
+                                        "r15": None,
+                                        "p30": p30_cur,
+                                        "r7d": r7d_cur,
+                                    }
+                                )
+
+                        # Signal A (R1 short_keg + normal/long_keg controls)
                         c_s = c_arr[idx - 15]
                         c_prev = c_arr[idx - 1]
                         c_prev_s = c_arr[idx - 16]
@@ -1870,21 +2075,19 @@ async def run_shadow_signals_tick(
                                     "acc_q": st["acc_q"],
                                     "oi24": oi24_s,
                                     "r15": r15_cur,
-                                    "r24h": st["r24h"],
-                                    "p30": st["p30"],
-                                    "r7d": st["r7d"],
-                                    "a_state": grp_a == "short_keg",
-                                    "b_state": st["b_state"],
+                                    "p30": p30_cur,
+                                    "r7d": r7d_cur,
                                 }
                             )
 
-                all_pending = (*pending_a, *pending_b, *pending_c)
+                all_pending = (*pending_a, *pending_b)
                 triggered_syms = [e["symbol"] for e in all_pending]
-                live_states = await _load_live_states(conn, triggered_syms, mark)
+                live_states = await _load_live_states(
+                    conn, triggered_syms, latest_final_utc
+                )
 
                 signal_a_inserted = 0
                 signal_b_inserted = 0
-                signal_c_inserted = 0
                 for ev in all_pending:
                     sym = ev["symbol"]
                     ev_t = ev["t"]
@@ -1914,22 +2117,23 @@ async def run_shadow_signals_tick(
                         ev["acc_q"],
                         ev["oi24"],
                         ev["r15"],
-                        ev["r24h"],
                         ev["p30"],
                         ev["r7d"],
-                        ev["a_state"],
-                        ev["b_state"],
                         json.dumps(snap, allow_nan=False),
                     )
                     if inserted_id is not None:
                         if ev["signal"] == "A":
                             signal_a_inserted += 1
-                        elif ev["signal"] == "B":
-                            signal_b_inserted += 1
                         else:
-                            signal_c_inserted += 1
+                            signal_b_inserted += 1
 
                 outcomes_filled = await run_outcomes_pass(
+                    conn,
+                    latest_final_utc,
+                    limit=outcome_batch_limit,
+                    now=now_utc,
+                )
+                paired_closed = await run_paired_trades_pass(
                     conn,
                     latest_final_utc,
                     limit=outcome_batch_limit,
@@ -1938,11 +2142,12 @@ async def run_shadow_signals_tick(
 
                 return {
                     "mark": mark.isoformat(),
+                    "latest_final": latest_final_utc.isoformat(),
                     "bars15_chunks": bars15_chunks,
                     "signal_a_inserted": signal_a_inserted,
                     "signal_b_inserted": signal_b_inserted,
-                    "signal_c_inserted": signal_c_inserted,
                     "outcomes_filled": outcomes_filled,
+                    "paired_closed": paired_closed,
                 }
         finally:
             await lock_conn.execute("SELECT pg_advisory_unlock($1)", LOCK)

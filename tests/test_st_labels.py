@@ -18,15 +18,11 @@ from backend.api.routes.library_cycles import router
 from backend.features.hourly import HOUR
 from backend.library.cycles import finish_snapshot
 from backend.library.rules_registry import (
-    FALL_RULES,
     FORWARD_BADGE,
-    HINDSIGHT_BADGE,
     LIBRARY_RULES_CACHE_KEY,
     LIBRARY_RULES_CACHE_TTL,
-    RISE_RULES,
-    RULES_BANNER,
-    TOP_RULES,
-    summarize_slot_x2_by_source,
+    R1_SPEC,
+    R2_SPEC,
 )
 from backend.library.st_labels import (
     FORCE_CUSTOM_PLAN_SQL,
@@ -659,73 +655,10 @@ def test_zero_live_leakage_and_unified_registry_names():
         assert "library_cycles.rise_type" not in text
         assert "library_cycles.top_type" not in text
 
-    assert [r["label"] for r in RISE_RULES] == [
-        "S1 慢逼空",
-        "S2 火箭拉升",
-        "S3 负费率·散户偏多",
-        "S4 加仓拉升",
-        "S5 普通上涨",
-    ]
-    assert [r["label"] for r in TOP_RULES] == [
-        "T1 爆空尖顶",
-        "T2 顶后空头拥挤",
-        "T3 平台派发",
-        "T4 多头拥挤回落",
-        "T5 其他/混合见顶",
-    ]
-    assert len(FALL_RULES) == 5
-    assert isinstance(RULES_BANNER, str) and len(RULES_BANNER) > 0
-    assert "Jev" not in RULES_BANNER
-    assert HINDSIGHT_BADGE == "事后归类 · 仅看结构，非下单依据"
-    assert FORWARD_BADGE == "前瞻实测 · 2026-12-16 起"
-
-    by_key = {r["key"]: r for r in TOP_RULES}
-    assert by_key["t1_blowoff"]["forward_note"] == "做空回测未通过（仅作多单离场）"
-    assert by_key["t3_platform"]["forward_note"] == "做空回测未通过（仅作多单离场）"
-
-
-def test_summarize_slot_x2_by_source_excludes_pre_deploy():
-    rows = [
-        {
-            "rule_sources": '["s1_slow"]',
-            "x2_exit_reason": "pre_deploy",
-            "x2_net": 0.99,
-            "x2_alt_net": 0.0,
-            "x2_filled_at": T_START,
-        },
-        {
-            "rule_sources": ["s1_slow"],
-            "x2_exit_reason": "top_exit",
-            "x2_net": 0.08,
-            "x2_alt_net": 0.02,
-            "x2_filled_at": T_START,
-        },
-        {
-            "rule_sources": ["s4_build"],
-            "x2_exit_reason": "sl",
-            "x2_net": -0.103,
-            "x2_alt_net": -0.02,
-            "x2_filled_at": T_START,
-        },
-        {
-            "rule_sources": ["s4_build"],
-            "x2_exit_reason": None,
-            "x2_net": None,
-            "x2_alt_net": None,
-            "x2_filled_at": None,
-        },
-    ]
-    summary = summarize_slot_x2_by_source(rows)
-    assert summary["s1_slow"]["n"] == 1
-    assert summary["s1_slow"]["win_rate"] == pytest.approx(1.0)
-    assert summary["s1_slow"]["mean_net"] == pytest.approx(0.08)
-    assert summary["s1_slow"]["mean_excess"] == pytest.approx(0.06)
-    assert summary["s1_slow"]["sample_insufficient"] is True
-
-    assert summary["s4_build"]["n"] == 1
-    assert summary["s4_build"]["pending"] == 1
-    assert summary["s4_build"]["win_rate"] == pytest.approx(0.0)
-    assert summary["s4_build"]["mean_net"] == pytest.approx(-0.103)
+    assert R1_SPEC["label"] == "R1 空头拥挤点火"
+    assert R2_SPEC["label"] == "R2 高位杀空结束"
+    assert FORWARD_BADGE == "前瞻实测 · 2026-12-24 起"
+    assert LIBRARY_RULES_CACHE_KEY == "api:library:cycles:rules:v3"
 
 
 def test_migration_mirrored_verbatim_rollback_and_sql_casts():
@@ -801,7 +734,7 @@ async def test_rules_route_order_and_redis_60s_cache(monkeypatch):
     )
 
     calls = 0
-    sample_payload = {"banner": RULES_BANNER, "sections": []}
+    sample_payload = {"rules": []}
 
     async def fake_read_rules(_db):
         nonlocal calls
@@ -1093,36 +1026,15 @@ async def test_finish_snapshot_backfill_rules_api_filters_and_rollback(db):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # 1. GET /api/library/cycles/rules
+        # 1. GET /api/library/cycles/rules (ONLY R1 & R2; fails soft if no table)
         rules_resp = await client.get("/api/library/cycles/rules")
         assert rules_resp.status_code == 200
         rules_data = rules_resp.json()
-        assert rules_data["banner"] == RULES_BANNER
-        assert rules_data["denominators"]["st_full"] == 2
-        assert rules_data["denominators"]["st_insufficient"] == 1
-        assert rules_data["denominators"]["fall_labeled"] == 2
-        assert rules_data["denominators"]["excludes_majors"] is True
-
-        sec_by_id = {s["id"]: s for s in rules_data["sections"]}
-        assert list(sec_by_id) == ["rise", "top", "fall"]
-
-        s1_card = next(r for r in sec_by_id["rise"]["rules"] if r["key"] == "s1_slow")
-        assert s1_card["hindsight"]["n"] == 1
-        assert s1_card["hindsight"]["share_pct"] == pytest.approx(50.0)
-        assert s1_card["forward"]["slot_x2"]["n"] == 0
-        assert s1_card["forward"]["slot_x2"]["mean_net"] is None
-        assert s1_card["forward"]["sample_insufficient"] is True
-
-        s2_card = next(r for r in sec_by_id["rise"]["rules"] if r["key"] == "s2_rocket")
-        assert s2_card["forward"]["rocket"]["scored"] == 1
-        assert s2_card["forward"]["rocket"]["mean_x1"] == pytest.approx(0.12)
-
-        t4_card = next(
-            r for r in sec_by_id["top"]["rules"] if r["key"] == "t4_long_crowd"
-        )
-        assert t4_card["hindsight"]["n"] == 1
-        assert t4_card["forward"]["paper_short"][0]["n"] == 1
-        assert t4_card["forward"]["paper_short"][0]["mean_net"] == pytest.approx(0.07)
+        assert rules_data["badges"]["forward"] == FORWARD_BADGE
+        assert [r["code"] for r in rules_data["rules"]] == ["R1", "R2"]
+        assert "sections" not in rules_data
+        assert rules_data["rules"][0]["triggers"]["count"] == 0
+        assert rules_data["rules"][1]["triggers"]["count"] == 0
 
         # 2. List filters (uniform hindsight denominator)
         by_s4 = (

@@ -24,10 +24,12 @@ import {
   type FallType,
   type FallTypeBasis,
   type LibraryRulesResponse,
+  type LongRuleCard,
+  type LongRuleTrigger,
   type OpenCycle,
+  type OpenCycleRuleBadge,
   type OpenCyclesResponse,
   type RiseType,
-  type RuleCardData,
   type TopType,
 } from '../signal/directionalCycles';
 import '../signal/tokens.css';
@@ -76,6 +78,23 @@ function ExitSignalChip({ row }: { row: OpenCycle }) {
     return <span className="cycle-exit-chip is-warn">T3 高位平台</span>;
   }
   return <span className="cycle-fall-empty">—</span>;
+}
+
+function OpenLongRuleBadges({ badges }: { badges?: OpenCycleRuleBadge[] }) {
+  if (!badges?.length) return null;
+  return (
+    <>
+      {badges.map(badge => (
+        <span
+          key={`${badge.code}-${badge.t ?? ''}`}
+          className={`cycle-long-rule-badge tone-${badge.tone}`}
+          title={badge.t ? `${badge.code} · ${localMinute(badge.t)}` : badge.code}
+        >
+          {badge.label}
+        </span>
+      ))}
+    </>
+  );
 }
 
 export function CycleTypeTag({
@@ -176,209 +195,168 @@ function Stats({ data }: { data: CycleStats }) {
   </section>;
 }
 
-function RuleForwardPanel({
-  rule,
-  forwardBadge,
-}: {
-  rule: RuleCardData;
-  forwardBadge: string;
-}) {
-  const { forward } = rule;
+const exitReasonLabels: Record<NonNullable<LongRuleTrigger['exit_reason']>, string> = {
+  r2_exit: 'R2 离场',
+  trail15: '15% 移动止损',
+  timeout_72h: '72h 到期',
+};
+
+function triggerStatusLabel(ruleCode: 'R1' | 'R2', item: LongRuleTrigger): string {
+  if (ruleCode === 'R1') {
+    if (item.status === 'closed') {
+      return item.exit_reason ? exitReasonLabels[item.exit_reason] : '已平仓';
+    }
+    return item.status === 'open' ? '持仓中' : '待入场';
+  }
+  if (item.status === 'closed') {
+    return item.dn10_48h ? '已满48h · 跌10%' : '已满48h';
+  }
+  return '观察中';
+}
+
+function LongRuleCardView({ rule }: { rule: LongRuleCard }) {
+  const horizons = [
+    ['24h', rule.horizon_vs_control.h24],
+    ['48h', rule.horizon_vs_control.h48],
+    ['72h', rule.horizon_vs_control.h72],
+  ] as const;
+
   return (
-    <div className="cycle-rule-layer is-forward">
-      <div className="cycle-rule-layer-head">
-        <span className="cycle-layer-badge is-forward">{forwardBadge}</span>
-        <span className="cycle-rule-forward-meta">
-          {forward.sample_insufficient && (
-            <span className="cycle-sample-badge">样本不足 (n &lt; {forward.min_n})</span>
-          )}
-          {forward.review_date && (
-            <span className="cycle-review-date">复查 {forward.review_date}</span>
-          )}
-        </span>
+    <article className="sg-panel cycle-rule-card">
+      <div className="cycle-rule-layer is-def">
+        <div className="cycle-rule-title-row">
+          <h3>{rule.label}</h3>
+          <span className={`cycle-role-badge tone-${rule.role_tone}`}>
+            {rule.role_badge}
+          </span>
+        </div>
+        <p className="cycle-rule-cond">{rule.condition}</p>
+        <p className="cycle-rule-role-detail">{rule.role_detail}</p>
       </div>
-      {forward.kind === 'none' && (
-        <p className="cycle-rule-note">{forward.note ?? '仅作事后结构归类，无前瞻下单轨道'}</p>
-      )}
-      {forward.kind === 'slot_x2' && (
-        <div className="cycle-forward-rows">
-          {forward.slot_x2 && (forward.slot_x2.n > 0 || forward.slot_x2.pending > 0) && (
-            <div className="cycle-forward-row">
-              <strong>前瞻 X2</strong>
-              <span>n={number(forward.slot_x2.n, 0)}</span>
-              <span>胜率 {ratioPercent(forward.slot_x2.win_rate, 0)}</span>
-              <span>均净 {signedRatioPercent(forward.slot_x2.mean_net, 1)}</span>
-              <span>超额 {signedRatioPercent(forward.slot_x2.mean_excess, 1)}</span>
-              {forward.slot_x2.pending > 0 && <span>待结 {forward.slot_x2.pending}</span>}
-            </div>
-          )}
-          {forward.type_events && (
-            <div className="cycle-forward-row is-sub">
-              <strong>实时事件</strong>
-              <span>24h n={number(forward.type_events.n_24h, 0)} · {signedRatioPercent(forward.type_events.mean_ret_24h, 1)}</span>
-              <span>72h n={number(forward.type_events.n_72h, 0)} · {signedRatioPercent(forward.type_events.mean_ret_72h, 1)}</span>
-            </div>
-          )}
+
+      <div className="cycle-rule-layer is-forward">
+        <div className="cycle-rule-layer-head">
+          <span className="cycle-layer-badge is-forward">{rule.forward_badge}</span>
+          <span className="cycle-rule-forward-meta">
+            {rule.sample_insufficient && (
+              <span className="cycle-sample-badge">
+                {rule.sample_badge ?? '样本不足'} (n &lt; {rule.min_n})
+              </span>
+            )}
+            <span className="cycle-review-date">复查 {rule.review_date}</span>
+          </span>
         </div>
-      )}
-      {forward.kind === 'rocket_fade' && forward.rocket && (
-        <div className="cycle-forward-rows">
-          <div className="cycle-forward-row">
-            <strong>火箭回落纸面空</strong>
-            <span>有效 {number(forward.rocket.n, 0)}（已结 {number(forward.rocket.scored, 0)}）</span>
-            <span>X1 {signedRatioPercent(forward.rocket.mean_x1, 1)}</span>
-            <span>胜率 {ratioPercent(forward.rocket.win_share_x1, 0)}</span>
-            <span>X2 {signedRatioPercent(forward.rocket.mean_x2, 1)}</span>
+
+        <dl className="cycle-rule-metrics">
+          <div>
+            <dt>触发次数</dt>
+            <dd>{number(rule.triggers.count, 0)}</dd>
           </div>
-          {forward.type_events && (
-            <div className="cycle-forward-row is-sub">
-              <strong>实时事件</strong>
-              <span>24h n={number(forward.type_events.n_24h, 0)} · {signedRatioPercent(forward.type_events.mean_ret_24h, 1)}</span>
-              <span>72h n={number(forward.type_events.n_72h, 0)} · {signedRatioPercent(forward.type_events.mean_ret_72h, 1)}</span>
-            </div>
-          )}
-        </div>
-      )}
-      {forward.kind === 'paper_short' && forward.paper_short && (
+          <div>
+            <dt>覆盖币种</dt>
+            <dd>{number(rule.triggers.coins, 0)}</dd>
+          </div>
+          <div>
+            <dt>统计天数</dt>
+            <dd>{number(rule.triggers.days, 0)}</dd>
+          </div>
+        </dl>
+
         <div className="cycle-forward-rows">
-          {forward.paper_short.map(group => (
-            <div className="cycle-forward-row" key={group.key}>
-              <strong>{group.label}</strong>
-              <span>n={number(group.n, 0)}</span>
-              <span>胜率 {ratioPercent(group.win_rate, 0)}</span>
-              <span>均净 {signedRatioPercent(group.mean_net, 1)}</span>
-              <span>超额 {signedRatioPercent(group.mean_excess, 1)}</span>
-              {group.pending > 0 && <span>待结 {group.pending}</span>}
+          <div className="cycle-forward-row is-sub">
+            <strong>24 / 48 / 72h 均收益 vs {rule.horizon_vs_control.control_label}</strong>
+          </div>
+          {horizons.map(([label, bucket]) => (
+            <div className="cycle-forward-row" key={label}>
+              <strong>{label}</strong>
+              <span className={bucket.mean_ret != null && bucket.mean_ret < 0 ? 'cycle-loss' : bucket.mean_ret != null && bucket.mean_ret > 0 ? 'cycle-gain' : ''}>
+                规则 {signedRatioPercent(bucket.mean_ret, 1)} (n={number(bucket.n, 0)})
+              </span>
+              <span>
+                对照 {signedRatioPercent(bucket.control_mean_ret, 1)} (n={number(bucket.control_n, 0)})
+              </span>
+              <span>差值 {signedRatioPercent(bucket.diff, 1)}</span>
             </div>
           ))}
-          {forward.type_events && (
-            <div className="cycle-forward-row is-sub">
-              <strong>实时见顶</strong>
-              <span>72h 新高率 {ratioPercent(forward.type_events.new_high_72h_rate, 0)} (n={number(forward.type_events.n_new_high_72h, 0)})</span>
-              <span>24h {signedRatioPercent(forward.type_events.mean_ret_24h, 1)} (n={number(forward.type_events.n_24h, 0)})</span>
-            </div>
-          )}
         </div>
-      )}
-      {forward.kind === 'top_rejected_short' && (
-        <div className="cycle-forward-rows">
-          {forward.note && <p className="cycle-rule-note is-warn">{forward.note}</p>}
-          {forward.type_events && (
-            <div className="cycle-forward-row is-sub">
-              <strong>实时见顶</strong>
-              <span>24h {signedRatioPercent(forward.type_events.mean_ret_24h, 1)} (n={number(forward.type_events.n_24h, 0)})</span>
-              <span>72h 新高率 {ratioPercent(forward.type_events.new_high_72h_rate, 0)} (n={number(forward.type_events.n_new_high_72h, 0)})</span>
+
+        {rule.paired_trade && (
+          <div className="cycle-forward-rows cycle-rule-subblock">
+            <div className="cycle-forward-row">
+              <strong>配对纸面多单</strong>
+              <span>已平 {number(rule.paired_trade.n, 0)} · 持仓 {number(rule.paired_trade.open, 0)}</span>
+              <span>胜率 {ratioPercent(rule.paired_trade.win_rate, 0)}</span>
+              <span className={rule.paired_trade.mean_net != null && rule.paired_trade.mean_net < 0 ? 'cycle-loss' : rule.paired_trade.mean_net != null && rule.paired_trade.mean_net > 0 ? 'cycle-gain' : ''}>
+                均净 {signedRatioPercent(rule.paired_trade.mean_net, 1)}
+              </span>
+              <span>均价差 {signedRatioPercent(rule.paired_trade.mean_ret, 1)}</span>
+              <span>均持 {duration(rule.paired_trade.mean_hold_hours)}</span>
             </div>
-          )}
-        </div>
-      )}
-      {forward.kind === 'type_event' && (
-        <div className="cycle-forward-rows">
-          {forward.note && <p className="cycle-rule-note">{forward.note}</p>}
-          {forward.type_events && (
             <div className="cycle-forward-row is-sub">
-              <strong>实时事件</strong>
-              <span>24h {signedRatioPercent(forward.type_events.mean_ret_24h, 1)} (n={number(forward.type_events.n_24h, 0)})</span>
-              <span>72h {signedRatioPercent(forward.type_events.mean_ret_72h, 1)} (n={number(forward.type_events.n_72h, 0)})</span>
+              <strong>离场原因</strong>
+              <span>R2 离场 {number(rule.paired_trade.exit_reasons.r2_exit, 0)}</span>
+              <span>15% 移动止损 {number(rule.paired_trade.exit_reasons.trail15, 0)}</span>
+              <span>72h 到期 {number(rule.paired_trade.exit_reasons.timeout_72h, 0)}</span>
             </div>
-          )}
+          </div>
+        )}
+
+        {rule.exit_metrics && (
+          <div className="cycle-forward-rows cycle-rule-subblock">
+            <div className="cycle-forward-row">
+              <strong>48h 风险检验</strong>
+              <span>跌 10% 率 {ratioPercent(rule.exit_metrics.dn10_48h_rate, 0)} (n={number(rule.exit_metrics.n_48h, 0)})</span>
+              <span>踏空 +10% 率 {ratioPercent(rule.exit_metrics.missed_up10_48h_rate, 0)}</span>
+            </div>
+            <div className="cycle-forward-row is-sub">
+              <strong>离场对比（72h 含费）</strong>
+              <span>立即离场 {signedRatioPercent(rule.exit_metrics.exit_now_tot, 1)}</span>
+              <span>8% 移动止损 {signedRatioPercent(rule.exit_metrics.exit_trail8_tot, 1)}</span>
+              <span>15% 移动止损 {signedRatioPercent(rule.exit_metrics.exit_trail15_tot, 1)}</span>
+            </div>
+          </div>
+        )}
+
+        <p className="cycle-rule-pass">{rule.pass_rule}</p>
+      </div>
+
+      <div className="cycle-rule-layer is-recent">
+        <div className="cycle-rule-layer-head">
+          <span className="cycle-layer-badge">最近 10 次触发</span>
+          <span className="cycle-review-date">{number(rule.recent_triggers.length, 0)} 条</span>
         </div>
-      )}
-    </div>
+        {!rule.recent_triggers.length ? (
+          <p className="cycle-rule-note">暂无触发记录</p>
+        ) : (
+          <ul className="cycle-rule-triggers">
+            {rule.recent_triggers.map(item => (
+              <li key={`${item.symbol}-${item.t}`}>
+                <Link to={marketPath(item.symbol)}>{coin(item.symbol)}</Link>
+                <time dateTime={item.t}>{localMinute(item.t)}</time>
+                <span className="cycle-trigger-status">
+                  {triggerStatusLabel(rule.code, item)}
+                  {item.hold_hours != null ? ` · ${duration(item.hold_hours)}` : ''}
+                </span>
+                <span className={`cycle-trigger-ret ${item.outcome_ret != null && item.outcome_ret < 0 ? 'cycle-loss' : item.outcome_ret != null && item.outcome_ret > 0 ? 'cycle-gain' : ''}`}>
+                  {signedRatioPercent(item.outcome_ret, 1)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </article>
   );
 }
 
 function RulesView({ data }: { data: LibraryRulesResponse }) {
-  const showBinanceThresholdNote =
-    data.venue !== 'okx' && !data.banner.includes('规则沿用原阈值，尚未用币安数据验证');
   return (
     <div className="cycle-rules-view">
-      <div className="sg-panel cycle-rules-banner" role="status">
-        <strong>{data.banner}</strong>
-        {showBinanceThresholdNote && (
-          <p className="cycle-rules-venue-note">规则沿用原阈值，尚未用币安数据验证</p>
-        )}
-        <span>
-          口径：已完成非 BTC/ETH 周期 · 涨法/见顶完整样本 {number(data.denominators.st_full, 0)} 个
-          （数据不足排除 {number(data.denominators.st_insufficient, 0)} 个）· 下跌已归类 {number(data.denominators.fall_labeled, 0)} 个
-        </span>
+      <div className="cycle-rules-grid">
+        {data.rules.map(rule => (
+          <LongRuleCardView key={rule.key} rule={rule} />
+        ))}
       </div>
-      {data.sections.map(section => (
-        <section
-          className="cycle-rules-section"
-          key={section.id}
-          aria-labelledby={`rules-sec-${section.id}`}
-        >
-          <header className="cycle-rules-section-head">
-            <div>
-              <h2 id={`rules-sec-${section.id}`}>{section.title}</h2>
-              <p className="cycle-rules-subtitle">{section.subtitle}</p>
-            </div>
-            <span className="cycle-rules-denom">
-              分母 {number(section.denominator, 0)} 个
-              {section.excluded_insufficient > 0
-                ? ` · 排除不足 ${number(section.excluded_insufficient, 0)} 个`
-                : ''}
-            </span>
-          </header>
-          <div className="cycle-rules-grid">
-            {section.rules.map(rule => (
-              <article className="sg-panel cycle-rule-card" key={rule.key}>
-                <div className="cycle-rule-layer is-def">
-                  <div className="cycle-rule-title-row">
-                    <h3>{rule.label}</h3>
-                    <span className={`cycle-role-badge tone-${rule.role_tone}`}>
-                      {rule.role_badge}
-                    </span>
-                  </div>
-                  <p className="cycle-rule-cond">{rule.condition}</p>
-                  <p className="cycle-rule-role-detail">{rule.role_detail}</p>
-                </div>
-
-                <div className="cycle-rule-layer is-hindsight">
-                  <div className="cycle-rule-layer-head">
-                    <span className="cycle-layer-badge is-hindsight">{data.badges.hindsight}</span>
-                    <Link
-                      className="cycle-rule-filter-link"
-                      to={`/library?${rule.filter_param}=${encodeURIComponent(rule.filter_value)}`}
-                    >
-                      查看 {number(rule.hindsight.n, 0)} 个周期 →
-                    </Link>
-                  </div>
-                  <dl className="cycle-rule-metrics">
-                    <div>
-                      <dt>样本 / 占比</dt>
-                      <dd>{number(rule.hindsight.n, 0)} ({percent(rule.hindsight.share_pct)})</dd>
-                    </div>
-                    <div>
-                      <dt>涨幅中位</dt>
-                      <dd className="cycle-gain">{percent(rule.hindsight.median_rise_pct)}</dd>
-                    </div>
-                    <div>
-                      <dt>跌幅中位</dt>
-                      <dd className="cycle-loss">{percent(rule.hindsight.median_fall_pct)}</dd>
-                    </div>
-                    <div>
-                      <dt>上涨用时</dt>
-                      <dd>{duration(rule.hindsight.median_hours_up)}</dd>
-                    </div>
-                    <div>
-                      <dt>下跌用时</dt>
-                      <dd>{duration(rule.hindsight.median_hours_down)}</dd>
-                    </div>
-                    <div>
-                      <dt>跌回起涨价</dt>
-                      <dd>{percent(rule.hindsight.round_trip_pct)}</dd>
-                    </div>
-                  </dl>
-                </div>
-
-                <RuleForwardPanel rule={rule} forwardBadge={data.badges.forward} />
-              </article>
-            ))}
-          </div>
-        </section>
-      ))}
     </div>
   );
 }
@@ -426,7 +404,7 @@ export default function DirectionalCycles() {
     refetchInterval: tab === 'open' ? 30000 : false,
   });
   const rulesQuery = useQuery({
-    queryKey: ['library', 'cycles', 'rules', 'v1'],
+    queryKey: ['library', 'cycles', 'rules', 'v3'],
     queryFn: ({ signal }) => libraryGet<LibraryRulesResponse>('/cycles/rules', signal),
     enabled: tab === 'rules',
   });
@@ -574,6 +552,7 @@ export default function DirectionalCycles() {
             <tbody>{openRows.map(row => <tr key={row.id}>
               <th scope="row">
                 <Link to={marketPath(row.symbol)}>{coin(row.symbol)}</Link>
+                <OpenLongRuleBadges badges={row.long_rule_signals} />
                 {row.padding_until && <span className="cycle-padding-badge">等待补足 7 天</span>}
               </th>
               <td className={row.rise_now_pct != null && row.rise_now_pct < 0 ? 'cycle-loss' : 'cycle-gain'}>
@@ -593,6 +572,7 @@ export default function DirectionalCycles() {
           <Link className="sg-panel cycle-card cycle-open-card" key={row.id} to={marketPath(row.symbol)}>
             <span>
               <strong>{coin(row.symbol)}</strong>
+              <OpenLongRuleBadges badges={row.long_rule_signals} />
               {row.padding_until && <span className="cycle-padding-badge">等待补足 7 天</span>}
               <span className={row.rise_now_pct != null && row.rise_now_pct < 0 ? 'cycle-loss' : 'cycle-gain'}>
                 涨 {signedPercent(row.rise_now_pct)}

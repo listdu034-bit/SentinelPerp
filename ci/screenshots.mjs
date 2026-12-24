@@ -978,6 +978,7 @@ try {
         await firstOpen.getByText('S1 慢逼空', { exact: true }).waitFor();
         await firstOpen.getByText('T3 平台破位', { exact: true }).waitFor();
         await firstOpen.getByText('见顶观察', { exact: true }).waitFor();
+        await firstOpen.getByText('空头点火 · 做多进场', { exact: true }).waitFor();
         const openHref = width === 390
           ? await firstOpen.getAttribute('href')
           : await firstOpen.getByRole('link', { name: 'BLUR' }).getAttribute('href');
@@ -995,19 +996,16 @@ try {
         await page.goto(origin + '/library?tab=rules', { waitUntil: 'domcontentloaded' });
         await page.locator('.cycle-rule-card').first().waitFor();
         await paint(page);
-        await page.getByText(directionalRules.banner, { exact: true }).waitFor();
-        await page.getByText('规则沿用原阈值，尚未用币安数据验证', { exact: true }).waitFor();
-        await page.getByRole('heading', { name: '涨法 · S1–S5' }).waitFor();
-        await page.getByRole('heading', { name: '见顶 · T1–T5' }).waitFor();
-        await page.getByRole('heading', { name: '下跌 · F1–F5' }).waitFor();
-        if (await page.locator('.cycle-rule-card').count() !== 15) {
-          throw new Error('Expected 15 rule cards on /library?tab=rules');
+        if (await page.locator('.cycle-rule-card').count() !== 2) {
+          throw new Error('Expected 2 rule cards (R1 & R2) on /library?tab=rules');
         }
-        await page.locator('.cycle-rule-card').first().getByText('事后归类 · 仅看结构，非下单依据', { exact: true }).waitFor();
-        await page.locator('.cycle-rule-card').first().getByText('前瞻实测 · 2026-12-16 起', { exact: true }).waitFor();
-        const s1Link = await page.locator('.cycle-rule-card').first().locator('a.cycle-rule-filter-link').getAttribute('href');
-        if (s1Link !== '/library?rise_type=s1_slow') {
-          throw new Error(`Expected S1 rule link to /library?rise_type=s1_slow, got ${s1Link}`);
+        await page.getByRole('heading', { name: 'R1 空头拥挤点火' }).waitFor();
+        await page.getByRole('heading', { name: 'R2 高位杀空结束' }).waitFor();
+        await page.locator('.cycle-rule-card').first().getByText('前瞻实测 · 2026-12-24 起', { exact: true }).waitFor();
+        await page.locator('.cycle-rule-card').first().getByText('样本不足 (n < 30)', { exact: true }).waitFor();
+        await page.locator('.cycle-rule-card').nth(1).getByText('样本不足 (n < 25)', { exact: true }).waitFor();
+        if (await page.getByText('涨法 · S1–S5').count()) {
+          throw new Error('Legacy S1-S5 section must not render on /library?tab=rules');
         }
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
           throw new Error('Rules tab horizontal overflow');

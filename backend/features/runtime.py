@@ -854,18 +854,18 @@ class M2Runtime:
             if (
                 summary.get("signal_a_inserted")
                 or summary.get("signal_b_inserted")
-                or summary.get("signal_c_inserted")
                 or summary.get("outcomes_filled")
+                or summary.get("paired_closed")
             ):
                 log.info(
-                    "shadow_signals mark=%s bars15_chunks=%d "
-                    "sig_a=%d sig_b=%d sig_c=%d outcomes=%d",
-                    summary.get("mark"),
+                    "long_rules latest_final=%s bars15_chunks=%d "
+                    "sig_a=%d sig_b=%d outcomes=%d paired=%d",
+                    summary.get("latest_final") or summary.get("mark"),
                     summary.get("bars15_chunks", 0),
                     summary.get("signal_a_inserted", 0),
                     summary.get("signal_b_inserted", 0),
-                    summary.get("signal_c_inserted", 0),
                     summary.get("outcomes_filled", 0),
+                    summary.get("paired_closed", 0),
                 )
         except Exception:
             log.exception("shadow_signals failed")
@@ -949,12 +949,12 @@ class M2Runtime:
                 self.scheduler.add_job(
                     self.shadow_signals_tick,
                     "cron",
-                    minute="2,17,32,47",
-                    second=20,
+                    minute="*/1",
+                    second=25,
                     id="shadow_signals",
                     max_instances=1,
                     coalesce=True,
-                    misfire_grace_time=60,
+                    misfire_grace_time=30,
                 )
             if not self._is_binance_venue:
                 self.scheduler.add_job(

@@ -1,770 +1,474 @@
-"""Single-source-of-truth rule registry and read model for /library?tab=rules."""
+"""Read model for /library?tab=rules (formal Binance long entry R1 & exit R2 rules)."""
 
 from __future__ import annotations
 
-import json
+import math
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from backend.opportunities.cycle_watch import EXCLUDED_SYMBOLS
-from backend.opportunities.cycle_watch_read import (
-    PAPER_SHORT_MIN_N,
-    PAPER_SHORT_REVIEW_DATE,
-    read_paper_short_summary,
-    read_rockets,
-)
-from backend.opportunities.slots import X2_REVIEW_DATE, X2_SAMPLE_MIN_N
-
-LIBRARY_RULES_CACHE_KEY = "api:library:cycles:rules:v2"
+LIBRARY_RULES_CACHE_KEY = "api:library:cycles:rules:v3"
 LIBRARY_RULES_CACHE_TTL = 60
 
-RULES_BANNER = "规则处于前瞻验证期，仅用于特征库结构观察与统计，实盘自动交易未开启"
-RULES_BANNER_LIVE_ON = "规则处于前瞻验证期，仅用于特征库结构观察与统计"
-SLOT_X2_ARCHIVED_AT = "2026-12-18"
-SLOT_X2_ARCHIVE_NOTE = "历史前瞻槽位记录已停用，仅保留实时事件统计"
-HINDSIGHT_BADGE = "事后归类 · 仅看结构，非下单依据"
-FORWARD_BADGE = "前瞻实测 · 2026-12-16 起"
+FORWARD_BADGE = "前瞻实测 · 2026-12-24 起"
 SAMPLE_INSUFFICIENT_BADGE = "样本不足"
-ROCKET_REVIEW_DATE = "2027-02"
-FORWARD_MIN_N = 30
+REVIEW_DATE = "2027-01-25"
+R1_MIN_N = 30
+R2_MIN_N = 25
+
 RULES_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
-LIVE_BOT_TABLE_SQL = "SELECT to_regclass('trade_bot_settings') IS NOT NULL"
-LIVE_BOT_ENABLED_SQL = """
-SELECT jev_enabled
-FROM trade_bot_settings
-WHERE exchange = 'okx' AND env = 'live'
-"""
+RULE_EVENTS_TABLE_SQL = "SELECT to_regclass('shadow_signal_events') IS NOT NULL"
+LIVE_PRICE_LOOKBACK = timedelta(minutes=30)
 
-DENOMINATORS_SQL = """
-SELECT count(*) FILTER (WHERE st_type_basis = 'full') AS st_full,
-       count(*) FILTER (WHERE st_type_basis = 'insufficient') AS st_insufficient,
-       count(*) FILTER (WHERE st_type_basis IS NULL) AS st_unlabeled,
-       count(*) FILTER (WHERE fall_type IS NOT NULL) AS fall_labeled,
-       count(*) FILTER (WHERE fall_type IS NULL) AS fall_unlabeled
-FROM library_cycles
-WHERE direction = 'up'
-  AND status = 'complete'
-  AND symbol <> ALL($1::text[])
-"""
-
-RISE_STATS_SQL = """
-SELECT rise_type AS type,
-       count(*) AS n,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY rise_pct) AS median_rise_pct,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY fall_pct) AS median_fall_pct,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_up) AS median_hours_up,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_down) AS median_hours_down,
-       100.0 * count(*) FILTER (WHERE end_reason = 'round_trip')
-           / nullif(count(*), 0) AS round_trip_pct
-FROM library_cycles
-WHERE direction = 'up'
-  AND status = 'complete'
-  AND symbol <> ALL($1::text[])
-  AND st_type_basis = 'full'
-  AND rise_type IS NOT NULL
-GROUP BY rise_type
-"""
-
-TOP_STATS_SQL = """
-SELECT top_type AS type,
-       count(*) AS n,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY rise_pct) AS median_rise_pct,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY fall_pct) AS median_fall_pct,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_up) AS median_hours_up,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_down) AS median_hours_down,
-       100.0 * count(*) FILTER (WHERE end_reason = 'round_trip')
-           / nullif(count(*), 0) AS round_trip_pct
-FROM library_cycles
-WHERE direction = 'up'
-  AND status = 'complete'
-  AND symbol <> ALL($1::text[])
-  AND st_type_basis = 'full'
-  AND top_type IS NOT NULL
-GROUP BY top_type
-"""
-
-FALL_STATS_SQL = """
-SELECT fall_type AS type,
-       count(*) AS n,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY rise_pct) AS median_rise_pct,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY fall_pct) AS median_fall_pct,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_up) AS median_hours_up,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY hours_down) AS median_hours_down,
-       100.0 * count(*) FILTER (WHERE end_reason = 'round_trip')
-           / nullif(count(*), 0) AS round_trip_pct
-FROM library_cycles
-WHERE direction = 'up'
-  AND status = 'complete'
-  AND symbol <> ALL($1::text[])
-  AND fall_type IS NOT NULL
-GROUP BY fall_type
-"""
-
-TYPE_EVENTS_FORWARD_SQL = """
-SELECT kind,
-       type,
-       count(*) AS total,
-       count(*) FILTER (WHERE filled_at IS NULL) AS pending,
-       count(*) FILTER (WHERE NOT censored AND ret_24h IS NOT NULL) AS n_24h,
-       avg(ret_24h) FILTER (
-           WHERE NOT censored AND ret_24h IS NOT NULL
-       ) AS mean_ret_24h,
-       count(*) FILTER (WHERE NOT censored AND ret_72h IS NOT NULL) AS n_72h,
-       avg(ret_72h) FILTER (
-           WHERE NOT censored AND ret_72h IS NOT NULL
-       ) AS mean_ret_72h,
-       count(*) FILTER (
-           WHERE NOT censored AND new_high_72h IS NOT NULL
-       ) AS n_new_high_72h,
-       avg(CASE WHEN new_high_72h THEN 1.0 ELSE 0.0 END) FILTER (
-           WHERE NOT censored AND new_high_72h IS NOT NULL
-       ) AS new_high_72h_rate
-FROM cycle_type_events
-GROUP BY kind, type
-"""
-
-SLOT_X2_BY_SOURCE_SQL = """
-SELECT rule_sources, x2_exit_reason, x2_net, x2_alt_net, x2_filled_at
-FROM pick_slot_events
-WHERE direction = 'long'
-  AND coalesce(x2_exit_reason, '') <> 'pre_deploy'
-"""
-
-RISE_RULES: tuple[dict[str, Any], ...] = (
-    {
-        "key": "s1_slow",
-        "code": "S1",
-        "label": "S1 慢逼空",
-        "condition": (
-            "拉升 > 6h + 资金费负压（均值 < −0.05% 或单小时 ≤ −0.10%）"
-            "+ 散户多空比低点 < 1.0 + 币本位 OI ≥ +30% + 空头爆仓 > 多头爆仓"
-        ),
-        "role_badge": "做多候选 Tier 1",
-        "role_tone": "long",
-        "role_detail": "同步写入实时涨法与逼空观察统计",
-        "forward_kind": "slot_x2",
-        "review_date": X2_REVIEW_DATE,
-    },
-    {
-        "key": "s2_rocket",
-        "code": "S2",
-        "label": "S2 火箭拉升",
-        "condition": (
-            "拉升 ≤ 6h + 涨幅 ≥ +30% + 空头爆仓 > 多头爆仓"
-            "+ 币本位 OI < +15% + 资金费负压或散户转空"
-        ),
-        "role_badge": "火箭回落纸面空",
-        "role_tone": "paper",
-        "role_detail": "停顿 3h 后由 rocket_fade 做纸面回落前瞻跟踪",
-        "forward_kind": "rocket_fade",
-        "review_date": ROCKET_REVIEW_DATE,
-    },
-    {
-        "key": "s3_retail_long",
-        "code": "S3",
-        "label": "S3 负费率·散户偏多",
-        "condition": (
-            "资金费负压（均值 < −0.05% 或单小时 ≤ −0.10%）"
-            "+ 期间散户多空比始终 ≥ 1.0（非火箭）"
-        ),
-        "role_badge": "已排除 · 对照",
-        "role_tone": "excluded",
-        "role_detail": "仅作 S1 慢逼空的纸面负面对照组",
-        "forward_kind": "type_event",
-        "review_date": X2_REVIEW_DATE,
-    },
-    {
-        "key": "s4_build",
-        "code": "S4",
-        "label": "S4 加仓拉升",
-        "condition": "无负费率挤压 + 拉升 > 6h + 币本位 OI ≥ +15%",
-        "role_badge": "做多观察 Tier 2",
-        "role_tone": "long",
-        "role_detail": "全量记入实时涨法观察统计",
-        "forward_kind": "slot_x2",
-        "review_date": X2_REVIEW_DATE,
-    },
-    {
-        "key": "s5_other",
-        "code": "S5",
-        "label": "S5 普通上涨",
-        "condition": "完整特征口径下，不满足 S1–S4 的其余上涨周期",
-        "role_badge": "兜底 · 非信号",
-        "role_tone": "muted",
-        "role_detail": "仅作特征库事后结构兜底，不产生实时事件",
-        "forward_kind": "none",
-        "review_date": None,
-    },
+RULE_SUMMARY_SQL = """
+SELECT
+    signal,
+    signal_group,
+    count(*)::int AS trigger_count,
+    count(DISTINCT symbol)::int AS coins,
+    count(DISTINCT (t AT TIME ZONE 'UTC')::date)::int AS days,
+    count(*) FILTER (WHERE outcome_done_at IS NULL)::int AS pending,
+    count(*) FILTER (WHERE coalesce(tot24h, p24h) IS NOT NULL)::int AS n_24h,
+    avg(coalesce(tot24h, p24h)) AS mean_24h,
+    count(*) FILTER (WHERE coalesce(tot48h, p48h) IS NOT NULL)::int AS n_48h,
+    avg(coalesce(tot48h, p48h)) AS mean_48h,
+    count(*) FILTER (WHERE coalesce(tot72h, p72h) IS NOT NULL)::int AS n_72h,
+    avg(coalesce(tot72h, p72h)) AS mean_72h,
+    count(*) FILTER (WHERE dn10_48h IS NOT NULL)::int AS n_dn10,
+    avg(CASE WHEN dn10_48h THEN 1.0 ELSE 0.0 END)
+        FILTER (WHERE dn10_48h IS NOT NULL) AS dn10_48h_rate,
+    avg(CASE WHEN missed_up10_48h THEN 1.0 ELSE 0.0 END)
+        FILTER (WHERE missed_up10_48h IS NOT NULL) AS missed_up10_48h_rate,
+    avg(tot48h) FILTER (WHERE tot48h IS NOT NULL) AS mean_tot48h,
+    avg(exit_now_tot) FILTER (WHERE exit_now_tot IS NOT NULL) AS mean_exit_now_tot,
+    avg(exit_trail8_tot)
+        FILTER (WHERE exit_trail8_tot IS NOT NULL) AS mean_exit_trail8_tot,
+    avg(exit_trail15_tot)
+        FILTER (WHERE exit_trail15_tot IS NOT NULL) AS mean_exit_trail15_tot
+FROM shadow_signal_events
+WHERE (
+    (signal = 'A' AND side = 1 AND signal_group IN ('short_keg', 'normal'))
+    OR (signal = 'B' AND signal_group IN ('crowded', 'control'))
 )
+GROUP BY signal, signal_group
+"""
 
-TOP_RULES: tuple[dict[str, Any], ...] = (
-    {
-        "key": "t1_blowoff",
-        "code": "T1",
-        "label": "T1 爆空尖顶",
-        "condition": (
-            "高点小时成交额 ≥ 3 倍 7 日均量 + 空头爆仓 > 多头爆仓"
-            "+ 6h 内收盘或低点跌至 ≤ 0.90 × 高点"
-        ),
-        "role_badge": "多单离场 + 禁入做多",
-        "role_tone": "exit",
-        "role_detail": "仅触发已持仓多单离场观察；不进纸面做空",
-        "forward_kind": "top_rejected_short",
-        "review_date": None,
-        "forward_note": "做空回测未通过（仅作多单离场）",
-    },
-    {
-        "key": "t2_post_short",
-        "code": "T2",
-        "label": "T2 顶后空头拥挤",
-        "condition": (
-            "高点后 ≥ 3h 且跌破 0.85 × 高点 + 顶后有效资金费 ≥ 30m 且均值 < −0.05%"
-            "+ 币本位 OI ≥ −10%"
-        ),
-        "role_badge": "多单离场 + 纸面空（对照）",
-        "role_tone": "paper",
-        "role_detail": (
-            "触发多单离场与禁入；同步进入纸面做空对照组（E1a + 逼空反抽 E1b）"
-        ),
-        "forward_kind": "paper_short_t2",
-        "review_date": PAPER_SHORT_REVIEW_DATE,
-    },
-    {
-        "key": "t3_platform",
-        "code": "T3",
-        "label": "T3 平台派发",
-        "condition": (
-            "高点非放量高潮 + 顶后 ≥ 12h 最低价守住 ≥ 0.90 × 高点"
-            "+ 币本位 OI ≤ +10%（破 0.90 × 高点转「T3 平台破位」）"
-        ),
-        "role_badge": "平台警告 · 破位离场",
-        "role_tone": "exit",
-        "role_detail": "平台期仅作警告徽章，破位触发多单离场与 1h 禁入；不进纸面做空",
-        "forward_kind": "top_rejected_short",
-        "review_date": None,
-        "forward_note": "做空回测未通过（仅作多单离场）",
-    },
-    {
-        "key": "t4_long_crowd",
-        "code": "T4",
-        "label": "T4 多头拥挤回落",
-        "condition": (
-            "高点散户多空比 ≥ 1.2 + 高点资金费 ≥ 0"
-            "+ 顶后严格多头爆仓 > 空头爆仓 + 回落至 ≤ 0.95 × 高点"
-        ),
-        "role_badge": "多单离场 + 做空候选 Tier 1",
-        "role_tone": "paper",
-        "role_detail": (
-            "触发多单离场观察；同步进入纸面做空主轨道（E1a 48h / 限顶 20% 止损）"
-        ),
-        "forward_kind": "paper_short_t4",
-        "review_date": PAPER_SHORT_REVIEW_DATE,
-    },
-    {
-        "key": "t5_other",
-        "code": "T5",
-        "label": "T5 其他/混合见顶",
-        "condition": "完整特征口径下，不满足 T1–T4 的其余见顶结构",
-        "role_badge": "兜底 · 非信号",
-        "role_tone": "muted",
-        "role_detail": "仅作特征库事后结构兜底，不产生实时见顶事件也不作离场或做空依据",
-        "forward_kind": "none",
-        "review_date": None,
-    },
-)
+R1_PAIRED_SUMMARY_SQL = """
+SELECT
+    count(*) FILTER (WHERE paired_done_at IS NOT NULL)::int AS closed_n,
+    count(*) FILTER (WHERE paired_done_at IS NULL)::int AS open_n,
+    avg(CASE WHEN paired_net > 0 THEN 1.0 ELSE 0.0 END)
+        FILTER (WHERE paired_done_at IS NOT NULL AND paired_net IS NOT NULL)
+        AS win_rate,
+    avg(paired_ret) FILTER (WHERE paired_done_at IS NOT NULL) AS mean_ret,
+    avg(paired_carry) FILTER (WHERE paired_done_at IS NOT NULL) AS mean_carry,
+    avg(paired_net) FILTER (WHERE paired_done_at IS NOT NULL) AS mean_net,
+    avg(paired_hold_minutes / 60.0)
+        FILTER (WHERE paired_done_at IS NOT NULL) AS mean_hold_hours,
+    count(*) FILTER (WHERE paired_exit_reason = 'r2_exit')::int AS exit_r2,
+    count(*) FILTER (WHERE paired_exit_reason = 'trail15')::int AS exit_trail15,
+    count(*) FILTER (WHERE paired_exit_reason = 'timeout_72h')::int AS exit_timeout
+FROM shadow_signal_events
+WHERE signal = 'A'
+  AND signal_group = 'short_keg'
+  AND side = 1
+"""
 
-FALL_RULES: tuple[dict[str, Any], ...] = (
-    {
-        "key": "f1_waterfall",
-        "code": "F1",
-        "label": "F1 一泻到底",
-        "condition": "跌幅 ≥ 30% + 下跌用时 ≤ 24h + 期间无 ≥ 8% 反弹",
-        "role_badge": "事后形态 · 仅标注",
-        "role_tone": "muted",
-        "role_detail": "仅在周期完成后用于下跌路径归类，不参与实时决策",
-        "forward_kind": "none",
-        "review_date": None,
-    },
-    {
-        "key": "f2_stairstep",
-        "code": "F2",
-        "label": "F2 阶梯阴跌",
-        "condition": "跌幅 ≥ 25% +（下跌用时 > 24h 或期间出现非逼空反弹）",
-        "role_badge": "事后形态 · 仅标注",
-        "role_tone": "muted",
-        "role_detail": "仅在周期完成后用于下跌路径归类，不参与实时决策",
-        "forward_kind": "none",
-        "review_date": None,
-    },
-    {
-        "key": "f3_squeeze_bounce",
-        "code": "F3",
-        "label": "F3 逼空反抽",
-        "condition": (
-            "完整特征口径下，下跌途中出现 ≥ 15% 的空头挤压反弹"
-            "（空头爆仓 > 多头爆仓且负费率或散户转空）"
-        ),
-        "role_badge": "事后形态 · 仅标注",
-        "role_tone": "muted",
-        "role_detail": "仅在周期完成后用于识别下跌途中的轧空反抽风险",
-        "forward_kind": "none",
-        "review_date": None,
-    },
-    {
-        "key": "f4_sideways",
-        "code": "F4",
-        "label": "F4 浅跌横盘",
-        "condition": "跌幅 < 25% + 下跌用时 ≥ 48h",
-        "role_badge": "事后形态 · 仅标注",
-        "role_tone": "muted",
-        "role_detail": "仅在周期完成后用于下跌路径归类，不参与实时决策",
-        "forward_kind": "none",
-        "review_date": None,
-    },
-    {
-        "key": "f5_other",
-        "code": "F5",
-        "label": "F5 快浅回调",
-        "condition": "不满足 F1–F4 的短时浅幅回调周期",
-        "role_badge": "事后形态 · 仅标注",
-        "role_tone": "muted",
-        "role_detail": "仅在周期完成后用于下跌路径归类，不参与实时决策",
-        "forward_kind": "none",
-        "review_date": None,
-    },
-)
+RECENT_R1_TRIGGERS_SQL = """
+SELECT symbol, t, price_c, entry_price, p24h, p48h, p72h,
+       paired_entry_price, paired_exit_reason, paired_hold_minutes,
+       paired_ret, paired_carry, paired_net, paired_done_at
+FROM shadow_signal_events
+WHERE signal = 'A'
+  AND signal_group = 'short_keg'
+  AND side = 1
+ORDER BY t DESC, id DESC
+LIMIT 10
+"""
+
+RECENT_R2_TRIGGERS_SQL = """
+SELECT symbol, t, price_c, entry_price, p24h, p48h, p72h, tot48h,
+       dn10_48h, outcome_done_at
+FROM shadow_signal_events
+WHERE signal = 'B'
+  AND signal_group = 'crowded'
+ORDER BY t DESC, id DESC
+LIMIT 10
+"""
+
+LATEST_PRICES_SQL = """
+SELECT DISTINCT ON (symbol) symbol, price_close
+FROM market_features_1m
+WHERE symbol = ANY($1::text[])
+  AND time >= $2::timestamptz
+  AND time <= $3::timestamptz
+  AND price_close > 0
+  AND price_close < 'Infinity'
+ORDER BY symbol, time DESC
+"""
+
+R1_SPEC: Mapping[str, Any] = {
+    "key": "r1_short_keg_ignition",
+    "code": "R1",
+    "label": "R1 空头拥挤点火",
+    "role_badge": "做多进场",
+    "role_tone": "long",
+    "condition": (
+        "15 分钟涨幅首次 ≥ +3%，且起涨前 15 分钟处于空头拥挤"
+        "（小时资金费 < −0.5 bps/h + 散户多空比 7 日分位 ≤ 20% + 24h 币本位 OI > +3%）"
+    ),
+    "role_detail": (
+        "每币 24h 最多触发 1 次（排除 BTC / ETH 与观察列表）；"
+        "每笔 R1 自动配对 1 笔纸面多单（t+2m 开盘入场，"
+        "先到 R2 下一分钟开盘 / 15% 移动止损 / 72h 离场）"
+    ),
+    "pass_rule": (
+        "2027-01-25 复查：n ≥ 30、≥ 15 币、≥ 10 天；纯价格毛收益 > 0；"
+        "含资金费扣费净收益跑赢同日普通拉升对照（95% 按日自助法 CI > 0）"
+    ),
+    "min_n": R1_MIN_N,
+    "control_label": "普通拉升对照",
+}
+
+R2_SPEC: Mapping[str, Any] = {
+    "key": "r2_squeeze_exhaustion",
+    "code": "R2",
+    "label": "R2 高位杀空结束",
+    "role_badge": "做多离场 / 别追高",
+    "role_tone": "exit",
+    "condition": (
+        "30 日价格分位 ≥ 85% + 7 日涨幅 > +30% "
+        "+ 散户多空比 7 日分位 ≤ 20% + 小时资金费 < 0"
+    ),
+    "role_detail": (
+        "每币 24h 最多触发 1 次（排除 BTC / ETH 与观察列表）；"
+        "触发时提示高位不追高，并作为已持仓多单及 R1 配对多单的离场信号"
+    ),
+    "pass_rule": (
+        "2027-01-25 复查：n ≥ 25、≥ 15 币、≥ 10 天；48h 多头总收益（含资金费）"
+        "低于对照组 ≤ −5 pp 且 95% CI 上界 < 0、绝对 48h < −3%、48h 跌 10% 率 ≥ 65%；"
+        "仅当立即离场或 8% 移动止损 CI > 0 跑赢 15% 移动止损时启用主动离场"
+    ),
+    "min_n": R2_MIN_N,
+    "control_label": "高位非拥挤对照",
+}
 
 
-def _float_or_none(value: Any, digits: int | None = None) -> float | None:
+def _finite(value: Any, digits: int | None = None) -> float | None:
     if value is None:
         return None
-    val = float(value)
-    return round(val, digits) if digits is not None else val
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(num):
+        return None
+    return round(num, digits) if digits is not None else num
 
 
-def _mean(values: Sequence[float]) -> float | None:
-    return sum(values) / len(values) if values else None
+def _iso(value: datetime | str | None) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    return value.astimezone(timezone.utc).isoformat()
 
 
-def _parse_sources(raw: Any) -> list[str]:
-    if raw is None:
-        return []
-    if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            return []
-        return [str(item) for item in parsed] if isinstance(parsed, list) else []
-    if isinstance(raw, Sequence):
-        return [str(item) for item in raw]
-    return []
-
-
-def summarize_slot_x2_by_source(
-    rows: Sequence[Mapping[str, Any]],
-) -> dict[str, dict[str, Any]]:
-    """Aggregate post-deploy Slot X2 outcomes per rise source (s1_slow/s4_build)."""
-    out: dict[str, dict[str, Any]] = {}
-    for source in ("s1_slow", "s4_build"):
-        nets: list[float] = []
-        excesses: list[float] = []
-        pending = 0
-        censored = 0
-        for row in rows:
-            if row.get("x2_exit_reason") == "pre_deploy":
-                continue
-            if source not in _parse_sources(row.get("rule_sources")):
-                continue
-            if row.get("x2_filled_at") is None:
-                pending += 1
-                continue
-            reason = row.get("x2_exit_reason")
-            net_val = row.get("x2_net")
-            if reason == "censored" or net_val is None:
-                censored += 1
-                continue
-            net = float(net_val)
-            nets.append(net)
-            alt = row.get("x2_alt_net")
-            if alt is not None:
-                excesses.append(net - float(alt))
-        n = len(nets)
-        insufficient = n < X2_SAMPLE_MIN_N
-        out[source] = {
-            "n": n,
-            "pending": pending,
-            "censored": censored,
-            "win_rate": sum(v > 0 for v in nets) / n if n > 0 else None,
-            "mean_net": _mean(nets),
-            "mean_excess": _mean(excesses),
-            "min_n": X2_SAMPLE_MIN_N,
-            "sample_insufficient": insufficient,
-            "badge": SAMPLE_INSUFFICIENT_BADGE if insufficient else None,
-            "review_date": X2_REVIEW_DATE,
-            "archived": True,
-            "archived_at": SLOT_X2_ARCHIVED_AT,
-        }
-    return out
-
-
-def _format_hindsight(
-    row: Mapping[str, Any] | None, denominator: int
+def _horizon_bucket(
+    main_row: Mapping[str, Any] | None,
+    ctrl_row: Mapping[str, Any] | None,
+    suffix: str,
 ) -> dict[str, Any]:
-    n = int(row["n"]) if row is not None and row.get("n") is not None else 0
-    share_pct = round(100.0 * n / denominator, 1) if denominator > 0 else None
+    n_key = f"n_{suffix}"
+    mean_key = f"mean_{suffix}"
+    n_val = int(main_row.get(n_key) or 0) if main_row else 0
+    mean_val = _finite(main_row.get(mean_key)) if main_row else None
+    ctrl_n = int(ctrl_row.get(n_key) or 0) if ctrl_row else 0
+    ctrl_mean = _finite(ctrl_row.get(mean_key)) if ctrl_row else None
+    diff = (
+        (mean_val - ctrl_mean)
+        if (mean_val is not None and ctrl_mean is not None)
+        else None
+    )
     return {
-        "n": n,
-        "share_pct": share_pct,
-        "median_rise_pct": _float_or_none(
-            row.get("median_rise_pct") if row else None, 1
-        ),
-        "median_fall_pct": _float_or_none(
-            row.get("median_fall_pct") if row else None, 1
-        ),
-        "median_hours_up": _float_or_none(
-            row.get("median_hours_up") if row else None, 1
-        ),
-        "median_hours_down": _float_or_none(
-            row.get("median_hours_down") if row else None, 1
-        ),
-        "round_trip_pct": _float_or_none(row.get("round_trip_pct") if row else None, 1),
+        "n": n_val,
+        "mean_ret": mean_val,
+        "control_n": ctrl_n,
+        "control_mean_ret": ctrl_mean,
+        "diff": diff,
     }
 
 
-def _format_type_events(row: Mapping[str, Any] | None) -> dict[str, Any]:
-    if row is None:
-        return {
-            "total": 0,
-            "pending": 0,
-            "n_24h": 0,
-            "mean_ret_24h": None,
-            "n_72h": 0,
-            "mean_ret_72h": None,
-            "n_new_high_72h": 0,
-            "new_high_72h_rate": None,
-            "sample_insufficient": True,
-        }
-    n_24h = int(row.get("n_24h") or 0)
-    n_72h = int(row.get("n_72h") or 0)
-    n_nh = int(row.get("n_new_high_72h") or 0)
-    return {
-        "total": int(row.get("total") or 0),
-        "pending": int(row.get("pending") or 0),
-        "n_24h": n_24h,
-        "mean_ret_24h": _float_or_none(row.get("mean_ret_24h")),
-        "n_72h": n_72h,
-        "mean_ret_72h": _float_or_none(row.get("mean_ret_72h")),
-        "n_new_high_72h": n_nh,
-        "new_high_72h_rate": _float_or_none(row.get("new_high_72h_rate")),
-        "sample_insufficient": max(n_24h, n_72h, n_nh) < FORWARD_MIN_N,
-    }
-
-
-def _build_forward_block(
-    spec: Mapping[str, Any],
+def _live_return(
+    row: Mapping[str, Any],
+    live_prices: Mapping[str, float],
     *,
-    kind: str,
-    type_events_map: Mapping[tuple[str, str], Mapping[str, Any]],
-    slot_x2_map: Mapping[str, dict[str, Any]],
-    paper_short_groups: Mapping[str, dict[str, Any]],
-    rocket_tally: dict[str, Any],
-) -> dict[str, Any]:
-    fwd_kind = spec["forward_kind"]
-    key = spec["key"]
-    te = _format_type_events(type_events_map.get((kind, key)))
+    prefer_paired_entry: bool = False,
+) -> float | None:
+    cur = live_prices.get(str(row["symbol"]))
+    if cur is None or cur <= 0:
+        return None
+    candidates = (
+        (row.get("paired_entry_price"), row.get("entry_price"), row.get("price_c"))
+        if prefer_paired_entry
+        else (row.get("entry_price"), row.get("price_c"))
+    )
+    for raw_base in candidates:
+        base = _finite(raw_base)
+        if base is not None and base > 0:
+            return cur / base - 1.0
+    return None
 
-    if fwd_kind == "none":
-        return {
-            "kind": "none",
-            "available": False,
-            "review_date": None,
-            "min_n": FORWARD_MIN_N,
-            "sample_insufficient": False,
-            "note": "仅作事后结构归类，无前瞻下单轨道",
-        }
 
-    if fwd_kind == "slot_x2":
-        x2 = slot_x2_map[key]
-        return {
-            "kind": "slot_x2",
-            "available": True,
-            "archived": True,
-            "archived_at": SLOT_X2_ARCHIVED_AT,
-            "review_date": x2["review_date"],
-            "min_n": x2["min_n"],
-            "sample_insufficient": x2["sample_insufficient"],
-            "slot_x2": x2,
-            "type_events": te,
-            "note": SLOT_X2_ARCHIVE_NOTE,
-        }
+def _format_r1_recent(
+    rows: Sequence[Mapping[str, Any]],
+    live_prices: Mapping[str, float],
+) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        done = row.get("paired_done_at") is not None
+        if done:
+            status = "closed"
+            outcome_ret = _finite(row.get("paired_net"))
+            if outcome_ret is None:
+                outcome_ret = _finite(row.get("paired_ret"))
+            hold_mins = row.get("paired_hold_minutes")
+            hold_hours = (
+                round(float(hold_mins) / 60.0, 1) if hold_mins is not None else None
+            )
+        else:
+            status = "open" if row.get("paired_entry_price") is not None else "pending"
+            outcome_ret = _live_return(row, live_prices, prefer_paired_entry=True)
+            if outcome_ret is None:
+                outcome_ret = _finite(row.get("p24h"))
+            hold_hours = None
+        items.append(
+            {
+                "symbol": str(row["symbol"]),
+                "t": _iso(row["t"]),
+                "status": status,
+                "exit_reason": row.get("paired_exit_reason"),
+                "outcome_ret": outcome_ret,
+                "hold_hours": hold_hours,
+                "dn10_48h": None,
+                "p24h": _finite(row.get("p24h")),
+                "p48h": _finite(row.get("p48h")),
+                "p72h": _finite(row.get("p72h")),
+            }
+        )
+    return items
 
-    if fwd_kind == "rocket_fade":
-        scored = int(rocket_tally.get("scored") or 0)
-        return {
-            "kind": "rocket_fade",
-            "available": True,
-            "review_date": ROCKET_REVIEW_DATE,
-            "min_n": FORWARD_MIN_N,
-            "sample_insufficient": scored < FORWARD_MIN_N,
-            "rocket": rocket_tally,
-            "type_events": te,
-            "note": None,
-        }
 
-    if fwd_kind == "type_event":
-        return {
-            "kind": "type_event",
-            "available": True,
-            "review_date": spec["review_date"],
-            "min_n": FORWARD_MIN_N,
-            "sample_insufficient": te["n_24h"] < FORWARD_MIN_N,
-            "type_events": te,
-            "note": "仅作实时事件对照跟踪",
-        }
-
-    if fwd_kind == "paper_short_t4":
-        grp = paper_short_groups["t4"]
-        return {
-            "kind": "paper_short",
-            "available": True,
-            "review_date": PAPER_SHORT_REVIEW_DATE,
-            "min_n": PAPER_SHORT_MIN_N,
-            "sample_insufficient": grp["sample_insufficient"],
-            "paper_short": [grp],
-            "type_events": te,
-            "note": None,
-        }
-
-    if fwd_kind == "paper_short_t2":
-        g_e1a = paper_short_groups["t2_e1a"]
-        g_e1b = paper_short_groups["t2_e1b"]
-        return {
-            "kind": "paper_short",
-            "available": True,
-            "review_date": PAPER_SHORT_REVIEW_DATE,
-            "min_n": PAPER_SHORT_MIN_N,
-            "sample_insufficient": (
-                g_e1a["sample_insufficient"] and g_e1b["sample_insufficient"]
-            ),
-            "paper_short": [g_e1a, g_e1b],
-            "type_events": te,
-            "note": None,
-        }
-
-    # top_rejected_short (T1 / T3)
-    return {
-        "kind": "top_rejected_short",
-        "available": True,
-        "review_date": None,
-        "min_n": FORWARD_MIN_N,
-        "sample_insufficient": max(te["n_24h"], te["n_new_high_72h"]) < FORWARD_MIN_N,
-        "type_events": te,
-        "note": spec.get("forward_note") or "做空回测未通过（仅作多单离场）",
-    }
+def _format_r2_recent(
+    rows: Sequence[Mapping[str, Any]],
+    live_prices: Mapping[str, float],
+) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        done = row.get("outcome_done_at") is not None
+        if done:
+            status = "closed"
+            outcome_ret = _finite(row.get("tot48h"))
+            if outcome_ret is None:
+                outcome_ret = _finite(row.get("p48h"))
+        else:
+            status = "pending"
+            outcome_ret = _live_return(row, live_prices)
+        items.append(
+            {
+                "symbol": str(row["symbol"]),
+                "t": _iso(row["t"]),
+                "status": status,
+                "exit_reason": None,
+                "outcome_ret": outcome_ret,
+                "hold_hours": None,
+                "dn10_48h": (
+                    bool(row["dn10_48h"]) if row.get("dn10_48h") is not None else None
+                ),
+                "p24h": _finite(row.get("p24h")),
+                "p48h": _finite(row.get("p48h")),
+                "p72h": _finite(row.get("p72h")),
+            }
+        )
+    return items
 
 
 def build_rules_payload(
     *,
-    denominators_row: Mapping[str, Any] | None,
-    rise_stats_rows: Sequence[Mapping[str, Any]],
-    top_stats_rows: Sequence[Mapping[str, Any]],
-    fall_stats_rows: Sequence[Mapping[str, Any]],
-    type_event_rows: Sequence[Mapping[str, Any]],
-    slot_x2_rows: Sequence[Mapping[str, Any]],
-    paper_short_summary: Any,
-    rocket_tally: Any,
+    summary_rows: Sequence[Mapping[str, Any]],
+    paired_row: Mapping[str, Any] | None,
+    r1_recent_rows: Sequence[Mapping[str, Any]],
+    r2_recent_rows: Sequence[Mapping[str, Any]],
+    live_prices: Mapping[str, float] | None = None,
     as_of: datetime,
-    live_auto_enabled: bool = False,
 ) -> dict[str, Any]:
-    """Assemble the /api/library/cycles/rules JSON-serializable payload."""
-    den = denominators_row or {}
-    st_full = int(den.get("st_full") or 0)
-    st_insufficient = int(den.get("st_insufficient") or 0)
-    st_unlabeled = int(den.get("st_unlabeled") or 0)
-    fall_labeled = int(den.get("fall_labeled") or 0)
-    fall_unlabeled = int(den.get("fall_unlabeled") or 0)
+    """Assemble the /api/library/cycles/rules JSON payload with ONLY R1 & R2."""
+    prices = live_prices or {}
+    by_key = {(str(r["signal"]), str(r["signal_group"])): r for r in summary_rows}
 
-    rise_by_type = {row["type"]: row for row in rise_stats_rows}
-    top_by_type = {row["type"]: row for row in top_stats_rows}
-    fall_by_type = {row["type"]: row for row in fall_stats_rows}
-    te_map = {(row["kind"], row["type"]): row for row in type_event_rows}
-    slot_x2_map = summarize_slot_x2_by_source(slot_x2_rows)
+    r1_row = by_key.get(("A", "short_keg"))
+    r1_ctrl = by_key.get(("A", "normal"))
+    r2_row = by_key.get(("B", "crowded"))
+    r2_ctrl = by_key.get(("B", "control"))
 
-    paper_groups = {
-        group.key: group.model_dump(mode="json") for group in paper_short_summary.groups
+    r1_count = int(r1_row["trigger_count"]) if r1_row else 0
+    r1_insufficient = r1_count < R1_MIN_N
+
+    pr = paired_row or {}
+    r1_paired = {
+        "n": int(pr.get("closed_n") or 0),
+        "open": int(pr.get("open_n") or 0),
+        "win_rate": _finite(pr.get("win_rate")),
+        "mean_ret": _finite(pr.get("mean_ret")),
+        "mean_carry": _finite(pr.get("mean_carry")),
+        "mean_net": _finite(pr.get("mean_net")),
+        "mean_hold_hours": _finite(pr.get("mean_hold_hours"), 1),
+        "exit_reasons": {
+            "r2_exit": int(pr.get("exit_r2") or 0),
+            "trail15": int(pr.get("exit_trail15") or 0),
+            "timeout_72h": int(pr.get("exit_timeout") or 0),
+        },
     }
-    rocket_dict = rocket_tally.model_dump(mode="json")
 
-    def build_cards(
-        specs: tuple[dict[str, Any], ...],
-        *,
-        kind: str,
-        filter_param: str,
-        stats_map: Mapping[str, Mapping[str, Any]],
-        denom: int,
-    ) -> list[dict[str, Any]]:
-        cards: list[dict[str, Any]] = []
-        for spec in specs:
-            key = spec["key"]
-            cards.append(
-                {
-                    "key": key,
-                    "code": spec["code"],
-                    "label": spec["label"],
-                    "condition": spec["condition"],
-                    "role_badge": spec["role_badge"],
-                    "role_tone": spec["role_tone"],
-                    "role_detail": spec["role_detail"],
-                    "filter_param": filter_param,
-                    "filter_value": key,
-                    "hindsight": _format_hindsight(stats_map.get(key), denom),
-                    "forward": _build_forward_block(
-                        spec,
-                        kind=kind,
-                        type_events_map=te_map,
-                        slot_x2_map=slot_x2_map,
-                        paper_short_groups=paper_groups,
-                        rocket_tally=rocket_dict,
-                    ),
-                }
-            )
-        return cards
+    r1_card = {
+        "key": R1_SPEC["key"],
+        "code": R1_SPEC["code"],
+        "label": R1_SPEC["label"],
+        "role_badge": R1_SPEC["role_badge"],
+        "role_tone": R1_SPEC["role_tone"],
+        "condition": R1_SPEC["condition"],
+        "role_detail": R1_SPEC["role_detail"],
+        "pass_rule": R1_SPEC["pass_rule"],
+        "forward_badge": FORWARD_BADGE,
+        "review_date": REVIEW_DATE,
+        "min_n": R1_MIN_N,
+        "sample_insufficient": r1_insufficient,
+        "sample_badge": SAMPLE_INSUFFICIENT_BADGE if r1_insufficient else None,
+        "triggers": {
+            "count": r1_count,
+            "coins": int(r1_row["coins"]) if r1_row else 0,
+            "days": int(r1_row["days"]) if r1_row else 0,
+            "pending": int(r1_row["pending"]) if r1_row else 0,
+        },
+        "horizon_vs_control": {
+            "control_label": R1_SPEC["control_label"],
+            "h24": _horizon_bucket(r1_row, r1_ctrl, "24h"),
+            "h48": _horizon_bucket(r1_row, r1_ctrl, "48h"),
+            "h72": _horizon_bucket(r1_row, r1_ctrl, "72h"),
+        },
+        "paired_trade": r1_paired,
+        "exit_metrics": None,
+        "recent_triggers": _format_r1_recent(r1_recent_rows, prices),
+    }
+
+    r2_count = int(r2_row["trigger_count"]) if r2_row else 0
+    r2_insufficient = r2_count < R2_MIN_N
+    r2_exit_metrics = {
+        "n_48h": int(r2_row["n_dn10"]) if r2_row else 0,
+        "dn10_48h_rate": _finite(r2_row.get("dn10_48h_rate")) if r2_row else None,
+        "missed_up10_48h_rate": (
+            _finite(r2_row.get("missed_up10_48h_rate")) if r2_row else None
+        ),
+        "mean_tot48h": _finite(r2_row.get("mean_tot48h")) if r2_row else None,
+        "control_mean_tot48h": (
+            _finite(r2_ctrl.get("mean_tot48h")) if r2_ctrl else None
+        ),
+        "exit_now_tot": _finite(r2_row.get("mean_exit_now_tot")) if r2_row else None,
+        "exit_trail8_tot": (
+            _finite(r2_row.get("mean_exit_trail8_tot")) if r2_row else None
+        ),
+        "exit_trail15_tot": (
+            _finite(r2_row.get("mean_exit_trail15_tot")) if r2_row else None
+        ),
+    }
+
+    r2_card = {
+        "key": R2_SPEC["key"],
+        "code": R2_SPEC["code"],
+        "label": R2_SPEC["label"],
+        "role_badge": R2_SPEC["role_badge"],
+        "role_tone": R2_SPEC["role_tone"],
+        "condition": R2_SPEC["condition"],
+        "role_detail": R2_SPEC["role_detail"],
+        "pass_rule": R2_SPEC["pass_rule"],
+        "forward_badge": FORWARD_BADGE,
+        "review_date": REVIEW_DATE,
+        "min_n": R2_MIN_N,
+        "sample_insufficient": r2_insufficient,
+        "sample_badge": SAMPLE_INSUFFICIENT_BADGE if r2_insufficient else None,
+        "triggers": {
+            "count": r2_count,
+            "coins": int(r2_row["coins"]) if r2_row else 0,
+            "days": int(r2_row["days"]) if r2_row else 0,
+            "pending": int(r2_row["pending"]) if r2_row else 0,
+        },
+        "horizon_vs_control": {
+            "control_label": R2_SPEC["control_label"],
+            "h24": _horizon_bucket(r2_row, r2_ctrl, "24h"),
+            "h48": _horizon_bucket(r2_row, r2_ctrl, "48h"),
+            "h72": _horizon_bucket(r2_row, r2_ctrl, "72h"),
+        },
+        "paired_trade": None,
+        "exit_metrics": r2_exit_metrics,
+        "recent_triggers": _format_r2_recent(r2_recent_rows, prices),
+    }
 
     return {
         "as_of": as_of.isoformat(),
-        "banner": RULES_BANNER_LIVE_ON if live_auto_enabled else RULES_BANNER,
-        "live_auto_enabled": live_auto_enabled,
         "badges": {
-            "hindsight": HINDSIGHT_BADGE,
             "forward": FORWARD_BADGE,
             "sample_insufficient": SAMPLE_INSUFFICIENT_BADGE,
         },
-        "denominators": {
-            "st_full": st_full,
-            "st_insufficient": st_insufficient,
-            "st_unlabeled": st_unlabeled,
-            "fall_labeled": fall_labeled,
-            "fall_unlabeled": fall_unlabeled,
-            "excludes_majors": True,
-            "excluded_symbols": list(EXCLUDED_SYMBOLS),
-        },
-        "sections": [
-            {
-                "id": "rise",
-                "title": "涨法 · S1–S5",
-                "subtitle": (
-                    "拉升段（起点 → 最高点）特征归类；优先级 S2 > S1 > S3 > S4 > S5"
-                ),
-                "filter_param": "rise_type",
-                "denominator": st_full,
-                "excluded_insufficient": st_insufficient,
-                "rules": build_cards(
-                    RISE_RULES,
-                    kind="rise",
-                    filter_param="rise_type",
-                    stats_map=rise_by_type,
-                    denom=st_full,
-                ),
-            },
-            {
-                "id": "top",
-                "title": "见顶 · T1–T5",
-                "subtitle": "高点与顶后 24h 特征归类；优先级 T1 > T2 > T3 > T4 > T5",
-                "filter_param": "top_type",
-                "denominator": st_full,
-                "excluded_insufficient": st_insufficient,
-                "rules": build_cards(
-                    TOP_RULES,
-                    kind="top",
-                    filter_param="top_type",
-                    stats_map=top_by_type,
-                    denom=st_full,
-                ),
-            },
-            {
-                "id": "fall",
-                "title": "下跌 · F1–F5",
-                "subtitle": "下跌段（最高点 → 周期低点）事后路径形态归类",
-                "filter_param": "fall_type",
-                "denominator": fall_labeled,
-                "excluded_insufficient": fall_unlabeled,
-                "rules": build_cards(
-                    FALL_RULES,
-                    kind="fall",
-                    filter_param="fall_type",
-                    stats_map=fall_by_type,
-                    denom=fall_labeled,
-                ),
-            },
-        ],
+        "review_date": REVIEW_DATE,
+        "rules": [r1_card, r2_card],
     }
-
-
-async def _read_live_auto_enabled(db: Any) -> bool:
-    """Read OKX live auto-bot state, failing soft to False if table is absent."""
-    try:
-        if not await db.fetchval(LIVE_BOT_TABLE_SQL):
-            return False
-        live_row = await db.fetchrow(LIVE_BOT_ENABLED_SQL)
-    except Exception:
-        return False
-    return bool(live_row and dict(live_row).get("jev_enabled"))
-
-
-_BINANCE_NOT_USER_FLAGGED_SQL = """
-  AND NOT EXISTS (
-      SELECT 1 FROM library_cycle_feedback f
-      WHERE f.cycle_id = library_cycles.id
-        AND f.source = 'user'
-        AND f.resolved_at IS NULL
-  )"""
-
-
-def _with_binance_feedback_filter(sql: str, *, venue: str) -> str:
-    if venue != "binance":
-        return sql
-    if "GROUP BY" in sql:
-        head, tail = sql.split("GROUP BY", 1)
-        return f"{head.rstrip()}{_BINANCE_NOT_USER_FLAGGED_SQL}\nGROUP BY{tail}"
-    return f"{sql.rstrip()}{_BINANCE_NOT_USER_FLAGGED_SQL}\n"
 
 
 async def read_library_rules(
     db: Any, *, now: datetime | None = None, venue: str = "okx"
 ) -> dict[str, Any]:
-    """Read hindsight library stats and live forward evidence (4s readonly tx)."""
+    """Read live R1 / R2 long-rule evidence from shadow_signal_events (4s readonly)."""
+    del venue
     as_of = now or datetime.now(timezone.utc)
-    excluded = list(EXCLUDED_SYMBOLS)
     async with db.transaction(readonly=True):
         await db.execute(RULES_TIMEOUT_SQL)
-        denominators_row = await db.fetchrow(
-            _with_binance_feedback_filter(DENOMINATORS_SQL, venue=venue), excluded
+        has_table = await db.fetchval(RULE_EVENTS_TABLE_SQL)
+        if not has_table:
+            return build_rules_payload(
+                summary_rows=(),
+                paired_row=None,
+                r1_recent_rows=(),
+                r2_recent_rows=(),
+                live_prices={},
+                as_of=as_of,
+            )
+        summary_rows = await db.fetch(RULE_SUMMARY_SQL)
+        paired_row = await db.fetchrow(R1_PAIRED_SUMMARY_SQL)
+        r1_recent = await db.fetch(RECENT_R1_TRIGGERS_SQL)
+        r2_recent = await db.fetch(RECENT_R2_TRIGGERS_SQL)
+
+        pending_syms = sorted(
+            {str(r["symbol"]) for r in r1_recent if r.get("paired_done_at") is None}
+            | {str(r["symbol"]) for r in r2_recent if r.get("outcome_done_at") is None}
         )
-        rise_stats = await db.fetch(
-            _with_binance_feedback_filter(RISE_STATS_SQL, venue=venue), excluded
-        )
-        top_stats = await db.fetch(
-            _with_binance_feedback_filter(TOP_STATS_SQL, venue=venue), excluded
-        )
-        fall_stats = await db.fetch(
-            _with_binance_feedback_filter(FALL_STATS_SQL, venue=venue), excluded
-        )
-        type_events = await db.fetch(TYPE_EVENTS_FORWARD_SQL)
-        # pick_slot_events stays removed; skip slot_x2 query.
-        slot_x2_rows: list[Any] = []
-        live_auto_enabled = await _read_live_auto_enabled(db)
-        paper_short_summary = await read_paper_short_summary(db)
-        _rockets, rocket_tally, _blocked = await read_rockets(db, as_of)
+        live_prices: dict[str, float] = {}
+        if pending_syms:
+            price_rows = await db.fetch(
+                LATEST_PRICES_SQL,
+                pending_syms,
+                as_of - LIVE_PRICE_LOOKBACK,
+                as_of,
+            )
+            for pr in price_rows:
+                px = _finite(pr["price_close"])
+                if px is not None and px > 0:
+                    live_prices[str(pr["symbol"])] = px
+
     return build_rules_payload(
-        denominators_row=dict(denominators_row) if denominators_row else None,
-        rise_stats_rows=[dict(r) for r in rise_stats],
-        top_stats_rows=[dict(r) for r in top_stats],
-        fall_stats_rows=[dict(r) for r in fall_stats],
-        type_event_rows=[dict(r) for r in type_events],
-        slot_x2_rows=[dict(r) for r in slot_x2_rows],
-        paper_short_summary=paper_short_summary,
-        rocket_tally=rocket_tally,
+        summary_rows=[dict(r) for r in summary_rows],
+        paired_row=dict(paired_row) if paired_row else None,
+        r1_recent_rows=[dict(r) for r in r1_recent],
+        r2_recent_rows=[dict(r) for r in r2_recent],
+        live_prices=live_prices,
         as_of=as_of,
-        live_auto_enabled=live_auto_enabled,
     )
