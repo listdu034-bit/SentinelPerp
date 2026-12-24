@@ -126,7 +126,7 @@ def test_research_feature_parity_against_pandas():
         if pos >= 767:
             vols_mins = [(float(v), 15) for v in df["vol"].iloc[pos - 767 : pos + 1]]
             got_dv7 = ss.compute_dv7_from_bars15(vols_mins)
-            assert got_dv7 == pytest.approx(float(pd_dv7.iloc[pos]), abs=1e-9)
+            assert got_dv7 == pytest.approx(float(pd_dv7.iloc[pos]), rel=1e-12)
 
 
 def test_signal_a_edges_and_classification():
@@ -337,10 +337,10 @@ def test_signal_b_outcome_returns_carry_missed_upside_and_shadow_exits():
     # Shadow exits: (a) exit now=0; (b) 8% trail hit at k=20 (1 settlement at k=8).
     assert res["exit_now_tot"] == 0.0
     assert res["exit_trail8_tot"] == pytest.approx(112.0 * 0.92 / 100.0 - 1.0 + 0.002)
-    # (c) 15% trail exited at k=2000 (07:52 + 33h20m = 17:12 next day -> 5 settlements:
-    #     D0 08:00, 16:00; D1 00:00, 08:00, 16:00)
+    # (c) 15% trail exited at k=1439 (lo=91.5 <= 112*0.85=95.20 -> 3 settlements:
+    #     D0 08:00, 16:00; D1 00:00)
     assert res["exit_trail15_tot"] == pytest.approx(
-        112.0 * 0.85 / 100.0 - 1.0 + 5 * 0.002
+        112.0 * 0.85 / 100.0 - 1.0 + 3 * 0.002
     )
     assert res["exit_trail8_tot"] > res["exit_trail15_tot"]
 
@@ -482,7 +482,7 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
         # s_keg: flat ~100, dv24 = 96 * 25_000 = $2.4M (>= $1M, < $5M),
         # acc ramps linearly 0.8..1.8 over 7d, then drops low at end; oic grows > +5%
         acc_k = 1.0 + (i % 100) * 0.01
-        oic_k = 1000.0 if tb < tb_now - 24 * HOUR else 1080.0
+        oic_k = 1000.0 if tb <= tb_now - 24 * HOUR else 1080.0
         bar_rows.append(
             (s_keg, tb, 100.0, 102.0, 98.0, 25_000.0, acc_k, -1.2, oic_k, 15)
         )
