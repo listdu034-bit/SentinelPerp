@@ -1,0 +1,14 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "allow_long" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "allow_short" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "max_notional_usdt" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:ALTER TABLE
+12: NOTICE:  column "consecutive_errors" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "armed_at" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "disarmed_at" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "disarm_reason" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+INSERT 0 0
+COMMIT
