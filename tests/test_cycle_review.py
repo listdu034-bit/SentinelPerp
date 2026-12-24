@@ -4222,9 +4222,9 @@ def test_parse_cycle_ids_and_cli_arg():
         cycle_review.parse_cycle_ids("0")
 
 
-async def test_export_and_apply_targeted_cycle_ids_rereview(review_db):
+async def test_export_and_apply_targeted_cycle_ids_rereview(rev_db):
     """--cycle-ids exports reviewed cycles with v6 prompt and supersedes applied."""
-    conn, symbols = review_db
+    conn, symbols, _ = rev_db
     s_bounce = f"RE14B-{uuid4().hex[:6]}-USDT-SWAP"
     s_pump = f"RE14P-{uuid4().hex[:6]}-USDT-SWAP"
     symbols.extend([s_bounce, s_pump])
