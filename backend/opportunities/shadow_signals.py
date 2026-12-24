@@ -36,9 +36,13 @@ Query Plans / Index Notes (EXPLAIN verified in tests/test_shadow_signals.py)
 - ``UPSERT_BARS15_SQL`` / ``RECENT_1M_SQL`` / ``OUTCOME_1M_SQL`` bound
   ``bn.market_features_1m`` by explicit ``time >= $lo AND time < $hi`` and
   ``symbol = ...`` (TimescaleDB chunk exclusion + ``idx_features_symbol_time``).
-- ``STATE_METRICS_SQL`` scans ``bn.shadow_bars15`` via ``PK (symbol, tb)`` /
-  ``idx_shadow_bars15_tb`` over ``[tb_now - 30d, tb_now]`` and returns 1 row per
-  active symbol (~500 rows) under ``SET LOCAL statement_timeout = '15s'``.
+- ``C_7D_SQL`` fetches 7d-ago closes via ``PK (symbol, tb)`` once per 15-min
+  mark to prefilter R2 candidates (``r7d > +30%``), while R1 candidates
+  (``|r15| >= 3%``) are prefiltered in Python from ``RECENT_1M_SQL``.
+- ``STATE_METRICS_SQL`` runs ONLY for those rising/moving candidates (typically
+  0–40 coins instead of 500) using ``PK (symbol, tb)`` with no ``array_agg``
+  sorts and no ``WindowAgg`` sort, cached per ``(mark, symbol)`` under
+  ``SET LOCAL statement_timeout = '15s'``.
 - ``PENDING_OUTCOMES_SQL`` uses partial index
   ``idx_shadow_signal_events_pending_outcome`` (``WHERE outcome_done_at IS NULL``).
 
@@ -101,6 +105,7 @@ MIN_DV24_MINS = 1200
 MIN_DV7_WINDOWS = 288  # 3 days * 96 15-min bars
 
 PUSH_THRESHOLD = 0.03
+R2_R7D_THRESHOLD = 0.30
 PAIRED_TRAIL_PCT = 0.15
 DEDUPE_WINDOW = timedelta(hours=24)
 FEE_ROUND_TRIP = 0.003
@@ -213,120 +218,125 @@ SET c = EXCLUDED.c,
     valid_mins = EXCLUDED.valid_mins
 """
 
+C_7D_SQL = """
+SELECT symbol, c AS c_7d
+FROM shadow_bars15
+WHERE symbol = ANY($1::text[])
+  AND tb = $2::timestamptz - INTERVAL '7 days'
+  AND c IS NOT NULL
+  AND c > 0
+"""
+
 STATE_METRICS_SQL = """
-WITH win30 AS (
-    SELECT symbol, tb, c, h, l, vol_usd, acc, frh, oic, valid_mins
-    FROM shadow_bars15
-    WHERE symbol = ANY($1::text[])
-      AND tb > $2::timestamptz - INTERVAL '30 days'
-      AND tb <= $2::timestamptz
-),
-cur AS (
+WITH agg30 AS (
     SELECT
         symbol,
-        (array_agg(c ORDER BY tb DESC)
-            FILTER (
-                WHERE c IS NOT NULL
-                  AND tb >= $2::timestamptz - INTERVAL '15 minutes'
-            ))[1] AS c_cur,
-        (array_agg(acc ORDER BY tb DESC)
-            FILTER (
-                WHERE acc IS NOT NULL
-                  AND tb >= $2::timestamptz - INTERVAL '15 minutes'
-            ))[1] AS acc_cur,
-        (array_agg(oic ORDER BY tb DESC)
-            FILTER (
-                WHERE oic IS NOT NULL
-                  AND tb >= $2::timestamptz - INTERVAL '15 minutes'
-            ))[1] AS oic_cur,
-        (array_agg(frh ORDER BY tb DESC)
-            FILTER (
-                WHERE frh IS NOT NULL
-                  AND tb >= $2::timestamptz - INTERVAL '600 minutes'
-            ))[1] AS frh_cur,
         min(c) AS min30,
         max(c) AS max30,
         count(c)::int AS cnt30,
-        (array_agg(c ORDER BY tb DESC)
-            FILTER (
-                WHERE c IS NOT NULL
-                  AND tb = $2::timestamptz - INTERVAL '7 days'
-            ))[1] AS c_7d,
-        (array_agg(oic ORDER BY tb DESC)
-            FILTER (
-                WHERE oic IS NOT NULL
-                  AND tb BETWEEN $2::timestamptz - INTERVAL '24 hours 15 minutes'
-                             AND $2::timestamptz - INTERVAL '24 hours'
-            ))[1] AS oic_24h,
         max(h) FILTER (WHERE tb > $2::timestamptz - INTERVAL '24 hours') AS hi24,
         min(l) FILTER (WHERE tb > $2::timestamptz - INTERVAL '24 hours') AS lo24,
         coalesce(
             sum(valid_mins) FILTER (WHERE tb > $2::timestamptz - INTERVAL '24 hours'),
             0
         )::int AS mins24
-    FROM win30
-    GROUP BY symbol
-),
-acc_rank AS (
-    SELECT
-        w.symbol,
-        count(*) FILTER (WHERE w.acc IS NOT NULL)::int AS acc_cnt,
-        count(*) FILTER (WHERE w.acc < cur.acc_cur)::int AS acc_less,
-        count(*) FILTER (WHERE w.acc = cur.acc_cur)::int AS acc_eq
-    FROM win30 w
-    JOIN cur ON cur.symbol = w.symbol
-    WHERE w.tb > $2::timestamptz - INTERVAL '7 days'
-    GROUP BY w.symbol
-),
-dv_series AS (
-    SELECT
-        symbol,
-        tb,
-        sum(vol_usd) OVER (
-            PARTITION BY symbol
-            ORDER BY tb
-            RANGE BETWEEN INTERVAL '23 hours 45 minutes' PRECEDING AND CURRENT ROW
-        ) AS dv24,
-        sum(valid_mins) OVER (
-            PARTITION BY symbol
-            ORDER BY tb
-            RANGE BETWEEN INTERVAL '23 hours 45 minutes' PRECEDING AND CURRENT ROW
-        ) AS dv24_mins
-    FROM win30
-    WHERE tb > $2::timestamptz - INTERVAL '8 days'
-),
-dv7_agg AS (
-    SELECT
-        symbol,
-        percentile_cont(0.5) WITHIN GROUP (ORDER BY dv24)
-            FILTER (WHERE dv24_mins >= 1200) AS dv7_usd,
-        count(*) FILTER (WHERE dv24_mins >= 1200)::int AS dv7_cnt
-    FROM dv_series
-    WHERE tb > $2::timestamptz - INTERVAL '7 days'
+    FROM shadow_bars15
+    WHERE symbol = ANY($1::text[])
+      AND tb > $2::timestamptz - INTERVAL '30 days'
+      AND tb <= $2::timestamptz
     GROUP BY symbol
 )
 SELECT
-    cur.symbol,
-    cur.c_cur,
-    cur.acc_cur,
-    cur.oic_cur,
-    cur.frh_cur,
-    cur.min30,
-    cur.max30,
-    cur.cnt30,
-    cur.c_7d,
-    cur.oic_24h,
-    cur.hi24,
-    cur.lo24,
-    cur.mins24,
-    ar.acc_cnt,
-    ar.acc_less,
-    ar.acc_eq,
-    d7.dv7_usd,
-    d7.dv7_cnt
-FROM cur
-LEFT JOIN acc_rank ar ON ar.symbol = cur.symbol
-LEFT JOIN dv7_agg d7 ON d7.symbol = cur.symbol
+    a30.symbol,
+    coalesce(b0.c, b1.c) AS c_cur,
+    coalesce(b0.acc, b1.acc) AS acc_cur,
+    coalesce(b0.oic, b1.oic) AS oic_cur,
+    frh_lat.frh_cur,
+    a30.min30,
+    a30.max30,
+    a30.cnt30,
+    c7d.c_7d,
+    o24.oic_24h,
+    a30.hi24,
+    a30.lo24,
+    a30.mins24,
+    w7.acc_cnt,
+    w7.acc_less,
+    w7.acc_eq,
+    w7.dv7_usd,
+    w7.dv7_cnt
+FROM agg30 a30
+LEFT JOIN LATERAL (
+    SELECT c, acc, oic
+    FROM shadow_bars15
+    WHERE symbol = a30.symbol
+      AND tb = $2::timestamptz
+    LIMIT 1
+) b0 ON TRUE
+LEFT JOIN LATERAL (
+    SELECT c, acc, oic
+    FROM shadow_bars15
+    WHERE symbol = a30.symbol
+      AND tb = $2::timestamptz - INTERVAL '15 minutes'
+    LIMIT 1
+) b1 ON TRUE
+LEFT JOIN LATERAL (
+    SELECT frh AS frh_cur
+    FROM shadow_bars15
+    WHERE symbol = a30.symbol
+      AND tb >= $2::timestamptz - INTERVAL '600 minutes'
+      AND tb <= $2::timestamptz
+      AND frh IS NOT NULL
+    ORDER BY tb DESC
+    LIMIT 1
+) frh_lat ON TRUE
+LEFT JOIN LATERAL (
+    SELECT c AS c_7d
+    FROM shadow_bars15
+    WHERE symbol = a30.symbol
+      AND tb = $2::timestamptz - INTERVAL '7 days'
+      AND c IS NOT NULL
+    LIMIT 1
+) c7d ON TRUE
+LEFT JOIN LATERAL (
+    SELECT oic AS oic_24h
+    FROM shadow_bars15
+    WHERE symbol = a30.symbol
+      AND tb >= $2::timestamptz - INTERVAL '24 hours 15 minutes'
+      AND tb <= $2::timestamptz - INTERVAL '24 hours'
+      AND oic IS NOT NULL
+    ORDER BY tb DESC
+    LIMIT 1
+) o24 ON TRUE
+LEFT JOIN LATERAL (
+    SELECT
+        count(*) FILTER (WHERE d.acc IS NOT NULL)::int AS acc_cnt,
+        count(*) FILTER (WHERE d.acc < coalesce(b0.acc, b1.acc))::int AS acc_less,
+        count(*) FILTER (WHERE d.acc = coalesce(b0.acc, b1.acc))::int AS acc_eq,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY d.dv24)
+            FILTER (WHERE d.dv24_mins >= 1200) AS dv7_usd,
+        count(*) FILTER (WHERE d.dv24_mins >= 1200)::int AS dv7_cnt
+    FROM (
+        SELECT
+            tb,
+            acc,
+            sum(vol_usd) OVER (
+                ORDER BY tb
+                RANGE BETWEEN INTERVAL '23 hours 45 minutes' PRECEDING
+                          AND CURRENT ROW
+            ) AS dv24,
+            sum(valid_mins) OVER (
+                ORDER BY tb
+                RANGE BETWEEN INTERVAL '23 hours 45 minutes' PRECEDING
+                          AND CURRENT ROW
+            ) AS dv24_mins
+        FROM shadow_bars15
+        WHERE symbol = a30.symbol
+          AND tb > $2::timestamptz - INTERVAL '8 days'
+          AND tb <= $2::timestamptz
+    ) d
+    WHERE d.tb > $2::timestamptz - INTERVAL '7 days'
+) w7 ON TRUE
 """
 
 RECENT_1M_SQL = """
@@ -1797,6 +1807,190 @@ async def run_paired_trades_pass(
     return closed
 
 
+# Per-mark caches for 7d closes and per-(mark, symbol) 15-min state_by_sym.
+# Bounded to latest 2 marks; state only changes once per 15-min bar.
+_C7D_CACHE: dict[datetime, tuple[tuple[str, ...], dict[str, float]]] = {}
+_STATE_CACHE: dict[datetime, dict[str, dict[str, Any] | None]] = {}
+_STATE_CACHE_MAX_MARKS = 2
+
+
+def clear_state_cache() -> None:
+    """Clear the per-mark 7d-close and state caches (for tests or forced reloads)."""
+    _C7D_CACHE.clear()
+    _STATE_CACHE.clear()
+
+
+def find_candidate_symbols(
+    rows_1m_by_sym: Mapping[str, Sequence[Mapping[str, Any]]],
+    c_7d_by_sym: Mapping[str, float],
+    *,
+    win_1m_lo: datetime,
+    scan_start_t: datetime,
+    latest_final: datetime,
+) -> list[str]:
+    """Prefilter symbols that can trigger R1/A (|r15|>=3%) or R2/B (r7d>30%).
+
+    Any symbol excluded here has neither a first-minute |r15| >= 3% crossing nor
+    r7d > +30% anywhere in ``[scan_start_t, latest_final]``, so it cannot emit
+    R1, R2, or any of their control rows.
+    """
+    total_mins = int((latest_final - win_1m_lo).total_seconds() // 60) + 1
+    if total_mins <= 16:
+        return []
+    grid = [win_1m_lo + i * MINUTE for i in range(total_mins)]
+    candidates: list[str] = []
+
+    for sym, sym_1m in rows_1m_by_sym.items():
+        if not sym_1m:
+            continue
+        by_ts = {_as_utc(r["time"]): r for r in sym_1m}
+        raw_c = [
+            _finite_pos(by_ts[ts].get("price_close")) if ts in by_ts else None
+            for ts in grid
+        ]
+        c_arr = ffill_values(raw_c, FFILL_PRICE_MINS)
+        c_7d = c_7d_by_sym.get(sym)
+
+        matched = False
+        for idx, cur_t in enumerate(grid):
+            if cur_t < scan_start_t or idx < 16:
+                continue
+            c_cur = c_arr[idx]
+            if c_cur is not None and c_7d is not None and c_7d > 0:
+                if c_cur / c_7d - 1.0 > R2_R7D_THRESHOLD:
+                    matched = True
+                    break
+            c_s = c_arr[idx - 15]
+            c_prev = c_arr[idx - 1]
+            c_prev_s = c_arr[idx - 16]
+            r15_cur = (
+                (c_cur / c_s - 1.0)
+                if (c_cur is not None and c_s is not None and c_s > 0)
+                else None
+            )
+            r15_prev = (
+                (c_prev / c_prev_s - 1.0)
+                if (c_prev is not None and c_prev_s is not None and c_prev_s > 0)
+                else None
+            )
+            if detect_signal_a_edges(r15_prev, r15_cur):
+                matched = True
+                break
+        if matched:
+            candidates.append(sym)
+    return sorted(candidates)
+
+
+async def _load_c_7d_by_sym(
+    conn: Any,
+    symbols: Sequence[str],
+    mark: datetime,
+    tb_now: datetime,
+    *,
+    force_refresh: bool = False,
+) -> dict[str, float]:
+    """Load 7d-ago closes via PK lookup, cached once per 15-min mark."""
+    sym_key = tuple(symbols)
+    if not force_refresh:
+        cached = _C7D_CACHE.get(mark)
+        if cached is not None and cached[0] == sym_key:
+            return cached[1]
+    async with conn.transaction(readonly=True):
+        await conn.execute("SET LOCAL statement_timeout = '5s'")
+        rows = await conn.fetch(C_7D_SQL, list(symbols), tb_now)
+    out: dict[str, float] = {}
+    for r in rows:
+        val = _finite_pos(r["c_7d"])
+        if val is not None:
+            out[str(r["symbol"])] = val
+    _C7D_CACHE[mark] = (sym_key, out)
+    if len(_C7D_CACHE) > _STATE_CACHE_MAX_MARKS:
+        for old_mark in sorted(_C7D_CACHE)[:-_STATE_CACHE_MAX_MARKS]:
+            _C7D_CACHE.pop(old_mark, None)
+    return out
+
+
+def _build_state_by_sym(
+    state_rows: Sequence[Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    state_by_sym: dict[str, dict[str, Any]] = {}
+    for r in state_rows:
+        sym = str(r["symbol"])
+        dv7 = _finite(r["dv7_usd"]) if (r["dv7_cnt"] or 0) >= MIN_DV7_WINDOWS else None
+        c_cur = _finite_pos(r["c_cur"])
+        c_7d = _finite_pos(r["c_7d"])
+        min30 = _finite(r["min30"])
+        max30 = _finite(r["max30"])
+        cnt30 = int(r["cnt30"]) if r["cnt30"] is not None else 0
+        acc_cur = _finite(r["acc_cur"])
+        frh_cur = _finite(r["frh_cur"])
+        oic_cur = _finite_pos(r["oic_cur"])
+        oic_24h = _finite_pos(r["oic_24h"])
+        acc_q = compute_acc_rank_from_counts(r["acc_cnt"], r["acc_less"], r["acc_eq"])
+        p30 = compute_p30(c_cur, min30, max30, cnt30)
+        r7d = compute_r7d(c_cur, c_7d)
+        oi24 = compute_oi24(oic_cur, oic_24h)
+        rng24 = compute_rng24(
+            _finite(r["hi24"]),
+            _finite(r["lo24"]),
+            c_cur,
+            r["mins24"],
+        )
+        state_by_sym[sym] = {
+            "c": c_cur,
+            "c_7d": c_7d,
+            "min30": min30,
+            "max30": max30,
+            "cnt30": cnt30,
+            "acc": acc_cur,
+            "acc_q": acc_q,
+            "frh": frh_cur,
+            "oic": oic_cur,
+            "oic_24h": oic_24h,
+            "oi24": oi24,
+            "p30": p30,
+            "r7d": r7d,
+            "rng24": rng24,
+            "dv7_usd": dv7,
+            "liq_1m": bool(dv7 is not None and dv7 >= LIQ_FLAG_1M_USD),
+            "liq_5m": bool(dv7 is not None and dv7 >= LIQ_FLAG_5M_USD),
+        }
+    return state_by_sym
+
+
+async def _load_state_by_sym(
+    conn: Any,
+    candidates: Sequence[str],
+    mark: datetime,
+    tb_now: datetime,
+    *,
+    force_refresh: bool = False,
+) -> tuple[dict[str, dict[str, Any]], bool]:
+    """Load 15-min state_by_sym ONLY for uncached candidate symbols at ``mark``."""
+    cand_list = sorted(set(candidates))
+    if force_refresh:
+        _STATE_CACHE.pop(mark, None)
+    if not cand_list:
+        return {}, True
+
+    mark_cache = _STATE_CACHE.setdefault(mark, {})
+    missing = [sym for sym in cand_list if sym not in mark_cache]
+    cache_hit = not missing
+    if missing:
+        async with conn.transaction(readonly=True):
+            await conn.execute("SET LOCAL statement_timeout = '15s'")
+            state_rows = await conn.fetch(STATE_METRICS_SQL, missing, tb_now)
+        loaded = _build_state_by_sym(state_rows)
+        for sym in missing:
+            mark_cache[sym] = loaded.get(sym)
+        if len(_STATE_CACHE) > _STATE_CACHE_MAX_MARKS:
+            for old_mark in sorted(_STATE_CACHE)[:-_STATE_CACHE_MAX_MARKS]:
+                _STATE_CACHE.pop(old_mark, None)
+
+    result = {sym: st for sym in cand_list if (st := mark_cache.get(sym)) is not None}
+    return result, cache_hit
+
+
 async def run_shadow_signals_tick(
     db: Any,
     *,
@@ -1804,7 +1998,7 @@ async def run_shadow_signals_tick(
     seed_days: int = SEED_DAYS,
     outcome_batch_limit: int = DEFAULT_OUTCOME_BATCH,
 ) -> dict[str, Any]:
-    """Run one real-time rules tick (sync bars15, check R1/R2 every min, outcomes)."""
+    """Run one real-time rules tick (sync bars15, prefilter candidates, check R1/R2)."""
     now_utc = _as_utc(now) if now is not None else datetime.now(UTC)
     async with _acquire(db) as lock_conn:
         if not await lock_conn.fetchval("SELECT pg_try_advisory_lock($1)", LOCK):
@@ -1815,6 +2009,8 @@ async def run_shadow_signals_tick(
                 "signal_b_inserted": 0,
                 "outcomes_filled": 0,
                 "paired_closed": 0,
+                "state_candidates": 0,
+                "state_cache_hit": False,
             }
         try:
             async with _acquire(db) as conn:
@@ -1831,6 +2027,8 @@ async def run_shadow_signals_tick(
                         "signal_b_inserted": 0,
                         "outcomes_filled": 0,
                         "paired_closed": 0,
+                        "state_candidates": 0,
+                        "state_cache_hit": False,
                     }
                 latest_final_utc = _as_utc(latest_final)
                 # Bar [mark - 15m, mark) is complete once mark - 1m is final.
@@ -1848,108 +2046,80 @@ async def run_shadow_signals_tick(
                         "signal_b_inserted": 0,
                         "outcomes_filled": 0,
                         "paired_closed": 0,
+                        "state_candidates": 0,
+                        "state_cache_hit": False,
                     }
 
                 bars15_chunks = await sync_bars15(
                     conn, symbols, mark, seed_days=seed_days
                 )
 
-                async with conn.transaction(readonly=True):
-                    await conn.execute("SET LOCAL statement_timeout = '15s'")
-                    state_rows = await conn.fetch(STATE_METRICS_SQL, symbols, tb_now)
-                state_by_sym: dict[str, dict[str, Any]] = {}
-                for r in state_rows:
-                    sym = str(r["symbol"])
-                    dv7 = (
-                        _finite(r["dv7_usd"])
-                        if (r["dv7_cnt"] or 0) >= MIN_DV7_WINDOWS
-                        else None
-                    )
-                    c_cur = _finite_pos(r["c_cur"])
-                    c_7d = _finite_pos(r["c_7d"])
-                    min30 = _finite(r["min30"])
-                    max30 = _finite(r["max30"])
-                    cnt30 = int(r["cnt30"]) if r["cnt30"] is not None else 0
-                    acc_cur = _finite(r["acc_cur"])
-                    frh_cur = _finite(r["frh_cur"])
-                    oic_cur = _finite_pos(r["oic_cur"])
-                    oic_24h = _finite_pos(r["oic_24h"])
-                    acc_q = compute_acc_rank_from_counts(
-                        r["acc_cnt"], r["acc_less"], r["acc_eq"]
-                    )
-                    p30 = compute_p30(c_cur, min30, max30, cnt30)
-                    r7d = compute_r7d(c_cur, c_7d)
-                    oi24 = compute_oi24(oic_cur, oic_24h)
-                    rng24 = compute_rng24(
-                        _finite(r["hi24"]),
-                        _finite(r["lo24"]),
-                        c_cur,
-                        r["mins24"],
-                    )
-                    state_by_sym[sym] = {
-                        "c": c_cur,
-                        "c_7d": c_7d,
-                        "min30": min30,
-                        "max30": max30,
-                        "cnt30": cnt30,
-                        "acc": acc_cur,
-                        "acc_q": acc_q,
-                        "frh": frh_cur,
-                        "oic": oic_cur,
-                        "oic_24h": oic_24h,
-                        "oi24": oi24,
-                        "p30": p30,
-                        "r7d": r7d,
-                        "rng24": rng24,
-                        "dv7_usd": dv7,
-                        "liq_1m": bool(dv7 is not None and dv7 >= LIQ_FLAG_1M_USD),
-                        "liq_5m": bool(dv7 is not None and dv7 >= LIQ_FLAG_5M_USD),
-                    }
-
                 # Load finalized 1m rows over [scan_start_t - 30m, latest_final]
-                # to evaluate R1 and R2 in real time every minute (plus at_s/at_t
-                # microstructure snapshots).
+                # for all active symbols to prefilter rising/moving candidates and
+                # build at_s/at_t microstructure snapshots.
                 scan_start_t = latest_final_utc - timedelta(minutes=14)
                 win_1m_lo = scan_start_t - timedelta(minutes=30)
-                active_syms = sorted(state_by_sym)
                 rows_1m_by_sym: dict[str, list[dict[str, Any]]] = {}
-                if active_syms:
-                    async with conn.transaction(readonly=True):
-                        await conn.execute("SET LOCAL statement_timeout = '10s'")
-                        recent_rows = await conn.fetch(
-                            RECENT_1M_SQL,
-                            active_syms,
-                            win_1m_lo,
-                            latest_final_utc + MINUTE,
-                        )
-                    for r in recent_rows:
-                        rows_1m_by_sym.setdefault(str(r["symbol"]), []).append(dict(r))
-
-                # Load recent 24h events for causal dedupe.
                 async with conn.transaction(readonly=True):
-                    await conn.execute("SET LOCAL statement_timeout = '5s'")
-                    recent_ev_rows = await conn.fetch(
-                        """
-                        SELECT signal, signal_group, side, symbol, max(t) AS last_t
-                        FROM shadow_signal_events
-                        WHERE t >= $1::timestamptz AND t <= $2::timestamptz
-                        GROUP BY signal, signal_group, side, symbol
-                        """,
-                        scan_start_t - DEDUPE_WINDOW,
-                        latest_final_utc,
+                    await conn.execute("SET LOCAL statement_timeout = '10s'")
+                    recent_rows = await conn.fetch(
+                        RECENT_1M_SQL,
+                        symbols,
+                        win_1m_lo,
+                        latest_final_utc + MINUTE,
                     )
+                for r in recent_rows:
+                    rows_1m_by_sym.setdefault(str(r["symbol"]), []).append(dict(r))
+
+                c_7d_by_sym = await _load_c_7d_by_sym(
+                    conn,
+                    symbols,
+                    mark,
+                    tb_now,
+                    force_refresh=bars15_chunks > 0,
+                )
+                candidates = find_candidate_symbols(
+                    rows_1m_by_sym,
+                    c_7d_by_sym,
+                    win_1m_lo=win_1m_lo,
+                    scan_start_t=scan_start_t,
+                    latest_final=latest_final_utc,
+                )
+                state_by_sym, state_cache_hit = await _load_state_by_sym(
+                    conn,
+                    candidates,
+                    mark,
+                    tb_now,
+                    force_refresh=bars15_chunks > 0,
+                )
+
+                active_syms = sorted(state_by_sym)
                 last_a: dict[tuple[str, int], datetime] = {}
                 last_b: dict[tuple[str, str], datetime] = {}
-                for r in recent_ev_rows:
-                    ts = _as_utc(r["last_t"])
-                    if r["signal"] == "A":
-                        key_a = (str(r["symbol"]), int(r["side"]))
-                        if key_a not in last_a or ts > last_a[key_a]:
-                            last_a[key_a] = ts
-                    elif r["signal"] == "B":
-                        key_b = (str(r["symbol"]), str(r["signal_group"]))
-                        if key_b not in last_b or ts > last_b[key_b]:
-                            last_b[key_b] = ts
+                if active_syms:
+                    # Load recent 24h events for causal dedupe.
+                    async with conn.transaction(readonly=True):
+                        await conn.execute("SET LOCAL statement_timeout = '5s'")
+                        recent_ev_rows = await conn.fetch(
+                            """
+                            SELECT signal, signal_group, side, symbol, max(t) AS last_t
+                            FROM shadow_signal_events
+                            WHERE t >= $1::timestamptz AND t <= $2::timestamptz
+                            GROUP BY signal, signal_group, side, symbol
+                            """,
+                            scan_start_t - DEDUPE_WINDOW,
+                            latest_final_utc,
+                        )
+                    for r in recent_ev_rows:
+                        ts = _as_utc(r["last_t"])
+                        if r["signal"] == "A":
+                            key_a = (str(r["symbol"]), int(r["side"]))
+                            if key_a not in last_a or ts > last_a[key_a]:
+                                last_a[key_a] = ts
+                        elif r["signal"] == "B":
+                            key_b = (str(r["symbol"]), str(r["signal_group"]))
+                            if key_b not in last_b or ts > last_b[key_b]:
+                                last_b[key_b] = ts
 
                 # Collect candidate R1/A and R2/B triggers across finalized 1m bars.
                 pending_a: list[dict[str, Any]] = []
@@ -2148,6 +2318,8 @@ async def run_shadow_signals_tick(
                     "signal_b_inserted": signal_b_inserted,
                     "outcomes_filled": outcomes_filled,
                     "paired_closed": paired_closed,
+                    "state_candidates": len(candidates),
+                    "state_cache_hit": state_cache_hit,
                 }
         finally:
             await lock_conn.execute("SELECT pg_advisory_unlock($1)", LOCK)

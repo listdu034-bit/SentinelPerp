@@ -478,9 +478,11 @@ async def shadow_db():
     conn = await asyncpg.connect(dsn)
     symbols: list[str] = []
     try:
+        ss.clear_state_cache()
         await conn.execute("SET search_path TO bn, public")
         yield conn, symbols
     finally:
+        ss.clear_state_cache()
         await conn.execute("SET search_path TO bn, public")
         if symbols:
             await conn.execute(
@@ -766,6 +768,7 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     # 4) Run real-time tick -> appends tb_now, logs R1 (s_keg) + normal (s_norm) + R2
     res1 = await ss.run_shadow_signals_tick(conn, now=mark + 2 * MINUTE)
     assert res1["bars15_chunks"] == 1
+    assert res1["state_cache_hit"] is False
     assert res1["signal_a_inserted"] == 2
     assert res1["signal_b_inserted"] == 1
     assert res1["paired_closed"] == 0
@@ -810,9 +813,10 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     assert ev_b["acc_q"] <= 0.20
     assert ev_b["frh"] == pytest.approx(-0.30)
 
-    # 5) Idempotent rerun at the same timestamp inserts nothing new
+    # 5) Idempotent rerun at the same timestamp hits per-mark cache & inserts nothing
     res2 = await ss.run_shadow_signals_tick(conn, now=mark + 2 * MINUTE)
     assert res2["bars15_chunks"] == 0
+    assert res2["state_cache_hit"] is True
     assert res2["signal_a_inserted"] == 0
     assert res2["signal_b_inserted"] == 0
 
@@ -1141,9 +1145,521 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
             )
         )
     assert "Index Scan" in p_state or "Index Only Scan" in p_state
+    assert "shadow_bars15_pkey" in p_state
+    assert "array_agg" not in ss.STATE_METRICS_SQL.lower()
     assert "Index Scan" in p_recent or "Index Only Scan" in p_recent
     assert "idx_shadow_signal_events_pending_outcome" in p_pending
     assert "idx_shadow_signal_events_pending_paired" in p_paired
+
+
+LEGACY_STATE_METRICS_SQL = """
+WITH win30 AS (
+    SELECT symbol, tb, c, h, l, vol_usd, acc, frh, oic, valid_mins
+    FROM shadow_bars15
+    WHERE symbol = ANY($1::text[])
+      AND tb > $2::timestamptz - INTERVAL '30 days'
+      AND tb <= $2::timestamptz
+),
+cur AS (
+    SELECT
+        symbol,
+        (array_agg(c ORDER BY tb DESC)
+            FILTER (
+                WHERE c IS NOT NULL
+                  AND tb >= $2::timestamptz - INTERVAL '15 minutes'
+            ))[1] AS c_cur,
+        (array_agg(acc ORDER BY tb DESC)
+            FILTER (
+                WHERE acc IS NOT NULL
+                  AND tb >= $2::timestamptz - INTERVAL '15 minutes'
+            ))[1] AS acc_cur,
+        (array_agg(oic ORDER BY tb DESC)
+            FILTER (
+                WHERE oic IS NOT NULL
+                  AND tb >= $2::timestamptz - INTERVAL '15 minutes'
+            ))[1] AS oic_cur,
+        (array_agg(frh ORDER BY tb DESC)
+            FILTER (
+                WHERE frh IS NOT NULL
+                  AND tb >= $2::timestamptz - INTERVAL '600 minutes'
+            ))[1] AS frh_cur,
+        min(c) AS min30,
+        max(c) AS max30,
+        count(c)::int AS cnt30,
+        (array_agg(c ORDER BY tb DESC)
+            FILTER (
+                WHERE c IS NOT NULL
+                  AND tb = $2::timestamptz - INTERVAL '7 days'
+            ))[1] AS c_7d,
+        (array_agg(oic ORDER BY tb DESC)
+            FILTER (
+                WHERE oic IS NOT NULL
+                  AND tb BETWEEN $2::timestamptz - INTERVAL '24 hours 15 minutes'
+                             AND $2::timestamptz - INTERVAL '24 hours'
+            ))[1] AS oic_24h,
+        max(h) FILTER (WHERE tb > $2::timestamptz - INTERVAL '24 hours') AS hi24,
+        min(l) FILTER (WHERE tb > $2::timestamptz - INTERVAL '24 hours') AS lo24,
+        coalesce(
+            sum(valid_mins) FILTER (WHERE tb > $2::timestamptz - INTERVAL '24 hours'),
+            0
+        )::int AS mins24
+    FROM win30
+    GROUP BY symbol
+),
+acc_rank AS (
+    SELECT
+        w.symbol,
+        count(*) FILTER (WHERE w.acc IS NOT NULL)::int AS acc_cnt,
+        count(*) FILTER (WHERE w.acc < cur.acc_cur)::int AS acc_less,
+        count(*) FILTER (WHERE w.acc = cur.acc_cur)::int AS acc_eq
+    FROM win30 w
+    JOIN cur ON cur.symbol = w.symbol
+    WHERE w.tb > $2::timestamptz - INTERVAL '7 days'
+    GROUP BY w.symbol
+),
+dv_series AS (
+    SELECT
+        symbol,
+        tb,
+        sum(vol_usd) OVER (
+            PARTITION BY symbol
+            ORDER BY tb
+            RANGE BETWEEN INTERVAL '23 hours 45 minutes' PRECEDING AND CURRENT ROW
+        ) AS dv24,
+        sum(valid_mins) OVER (
+            PARTITION BY symbol
+            ORDER BY tb
+            RANGE BETWEEN INTERVAL '23 hours 45 minutes' PRECEDING AND CURRENT ROW
+        ) AS dv24_mins
+    FROM win30
+    WHERE tb > $2::timestamptz - INTERVAL '8 days'
+),
+dv7_agg AS (
+    SELECT
+        symbol,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY dv24)
+            FILTER (WHERE dv24_mins >= 1200) AS dv7_usd,
+        count(*) FILTER (WHERE dv24_mins >= 1200)::int AS dv7_cnt
+    FROM dv_series
+    WHERE tb > $2::timestamptz - INTERVAL '7 days'
+    GROUP BY symbol
+)
+SELECT
+    cur.symbol,
+    cur.c_cur,
+    cur.acc_cur,
+    cur.oic_cur,
+    cur.frh_cur,
+    cur.min30,
+    cur.max30,
+    cur.cnt30,
+    cur.c_7d,
+    cur.oic_24h,
+    cur.hi24,
+    cur.lo24,
+    cur.mins24,
+    ar.acc_cnt,
+    ar.acc_less,
+    ar.acc_eq,
+    d7.dv7_usd,
+    d7.dv7_cnt
+FROM cur
+LEFT JOIN acc_rank ar ON ar.symbol = cur.symbol
+LEFT JOIN dv7_agg d7 ON d7.symbol = cur.symbol
+"""
+
+
+def _iter_plan_nodes(node: dict):
+    yield node
+    for child in node.get("Plans", ()):
+        yield from _iter_plan_nodes(child)
+
+
+async def test_db_state_metrics_sql_parity_plan_and_per_mark_cache(shadow_db):
+    """Optimized STATE_METRICS_SQL matches legacy SQL, avoids sorts, caches per mark."""
+    conn, symbols = shadow_db
+    tag = uuid4().hex[:6].upper()
+    s_full = f"SFUL{tag}-USDT-SWAP"
+    s_gap = f"SGAP{tag}-USDT-SWAP"
+    s_empty = f"SEMP{tag}-USDT-SWAP"
+    symbols.extend([s_full, s_gap, s_empty])
+
+    mark = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
+    tb_now = mark - BAR15
+    total_bars = 30 * 96
+    start_tb = tb_now - (total_bars - 1) * BAR15
+
+    bar_rows: list[tuple] = []
+    for i in range(total_bars):
+        tb = start_tb + i * BAR15
+        # s_full: complete 30d with acc ties, varying vol_usd, and <15 valid_mins gaps
+        c_f = 100.0 + (i % 40) * 0.5
+        acc_f = 0.8 + (i % 15) * 0.05
+        vol_f = 15_000.0 + (i % 96) * 250.0
+        vmins_f = 10 if i % 25 == 0 else 15
+        frh_f = -0.6 + (i % 7) * 0.1
+        oic_f = 1000.0 + i * 0.2
+        bar_rows.append(
+            (
+                s_full,
+                tb,
+                c_f,
+                c_f * 1.02,
+                c_f * 0.98,
+                vol_f,
+                acc_f,
+                frh_f,
+                oic_f,
+                vmins_f,
+            )
+        )
+
+        # s_gap: missing tb_now bar (tests b0/b1 fallback to tb_now - 15m),
+        # frh only present >= 5h ago (within 600m), oic only present at tb_now - 24h15m.
+        if tb == tb_now:
+            continue
+        c_g = 50.0 + (i % 20) * 0.25
+        acc_g = 1.2 if i % 3 == 0 else 1.5
+        frh_g = -0.9 if tb <= tb_now - 5 * HOUR else None
+        oic_g = None if tb == tb_now - 24 * HOUR else 500.0 + (i % 10)
+        bar_rows.append(
+            (s_gap, tb, c_g, c_g * 1.01, c_g * 0.99, 8_000.0, acc_g, frh_g, oic_g, 15)
+        )
+
+    await conn.executemany(
+        """
+        INSERT INTO bn.shadow_bars15 (
+            symbol, tb, c, h, l, vol_usd, acc, frh, oic, valid_mins
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        """,
+        bar_rows,
+    )
+
+    test_syms = [s_full, s_gap, s_empty]
+    old_rows = {
+        r["symbol"]: dict(r)
+        for r in await conn.fetch(LEGACY_STATE_METRICS_SQL, test_syms, tb_now)
+    }
+    new_rows = {
+        r["symbol"]: dict(r)
+        for r in await conn.fetch(ss.STATE_METRICS_SQL, test_syms, tb_now)
+    }
+
+    assert set(new_rows) == {s_full, s_gap}
+    assert set(new_rows) == set(old_rows)
+    for sym in (s_full, s_gap):
+        for col, exp in old_rows[sym].items():
+            got = new_rows[sym][col]
+            if isinstance(exp, float):
+                assert got == pytest.approx(exp, rel=1e-12, abs=1e-12), (sym, col)
+            else:
+                assert got == exp, (sym, col)
+
+    # Plan verification: NO array_agg in SQL, uses shadow_bars15_pkey, and WindowAgg
+    # streams directly from PK order with NO Sort child node.
+    assert "array_agg" not in ss.STATE_METRICS_SQL.lower()
+    async with conn.transaction(readonly=True):
+        await conn.execute("SET LOCAL enable_seqscan = off")
+        plan_json = json.loads(
+            await conn.fetchval(
+                f"EXPLAIN (FORMAT JSON) {ss.STATE_METRICS_SQL}", test_syms, tb_now
+            )
+        )
+    root = plan_json[0]["Plan"]
+    nodes = list(_iter_plan_nodes(root))
+    assert any(n.get("Index Name") == "shadow_bars15_pkey" for n in nodes)
+    window_nodes = [n for n in nodes if n.get("Node Type") == "WindowAgg"]
+    assert window_nodes, "expected WindowAgg for 8d dv24 running sums"
+    for wn in window_nodes:
+        child_types = [c.get("Node Type") for c in wn.get("Plans", ())]
+        assert "Sort" not in child_types, f"WindowAgg must not Sort: {child_types}"
+
+    # Per-(mark, symbol) cache:
+    # - empty candidates -> 0 DB queries
+    # - 1st call for [s_full] -> queries [s_full]
+    # - 2nd call for [s_full] at same mark -> 0 DB queries (cache hit)
+    # - 3rd call for [s_full, s_gap] at same mark -> queries ONLY [s_gap]!
+    # - subsequent marks prune cache to _STATE_CACHE_MAX_MARKS
+    ss.clear_state_cache()
+    state_calls: list[list[str]] = []
+
+    class CountingConn:
+        def transaction(self, **kwargs):
+            return conn.transaction(**kwargs)
+
+        async def execute(self, *args, **kwargs):
+            return await conn.execute(*args, **kwargs)
+
+        async def fetch(self, sql, *args, **kwargs):
+            if sql == ss.STATE_METRICS_SQL:
+                state_calls.append(list(args[0]))
+            return await conn.fetch(sql, *args, **kwargs)
+
+    wrapped = CountingConn()
+    st_empty, hit_empty = await ss._load_state_by_sym(wrapped, [], mark, tb_now)
+    assert st_empty == {}
+    assert hit_empty is True
+    assert state_calls == []
+
+    st1, hit1 = await ss._load_state_by_sym(wrapped, [s_full], mark, tb_now)
+    assert hit1 is False
+    assert state_calls == [[s_full]]
+    st2, hit2 = await ss._load_state_by_sym(wrapped, [s_full], mark, tb_now)
+    assert hit2 is True
+    assert state_calls == [[s_full]]
+    assert st2 == st1
+
+    # Adding s_gap at same mark queries ONLY [s_gap], reusing cached s_full!
+    st3, hit3 = await ss._load_state_by_sym(wrapped, [s_full, s_gap], mark, tb_now)
+    assert hit3 is False
+    assert state_calls == [[s_full], [s_gap]]
+    assert set(st3) == {s_full, s_gap}
+
+    # C_7D_SQL also uses shadow_bars15_pkey
+    async with conn.transaction(readonly=True):
+        await conn.execute("SET LOCAL enable_seqscan = off")
+        p_c7d = "\n".join(
+            r[0] for r in await conn.fetch(f"EXPLAIN {ss.C_7D_SQL}", test_syms, tb_now)
+        )
+    assert "shadow_bars15_pkey" in p_c7d
+
+    # Next marks refresh and prune cache to _STATE_CACHE_MAX_MARKS
+    _, hit4 = await ss._load_state_by_sym(
+        wrapped, [s_full], mark + BAR15, tb_now + BAR15
+    )
+    assert hit4 is False
+    _, hit5 = await ss._load_state_by_sym(
+        wrapped, [s_full], mark + 2 * BAR15, tb_now + 2 * BAR15
+    )
+    assert hit5 is False
+    assert len(ss._STATE_CACHE) == ss._STATE_CACHE_MAX_MARKS
+    assert mark not in ss._STATE_CACHE
+
+
+async def test_db_prefilter_candidates_matches_full_scan_exactly(
+    shadow_db, monkeypatch
+):
+    """Prefiltering moving/rising coins skips flat coins & yields identical events."""
+    conn, symbols = shadow_db
+    tag = uuid4().hex[:6].upper()
+    s_r1 = f"PR1{tag}-USDT-SWAP"
+    s_dn = f"PDN{tag}-USDT-SWAP"
+    s_r2 = f"PR2{tag}-USDT-SWAP"
+    s_r2_ctrl = f"PC2{tag}-USDT-SWAP"
+    s_flat = f"PFL{tag}-USDT-SWAP"
+    all_syms = [s_r1, s_dn, s_r2, s_r2_ctrl, s_flat]
+    symbols.extend(all_syms)
+
+    mark = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+    tb_now = mark - BAR15
+    for sym in all_syms:
+        await _insert_bn_symbol(conn, sym, now=mark)
+
+    # Seed 22d of shadow_bars15 up to tb_now - 15m for all 5 symbols
+    total_bars = 22 * 96 - 1
+    start_tb = tb_now - total_bars * BAR15
+    bar_rows: list[tuple] = []
+    for i in range(total_bars):
+        tb = start_tb + i * BAR15
+        acc = 1.0 + (i % 100) * 0.01
+        oic_r1 = 1000.0 if tb <= tb_now - 24 * HOUR else 1080.0
+        days_ago = (tb_now - tb).total_seconds() / 86400.0
+        c_ramp = 100.0 if days_ago >= 7.0 else 100.0 + 29.0 * (1.0 - days_ago / 7.0)
+        bar_rows.append((s_r1, tb, 100.0, 101.0, 99.0, 20_000.0, acc, -1.2, oic_r1, 15))
+        bar_rows.append((s_dn, tb, 100.0, 101.0, 99.0, 20_000.0, acc, 0.1, 1000.0, 15))
+        bar_rows.append(
+            (
+                s_r2,
+                tb,
+                c_ramp,
+                c_ramp * 1.01,
+                c_ramp * 0.99,
+                20_000.0,
+                acc,
+                -0.3,
+                1000.0,
+                15,
+            )
+        )
+        bar_rows.append(
+            (
+                s_r2_ctrl,
+                tb,
+                c_ramp,
+                c_ramp * 1.01,
+                c_ramp * 0.99,
+                20_000.0,
+                acc,
+                0.05,
+                1000.0,
+                15,
+            )
+        )
+        bar_rows.append(
+            (s_flat, tb, 100.0, 101.0, 99.0, 20_000.0, acc, 0.0, 1000.0, 15)
+        )
+    await conn.executemany(
+        """
+        INSERT INTO bn.shadow_bars15 (
+            symbol, tb, c, h, l, vol_usd, acc, frh, oic, valid_mins
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        """,
+        bar_rows,
+    )
+
+    # 45m of final 1m rows [mark - 45m, mark):
+    # - s_r1: +4% jump at 11:55 -> R1 (short_keg, side=+1)
+    # - s_dn: -4% drop at 11:53 -> down push control (normal, side=-1)
+    # - s_r2: crosses +31.5% 7d at 11:52, crowded short -> R2 (crowded)
+    # - s_r2_ctrl: crosses +32% 7d at 11:52, neutral acc/frh -> Signal B (control)
+    # - s_flat: +1% drift (100 -> 101), NOT a candidate!
+    m1_rows: list[tuple] = []
+    m_start = mark - timedelta(minutes=45)
+    for k in range(45):
+        ts = m_start + k * MINUTE
+        c_r1 = 100.0 if ts < mark - 5 * MINUTE else 104.0
+        c_dn = 100.0 if ts < mark - 7 * MINUTE else 96.0
+        c_r2 = 129.0 if ts < mark - 8 * MINUTE else 131.5
+        c_c2 = 129.0 if ts < mark - 8 * MINUTE else 132.0
+        c_fl = 100.5 if ts < mark - 5 * MINUTE else 101.0
+        for sym, px, oic, acc_v, fr in (
+            (s_r1, c_r1, 1100.0, 0.85, -0.0005),
+            (s_dn, c_dn, 1000.0, 1.50, 0.00008),
+            (s_r2, c_r2, 1000.0, 0.60, -0.00024),
+            (s_r2_ctrl, c_c2, 1000.0, 1.40, 0.00004),
+            (s_flat, c_fl, 1000.0, 0.85, -0.0005),
+        ):
+            m1_rows.append(
+                (
+                    ts,
+                    sym,
+                    px,
+                    px * 1.001,
+                    px * 0.999,
+                    px,
+                    1500.0,
+                    "VALID",
+                    oic * px,
+                    "VALID",
+                    acc_v,
+                    "VALID",
+                    fr,
+                    "VALID",
+                    4 if sym == s_r1 else 8,
+                    0.0,
+                    0.0,
+                    "NONE_OBSERVED",
+                    0.0,
+                    "VALID",
+                    20_000.0,
+                    20_000.0,
+                    "VALID",
+                )
+            )
+    await conn.executemany(
+        """
+        INSERT INTO bn.market_features_1m (
+            time, symbol,
+            price_open, price_high, price_low, price_close,
+            volume_usd, trade_status,
+            oi_usd, oi_status,
+            account_ls_ratio, account_ls_status,
+            funding_rate, funding_status, funding_interval_hours,
+            short_liq_usd, long_liq_usd, liq_status,
+            obi_10bps, obi_10bps_status,
+            bid_depth_10bps_usd, ask_depth_10bps_usd, book_status,
+            coverage, quality, age_seconds, source_flags, is_final
+        ) VALUES (
+            $1, $2,
+            $3, $4, $5, $6,
+            $7, $8,
+            $9, $10,
+            $11, $12,
+            $13, $14, $15,
+            $16, $17, $18,
+            $19, $20,
+            $21, $22, $23,
+            1.0, 1.0, 0, 0, TRUE
+        )
+        """,
+        m1_rows,
+    )
+
+    state_sql_syms: list[list[str]] = []
+
+    class SpyConn:
+        def transaction(self, **kwargs):
+            return conn.transaction(**kwargs)
+
+        async def execute(self, *args, **kwargs):
+            return await conn.execute(*args, **kwargs)
+
+        async def fetchval(self, *args, **kwargs):
+            return await conn.fetchval(*args, **kwargs)
+
+        async def fetchrow(self, *args, **kwargs):
+            return await conn.fetchrow(*args, **kwargs)
+
+        async def fetch(self, sql, *args, **kwargs):
+            if sql == ss.STATE_METRICS_SQL:
+                state_sql_syms.append(sorted(args[0]))
+            return await conn.fetch(sql, *args, **kwargs)
+
+    spy = SpyConn()
+
+    # 1) Prefiltered tick: STATE_METRICS_SQL runs ONLY for the 4 moving/rising coins!
+    ss.clear_state_cache()
+    res_pre = await ss.run_shadow_signals_tick(spy, now=mark + 2 * MINUTE)
+    assert res_pre["state_candidates"] == 4
+    assert state_sql_syms == [sorted([s_r1, s_dn, s_r2, s_r2_ctrl])]
+    assert s_flat not in state_sql_syms[0]
+    assert res_pre["signal_a_inserted"] == 2
+    assert res_pre["signal_b_inserted"] == 2
+
+    prefiltered_events = {
+        (r["signal"], r["signal_group"], r["side"], r["symbol"], r["t"])
+        for r in await conn.fetch(
+            "SELECT signal, signal_group, side, symbol, t "
+            "FROM bn.shadow_signal_events WHERE symbol = ANY($1::text[])",
+            all_syms,
+        )
+    }
+    assert prefiltered_events == {
+        ("A", "short_keg", 1, s_r1, mark - 5 * MINUTE),
+        ("A", "normal", -1, s_dn, mark - 7 * MINUTE),
+        ("B", "crowded", 1, s_r2, mark - 8 * MINUTE),
+        ("B", "control", 1, s_r2_ctrl, mark - 8 * MINUTE),
+    }
+
+    # 2) Full-scan equivalence: forcing all 5 symbols (incl. s_flat) through
+    #    STATE_METRICS_SQL produces the EXACT same set of events.
+    await conn.execute(
+        "DELETE FROM bn.shadow_signal_events WHERE symbol = ANY($1::text[])", all_syms
+    )
+    ss.clear_state_cache()
+    state_sql_syms.clear()
+    monkeypatch.setattr(ss, "find_candidate_symbols", lambda *_a, **_kw: all_syms)
+    res_full = await ss.run_shadow_signals_tick(spy, now=mark + 2 * MINUTE)
+    assert res_full["state_candidates"] == 5
+    assert state_sql_syms == [sorted(all_syms)]
+    full_events = {
+        (r["signal"], r["signal_group"], r["side"], r["symbol"], r["t"])
+        for r in await conn.fetch(
+            "SELECT signal, signal_group, side, symbol, t "
+            "FROM bn.shadow_signal_events WHERE symbol = ANY($1::text[])",
+            all_syms,
+        )
+    }
+    assert full_events == prefiltered_events
+
+    # 3) Zero-candidate tick (all coins flat) performs ZERO STATE_METRICS_SQL queries!
+    ss.clear_state_cache()
+    state_sql_syms.clear()
+    monkeypatch.setattr(ss, "find_candidate_symbols", lambda *_a, **_kw: [])
+    res_zero = await ss.run_shadow_signals_tick(spy, now=mark + 2 * MINUTE)
+    assert res_zero["state_candidates"] == 0
+    assert res_zero["state_cache_hit"] is True
+    assert state_sql_syms == []
 
 
 async def test_db_sync_bars15_seed_and_incremental_append(shadow_db):
