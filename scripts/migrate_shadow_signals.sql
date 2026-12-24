@@ -1,5 +1,8 @@
--- Decisions 75 + 76: read-only shadow log for S7 Signal A (cascade in crowded-short keg)
--- and Signal B (high + big 7d pump + retail crowded short don't-chase / exit warning).
+-- Decisions 75 + 76 + Amendment (user 12-24): read-only shadow log for S7:
+--   Signal A (cascade in crowded-short keg), Signal B (high + 7d pump + crowded short),
+--   and Signal C (rising coin: first 15m mark where 24h rise r24h >= +10%).
+-- Universe: active bn_symbols excluding ONLY BTC, ETH, and collection_modes candles_only
+-- (no $1M gate; dv7_usd plus liq_1m / liq_5m flags are stored on every row).
 -- Binance venue only (bn schema). No orders, no UI change, no API route.
 --
 -- Pre-registered pass rules (review 2027-01-25; evaluation only, not enforced in code):
@@ -58,7 +61,7 @@ BEGIN
         EXECUTE format(
             'CREATE TABLE IF NOT EXISTS %I.shadow_signal_events ('
             '    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,'
-            '    signal TEXT NOT NULL CHECK (signal IN (''A'', ''B'')),'
+            '    signal TEXT NOT NULL CHECK (signal IN (''A'', ''B'', ''C'')),'
             '    signal_group TEXT NOT NULL,'
             '    side SMALLINT NOT NULL CHECK (side IN (1, -1)),'
             '    symbol TEXT NOT NULL,'
@@ -66,6 +69,7 @@ BEGIN
             '    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),'
             '    price_c DOUBLE PRECISION,'
             '    dv7_usd DOUBLE PRECISION,'
+            '    liq_1m BOOLEAN NOT NULL DEFAULT FALSE,'
             '    liq_5m BOOLEAN NOT NULL DEFAULT FALSE,'
             '    rng24 DOUBLE PRECISION,'
             '    frh DOUBLE PRECISION,'
@@ -73,8 +77,11 @@ BEGIN
             '    acc_q DOUBLE PRECISION,'
             '    oi24 DOUBLE PRECISION,'
             '    r15 DOUBLE PRECISION,'
+            '    r24h DOUBLE PRECISION,'
             '    p30 DOUBLE PRECISION,'
             '    r7d DOUBLE PRECISION,'
+            '    a_state BOOLEAN,'
+            '    b_state BOOLEAN,'
             '    snapshot JSONB NOT NULL DEFAULT ''{}''::jsonb,'
             '    entry_price DOUBLE PRECISION,'
             '    exit_minutes INTEGER,'
@@ -93,6 +100,8 @@ BEGIN
             '    tot24h DOUBLE PRECISION,'
             '    tot48h DOUBLE PRECISION,'
             '    tot72h DOUBLE PRECISION,'
+            '    max_rise_72h DOUBLE PRECISION,'
+            '    max_dd_72h DOUBLE PRECISION,'
             '    dn10_48h BOOLEAN,'
             '    missed_up10_48h BOOLEAN,'
             '    exit_now_tot DOUBLE PRECISION,'
@@ -103,6 +112,7 @@ BEGIN
             '    CONSTRAINT shadow_signal_events_group_check CHECK ('
             '        (signal = ''A'' AND signal_group IN (''short_keg'', ''normal'', ''long_keg''))'
             '        OR (signal = ''B'' AND signal_group IN (''crowded'', ''control''))'
+            '        OR (signal = ''C'' AND signal_group = ''rising'')'
             '    ),'
             '    CONSTRAINT shadow_signal_events_uniq '
             '        UNIQUE (signal, signal_group, side, symbol, t)'

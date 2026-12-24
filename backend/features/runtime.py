@@ -854,15 +854,17 @@ class M2Runtime:
             if (
                 summary.get("signal_a_inserted")
                 or summary.get("signal_b_inserted")
+                or summary.get("signal_c_inserted")
                 or summary.get("outcomes_filled")
             ):
                 log.info(
                     "shadow_signals mark=%s bars15_chunks=%d "
-                    "sig_a=%d sig_b=%d outcomes=%d",
+                    "sig_a=%d sig_b=%d sig_c=%d outcomes=%d",
                     summary.get("mark"),
                     summary.get("bars15_chunks", 0),
                     summary.get("signal_a_inserted", 0),
                     summary.get("signal_b_inserted", 0),
+                    summary.get("signal_c_inserted", 0),
                     summary.get("outcomes_filled", 0),
                 )
         except Exception:

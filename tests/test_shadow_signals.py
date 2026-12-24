@@ -1,4 +1,4 @@
-"""Unit and DB integration tests for S7 read-only shadow signals (docs 75 + 76)."""
+"""Unit and DB integration tests for S7 shadow signals (docs 75 + 76 + Signal C)."""
 
 from __future__ import annotations
 
@@ -162,6 +162,71 @@ def test_signal_b_classification():
     # Below position or 7d pump threshold
     assert ss.classify_signal_b_group(0.849, 0.50, 0.10, -1.0) is None
     assert ss.classify_signal_b_group(0.95, 0.30, 0.10, -1.0) is None
+
+
+def test_signal_c_edge_and_outcome():
+    # r24h calculation & first-crossing >= +10% edge detection
+    assert ss.compute_r24h(110.0, 100.0) == pytest.approx(0.10)
+    assert ss.compute_r24h(110.0, 0.0) is None
+    assert ss.compute_r24h(None, 100.0) is None
+    assert ss.detect_signal_c_edge(0.099, 0.10) is True
+    assert ss.detect_signal_c_edge(0.10, 0.14) is False  # already >= +10% at t-15m
+    assert ss.detect_signal_c_edge(None, 0.12) is True
+    assert ss.detect_signal_c_edge(0.05, 0.095) is False
+    assert ss.detect_signal_c_edge(0.05, None) is False
+
+    # 72h outcome: 24/48/72h returns + carry + max_rise_72h + max_dd_72h + 48h flags
+    t = datetime(2026, 12, 20, 7, 50, tzinfo=UTC)
+    entry_t = t + 2 * MINUTE  # 07:52; settlements at 08:00, 16:00, 00:00
+    rows = []
+    for k in range(4325):
+        c, h, lo = 100.0, 100.5, 99.5
+        if k == 30:
+            c, h, lo = 115.0, 118.0, 100.0  # +18% before -10% in 48h
+        elif k == 1439:
+            c, h, lo = 108.0, 108.5, 107.5
+        elif k == 2000:
+            c, h, lo = 90.0, 92.0, 88.0  # -12% inside 48h -> dn10_48h=True
+        elif k == 2879:
+            c, h, lo = 95.0, 95.5, 94.5
+        elif k == 3500:
+            c, h, lo = 122.0, 125.0, 120.0  # new 72h high (+25%)
+        elif k == 4000:
+            c, h, lo = 84.0, 85.0, 82.0  # new 72h low (-18%)
+        elif k == 4319:
+            c, h, lo = 105.0, 105.5, 104.5
+        rows.append(
+            {
+                "time": entry_t + k * MINUTE,
+                "price_open": 100.0 if k == 0 else c,
+                "price_high": h,
+                "price_low": lo,
+                "price_close": c,
+                "funding_rate": -0.002,
+                "funding_status": "VALID",
+                "funding_interval_hours": 8,
+            }
+        )
+
+    res = ss.compute_signal_c_outcome(t, rows)
+    assert res is not None
+    assert res["entry_price"] == 100.0
+    assert res["p24h"] == pytest.approx(0.08)
+    assert res["p48h"] == pytest.approx(-0.05)
+    assert res["p72h"] == pytest.approx(0.05)
+    assert res["carry24h"] == pytest.approx(0.006)
+    assert res["carry48h"] == pytest.approx(0.012)
+    assert res["carry72h"] == pytest.approx(0.018)
+    assert res["tot24h"] == pytest.approx(0.08 + 0.006)
+    assert res["tot48h"] == pytest.approx(-0.05 + 0.012)
+    assert res["tot72h"] == pytest.approx(0.05 + 0.018)
+    assert res["max_rise_72h"] == pytest.approx(0.25)
+    assert res["max_dd_72h"] == pytest.approx(-0.18)
+    assert res["outcome_meta"]["peak_to_trough_dd_72h"] == pytest.approx(
+        82.0 / 125.0 - 1.0
+    )
+    assert res["dn10_48h"] is True
+    assert res["missed_up10_48h"] is True
 
 
 def test_status_gating_and_ffill_limits():
@@ -441,14 +506,25 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     tag = uuid4().hex[:6].upper()
     s_keg = f"SKEG{tag}-USDT-SWAP"
     s_top = f"STOP{tag}-USDT-SWAP"
+    s_rise = f"SRIS{tag}-USDT-SWAP"
     s_co = f"SCON{tag}-USDT-SWAP"
-    symbols.extend([s_keg, s_top, s_co])
+    symbols.extend([s_keg, s_top, s_rise, s_co])
 
     mark = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
     tb_now = mark - BAR15
 
-    # Ensure BTC is active (excluded by base) and s_co is candles_only (excluded).
-    await _insert_bn_symbol(conn, "BTC-USDT-SWAP", now=mark)
+    # BTC & ETH excluded by base; HYPE included (amendment); s_co excluded by mode.
+    existing_fixed = {
+        r["symbol"]
+        for r in await conn.fetch(
+            "SELECT symbol FROM public.bn_symbols WHERE symbol = ANY($1::text[])",
+            ["BTC-USDT-SWAP", "ETH-USDT-SWAP", "HYPE-USDT-SWAP"],
+        )
+    }
+    for fixed_sym in ("BTC-USDT-SWAP", "ETH-USDT-SWAP", "HYPE-USDT-SWAP"):
+        await _insert_bn_symbol(conn, fixed_sym, now=mark)
+        if fixed_sym not in existing_fixed:
+            symbols.append(fixed_sym)
     await _insert_bn_symbol(
         conn, s_co, ratio_tier="fast", funding_interval_hours=8, now=mark
     )
@@ -458,6 +534,9 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     await _insert_bn_symbol(
         conn, s_top, ratio_tier="slow", funding_interval_hours=8, now=mark
     )
+    await _insert_bn_symbol(
+        conn, s_rise, ratio_tier="fast", funding_interval_hours=4, now=mark
+    )
     await conn.execute(
         "INSERT INTO public.collection_modes (symbol, mode, valid_from) "
         "VALUES ($1, 'candles_only', $2)",
@@ -465,12 +544,15 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
         mark - 40 * DAY,
     )
 
-    # 1) Universe excludes BTC and candles_only
+    # 1) Universe excludes ONLY BTC, ETH, and candles_only (HYPE is included)
     universe = await ss.load_active_universe(conn, mark)
     assert "BTC-USDT-SWAP" not in universe
+    assert "ETH-USDT-SWAP" not in universe
+    assert "HYPE-USDT-SWAP" in universe
     assert s_co not in universe
     assert s_keg in universe and universe[s_keg]["ratio_tier"] == "fast"
     assert s_top in universe and universe[s_top]["ratio_tier"] == "slow"
+    assert s_rise in universe and universe[s_rise]["ratio_tier"] == "fast"
 
     # 2) Seed 22 days of 15-min bars in shadow_bars15 up to tb_now - 15m (leaving
     #    the last 15-min bar to be appended from bn.market_features_1m by sync_bars15).
@@ -480,14 +562,14 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     for i in range(total_bars):
         tb = start_tb + i * BAR15
         # s_keg: flat ~100, dv24 = 96 * 25_000 = $2.4M (>= $1M, < $5M),
-        # acc ramps linearly 0.8..1.8 over 7d, then drops low at end; oic grows > +5%
+        # acc ramps linearly 1.0..1.99 over 7d, then drops low at end; oic grows > +5%
         acc_k = 1.0 + (i % 100) * 0.01
         oic_k = 1000.0 if tb <= tb_now - 24 * HOUR else 1080.0
         bar_rows.append(
             (s_keg, tb, 100.0, 102.0, 98.0, 25_000.0, acc_k, -1.2, oic_k, 15)
         )
-        # s_top: 7d ago at 100, climbs to 145 (r7d=+45%, p30=1.0), dv24=$6M (>=$5M),
-        # acc drops to lowest 5% (0.60) at tail, frh = -0.3 (< 0).
+        # s_top: 7d ago at 100, climbs to 145 (r7d=+45%, p30=1.0, r24h~+5.4%<10%),
+        # dv24=$6.24M (>=$5M), acc drops low at tail, frh = -0.3 (< 0).
         days_ago = (tb_now - tb).total_seconds() / 86400.0
         if days_ago >= 7.0:
             c_t = 100.0
@@ -496,6 +578,15 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
         acc_t = 1.0 + (i % 100) * 0.01
         bar_rows.append(
             (s_top, tb, c_t, c_t * 1.02, c_t * 0.98, 65_000.0, acc_t, -0.3, 2000.0, 15)
+        )
+        # s_rise: low-liquidity coin (dv24 = 96 * 5_000 = $480k < $1M -> proves $1M
+        # gate dropped, liq_1m=False, liq_5m=False). Flat at 100, then 109 at
+        # tb_now - 15m (r24h_prev = +9% < +10%), crossing +11% at tb_now -> Signal C!
+        # Also has short_keg state (frh=-1.25, acc_q<=0.20, oi24=+10%) -> a_state=True.
+        c_r = 109.0 if i == total_bars - 1 else 100.0
+        oic_r = 1000.0 if tb <= tb_now - 24 * HOUR else 1080.0
+        bar_rows.append(
+            (s_rise, tb, c_r, c_r * 1.01, c_r * 0.99, 5_000.0, acc_k, -1.25, oic_r, 15)
         )
 
     await conn.executemany(
@@ -514,6 +605,8 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     #      oic = 1100 vs 1000 (+10% > +3%) -> short_keg!
     #    - s_top: closes at 146.0 in [11:45, 12:00), acc=0.60 (acc_q<=0.20),
     #      frh = -0.3 (< 0), p30 = 1.0, r7d = +46% -> Signal B crowded!
+    #    - s_rise: 109.0 in [11:30, 11:45) and 111.0 in [11:45, 12:00) (r15=+1.83%<3%
+    #      so no Signal A; r7d=+11%<30% so no Signal B; r24h crosses +9%->+11% -> C!).
     m1_rows: list[tuple] = []
     m_start = mark - timedelta(minutes=45)
     for k in range(45):
@@ -581,6 +674,40 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
                 "VALID",
             )
         )
+        # s_rise (low-liq rising coin crossing +10% 24h at mark)
+        if ts < mark - 30 * MINUTE:
+            c_r = 100.0
+        elif ts < mark - 15 * MINUTE:
+            c_r = 109.0
+        else:
+            c_r = 111.0
+        m1_rows.append(
+            (
+                ts,
+                s_rise,
+                c_r,
+                c_r * 1.001,
+                c_r * 0.999,
+                c_r,
+                300.0,
+                "VALID",
+                1100.0 * c_r,
+                "VALID",
+                0.85,
+                "VALID",
+                -0.0005,
+                "VALID",
+                4,
+                250.0,
+                50.0,
+                "OBSERVED",
+                0.08,
+                "VALID",
+                10_000.0,
+                12_000.0,
+                "VALID",
+            )
+        )
 
     await conn.executemany(
         """
@@ -611,21 +738,22 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
         m1_rows,
     )
 
-    # 4) Run first tick -> appends tb_now to shadow_bars15, logs 1 Signal A + 1 Signal B
+    # 4) Run first tick -> appends tb_now to shadow_bars15, logs 1 A + 1 B + 1 C
     res1 = await ss.run_shadow_signals_tick(conn, now=mark + 2 * MINUTE)
     assert res1["bars15_chunks"] == 1
     assert res1["signal_a_inserted"] == 1
     assert res1["signal_b_inserted"] == 1
+    assert res1["signal_c_inserted"] == 1
 
-    # Verify tb_now was appended to shadow_bars15
+    # Verify tb_now was appended to shadow_bars15 for all 3 active coins
     assert (
         await conn.fetchval(
             "SELECT count(*) FROM bn.shadow_bars15 "
             "WHERE symbol = ANY($1::text[]) AND tb = $2",
-            [s_keg, s_top],
+            [s_keg, s_top, s_rise],
             tb_now,
         )
-        == 2
+        == 3
     )
 
     ev_a = await conn.fetchrow(
@@ -636,7 +764,10 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     assert ev_a["signal_group"] == "short_keg"
     assert ev_a["side"] == 1
     assert ev_a["t"] == mark - 5 * MINUTE  # first minute 11:55 only, not 11:56
+    assert ev_a["liq_1m"] is True
     assert ev_a["liq_5m"] is False
+    assert ev_a["a_state"] is True
+    assert ev_a["b_state"] is False
     assert ev_a["r15"] == pytest.approx(0.04)
     snap_a = json.loads(ev_a["snapshot"])
     assert snap_a["at_t"]["short_liq_usd"] == pytest.approx(15 * 500.0)
@@ -652,19 +783,42 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     assert ev_b is not None
     assert ev_b["signal_group"] == "crowded"
     assert ev_b["t"] == mark
+    assert ev_b["liq_1m"] is True
     assert ev_b["liq_5m"] is True  # $6M >= $5M
+    assert ev_b["a_state"] is False
+    assert ev_b["b_state"] is True
     assert ev_b["p30"] == pytest.approx(1.0)
     assert ev_b["r7d"] == pytest.approx(0.46)
     assert ev_b["acc_q"] <= 0.20
     assert ev_b["frh"] == pytest.approx(-0.30)
+
+    ev_c = await conn.fetchrow(
+        "SELECT * FROM bn.shadow_signal_events WHERE symbol = $1 AND signal = 'C'",
+        s_rise,
+    )
+    assert ev_c is not None
+    assert ev_c["signal_group"] == "rising"
+    assert ev_c["side"] == 1
+    assert ev_c["t"] == mark
+    assert ev_c["liq_1m"] is False  # < $1M logged with liq_1m=False
+    assert ev_c["liq_5m"] is False
+    assert ev_c["r24h"] == pytest.approx(0.11)
+    assert ev_c["a_state"] is True
+    assert ev_c["b_state"] is False
+    snap_c = json.loads(ev_c["snapshot"])
+    assert snap_c["at_t"]["short_liq_usd"] == pytest.approx(15 * 250.0)
+    assert snap_c["at_t"]["ratio_tier"] == "fast"
+    assert snap_c["live_state"]["top_warning"] is None
 
     # 5) Idempotent rerun at the same timestamp inserts nothing new
     res2 = await ss.run_shadow_signals_tick(conn, now=mark + 2 * MINUTE)
     assert res2["bars15_chunks"] == 0
     assert res2["signal_a_inserted"] == 0
     assert res2["signal_b_inserted"] == 0
+    assert res2["signal_c_inserted"] == 0
 
-    # 5b) 24h dedupe: another +4% jump 15m later on the same coin/side is suppressed
+    # 5b) 24h dedupe: another +4% jump on s_keg and continued +13% 24h rise on s_rise
+    #     15m later are both suppressed.
     mark2 = mark + BAR15
     dedupe_m1 = []
     for k in range(15):
@@ -694,6 +848,34 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
                 "VALID",
                 50_000.0,
                 40_000.0,
+                "VALID",
+            )
+        )
+        c_r = 113.0  # still >= +10% 24h rise -> neither new edge nor past 24h dedupe
+        dedupe_m1.append(
+            (
+                ts,
+                s_rise,
+                c_r,
+                c_r * 1.001,
+                c_r * 0.999,
+                c_r,
+                300.0,
+                "VALID",
+                1120.0 * c_r,
+                "VALID",
+                0.85,
+                "VALID",
+                -0.0005,
+                "VALID",
+                4,
+                0.0,
+                0.0,
+                "NONE_OBSERVED",
+                0.0,
+                "VALID",
+                10_000.0,
+                12_000.0,
                 "VALID",
             )
         )
@@ -729,6 +911,7 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     assert res_dedupe["bars15_chunks"] == 1
     assert res_dedupe["signal_a_inserted"] == 0
     assert res_dedupe["signal_b_inserted"] == 0
+    assert res_dedupe["signal_c_inserted"] == 0
 
     # 6) Outcome pass for Signal A once t + 24h + 2m of final 1m rows exist
     entry_a_t = ev_a["t"] + 2 * MINUTE  # 11:57
@@ -809,6 +992,108 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     assert ev_a_done["ret"] == pytest.approx(0.10)
     assert ev_a_done["carry"] == pytest.approx(0.0005)
     assert ev_a_done["net"] == pytest.approx(0.10 + 0.0005 - 0.003)
+
+    # 6b) Outcome pass for Signal C once t + 72h + 2m of final 1m rows exist
+    #     ev_c["t"] = mark (12:00) -> entry_c_t = 12:02 (already has price_open=113.0
+    #     from dedupe_m1 above!). Let's verify exact 72h returns & max rise/dd!
+    entry_c_t = ev_c["t"] + 2 * MINUTE  # 12:02
+    entry_c_px = 113.0
+    c_out_rows = []
+    for k in range(4325):
+        ts = entry_c_t + k * MINUTE
+        if ts < mark2:
+            continue
+        c_v, h_v, l_v = entry_c_px, entry_c_px * 1.001, entry_c_px * 0.999
+        if k == 60:
+            # +15% before -10% inside 48h -> missed_up10_48h=True
+            c_v, h_v, l_v = entry_c_px * 1.12, entry_c_px * 1.15, entry_c_px
+        elif k == 1439:
+            c_v, h_v, l_v = entry_c_px * 1.05, entry_c_px * 1.06, entry_c_px * 1.04
+        elif k == 2000:
+            # -12% inside 48h -> dn10_48h=True
+            c_v, h_v, l_v = entry_c_px * 0.90, entry_c_px * 0.91, entry_c_px * 0.88
+        elif k == 2879:
+            c_v, h_v, l_v = entry_c_px * 0.96, entry_c_px * 0.97, entry_c_px * 0.95
+        elif k == 4319:
+            c_v, h_v, l_v = entry_c_px * 1.08, entry_c_px * 1.09, entry_c_px * 1.07
+        c_out_rows.append(
+            (
+                ts,
+                s_rise,
+                c_v,
+                h_v,
+                l_v,
+                c_v,
+                300.0,
+                "VALID",
+                1100.0 * c_v,
+                "VALID",
+                0.85,
+                "VALID",
+                -0.0005,
+                "VALID",
+                4,
+                0.0,
+                0.0,
+                "NONE_OBSERVED",
+                0.0,
+                "VALID",
+                10_000.0,
+                12_000.0,
+                "VALID",
+            )
+        )
+    await conn.executemany(
+        """
+        INSERT INTO bn.market_features_1m (
+            time, symbol,
+            price_open, price_high, price_low, price_close,
+            volume_usd, trade_status,
+            oi_usd, oi_status,
+            account_ls_ratio, account_ls_status,
+            funding_rate, funding_status, funding_interval_hours,
+            short_liq_usd, long_liq_usd, liq_status,
+            obi_10bps, obi_10bps_status,
+            bid_depth_10bps_usd, ask_depth_10bps_usd, book_status,
+            coverage, quality, age_seconds, source_flags, is_final
+        ) VALUES (
+            $1, $2,
+            $3, $4, $5, $6,
+            $7, $8,
+            $9, $10,
+            $11, $12,
+            $13, $14, $15,
+            $16, $17, $18,
+            $19, $20,
+            $21, $22, $23,
+            1.0, 1.0, 0, 0, TRUE
+        )
+        ON CONFLICT (time, symbol) DO NOTHING
+        """,
+        c_out_rows,
+    )
+    filled_c = await ss.run_outcomes_pass(
+        conn, entry_c_t + 4322 * MINUTE, now=entry_c_t + 4325 * MINUTE
+    )
+    assert filled_c == 1
+    ev_c_done = await conn.fetchrow(
+        "SELECT entry_price, p24h, p48h, p72h, carry72h, tot72h, "
+        "max_rise_72h, max_dd_72h, dn10_48h, missed_up10_48h, outcome_done_at "
+        "FROM bn.shadow_signal_events WHERE id = $1",
+        ev_c["id"],
+    )
+    assert ev_c_done["outcome_done_at"] is not None
+    assert ev_c_done["entry_price"] == pytest.approx(entry_c_px)
+    assert ev_c_done["p24h"] == pytest.approx(0.05)
+    assert ev_c_done["p48h"] == pytest.approx(-0.04)
+    assert ev_c_done["p72h"] == pytest.approx(0.08)
+    # 4h interval over 72h -> 18 settlements (16:00, 20:00, ... 12:00) * 0.0005 = 0.009
+    assert ev_c_done["carry72h"] == pytest.approx(18 * 0.0005)
+    assert ev_c_done["tot72h"] == pytest.approx(0.08 + 18 * 0.0005)
+    assert ev_c_done["max_rise_72h"] == pytest.approx(0.15)
+    assert ev_c_done["max_dd_72h"] == pytest.approx(-0.12)
+    assert ev_c_done["dn10_48h"] is True
+    assert ev_c_done["missed_up10_48h"] is True
 
     # 7) EXPLAIN confirms indexed scans on shadow_bars15, market_features_1m,
     #    and partial index on shadow_signal_events.
