@@ -1,0 +1,13 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_st_labels.sql:8: NOTICE:  column "rise_type" of relation "library_cycles" already exists, skipping
+psql:/task-scripts/migrate_st_labels.sql:8: NOTICE:  column "top_type" of relation "library_cycles" already exists, skipping
+psql:ALTER TABLE
+/task-scripts/migrate_st_labels.sql:8: NOTICE:  column "st_type_basis" of relation "library_cycles" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_st_labels.sql:39: NOTICE:  relation "idx_library_cycles_rise_type" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_st_labels.sql:45: NOTICE:  relation "idx_library_cycles_top_type" already exists, skipping
+COMMIT
