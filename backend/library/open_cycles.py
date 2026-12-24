@@ -26,7 +26,25 @@ OPEN_CYCLES_CACHE_KEY = "api:library:cycles:open:v1"
 OPEN_CYCLES_CACHE_TTL = 30
 OPEN_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
 OPEN_EXIT_LOOKBACK = timedelta(hours=1)
+OPEN_LONG_RULE_LOOKBACK = timedelta(hours=24)
 EXCLUDED_SYMBOLS = ("BTC-USDT-SWAP", "ETH-USDT-SWAP")
+LONG_RULE_EVENTS_TABLE_SQL = "SELECT to_regclass('shadow_signal_events') IS NOT NULL"
+OPEN_LONG_RULES_SQL = """
+SELECT symbol, signal, max(t) AS last_t
+FROM shadow_signal_events
+WHERE symbol = ANY($1::text[])
+  AND t >= $2::timestamptz
+  AND t <= $3::timestamptz
+  AND (
+      (signal = 'A' AND signal_group = 'short_keg' AND side = 1)
+      OR (signal = 'B' AND signal_group = 'crowded')
+  )
+GROUP BY symbol, signal
+"""
+LONG_RULE_BADGES: Mapping[str, tuple[str, str, str]] = {
+    "A": ("R1", "空头点火 · 做多进场", "long"),
+    "B": ("R2", "杀空结束 · 做多离场", "exit"),
+}
 
 OPEN_CYCLES_SQL = """
 SELECT c.id, c.symbol, c.start_at, c.start_price, c.trigger_at,
@@ -202,6 +220,30 @@ async def read_open_cycles(
             db, symbols, as_of, lookback=OPEN_EXIT_LOOKBACK
         )
 
+        long_rules_by_sym: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        if hasattr(db, "fetchval") and await db.fetchval(LONG_RULE_EVENTS_TABLE_SQL):
+            rule_rows = await db.fetch(
+                OPEN_LONG_RULES_SQL,
+                symbols,
+                as_of - OPEN_LONG_RULE_LOOKBACK,
+                as_of,
+            )
+            for rr in rule_rows:
+                meta = LONG_RULE_BADGES.get(str(rr["signal"]))
+                if meta is None:
+                    continue
+                code, label, tone = meta
+                long_rules_by_sym[str(rr["symbol"])].append(
+                    {
+                        "code": code,
+                        "label": label,
+                        "tone": tone,
+                        "t": _iso(rr["last_t"]),
+                    }
+                )
+            for badges in long_rules_by_sym.values():
+                badges.sort(key=lambda b: b["t"] or "", reverse=True)
+
     cycles: list[dict[str, Any]] = []
     for row in rows:
         cid = int(row["id"])
@@ -284,6 +326,7 @@ async def read_open_cycles(
             "exit_signal_label": exit_label,
             "exit_signal_at": _iso(exit_at),
             "t3_platform_warning": t3_warning,
+            "long_rule_signals": long_rules_by_sym.get(sym, []),
         }
         if venue == "binance":
             padding_until = row["padding_until"] if "padding_until" in row else None

@@ -34,6 +34,9 @@ from backend.library.cycles import LOCK as CYCLE_LIBRARY_LOCK
 from backend.library.cycles import run as run_cycle_library
 from backend.opportunities.cycle_watch import LOCK as CYCLE_WATCH_LOCK
 from backend.opportunities.cycle_watch import run as run_cycle_watch
+from backend.opportunities.shadow_signals import (
+    run_shadow_signals_tick,
+)
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import reference_floors
@@ -837,6 +840,38 @@ class M2Runtime:
         finally:
             self.running.discard(task)
 
+    async def shadow_signals_tick(self):
+        if (
+            self.stopping
+            or not self._is_binance_venue
+            or not getattr(self.settings, "shadow_signals_enabled", True)
+        ):
+            return
+        task = asyncio.current_task()
+        self.running.add(task)
+        try:
+            summary = await run_shadow_signals_tick(self.pool)
+            if (
+                summary.get("signal_a_inserted")
+                or summary.get("signal_b_inserted")
+                or summary.get("outcomes_filled")
+                or summary.get("paired_closed")
+            ):
+                log.info(
+                    "long_rules latest_final=%s bars15_chunks=%d "
+                    "sig_a=%d sig_b=%d outcomes=%d paired=%d",
+                    summary.get("latest_final") or summary.get("mark"),
+                    summary.get("bars15_chunks", 0),
+                    summary.get("signal_a_inserted", 0),
+                    summary.get("signal_b_inserted", 0),
+                    summary.get("outcomes_filled", 0),
+                    summary.get("paired_closed", 0),
+                )
+        except Exception:
+            log.exception("shadow_signals failed")
+        finally:
+            self.running.discard(task)
+
     async def pipeline_hours_tick(self):
         began = monotonic()
         stats = dict(refreshed=0, skipped=0, failed=0, error=None)
@@ -904,6 +939,19 @@ class M2Runtime:
                     minute=f"*/{minutes}",
                     second=second,
                     id=identifier,
+                    max_instances=1,
+                    coalesce=True,
+                    misfire_grace_time=30,
+                )
+            if self._is_binance_venue and getattr(
+                self.settings, "shadow_signals_enabled", True
+            ):
+                self.scheduler.add_job(
+                    self.shadow_signals_tick,
+                    "cron",
+                    minute="*/1",
+                    second=25,
+                    id="shadow_signals",
                     max_instances=1,
                     coalesce=True,
                     misfire_grace_time=30,

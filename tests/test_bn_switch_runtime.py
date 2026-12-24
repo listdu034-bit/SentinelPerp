@@ -182,9 +182,23 @@ async def test_m2_runtime_scheduler_jobs_binance_vs_okx():
             "cycle_watch",
             "cycle_library",
             "case_anchors",
+            "shadow_signals",
         }
     finally:
         await bn_runtime.close()
+
+    bn_disabled = M2Runtime(
+        None,
+        None,
+        Settings(_env_file=None, venue="binance", shadow_signals_enabled=False),
+    )
+    try:
+        bn_disabled.start()
+        assert "shadow_signals" not in {
+            job.id for job in bn_disabled.scheduler.get_jobs()
+        }
+    finally:
+        await bn_disabled.close()
 
     okx_runtime = M2Runtime(None, None, Settings(_env_file=None, venue="okx"))
     try:

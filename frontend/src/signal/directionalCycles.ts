@@ -138,121 +138,100 @@ export interface Cycle {
   has_legacy?: boolean;
 }
 
-export interface RuleHindsightStats {
+export interface LongRuleHorizonBucket {
   n: number;
-  share_pct: number | null;
-  median_rise_pct: number | null;
-  median_fall_pct: number | null;
-  median_hours_up: number | null;
-  median_hours_down: number | null;
-  round_trip_pct: number | null;
+  mean_ret: number | null;
+  control_n: number;
+  control_mean_ret: number | null;
+  diff: number | null;
 }
 
-export interface RuleTypeEventsStats {
-  total: number;
-  pending: number;
-  n_24h: number;
-  mean_ret_24h: number | null;
-  n_72h: number;
-  mean_ret_72h: number | null;
-  n_new_high_72h: number;
-  new_high_72h_rate: number | null;
-  sample_insufficient: boolean;
-}
-
-export interface RuleSlotX2Stats {
+export interface LongRulePairedTrade {
   n: number;
-  pending: number;
-  censored: number;
+  open: number;
   win_rate: number | null;
+  mean_ret: number | null;
+  mean_carry: number | null;
   mean_net: number | null;
-  mean_excess: number | null;
-  min_n: number;
-  sample_insufficient: boolean;
-  badge: string | null;
-  review_date: string;
+  mean_hold_hours: number | null;
+  exit_reasons: {
+    r2_exit: number;
+    trail15: number;
+    timeout_72h: number;
+  };
 }
 
-export interface RulePaperShortGroup {
-  key: 't4' | 't2_e1a' | 't2_e1b';
-  label: string;
-  n: number;
-  win_rate: number | null;
-  mean_net: number | null;
-  mean_excess: number | null;
-  censored: number;
-  skipped: number;
-  pending: number;
-  sample_insufficient: boolean;
-  badge: string | null;
+export interface LongRuleExitMetrics {
+  n_48h: number;
+  dn10_48h_rate: number | null;
+  missed_up10_48h_rate: number | null;
+  mean_tot48h: number | null;
+  control_mean_tot48h: number | null;
+  exit_now_tot: number | null;
+  exit_trail8_tot: number | null;
+  exit_trail15_tot: number | null;
 }
 
-export interface RuleRocketStats {
-  n: number;
-  scored: number;
-  mean_x1: number | null;
-  mean_x2: number | null;
-  mean_rand_x1: number | null;
-  mean_rand_x2: number | null;
-  win_share_x1: number | null;
+export interface LongRuleTrigger {
+  symbol: string;
+  t: string;
+  status: 'closed' | 'open' | 'pending';
+  exit_reason: 'r2_exit' | 'trail15' | 'timeout_72h' | null;
+  outcome_ret: number | null;
+  hold_hours: number | null;
+  dn10_48h: boolean | null;
+  p24h: number | null;
+  p48h: number | null;
+  p72h: number | null;
 }
 
-export interface RuleForwardBlock {
-  kind: 'none' | 'slot_x2' | 'rocket_fade' | 'type_event' | 'paper_short' | 'top_rejected_short';
-  available: boolean;
-  review_date: string | null;
-  min_n: number;
-  sample_insufficient: boolean;
-  note: string | null;
-  slot_x2?: RuleSlotX2Stats | null;
-  rocket?: RuleRocketStats | null;
-  paper_short?: RulePaperShortGroup[] | null;
-  type_events?: RuleTypeEventsStats | null;
-}
-
-export interface RuleCardData {
+export interface LongRuleCard {
   key: string;
-  code: string;
+  code: 'R1' | 'R2';
   label: string;
-  condition: string;
   role_badge: string;
-  role_tone: 'long' | 'paper' | 'exit' | 'excluded' | 'muted';
+  role_tone: 'long' | 'exit';
+  condition: string;
   role_detail: string;
-  filter_param: 'rise_type' | 'top_type' | 'fall_type';
-  filter_value: string;
-  hindsight: RuleHindsightStats;
-  forward: RuleForwardBlock;
-}
-
-export interface RuleSection {
-  id: 'rise' | 'top' | 'fall';
-  title: string;
-  subtitle: string;
-  filter_param: 'rise_type' | 'top_type' | 'fall_type';
-  denominator: number;
-  excluded_insufficient: number;
-  rules: RuleCardData[];
+  pass_rule: string;
+  forward_badge: string;
+  review_date: string;
+  min_n: number;
+  sample_insufficient: boolean;
+  sample_badge: string | null;
+  triggers: {
+    count: number;
+    coins: number;
+    days: number;
+    pending: number;
+  };
+  horizon_vs_control: {
+    control_label: string;
+    h24: LongRuleHorizonBucket;
+    h48: LongRuleHorizonBucket;
+    h72: LongRuleHorizonBucket;
+  };
+  paired_trade: LongRulePairedTrade | null;
+  exit_metrics: LongRuleExitMetrics | null;
+  recent_triggers: LongRuleTrigger[];
 }
 
 export interface LibraryRulesResponse {
   venue?: 'okx' | 'binance' | string;
   as_of: string;
-  banner: string;
   badges: {
-    hindsight: string;
     forward: string;
     sample_insufficient: string;
   };
-  denominators: {
-    st_full: number;
-    st_insufficient: number;
-    st_unlabeled: number;
-    fall_labeled: number;
-    fall_unlabeled: number;
-    excludes_majors: boolean;
-    excluded_symbols: string[];
-  };
-  sections: RuleSection[];
+  review_date: string;
+  rules: LongRuleCard[];
+}
+
+export interface OpenCycleRuleBadge {
+  code: 'R1' | 'R2';
+  label: string;
+  tone: 'long' | 'exit';
+  t: string | null;
 }
 
 export interface OpenCycle {
@@ -278,6 +257,7 @@ export interface OpenCycle {
   exit_signal_label: string | null;
   exit_signal_at: string | null;
   t3_platform_warning: boolean;
+  long_rule_signals?: OpenCycleRuleBadge[];
   padding_until?: string | null;
 }
 

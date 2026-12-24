@@ -22,7 +22,6 @@ from backend.library import (
     cycle_matches,
     cycle_review,
     cycles_backfill,
-    rules_registry,
 )
 from backend.library.cycle_detector import DAY
 
@@ -567,9 +566,6 @@ async def test_feedback_api_hide_while_unresolved_and_rereview_outcomes(fb_db):
 
     bstats = await cycle_matches.bucket_stats(conn, 60.0, venue="binance")
     assert bstats["count"] == 1  # only c_good; 3 flagged cycles hidden
-    rules_payload = await rules_registry.read_library_rules(conn, venue="binance")
-    assert rules_payload["denominators"]["st_full"] == 1
-    assert rules_payload["denominators"]["fall_labeled"] == 1
 
     # 3) Export re-review tasks: picks up all 3 flagged cycles with previous verdict,
     #    data-delimited user note, and balanced few-shot examples (excluding target!).
