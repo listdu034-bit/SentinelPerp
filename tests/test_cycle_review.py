@@ -155,7 +155,7 @@ def test_build_review_prompt_causal_cutoff_neighbours_and_crash_wick_rule():
     assert "7 日收盘新高" in SYSTEM_PROMPT
     assert "rebound" in SYSTEM_PROMPT
     assert "起涨前 8–30 天" in SYSTEM_PROMPT
-    assert cycle_review.PROMPT_VERSION == "cycle-review-v5"
+    assert cycle_review.PROMPT_VERSION == "cycle-review-v6"
     assert len(pivots) >= 3
 
     # Prompt v3 wick markers on both L and H wick pivots, including the 1.05x
@@ -3730,7 +3730,7 @@ async def test_recheck_scans_applied_adjust_for_rebound_and_apply_exported_rebou
     #    s_exp with error='rebound' even when host Claude responds keep.
     exported = await cycle_review.export_review_tasks(conn, 10, now=now)
     assert [e["cycle_id"] for e in exported] == [c_exp["id"]]
-    assert exported[0]["prompt_version"] == "cycle-review-v5"
+    assert exported[0]["prompt_version"] == "cycle-review-v6"
     res_exp = await cycle_review.apply_exported_responses(
         conn,
         [
@@ -4091,9 +4091,290 @@ async def test_load_cycle_context_reads_30d_bars_and_keeps_neighbours_window(rev
 
     exported = await cycle_review.export_review_tasks(conn, 5, now=now)
     target_exp = next(e for e in exported if e["cycle_id"] == target["id"])
-    assert target_exp["prompt_version"] == "cycle-review-v5"
+    assert target_exp["prompt_version"] == "cycle-review-v6"
     assert (
         "起涨前 8–30 天背景，4 小时 K 线，只作背景，不得把起点挪到这里"
         in target_exp["user_prompt"]
     )
     assert "前置数据只有" not in target_exp["user_prompt"]
+
+
+def test_prior_14d_soft_context_line_conditions_and_wicks():
+    """Soft 14d prior-high context line: thresholds, close-vs-high, wick exclusion."""
+    assert cycle_review.REBOUND_LOOKBACK == 7 * DAY
+    t0 = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+
+    def _cycle(*, start_p: float = 100.0, top_p: float = 135.0, rise_pct: float = 35.0):
+        return {
+            "id": 273,
+            "symbol": "IDOL-USDT-SWAP",
+            "status": "complete",
+            "start_at": t0,
+            "start_price": start_p,
+            "trigger_at": t0 + 2 * HOUR,
+            "extreme_at": t0 + 12 * HOUR,
+            "extreme_price": top_p,
+            "top_at": t0 + 12 * HOUR,
+            "top_price": top_p,
+            "low_at": t0 + 24 * HOUR,
+            "low_price": 105.0,
+            "end_at": t0 + 24 * HOUR,
+            "rise_pct": rise_pct,
+            "fall_pct": 22.2,
+        }
+
+    def _base_bars(*, top_high: float = 135.0, top_close: float = 130.0):
+        # Quiet 7d base (closes <= 120 so 7d rebound rule passes cleanly)
+        rows = [_bar(t0, h, 105.0) for h in range(-168, 0)]
+        rows.extend(
+            [
+                _bar(t0, 0, 100.0),
+                _bar(t0, 6, 118.0),
+                _bar(t0, 12, top_close, open_p=126.0, high=top_high, low=125.0),
+                _bar(t0, 18, 112.0),
+                _bar(t0, 24, 105.0),
+            ]
+        )
+        return rows
+
+    # 1) Both conditions hold (prior 14d close 156 >= 130 * 1.15=149.5, rise 35% < 50%)
+    bars_trigger = [_bar(t0, -240, 156.0), *_base_bars()]
+    prompt, _, _ = build_review_prompt(_cycle(rise_pct=35.0), bars_trigger)
+    assert (
+        "14-day prior high close 156 is 20% above this cycle's top; "
+        "the rise may be a dead-cat bounce inside a longer downtrend; "
+        "judge with the 30-day context "
+        "(reject if it is a bounce, keep if it is an independent pump)."
+    ) in prompt
+    # Soft hint only: 7d hard baseline check still passes cleanly.
+    ok, _, _ = cycle_review.check_detector_baseline(
+        _cycle(rise_pct=35.0), cycle_review._bar_tuples(bars_trigger)
+    )
+    assert ok is True
+
+    # 2) Absent when rise_pct >= 50 (even though prior 14d close is +20% above top)
+    prompt_big_rise, _, _ = build_review_prompt(_cycle(rise_pct=50.0), bars_trigger)
+    assert "14-day prior high close" not in prompt_big_rise
+
+    # 3) Absent when prior 14d close < 1.15 * top_close (148 < 149.5)
+    bars_below_ratio = [_bar(t0, -240, 148.0), *_base_bars()]
+    prompt_low_prior, _, _ = build_review_prompt(
+        _cycle(rise_pct=35.0), bars_below_ratio
+    )
+    assert "14-day prior high close" not in prompt_low_prior
+
+    # 4) Uses close, not high:
+    #    4a) Prior bar high=170 but close=140 (< 149.5) -> absent
+    bars_prior_high_only = [
+        _bar(t0, -240, 140.0, open_p=139.0, high=170.0, low=138.0),
+        *_base_bars(),
+    ]
+    prompt_prior_hi, _, _ = build_review_prompt(
+        _cycle(rise_pct=35.0), bars_prior_high_only
+    )
+    assert "14-day prior high close" not in prompt_prior_hi
+
+    #    4b) Top bar has high=136 (> top_close=130) and non-wick (136 <= 130*1.05):
+    #        prior close 151 >= 130*1.15 (149.5) but < 136*1.15 (156.4) -> appears!
+    bars_top_close = [
+        _bar(t0, -240, 151.0),
+        *_base_bars(top_high=136.0, top_close=130.0),
+    ]
+    prompt_top_close, _, _ = build_review_prompt(_cycle(rise_pct=35.0), bars_top_close)
+    assert (
+        "14-day prior high close 151 is 16% above this cycle's top" in prompt_top_close
+    )
+
+    # 5) Wick bar in prior 14d is NOT counted (even when its close >= 1.15 * top_close):
+    #    5a) Upper-wick bar: high=175 > max(open,close)*1.05 = 160*1.05 = 168
+    bars_upper_wick = [
+        _bar(t0, -240, 160.0, open_p=158.0, high=175.0, low=157.0),
+        *_base_bars(),
+    ]
+    prompt_uwick, _, _ = build_review_prompt(_cycle(rise_pct=35.0), bars_upper_wick)
+    assert "14-day prior high close" not in prompt_uwick
+
+    #    5b) Lower-wick bar: min(open,close)=158 > low*1.05 = 140*1.05 = 147
+    bars_lower_wick = [
+        _bar(t0, -240, 160.0, open_p=158.0, high=161.0, low=140.0),
+        *_base_bars(),
+    ]
+    prompt_lwick, _, _ = build_review_prompt(_cycle(rise_pct=35.0), bars_lower_wick)
+    assert "14-day prior high close" not in prompt_lwick
+
+    # 6) Older than 14 days (e.g. 20 days ago) does not trigger the 14d line
+    bars_20d = [_bar(t0, -480, 200.0), *_base_bars()]
+    prompt_20d, _, _ = build_review_prompt(_cycle(rise_pct=35.0), bars_20d)
+    assert "14-day prior high close" not in prompt_20d
+
+
+def test_parse_cycle_ids_and_cli_arg():
+    assert cycle_review.parse_cycle_ids(None) is None
+    assert cycle_review.parse_cycle_ids("273, 481, 194, 273") == [273, 481, 194]
+    args = cycle_review.arguments(["--export", "10", "--cycle-ids", "273,481,194"])
+    assert args.export == 10
+    assert args.cycle_ids == "273,481,194"
+    with pytest.raises(ValueError):
+        cycle_review.parse_cycle_ids("")
+    with pytest.raises(ValueError):
+        cycle_review.parse_cycle_ids("273,abc")
+    with pytest.raises(ValueError):
+        cycle_review.parse_cycle_ids("0")
+
+
+async def test_export_and_apply_targeted_cycle_ids_rereview(rev_db):
+    """--cycle-ids exports reviewed cycles with v6 prompt and supersedes applied."""
+    conn, symbols, _ = rev_db
+    s_bounce = f"RE14B-{uuid4().hex[:6]}-USDT-SWAP"
+    s_pump = f"RE14P-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([s_bounce, s_pump])
+
+    t0 = LIVE_HOURLY_START + 40 * DAY
+    now = t0 + 10 * DAY
+
+    # s_bounce: +35% pump with a 10d-earlier non-wick close 156 (+20% > top close 130)
+    bounce_bars = [
+        *(_bar(t0, h, 156.0 if h == -240 else 105.0) for h in range(-360, 0)),
+        _bar(t0, 0, 100.0),
+        _bar(t0, 6, 118.0),
+        _bar(t0, 12, 130.0, open_p=126.0, high=135.0, low=125.0),
+        _bar(t0, 18, 112.0),
+        _bar(t0, 24, 105.0),
+    ]
+    await _write_hourly(conn, s_bounce, bounce_bars)
+
+    # s_pump: +70% independent pump (no 14d warning)
+    pump_bars = [
+        *(_bar(t0, h, 105.0) for h in range(-360, 0)),
+        _bar(t0, 0, 100.0),
+        _bar(t0, 6, 135.0),
+        _bar(t0, 12, 170.0),
+        _bar(t0, 18, 130.0),
+        _bar(t0, 24, 110.0),
+    ]
+    await _write_hourly(conn, s_pump, pump_bars)
+
+    c_bounce = await _insert_complete_cycle(
+        conn,
+        s_bounce,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 2 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=135.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=105.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+    c_pump = await _insert_complete_cycle(
+        conn,
+        s_pump,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 2 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=170.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+
+    # Seed prior applied v5 keep reviews on both cycles
+    for cyc in (c_bounce, c_pump):
+        await conn.execute(
+            "INSERT INTO bn.library_cycle_reviews "
+            "(cycle_id, symbol, trigger_at, verdict, error, model, "
+            "prompt_version, applied) "
+            "VALUES ($1, $2, $3, 'keep', 'none', 'claude-opus-5-5', "
+            "'cycle-review-v5', TRUE)",
+            cyc["id"],
+            cyc["symbol"],
+            cyc["trigger_at"],
+        )
+
+    # Normal export skips already-reviewed cycles
+    assert await cycle_review.export_review_tasks(conn, 10, now=now) == []
+
+    # Targeted export claims both in order with v6 + soft 14d hint on c_bounce only.
+    exported = await cycle_review.export_review_tasks(
+        conn, 10, cycle_ids=[c_bounce["id"], c_pump["id"]], now=now
+    )
+    assert [e["cycle_id"] for e in exported] == [c_bounce["id"], c_pump["id"]]
+    assert all(e["prompt_version"] == "cycle-review-v6" for e in exported)
+    assert all(e["is_rereview"] is True for e in exported)
+    assert (
+        "14-day prior high close 156 is 20% above this cycle's top"
+        in (exported[0]["user_prompt"])
+    )
+    assert "14-day prior high close" not in exported[1]["user_prompt"]
+
+    # Apply via the normal --apply-responses path (claim carries force_rereview).
+    report = await cycle_review.apply_exported_responses(
+        conn,
+        [
+            {
+                "cycle_id": c_bounce["id"],
+                "response": {
+                    "verdict": "reject",
+                    "error": "bounce",
+                    "start": "",
+                    "top": "",
+                    "end": "",
+                    "reason": "14天前高远高于本轮顶点，属于下跌途中的反抽",
+                },
+            },
+            {
+                "cycle_id": c_pump["id"],
+                "response": {
+                    "verdict": "keep",
+                    "error": "none",
+                    "start": "P1",
+                    "top": "P2",
+                    "end": "P3",
+                    "reason": "独立拉升周期，边界准确",
+                },
+            },
+        ],
+        now=now,
+    )
+    assert report["applied"] == 2
+    assert report["verdicts"] == {"reject": 1, "keep": 1}
+
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycles WHERE id = $1", c_bounce["id"]
+        )
+        == "rejected"
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycles WHERE id = $1", c_pump["id"]
+        )
+        == "complete"
+    )
+
+    # Prior v5 reviews preserved with applied=FALSE; new v6 reviews applied=TRUE
+    for cid, expected_verdict in ((c_bounce["id"], "reject"), (c_pump["id"], "keep")):
+        revs = await conn.fetch(
+            "SELECT verdict, prompt_version, applied FROM bn.library_cycle_reviews "
+            "WHERE cycle_id = $1 ORDER BY id ASC",
+            cid,
+        )
+        assert [(r["verdict"], r["prompt_version"], r["applied"]) for r in revs] == [
+            ("keep", "cycle-review-v5", False),
+            (expected_verdict, "cycle-review-v6", True),
+        ]
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_review_claims "
+            "WHERE cycle_id = ANY($1::bigint[])",
+            [c_bounce["id"], c_pump["id"]],
+        )
+        == 0
+    )
