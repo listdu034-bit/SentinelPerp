@@ -214,119 +214,115 @@ SET c = EXCLUDED.c,
 """
 
 STATE_METRICS_SQL = """
-WITH win30 AS (
-    SELECT symbol, tb, c, h, l, vol_usd, acc, frh, oic, valid_mins
-    FROM shadow_bars15
-    WHERE symbol = ANY($1::text[])
-      AND tb > $2::timestamptz - INTERVAL '30 days'
-      AND tb <= $2::timestamptz
-),
-cur AS (
+WITH agg30 AS (
     SELECT
         symbol,
-        (array_agg(c ORDER BY tb DESC)
-            FILTER (
-                WHERE c IS NOT NULL
-                  AND tb >= $2::timestamptz - INTERVAL '15 minutes'
-            ))[1] AS c_cur,
-        (array_agg(acc ORDER BY tb DESC)
-            FILTER (
-                WHERE acc IS NOT NULL
-                  AND tb >= $2::timestamptz - INTERVAL '15 minutes'
-            ))[1] AS acc_cur,
-        (array_agg(oic ORDER BY tb DESC)
-            FILTER (
-                WHERE oic IS NOT NULL
-                  AND tb >= $2::timestamptz - INTERVAL '15 minutes'
-            ))[1] AS oic_cur,
-        (array_agg(frh ORDER BY tb DESC)
-            FILTER (
-                WHERE frh IS NOT NULL
-                  AND tb >= $2::timestamptz - INTERVAL '600 minutes'
-            ))[1] AS frh_cur,
         min(c) AS min30,
         max(c) AS max30,
         count(c)::int AS cnt30,
-        (array_agg(c ORDER BY tb DESC)
-            FILTER (
-                WHERE c IS NOT NULL
-                  AND tb = $2::timestamptz - INTERVAL '7 days'
-            ))[1] AS c_7d,
-        (array_agg(oic ORDER BY tb DESC)
-            FILTER (
-                WHERE oic IS NOT NULL
-                  AND tb BETWEEN $2::timestamptz - INTERVAL '24 hours 15 minutes'
-                             AND $2::timestamptz - INTERVAL '24 hours'
-            ))[1] AS oic_24h,
         max(h) FILTER (WHERE tb > $2::timestamptz - INTERVAL '24 hours') AS hi24,
         min(l) FILTER (WHERE tb > $2::timestamptz - INTERVAL '24 hours') AS lo24,
         coalesce(
             sum(valid_mins) FILTER (WHERE tb > $2::timestamptz - INTERVAL '24 hours'),
             0
         )::int AS mins24
-    FROM win30
-    GROUP BY symbol
-),
-acc_rank AS (
-    SELECT
-        w.symbol,
-        count(*) FILTER (WHERE w.acc IS NOT NULL)::int AS acc_cnt,
-        count(*) FILTER (WHERE w.acc < cur.acc_cur)::int AS acc_less,
-        count(*) FILTER (WHERE w.acc = cur.acc_cur)::int AS acc_eq
-    FROM win30 w
-    JOIN cur ON cur.symbol = w.symbol
-    WHERE w.tb > $2::timestamptz - INTERVAL '7 days'
-    GROUP BY w.symbol
-),
-dv_series AS (
-    SELECT
-        symbol,
-        tb,
-        sum(vol_usd) OVER (
-            PARTITION BY symbol
-            ORDER BY tb
-            RANGE BETWEEN INTERVAL '23 hours 45 minutes' PRECEDING AND CURRENT ROW
-        ) AS dv24,
-        sum(valid_mins) OVER (
-            PARTITION BY symbol
-            ORDER BY tb
-            RANGE BETWEEN INTERVAL '23 hours 45 minutes' PRECEDING AND CURRENT ROW
-        ) AS dv24_mins
-    FROM win30
-    WHERE tb > $2::timestamptz - INTERVAL '8 days'
-),
-dv7_agg AS (
-    SELECT
-        symbol,
-        percentile_cont(0.5) WITHIN GROUP (ORDER BY dv24)
-            FILTER (WHERE dv24_mins >= 1200) AS dv7_usd,
-        count(*) FILTER (WHERE dv24_mins >= 1200)::int AS dv7_cnt
-    FROM dv_series
-    WHERE tb > $2::timestamptz - INTERVAL '7 days'
+    FROM shadow_bars15
+    WHERE symbol = ANY($1::text[])
+      AND tb > $2::timestamptz - INTERVAL '30 days'
+      AND tb <= $2::timestamptz
     GROUP BY symbol
 )
 SELECT
-    cur.symbol,
-    cur.c_cur,
-    cur.acc_cur,
-    cur.oic_cur,
-    cur.frh_cur,
-    cur.min30,
-    cur.max30,
-    cur.cnt30,
-    cur.c_7d,
-    cur.oic_24h,
-    cur.hi24,
-    cur.lo24,
-    cur.mins24,
-    ar.acc_cnt,
-    ar.acc_less,
-    ar.acc_eq,
-    d7.dv7_usd,
-    d7.dv7_cnt
-FROM cur
-LEFT JOIN acc_rank ar ON ar.symbol = cur.symbol
-LEFT JOIN dv7_agg d7 ON d7.symbol = cur.symbol
+    a30.symbol,
+    coalesce(b0.c, b1.c) AS c_cur,
+    coalesce(b0.acc, b1.acc) AS acc_cur,
+    coalesce(b0.oic, b1.oic) AS oic_cur,
+    frh_lat.frh_cur,
+    a30.min30,
+    a30.max30,
+    a30.cnt30,
+    c7d.c_7d,
+    o24.oic_24h,
+    a30.hi24,
+    a30.lo24,
+    a30.mins24,
+    w7.acc_cnt,
+    w7.acc_less,
+    w7.acc_eq,
+    w7.dv7_usd,
+    w7.dv7_cnt
+FROM agg30 a30
+LEFT JOIN LATERAL (
+    SELECT c, acc, oic
+    FROM shadow_bars15
+    WHERE symbol = a30.symbol
+      AND tb = $2::timestamptz
+    LIMIT 1
+) b0 ON TRUE
+LEFT JOIN LATERAL (
+    SELECT c, acc, oic
+    FROM shadow_bars15
+    WHERE symbol = a30.symbol
+      AND tb = $2::timestamptz - INTERVAL '15 minutes'
+    LIMIT 1
+) b1 ON TRUE
+LEFT JOIN LATERAL (
+    SELECT frh AS frh_cur
+    FROM shadow_bars15
+    WHERE symbol = a30.symbol
+      AND tb >= $2::timestamptz - INTERVAL '600 minutes'
+      AND tb <= $2::timestamptz
+      AND frh IS NOT NULL
+    ORDER BY tb DESC
+    LIMIT 1
+) frh_lat ON TRUE
+LEFT JOIN LATERAL (
+    SELECT c AS c_7d
+    FROM shadow_bars15
+    WHERE symbol = a30.symbol
+      AND tb = $2::timestamptz - INTERVAL '7 days'
+      AND c IS NOT NULL
+    LIMIT 1
+) c7d ON TRUE
+LEFT JOIN LATERAL (
+    SELECT oic AS oic_24h
+    FROM shadow_bars15
+    WHERE symbol = a30.symbol
+      AND tb >= $2::timestamptz - INTERVAL '24 hours 15 minutes'
+      AND tb <= $2::timestamptz - INTERVAL '24 hours'
+      AND oic IS NOT NULL
+    ORDER BY tb DESC
+    LIMIT 1
+) o24 ON TRUE
+LEFT JOIN LATERAL (
+    SELECT
+        count(*) FILTER (WHERE d.acc IS NOT NULL)::int AS acc_cnt,
+        count(*) FILTER (WHERE d.acc < coalesce(b0.acc, b1.acc))::int AS acc_less,
+        count(*) FILTER (WHERE d.acc = coalesce(b0.acc, b1.acc))::int AS acc_eq,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY d.dv24)
+            FILTER (WHERE d.dv24_mins >= 1200) AS dv7_usd,
+        count(*) FILTER (WHERE d.dv24_mins >= 1200)::int AS dv7_cnt
+    FROM (
+        SELECT
+            tb,
+            acc,
+            sum(vol_usd) OVER (
+                ORDER BY tb
+                RANGE BETWEEN INTERVAL '23 hours 45 minutes' PRECEDING
+                          AND CURRENT ROW
+            ) AS dv24,
+            sum(valid_mins) OVER (
+                ORDER BY tb
+                RANGE BETWEEN INTERVAL '23 hours 45 minutes' PRECEDING
+                          AND CURRENT ROW
+            ) AS dv24_mins
+        FROM shadow_bars15
+        WHERE symbol = a30.symbol
+          AND tb > $2::timestamptz - INTERVAL '8 days'
+          AND tb <= $2::timestamptz
+    ) d
+    WHERE d.tb > $2::timestamptz - INTERVAL '7 days'
+) w7 ON TRUE
 """
 
 RECENT_1M_SQL = """
@@ -1797,6 +1793,92 @@ async def run_paired_trades_pass(
     return closed
 
 
+# Per-mark cache for 15-min state_by_sym (state only changes once per 15-min bar).
+# Keyed by mark -> (sorted symbols tuple, state_by_sym dict); bounded to latest 2 marks.
+_STATE_CACHE: dict[datetime, tuple[tuple[str, ...], dict[str, dict[str, Any]]]] = {}
+_STATE_CACHE_MAX_MARKS = 2
+
+
+def clear_state_cache() -> None:
+    """Clear the per-mark 15-minute state cache (for tests or forced reloads)."""
+    _STATE_CACHE.clear()
+
+
+def _build_state_by_sym(
+    state_rows: Sequence[Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    state_by_sym: dict[str, dict[str, Any]] = {}
+    for r in state_rows:
+        sym = str(r["symbol"])
+        dv7 = _finite(r["dv7_usd"]) if (r["dv7_cnt"] or 0) >= MIN_DV7_WINDOWS else None
+        c_cur = _finite_pos(r["c_cur"])
+        c_7d = _finite_pos(r["c_7d"])
+        min30 = _finite(r["min30"])
+        max30 = _finite(r["max30"])
+        cnt30 = int(r["cnt30"]) if r["cnt30"] is not None else 0
+        acc_cur = _finite(r["acc_cur"])
+        frh_cur = _finite(r["frh_cur"])
+        oic_cur = _finite_pos(r["oic_cur"])
+        oic_24h = _finite_pos(r["oic_24h"])
+        acc_q = compute_acc_rank_from_counts(r["acc_cnt"], r["acc_less"], r["acc_eq"])
+        p30 = compute_p30(c_cur, min30, max30, cnt30)
+        r7d = compute_r7d(c_cur, c_7d)
+        oi24 = compute_oi24(oic_cur, oic_24h)
+        rng24 = compute_rng24(
+            _finite(r["hi24"]),
+            _finite(r["lo24"]),
+            c_cur,
+            r["mins24"],
+        )
+        state_by_sym[sym] = {
+            "c": c_cur,
+            "c_7d": c_7d,
+            "min30": min30,
+            "max30": max30,
+            "cnt30": cnt30,
+            "acc": acc_cur,
+            "acc_q": acc_q,
+            "frh": frh_cur,
+            "oic": oic_cur,
+            "oic_24h": oic_24h,
+            "oi24": oi24,
+            "p30": p30,
+            "r7d": r7d,
+            "rng24": rng24,
+            "dv7_usd": dv7,
+            "liq_1m": bool(dv7 is not None and dv7 >= LIQ_FLAG_1M_USD),
+            "liq_5m": bool(dv7 is not None and dv7 >= LIQ_FLAG_5M_USD),
+        }
+    return state_by_sym
+
+
+async def _load_state_by_sym(
+    conn: Any,
+    symbols: Sequence[str],
+    mark: datetime,
+    tb_now: datetime,
+    *,
+    force_refresh: bool = False,
+) -> tuple[dict[str, dict[str, Any]], bool]:
+    """Load 15-min state_by_sym with per-mark caching (runs SQL once per 15-min bar)."""
+    sym_key = tuple(symbols)
+    if not force_refresh:
+        cached = _STATE_CACHE.get(mark)
+        if cached is not None and cached[0] == sym_key:
+            return cached[1], True
+
+    async with conn.transaction(readonly=True):
+        await conn.execute("SET LOCAL statement_timeout = '15s'")
+        state_rows = await conn.fetch(STATE_METRICS_SQL, list(symbols), tb_now)
+    state_by_sym = _build_state_by_sym(state_rows)
+
+    _STATE_CACHE[mark] = (sym_key, state_by_sym)
+    if len(_STATE_CACHE) > _STATE_CACHE_MAX_MARKS:
+        for old_mark in sorted(_STATE_CACHE)[:-_STATE_CACHE_MAX_MARKS]:
+            _STATE_CACHE.pop(old_mark, None)
+    return state_by_sym, False
+
+
 async def run_shadow_signals_tick(
     db: Any,
     *,
@@ -1815,6 +1897,7 @@ async def run_shadow_signals_tick(
                 "signal_b_inserted": 0,
                 "outcomes_filled": 0,
                 "paired_closed": 0,
+                "state_cache_hit": False,
             }
         try:
             async with _acquire(db) as conn:
@@ -1831,6 +1914,7 @@ async def run_shadow_signals_tick(
                         "signal_b_inserted": 0,
                         "outcomes_filled": 0,
                         "paired_closed": 0,
+                        "state_cache_hit": False,
                     }
                 latest_final_utc = _as_utc(latest_final)
                 # Bar [mark - 15m, mark) is complete once mark - 1m is final.
@@ -1848,63 +1932,20 @@ async def run_shadow_signals_tick(
                         "signal_b_inserted": 0,
                         "outcomes_filled": 0,
                         "paired_closed": 0,
+                        "state_cache_hit": False,
                     }
 
                 bars15_chunks = await sync_bars15(
                     conn, symbols, mark, seed_days=seed_days
                 )
 
-                async with conn.transaction(readonly=True):
-                    await conn.execute("SET LOCAL statement_timeout = '15s'")
-                    state_rows = await conn.fetch(STATE_METRICS_SQL, symbols, tb_now)
-                state_by_sym: dict[str, dict[str, Any]] = {}
-                for r in state_rows:
-                    sym = str(r["symbol"])
-                    dv7 = (
-                        _finite(r["dv7_usd"])
-                        if (r["dv7_cnt"] or 0) >= MIN_DV7_WINDOWS
-                        else None
-                    )
-                    c_cur = _finite_pos(r["c_cur"])
-                    c_7d = _finite_pos(r["c_7d"])
-                    min30 = _finite(r["min30"])
-                    max30 = _finite(r["max30"])
-                    cnt30 = int(r["cnt30"]) if r["cnt30"] is not None else 0
-                    acc_cur = _finite(r["acc_cur"])
-                    frh_cur = _finite(r["frh_cur"])
-                    oic_cur = _finite_pos(r["oic_cur"])
-                    oic_24h = _finite_pos(r["oic_24h"])
-                    acc_q = compute_acc_rank_from_counts(
-                        r["acc_cnt"], r["acc_less"], r["acc_eq"]
-                    )
-                    p30 = compute_p30(c_cur, min30, max30, cnt30)
-                    r7d = compute_r7d(c_cur, c_7d)
-                    oi24 = compute_oi24(oic_cur, oic_24h)
-                    rng24 = compute_rng24(
-                        _finite(r["hi24"]),
-                        _finite(r["lo24"]),
-                        c_cur,
-                        r["mins24"],
-                    )
-                    state_by_sym[sym] = {
-                        "c": c_cur,
-                        "c_7d": c_7d,
-                        "min30": min30,
-                        "max30": max30,
-                        "cnt30": cnt30,
-                        "acc": acc_cur,
-                        "acc_q": acc_q,
-                        "frh": frh_cur,
-                        "oic": oic_cur,
-                        "oic_24h": oic_24h,
-                        "oi24": oi24,
-                        "p30": p30,
-                        "r7d": r7d,
-                        "rng24": rng24,
-                        "dv7_usd": dv7,
-                        "liq_1m": bool(dv7 is not None and dv7 >= LIQ_FLAG_1M_USD),
-                        "liq_5m": bool(dv7 is not None and dv7 >= LIQ_FLAG_5M_USD),
-                    }
+                state_by_sym, state_cache_hit = await _load_state_by_sym(
+                    conn,
+                    symbols,
+                    mark,
+                    tb_now,
+                    force_refresh=bars15_chunks > 0,
+                )
 
                 # Load finalized 1m rows over [scan_start_t - 30m, latest_final]
                 # to evaluate R1 and R2 in real time every minute (plus at_s/at_t
@@ -2148,6 +2189,7 @@ async def run_shadow_signals_tick(
                     "signal_b_inserted": signal_b_inserted,
                     "outcomes_filled": outcomes_filled,
                     "paired_closed": paired_closed,
+                    "state_cache_hit": state_cache_hit,
                 }
         finally:
             await lock_conn.execute("SELECT pg_advisory_unlock($1)", LOCK)
