@@ -205,14 +205,19 @@ def test_paired_long_trade_exits_and_signal_a_horizon72():
     assert res_r2["paired_carry"] == pytest.approx(0.002)
     assert res_r2["paired_net"] == pytest.approx(0.12 + 0.002 - 0.003)
 
-    # 2) 15% trailing stop fires BEFORE R2: peak 120 at k=5 -> stop 102.0 at k=10.
-    trail_rows = _bars(
-        {
-            5: {"price_high": 120.0, "price_close": 118.0},
-            10: {"price_low": 101.0, "price_close": 101.5},
-        },
-        n_mins=60,
-    )
+    # 2) 15% trailing stop fires BEFORE R2: peak 120 at k=5 -> holds >102 on k=6..9
+    #    (crosses 08:00 settlement at k=8) -> stops at 102.0 on k=10.
+    trail_overrides: dict[int, dict] = {
+        5: {"price_high": 120.0, "price_low": 115.0, "price_close": 118.0},
+        10: {"price_low": 101.0, "price_close": 101.5},
+    }
+    for k in range(6, 10):
+        trail_overrides[k] = {
+            "price_high": 118.0,
+            "price_low": 115.0,
+            "price_close": 116.0,
+        }
+    trail_rows = _bars(trail_overrides, n_mins=60)
     res_trail = ss.compute_paired_long_trade(
         t,
         trail_rows,
@@ -1083,9 +1088,9 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     await conn.executemany(
         """
         INSERT INTO bn.library_cycles (
-            symbol, direction, status, start_at, start_price,
+            symbol, direction, kind, status, start_at, start_price,
             trigger_at, extreme_at, extreme_price, low_at, low_price
-        ) VALUES ($1, 'up', 'open', $2, 100.0, $3, $3, 130.0, $2, 100.0)
+        ) VALUES ($1, 'up', 'multi', 'open', $2, 100.0, $3, $3, 130.0, $2, 100.0)
         """,
         [
             (s_keg, mark - 4 * HOUR, mark - HOUR),

@@ -1152,7 +1152,8 @@ try {
         manifest.push({ page: 'library', width, scenario: 'fresh', screenshot: libraryFreshShot });
 
         await page.getByRole('tab', { name: '规则', exact: true }).click();
-        await page.getByText('规则沿用原阈值，尚未用币安数据验证', { exact: true }).waitFor();
+        await page.getByRole('heading', { name: 'R1 空头拥挤点火', exact: true }).waitFor();
+        await page.getByText('前瞻实测 · 2026-12-24 起', { exact: true }).first().waitFor();
 
         if (hasMarket) {
           evidence.stage = 'fresh-market';
