@@ -118,6 +118,8 @@ def test_venue_guard_constants_disjoint_and_complete():
         "library_cycle_analyses",
         "library_cycle_reviews",
         "library_cycle_review_claims",
+        "shadow_bars15",
+        "shadow_signal_events",
         "cycle_watch_squeeze",
         "cycle_watch_rocket",
         "cycle_type_events",

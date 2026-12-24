@@ -82,7 +82,7 @@ bootstrap() {
     migrate_bn_streams migrate_bn_oi_ratios migrate_bn_book migrate_bn_features
     migrate_bn_switch migrate_bn_history migrate_cycle_reviews
     migrate_cycle_review_claims migrate_open_rebound_gate
-    migrate_cycle_feedback migrate_review_lessons
+    migrate_cycle_feedback migrate_review_lessons migrate_shadow_signals
   )
   local -A applied=()
   for script in "${ordered[@]}"; do
