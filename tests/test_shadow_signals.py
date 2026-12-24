@@ -1089,8 +1089,11 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
         """
         INSERT INTO bn.library_cycles (
             symbol, direction, kind, status, start_at, start_price,
-            trigger_at, extreme_at, extreme_price, low_at, low_price
-        ) VALUES ($1, 'up', 'multi', 'open', $2, 100.0, $3, $3, 130.0, $2, 100.0)
+            trigger_at, extreme_at, extreme_price, low_at, low_price, sources
+        ) VALUES (
+            $1, 'up', 'multi', 'open', $2, 100.0,
+            $3, $3, 130.0, $2, 100.0, ARRAY['detector']
+        )
         """,
         [
             (s_keg, mark - 4 * HOUR, mark - HOUR),
