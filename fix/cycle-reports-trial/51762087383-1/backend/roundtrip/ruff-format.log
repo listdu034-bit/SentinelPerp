@@ -1,0 +1,46 @@
+unformatted: File would be reformatted
+    --> backend/library/cycle_report_pack.py:1605:66
+     |
+1604 |         f"持仓(币) {s2t_oi_s}→{s2t_oi_t} ({s2t_oi_chg}，峰值倍数 {s2t_oi_ratio})；"
+     -         f"成交 {s2t['vol_sum_m']}M，主动净买 {s2t['delta_sum_m']:+.2f}M"
+     -         + s2t_liq_note
+1605 +         f"成交 {s2t['vol_sum_m']}M，主动净买 {s2t['delta_sum_m']:+.2f}M" + s2t_liq_note
+1606 |     )
+--------------------------------------------------------------------------------
+1626 |         f"持仓(币) {t2l_oi_t}→{t2l_oi_e} ({t2l_oi_chg})；"
+     -         f"成交 {t2l['vol_sum_m']}M，主动净买 {t2l['delta_sum_m']:+.2f}M"
+     -         + t2l_liq_note
+1627 +         f"成交 {t2l['vol_sum_m']}M，主动净买 {t2l['delta_sum_m']:+.2f}M" + t2l_liq_note
+1628 |     )
+     |
+
+unformatted: File would be reformatted
+   --> backend/library/cycle_reports.py:551:30
+    |
+550 |     s2t_has_book = (
+    -         bool(s2t["has_book"])
+    -         if "has_book" in s2t
+    -         else bool(gaps.get("has_book"))
+551 +         bool(s2t["has_book"]) if "has_book" in s2t else bool(gaps.get("has_book"))
+552 |     )
+--------------------------------------------------------------------------------
+645 |             top_shares: list[float] = []
+    -             if (
+    -                 top_phase is not None
+    -                 and top_phase.get("short_liq_vol_pct") is not None
+    -             ):
+646 +             if top_phase is not None and top_phase.get("short_liq_vol_pct") is not None:
+647 |                 top_shares.append(float(top_phase["short_liq_vol_pct"]))
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_cycle_reports.py:678:66
+    |
+677 |     rows = [
+    -         _make_raw_row(t0 + h * HOUR, close=1.0 + 0.1 * max(0, h))
+    -         for h in range(-2, 6)
+678 +         _make_raw_row(t0 + h * HOUR, close=1.0 + 0.1 * max(0, h)) for h in range(-2, 6)
+679 |     ]
+    |
+
+3 files would be reformatted, 338 files already formatted
