@@ -20,11 +20,9 @@ from fastapi import FastAPI
 from backend.api.dependencies import get_db, get_redis
 from backend.api.routes.library_cycles import router as library_cycles_router
 from backend.binance.features import LIVE_HOURLY_START
+from backend.config.settings import Settings
 from backend.features.hourly import HOUR
-from backend.library import (
-    cycle_reports,
-    cycles_backfill,
-)
+from backend.library import cycles_backfill
 from backend.library.cycle_report_pack import (
     PACK_FACTS,
     build_cycle_report_pack,
@@ -33,7 +31,6 @@ from backend.library.cycle_report_pack import (
 )
 from backend.library.cycle_reports import (
     AUDITOR_SYSTEM_PROMPT,
-    DAILY_BACKLOG_CAP,
     REPORT_AUDITOR_JSON_SCHEMA,
     REPORT_PROMPT_VERSION,
     REPORT_WRITER_JSON_SCHEMA,
@@ -582,6 +579,7 @@ def test_parse_cycle_ids_and_helper_schema_parity(tmp_path):
     assert "REPORT_AUDITOR_MODEL=" in svc_txt
     assert "--report-export" in sh_txt
     assert "--pending-only" in sh_txt
+    assert "REPORT_WORK_DONE" in sh_txt
 
 
 def test_per_phase_liq_book_availability_cross_live_and_per_phase_lint():
@@ -1567,43 +1565,52 @@ async def test_db_backlog_priority_daily_cap_and_open_cycle_refresh(rep_db):
     )
     assert [t["cycle_id"] for t in t_drop] == [c_open_ok_id]
 
-    # Daily backlog cap check: monkeypatch cap to 1 when reports exist in last 24h
-    assert DAILY_BACKLOG_CAP == 20
-    old_cap = cycle_reports.DAILY_BACKLOG_CAP
-    try:
-        cycle_reports.DAILY_BACKLOG_CAP = 1
-        # Mark passed at now+8h, advance 30h -> 24h refresh due, but cap blocks it
-        await conn.execute(
-            "UPDATE bn.library_cycle_reports "
-            "SET status = 'passed', claimed_until = NULL, updated_at = $2, "
-            "    created_at = $2, last_cycle_low_price = 1.35 "
-            "WHERE cycle_id = $1",
-            c_open_ok_id,
-            now + 8 * HOUR,
+    # Daily backlog cap setting: default 0 = unlimited; cap > 0 still limits
+    assert Settings().report_backlog_daily_cap == 0
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports "
+        "SET status = 'passed', claimed_until = NULL, updated_at = $2, "
+        "    created_at = $2, last_cycle_low_price = 1.35 "
+        "WHERE cycle_id = $1",
+        c_open_ok_id,
+        now + 8 * HOUR,
+    )
+    # Another report created recently pushes recent_24h >= 1
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports SET created_at = $2 WHERE cycle_id = $1",
+        c_live["id"],
+        now + 30 * HOUR,
+    )
+    # cap=1 blocks automatic backlog refresh when recent_24h >= 1
+    assert (
+        await export_report_tasks(
+            conn, 5, backlog_enabled=True, daily_cap=1, now=now + 36 * HOUR
         )
-        # Another report created recently pushes recent_24h >= 1
-        await conn.execute(
-            "UPDATE bn.library_cycle_reports SET created_at = $2 WHERE cycle_id = $1",
-            c_live["id"],
-            now + 30 * HOUR,
-        )
-        assert (
-            await export_report_tasks(
-                conn, 5, backlog_enabled=True, now=now + 36 * HOUR
-            )
-            == []
-        )
-        # Targeted cycle_ids STILL bypasses daily backlog cap!
-        bypass = await export_report_tasks(
-            conn,
-            5,
-            cycle_ids=[c_open_ok_id],
-            backlog_enabled=True,
-            now=now + 36 * HOUR,
-        )
-        assert [t["cycle_id"] for t in bypass] == [c_open_ok_id]
-    finally:
-        cycle_reports.DAILY_BACKLOG_CAP = old_cap
+        == []
+    )
+    # Targeted cycle_ids STILL bypasses daily_cap=1
+    bypass = await export_report_tasks(
+        conn,
+        5,
+        cycle_ids=[c_open_ok_id],
+        backlog_enabled=True,
+        daily_cap=1,
+        now=now + 36 * HOUR,
+    )
+    assert [t["cycle_id"] for t in bypass] == [c_open_ok_id]
+
+    # Reset back to passed (due for 24h refresh) and verify cap=0 is unlimited
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports "
+        "SET status = 'passed', claimed_until = NULL, updated_at = $2 "
+        "WHERE cycle_id = $1",
+        c_open_ok_id,
+        now + 8 * HOUR,
+    )
+    unlimited = await export_report_tasks(
+        conn, 5, backlog_enabled=True, daily_cap=0, now=now + 36 * HOUR
+    )
+    assert [t["cycle_id"] for t in unlimited] == [c_open_ok_id]
 
 
 async def test_db_rewrite_reuses_stored_pack_and_feedback_rebuilds(rep_db):

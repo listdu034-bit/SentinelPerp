@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     m2_scheduler_enabled: bool = True
     shadow_signals_enabled: bool = True
     report_backlog_enabled: bool = False
+    report_backlog_daily_cap: int = Field(0, ge=0)
     repair_recent_interval_seconds: float = Field(300, gt=0)
     trade_repair_lookback_hours: float = Field(72, gt=0, lt=168)
     trade_repair_continue_interval_seconds: float = Field(10, gt=0)
