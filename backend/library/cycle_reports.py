@@ -341,7 +341,8 @@ _NUMBER_TOKEN_RE = re.compile(
     r"\s*(%|万|亿|k|K|m|M|x|倍|bp|bps)?(?![A-Za-z0-9_])"
 )
 _LIGHT_LIQ_BOOK_NUM_RE = re.compile(
-    r"(?:爆仓|强平|盘口(?:买方|卖方)?(?:\s*10\s*bps?)?\s*深度)[^，。；;\n]{0,12}\d"
+    r"(?:爆仓|空爆|多爆|强平|盘口(?:买方|卖方)?(?:\s*10\s*bps?)?\s*深度)"
+    r"[^，。；;\n]{0,12}\d"
 )
 
 
