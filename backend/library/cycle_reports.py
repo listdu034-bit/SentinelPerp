@@ -394,12 +394,6 @@ def _collect_pack_numbers(pack: Mapping[str, Any]) -> list[float]:
             if not math.isfinite(val):
                 return
             _add(val)
-            # Allow k <-> 万 (e.g. 1313k USD == 131.3 万 USD) and M <-> 亿 / 万
-            if key.endswith("_k") or key in ("lliq_k", "sliq_k", "bid10_k", "ask10_k"):
-                _add(val / 10.0)  # k USD -> 万 USD
-            if key.endswith("_m") or key in ("vol_m", "delta_m"):
-                _add(val * 100.0)  # M -> 万
-                _add(val / 100.0)  # M -> 亿
             # Allow ratio <-> percentage (e.g. 0.27 <-> 27%, 1.58 <-> 58%)
             if key in ("value", "median") or "ratio" in key:
                 _add(val * 100.0)
