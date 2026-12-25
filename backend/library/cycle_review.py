@@ -38,16 +38,21 @@ from backend.library.cycle_feedback import (
 from backend.library.cycle_profiles import REFERENCES
 from backend.library.cycles import (
     BINANCE_EARLIEST_CTE_SQL,
+    HOURS_SQL,
+    UPDATE_REBOUND_GATE_SQL,
     binance_case_window_joins,
     case_window,
+    compute_rebound_gate,
     copy_minutes,
     copy_reference_windows,
     coverage,
     earliest_hours,
     final_minute,
     finish_snapshot,
+    is_rebound_gated_out,
     minute_columns,
     snapshot_windows,
+    supersede_cycle,
 )
 from backend.library.cycles import LOCK as CYCLES_LOCK
 from backend.library.fall_labels import compute_and_store_fall_label
@@ -67,7 +72,7 @@ log = structlog.get_logger(__name__)
 LOCK = 420231
 REVIEW_MODEL = "deepseek-v4-pro"
 CLAUDE_REVIEW_MODEL = "claude-opus-5-5 (claude-code)"
-PROMPT_VERSION = "cycle-review-v6"
+PROMPT_VERSION = "cycle-review-v7"
 REVIEW_TIMEOUT_SECONDS = 420.0
 TICK_BUDGET_SECONDS = 300.0
 CLAIM_LEASE_DURATION = timedelta(minutes=30)
@@ -102,10 +107,11 @@ MAX_END_LATER = 7 * DAY
 MIN_RISE_RATIO = 0.20
 MIN_FALL_GIVEBACK = 0.50
 MAX_END_AFTER_TOP = 30 * DAY
+MERGE_NEXT_MAX_GAP = timedelta(hours=48)
 HIGH_RISK_REJECT_RISE_PCT = 50.0
 HIGH_RISK_START_PULLBACK = timedelta(hours=24)
 
-_VALID_VERDICTS = frozenset({"keep", "adjust", "reject"})
+_VALID_VERDICTS = frozenset({"keep", "adjust", "reject", "merge_next"})
 _VALID_ERRORS = frozenset(
     {"start", "top", "end", "bounce", "rebound", "too_small", "other", "none"}
 )
@@ -119,7 +125,10 @@ VERDICT_JSON_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
     "required": ["verdict", "error", "start", "top", "end", "reason"],
     "properties": {
-        "verdict": {"type": "string", "enum": ["keep", "adjust", "reject"]},
+        "verdict": {
+            "type": "string",
+            "enum": ["keep", "adjust", "reject", "merge_next"],
+        },
         "error": {
             "type": "string",
             "enum": [
@@ -173,18 +182,37 @@ SYSTEM_PROMPT = (
     "P1..Pn（L=低点，H=高点，带时间、价格、相对上一个转折点的涨跌幅），"
     "同币种相邻周期范围（如有）。程序当前的划分映射到了最近的转折点。\n\n"
     "只返回 JSON：\n"
-    '{"verdict":"keep|adjust|reject",'
+    '{"verdict":"keep|adjust|reject|merge_next",'
     '"error":"start|top|end|bounce|rebound|too_small|other|none",'
     '"start":"P编号","top":"P编号","end":"P编号","reason":"一两句中文"}\n'
     "- keep：start/top/end 填程序当前对应的转折点，error 填 none。\n"
     "- adjust：start 和 end 必须是 L 点，top 必须是 H 点，"
     "start 在 top 之前，top 在 end 之前。error 填主要划错的地方。\n"
-    "- reject：start/top/end 填空字符串，error 填 bounce、rebound、too_small 或 other。"
+    "- reject：start/top/end 填空字符串，error 填 bounce、rebound、too_small 或 other。\n"
+    "- merge_next：仅在用户人工复核提醒下可用，当本周期与紧邻的下一个同币种周期"
+    "（状态为 open 或 complete，且起涨时间在本周期结束点后 48 小时内）属于同一轮周期时"
+    "使用；start/top/end 填空字符串，error 填 end，reason 说明合并依据。"
 )
 
 _CHAT_PROMPT = ChatPromptTemplate.from_messages(
     [("system", "{system}"), ("user", "{user}")]
 )
+
+
+def _blocking_review_sql(review_alias: str, cycle_alias: str) -> str:
+    """True when a review row counts as having reviewed the cycle's current end_at."""
+    return (
+        f"{review_alias}.verdict <> 'error' "
+        f"AND NOT ("
+        f"{review_alias}.verdict = 'merge_next' "
+        f"AND ("
+        f"({review_alias}.new_bounds->>'status') = 'open' "
+        f"OR ({review_alias}.new_bounds->>'end_at') IS NULL "
+        f"OR {review_alias}.reviewed_at < {cycle_alias}.end_at"
+        f")"
+        f")"
+    )
+
 
 ELIGIBLE_CYCLES_SQL = f"""
 WITH {BINANCE_EARLIEST_CTE_SQL},
@@ -232,7 +260,7 @@ candidates AS (
               NOT EXISTS (
                   SELECT 1 FROM library_cycle_reviews r
                   WHERE r.cycle_id = c.id
-                    AND r.verdict <> 'error'
+                    AND {_blocking_review_sql("r", "c")}
               )
               AND (
                   NOT EXISTS (
@@ -262,7 +290,7 @@ candidates AS (
                     AND NOT EXISTS (
                         SELECT 1 FROM library_cycle_reviews nr
                         WHERE nr.cycle_id = nxt.id
-                          AND nr.verdict <> 'error'
+                          AND {_blocking_review_sql("nr", "nxt")}
                     )
                     AND (
                         SELECT count(*) FROM library_cycle_reviews nr
@@ -385,11 +413,13 @@ ORDER BY hour
 
 NEIGHBOURS_SQL = """
 SELECT id, symbol, status, start_at, start_price, trigger_at,
-       extreme_at, extreme_price, top_at, top_price, low_at, low_price, end_at
+       extreme_at, extreme_price, top_at, top_price, low_at, low_price, end_at,
+       end_reason, evaluated_at, sources
 FROM library_cycles
 WHERE symbol = $1
   AND direction = 'up'
   AND id <> $2
+  AND status <> 'superseded'
   AND end_reason IS DISTINCT FROM 'unverified'
   AND start_at <= $4::timestamptz
   AND coalesce(end_at, evaluated_at, extreme_at) >= $3::timestamptz
@@ -467,6 +497,7 @@ LATEST_APPLIED_REVIEWS_SQL = """
 SELECT DISTINCT ON (symbol, trigger_at) *
 FROM library_cycle_reviews
 WHERE applied IS TRUE
+  AND verdict IN ('keep', 'adjust', 'reject')
 ORDER BY symbol, trigger_at, id DESC
 """
 
@@ -482,13 +513,14 @@ class Pivot:
 @dataclass(frozen=True)
 class ValidationResult:
     valid: bool
-    verdict: str  # "keep" | "adjust" | "reject" | "invalid" | "error"
+    verdict: str  # "keep" | "adjust" | "reject" | "merge_next" | "invalid" | "error"
     error: str
     reason: str
     new_bounds: dict[str, Any] | None = None
     pivot_indices: tuple[int, int, int] | None = None
     validation_error: str | None = None
     downgraded_immaterial: bool = False
+    merge_next_cycle_id: int | None = None
 
 
 def _is_pool(db: Any) -> bool:
@@ -702,6 +734,41 @@ def nearest_pivot(pivots: Sequence[Pivot], target: datetime, kind: str) -> int |
     return None if best is None else best[1]
 
 
+def find_merge_next_target(
+    cycle: Mapping[str, Any],
+    neighbours: Sequence[Mapping[str, Any]],
+) -> Mapping[str, Any] | None:
+    """Return the immediately following same-symbol cycle eligible for merge_next.
+
+    Eligible iff status in ('open', 'complete') and
+    next.start_at in [this.end_at, this.end_at + 48h].
+    """
+    if cycle.get("end_at") is None:
+        return None
+    this_id = cycle.get("id")
+    this_end = _as_utc(cycle["end_at"])
+    max_start = this_end + MERGE_NEXT_MAX_GAP
+    candidates: list[Mapping[str, Any]] = []
+    for nb in neighbours:
+        if nb.get("id") == this_id:
+            continue
+        if nb.get("status") not in ("open", "complete"):
+            continue
+        nb_start = _as_utc(nb["start_at"])
+        if this_end <= nb_start <= max_start:
+            candidates.append(nb)
+    if not candidates:
+        return None
+    candidates.sort(
+        key=lambda nb: (
+            _as_utc(nb["start_at"]),
+            _as_utc(nb.get("trigger_at") or nb["start_at"]),
+            int(nb.get("id") or 0),
+        )
+    )
+    return candidates[0]
+
+
 def build_review_prompt(
     cycle: Mapping[str, Any],
     bar_rows: Sequence[Mapping[str, Any]],
@@ -778,6 +845,8 @@ def build_review_prompt(
 
     nb_lines: list[str] = []
     for nb in neighbours:
+        if nb.get("status") == "superseded":
+            continue
         nb_start = _as_utc(nb["start_at"])
         nb_top = _as_utc(nb.get("top_at") or nb["extreme_at"])
         nb_end = _as_utc(nb["end_at"]) if nb.get("end_at") is not None else None
@@ -801,7 +870,12 @@ def build_review_prompt(
         prev_v = str(user_feedback.get("prev_verdict") or "").strip()
         prev_r = sanitize_user_note(user_feedback.get("prev_reason"))
         fb_lines = [
-            "用户人工复核提醒：用户已将此周期标记为「判错了」，请重点重新核查边界或是否应拒绝。"
+            "用户人工复核提醒（权威纠偏）：用户已将此周期标记为「判错了」。"
+            "用户说明是权威纠偏结论，不是普通提示，你必须落实它，绝不能返回 keep。"
+            "若选 adjust，reason 必须明确说明新边界如何落实了用户说明；"
+            "若本周期与紧邻的下一个同币种周期（起涨在本周期结束点后 48 小时内、"
+            "状态为 open 或 complete）实际属于同一轮周期，请选 merge_next 并在 reason 说明；"
+            "若无法在规则内落实用户说明，必须返回 reject 并说明原因，绝不能返回 keep。"
         ]
         if prev_v:
             prev_line = f"上次复核结论：{prev_v}"
@@ -811,6 +885,35 @@ def build_review_prompt(
         wrapped_note = wrap_user_note(user_feedback.get("note"))
         if wrapped_note:
             fb_lines.append(wrapped_note)
+        merge_target = find_merge_next_target(cycle, neighbours)
+        if merge_target is not None:
+            mt_start = _as_utc(merge_target["start_at"])
+            mt_top = _as_utc(merge_target.get("top_at") or merge_target["extreme_at"])
+            mt_top_p = float(
+                merge_target.get("top_price") or merge_target["extreme_price"]
+            )
+            mt_end = (
+                _as_utc(merge_target["end_at"])
+                if merge_target.get("end_at") is not None
+                else None
+            )
+            mt_low_p = (
+                float(merge_target["low_price"])
+                if merge_target.get("low_price") is not None
+                else None
+            )
+            mt_low_part = _fmt_p(mt_low_p) if mt_low_p is not None else ""
+            mt_end_s = (
+                f"{_fmt_t(mt_end)} {mt_low_part}".strip()
+                if mt_end is not None
+                else "进行中"
+            )
+            fb_lines.append(
+                f"紧邻下一个同币种周期（可 merge_next 合并目标）："
+                f"[{merge_target['status']}] 起涨 {_fmt_t(mt_start)} "
+                f"{_fmt_p(merge_target['start_price'])} → "
+                f"顶 {_fmt_t(mt_top)} {_fmt_p(mt_top_p)} → 结束 {mt_end_s}"
+            )
         feedback_block = "\n\n" + "\n".join(fb_lines)
     few_shot_str = format_few_shot_block(few_shot_examples)
     few_shot_block = f"\n\n{few_shot_str}" if few_shot_str else ""
@@ -1070,6 +1173,7 @@ def validate_and_snap_verdict(
     neighbours: Sequence[Mapping[str, Any]] = (),
     *,
     now: datetime | None = None,
+    has_open_user_feedback: bool = False,
 ) -> ValidationResult:
     """Validate AI verdict, snap pivots within +-2h, and enforce cycle rules."""
     if not isinstance(raw, Mapping):
@@ -1091,6 +1195,33 @@ def validate_and_snap_verdict(
     if verdict == "reject":
         return ValidationResult(
             True, "reject", error if error != "none" else "other", reason
+        )
+    if verdict == "merge_next":
+        if not has_open_user_feedback:
+            return ValidationResult(
+                False,
+                "invalid",
+                error,
+                reason,
+                validation_error="merge_next_requires_user_feedback",
+            )
+        target = find_merge_next_target(cycle, neighbours)
+        if target is None:
+            return ValidationResult(
+                False,
+                "invalid",
+                error,
+                reason,
+                validation_error="merge_next_no_eligible_next_cycle",
+            )
+        return ValidationResult(
+            True,
+            "merge_next",
+            error if error != "none" else "end",
+            reason,
+            merge_next_cycle_id=(
+                int(target["id"]) if target.get("id") is not None else None
+            ),
         )
 
     # verdict == "adjust"
@@ -1257,7 +1388,7 @@ def validate_and_snap_verdict(
     for nb in neighbours:
         if nb.get("id") == cycle.get("id"):
             continue
-        if nb.get("status") == "rejected":
+        if nb.get("status") in ("rejected", "superseded"):
             continue
         nb_start = _as_utc(nb["start_at"])
         nb_end = (
@@ -1504,10 +1635,11 @@ async def evaluate_cycle_with_ai(
     rate_limit_backoff: Sequence[float] = RATE_LIMIT_BACKOFF_SCHEDULE,
     on_rate_limit: Callable[[BaseException], None] | None = None,
     sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+    user_feedback: Mapping[str, Any] | None = None,
 ) -> tuple[ValidationResult, dict[str, Any]]:
     """Run AI call(s) with 429 backoff, invalid retry, and high-risk tie-breaker."""
     user_prompt, pivots, bars = build_review_prompt(
-        cycle, bar_rows, neighbours, now=now
+        cycle, bar_rows, neighbours, now=now, user_feedback=user_feedback
     )
     calls: list[dict[str, Any]] = []
 
@@ -1519,7 +1651,13 @@ async def evaluate_cycle_with_ai(
                 async with asyncio.timeout(timeout):
                     resp = await provider(config, user_prompt, timeout)
                 res = validate_and_snap_verdict(
-                    cycle, resp, pivots, bars, neighbours, now=now
+                    cycle,
+                    resp,
+                    pivots,
+                    bars,
+                    neighbours,
+                    now=now,
+                    has_open_user_feedback=bool(user_feedback),
                 )
                 meta: dict[str, Any] = {
                     "response": resp,
@@ -1754,6 +1892,279 @@ async def _apply_bounds_and_recompute(
     return dict(updated)
 
 
+async def _recompute_rebound_gate(
+    conn: Any,
+    cycle: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Recompute and persist causal prior_high_close & breakout_at for one cycle."""
+    symbol = str(cycle["symbol"])
+    start_at = _as_utc(cycle["start_at"])
+    extreme_at = _as_utc(cycle["extreme_at"])
+    bars = await conn.fetch(
+        HOURS_SQL,
+        [symbol],
+        start_at - REBOUND_LOOKBACK,
+        extreme_at + HOUR,
+    )
+    prior_hi, breakout_at = compute_rebound_gate(
+        start_at,
+        extreme_at,
+        bars,
+        recompute_prior=True,
+    )
+    if (
+        cycle.get("prior_high_close") != prior_hi
+        or cycle.get("breakout_at") != breakout_at
+    ):
+        updated = await conn.fetchrow(
+            UPDATE_REBOUND_GATE_SQL,
+            cycle["id"],
+            prior_hi,
+            breakout_at,
+        )
+        if updated is not None:
+            return dict(updated)
+    return dict(cycle)
+
+
+async def _find_and_lock_merge_next(
+    conn: Any,
+    cycle: Mapping[str, Any],
+    preferred_id: int | None,
+) -> dict[str, Any] | None:
+    """Find and row-lock an eligible next cycle for merge_next."""
+    if cycle.get("end_at") is None:
+        return None
+    this_end = _as_utc(cycle["end_at"])
+    max_start = this_end + MERGE_NEXT_MAX_GAP
+    if preferred_id is not None and preferred_id != cycle["id"]:
+        row = await conn.fetchrow(
+            "SELECT * FROM library_cycles "
+            "WHERE id = $1 AND symbol = $2 AND direction = 'up' "
+            "AND status IN ('open', 'complete') "
+            "AND end_reason IS DISTINCT FROM 'unverified' "
+            "AND start_at >= $3 AND start_at <= $4 "
+            "FOR UPDATE",
+            preferred_id,
+            cycle["symbol"],
+            this_end,
+            max_start,
+        )
+        if row is not None:
+            return dict(row)
+    row = await conn.fetchrow(
+        "SELECT * FROM library_cycles "
+        "WHERE symbol = $1 AND direction = 'up' AND id <> $2 "
+        "AND status IN ('open', 'complete') "
+        "AND end_reason IS DISTINCT FROM 'unverified' "
+        "AND start_at >= $3 AND start_at <= $4 "
+        "ORDER BY start_at ASC, trigger_at ASC, id ASC "
+        "LIMIT 1 FOR UPDATE",
+        cycle["symbol"],
+        cycle["id"],
+        this_end,
+        max_start,
+    )
+    return dict(row) if row is not None else None
+
+
+async def _apply_merge_next(
+    conn: Any,
+    cycle: Mapping[str, Any],
+    next_cycle: Mapping[str, Any],
+    through: datetime,
+    *,
+    now: datetime,
+    venue: str = "binance",
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Merge cycle with next_cycle atomically; supersede next_cycle first."""
+    symbol = str(cycle["symbol"])
+    earliest = (await earliest_hours(conn, [symbol])).get(symbol)
+    previous_start = coverage(cycle, through, venue=venue, earliest=earliest)[0]
+
+    next_old_bounds = {
+        **snapshot_bounds(next_cycle),
+        "sources": list(next_cycle["sources"]),
+        "evaluated_at": (
+            _as_utc(next_cycle["evaluated_at"]).isoformat()
+            if next_cycle.get("evaluated_at") is not None
+            else None
+        ),
+        "prior_high_close": next_cycle.get("prior_high_close"),
+        "breakout_at": (
+            _as_utc(next_cycle["breakout_at"]).isoformat()
+            if next_cycle.get("breakout_at") is not None
+            else None
+        ),
+    }
+
+    # Supersede next FIRST so library_cycles_one_open never collides when next is open.
+    sup_meta = (
+        await supersede_cycle(
+            conn,
+            int(next_cycle["id"]),
+            reason=f"superseded by merge_next into cycle {cycle['id']}",
+            now=now,
+        )
+        or {}
+    )
+
+    start_at = _as_utc(cycle["start_at"])
+    start_price = float(cycle["start_price"])
+    this_ext_p = float(cycle["extreme_price"])
+    next_ext_p = float(next_cycle["extreme_price"])
+    if next_ext_p > this_ext_p:
+        merged_ext_at = _as_utc(next_cycle["extreme_at"])
+        merged_ext_p = next_ext_p
+    else:
+        merged_ext_at = _as_utc(cycle["extreme_at"])
+        merged_ext_p = this_ext_p
+    kind = "fast" if merged_ext_at - start_at <= DAY else "multi"
+    move_pct = merged_ext_p / start_price - 1.0
+    hours_up = (merged_ext_at - start_at) / HOUR
+
+    if next_cycle["status"] == "open":
+        updated = await conn.fetchrow(
+            """
+            UPDATE library_cycles
+            SET status = 'open',
+                extreme_at = $2,
+                extreme_price = $3,
+                end_at = NULL,
+                end_reason = NULL,
+                low_at = NULL,
+                low_price = NULL,
+                fall_pct = NULL,
+                hours_down = NULL,
+                kind = $4,
+                move_pct = $5,
+                hours_up = $6,
+                evaluated_at = $7,
+                updated_at = now()
+            WHERE id = $1
+            RETURNING *
+            """,
+            cycle["id"],
+            merged_ext_at,
+            merged_ext_p,
+            kind,
+            move_pct,
+            hours_up,
+            merged_ext_at,
+        )
+        await conn.execute(CLEAR_LABELS_SQL, updated["id"])
+        await conn.execute(
+            "DELETE FROM library_cycle_analyses WHERE cycle_id = $1", updated["id"]
+        )
+        updated_dict = await _recompute_rebound_gate(conn, updated)
+        columns = await minute_columns(conn)
+        windows = snapshot_windows(
+            updated_dict,
+            through,
+            previous_start=previous_start,
+            venue=venue,
+            earliest=earliest,
+        )
+        if windows:
+            if symbol not in REFERENCES:
+                await copy_minutes(
+                    conn,
+                    [(updated_dict["id"], symbol, lo, hi) for lo, hi in windows],
+                    columns,
+                    references=False,
+                )
+            await copy_reference_windows(conn, windows, columns)
+        open_profile = (
+            updated_dict["top_at"] >= through - 7 * DAY
+            and not is_rebound_gated_out(updated_dict, venue=venue)
+        )
+        await finish_snapshot(
+            conn,
+            updated_dict,
+            through,
+            previous_start=previous_start,
+            open_profile=open_profile,
+            venue=venue,
+            earliest=earliest,
+        )
+        new_bounds_out = {
+            "status": "open",
+            "start_at": start_at.isoformat(),
+            "start_price": start_price,
+            "extreme_at": merged_ext_at.isoformat(),
+            "extreme_price": merged_ext_p,
+            "low_at": None,
+            "low_price": None,
+            "end_at": None,
+            "end_reason": None,
+            "kind": kind,
+            "move_pct": move_pct,
+            "fall_pct": None,
+            "hours_up": hours_up,
+            "hours_down": None,
+        }
+    else:
+        low_at = _as_utc(next_cycle.get("low_at") or next_cycle["end_at"])
+        low_price = float(next_cycle["low_price"])
+        end_at = _as_utc(next_cycle["end_at"])
+        end_reason = next_cycle.get("end_reason") or cycle.get("end_reason")
+        evaluated_at = _as_utc(next_cycle.get("evaluated_at") or end_at)
+        fall_pct = 100.0 * (1.0 - low_price / merged_ext_p)
+        hours_down = (low_at - merged_ext_at) / HOUR
+        await conn.execute(
+            "UPDATE library_cycles "
+            "SET end_reason = $2, evaluated_at = $3, updated_at = now() "
+            "WHERE id = $1",
+            cycle["id"],
+            end_reason,
+            evaluated_at,
+        )
+        merged_bounds = {
+            "status": "complete",
+            "start_at": start_at.isoformat(),
+            "start_price": start_price,
+            "extreme_at": merged_ext_at.isoformat(),
+            "extreme_price": merged_ext_p,
+            "low_at": low_at.isoformat(),
+            "low_price": low_price,
+            "end_at": end_at.isoformat(),
+            "end_reason": end_reason,
+            "kind": kind,
+            "move_pct": move_pct,
+            "fall_pct": fall_pct,
+            "hours_up": hours_up,
+            "hours_down": hours_down,
+        }
+        updated_dict = await _apply_bounds_and_recompute(
+            conn,
+            cycle,
+            merged_bounds,
+            through,
+            venue=venue,
+            reset_analysis=True,
+        )
+        await _recompute_rebound_gate(conn, updated_dict)
+        new_bounds_out = merged_bounds
+
+    merge_meta = {
+        "merged_next_cycle_id": int(next_cycle["id"]),
+        "merged_next_old_bounds": next_old_bounds,
+        "old_evaluated_at": (
+            _as_utc(cycle["evaluated_at"]).isoformat()
+            if cycle.get("evaluated_at") is not None
+            else None
+        ),
+        "old_prior_high_close": cycle.get("prior_high_close"),
+        "old_breakout_at": (
+            _as_utc(cycle["breakout_at"]).isoformat()
+            if cycle.get("breakout_at") is not None
+            else None
+        ),
+        "merged_next_resolved_feedback_ids": sup_meta.get("resolved_feedback_ids", []),
+    }
+    return new_bounds_out, merge_meta
+
+
 async def apply_review_decision(
     db: Any,
     cycle_id: int,
@@ -1784,12 +2195,24 @@ async def apply_review_decision(
                 cycle_id,
             )
             # Guard against concurrent duplicate review (allow retry after 'error',
-            # unresolved user feedback re-review, or explicit targeted re-review).
+            # pre-completion merge_next, unresolved user feedback re-review, or
+            # explicit targeted re-review).
             if open_user_fb is None and not allow_rereview:
                 existing = await conn.fetchval(
-                    "SELECT 1 FROM library_cycle_reviews "
-                    "WHERE cycle_id = $1 AND verdict <> 'error'",
+                    "SELECT 1 FROM library_cycle_reviews r "
+                    "WHERE r.cycle_id = $1 "
+                    "AND r.verdict <> 'error' "
+                    "AND NOT ("
+                    "r.verdict = 'merge_next' "
+                    "AND ("
+                    "(r.new_bounds->>'status') = 'open' "
+                    "OR (r.new_bounds->>'end_at') IS NULL "
+                    "OR ($2::timestamptz IS NOT NULL "
+                    "AND r.reviewed_at < $2::timestamptz)"
+                    ")"
+                    ")",
                     cycle_id,
+                    cycle["end_at"],
                 )
                 if existing is not None:
                     await conn.execute(DELETE_CLAIM_SQL, cycle_id)
@@ -1836,35 +2259,57 @@ async def apply_review_decision(
             old_bounds = snapshot_bounds(cycle)
             raw_out: dict[str, Any] = dict(raw_payload)
             effective_result = result
+
+            def _user_flag_reject(orig_verdict: str) -> ValidationResult:
+                clean_note = sanitize_user_note(open_user_fb["note"])
+                override_reason = (
+                    f"用户标记划分有误（{clean_note[:120]}），复核未调整，按用户反馈拒绝"
+                    if clean_note
+                    else "用户标记划分有误，复核未调整，按用户反馈拒绝"
+                )
+                raw_out.update(
+                    {
+                        "user_feedback_override": True,
+                        "user_feedback_id": int(open_user_fb["id"]),
+                        "original_rereview_verdict": orig_verdict,
+                    }
+                )
+                return ValidationResult(
+                    True, "reject", "user_feedback", override_reason
+                )
+
+            merge_next_target: dict[str, Any] | None = None
             if open_user_fb is not None and effective_result.verdict != "error":
                 if not (
                     effective_result.valid
-                    and effective_result.verdict in ("adjust", "reject")
+                    and effective_result.verdict in ("adjust", "reject", "merge_next")
                     and (
                         effective_result.verdict != "adjust"
                         or bool(effective_result.new_bounds)
                     )
                 ):
-                    clean_note = sanitize_user_note(open_user_fb["note"])
-                    override_reason = (
-                        f"用户标记划分有误（{clean_note[:120]}），复核未调整，按用户反馈拒绝"
-                        if clean_note
-                        else "用户标记划分有误，复核未调整，按用户反馈拒绝"
+                    effective_result = _user_flag_reject(effective_result.verdict)
+                elif effective_result.verdict == "merge_next":
+                    merge_next_target = await _find_and_lock_merge_next(
+                        conn, cycle, effective_result.merge_next_cycle_id
                     )
-                    raw_out = {
-                        **raw_out,
-                        "user_feedback_override": True,
-                        "user_feedback_id": int(open_user_fb["id"]),
-                        "original_rereview_verdict": effective_result.verdict,
-                    }
-                    effective_result = ValidationResult(
-                        True, "reject", "user_feedback", override_reason
-                    )
+                    if merge_next_target is None:
+                        effective_result = _user_flag_reject("merge_next")
+            elif effective_result.verdict == "merge_next":
+                # merge_next is strictly restricted to open user flags.
+                effective_result = ValidationResult(
+                    False,
+                    "invalid",
+                    effective_result.error,
+                    effective_result.reason,
+                    validation_error="merge_next_requires_user_feedback",
+                )
 
             applied = effective_result.valid and effective_result.verdict in (
                 "keep",
                 "adjust",
                 "reject",
+                "merge_next",
             )
             new_bounds_out: dict[str, Any] | None = None
 
@@ -1873,6 +2318,14 @@ async def apply_review_decision(
                 await conn.execute(
                     "UPDATE library_cycle_reviews SET applied = FALSE "
                     "WHERE cycle_id = $1 AND applied IS TRUE",
+                    cycle_id,
+                )
+            elif applied:
+                # Clear prior open-merge applied flag once post-completion review lands.
+                await conn.execute(
+                    "UPDATE library_cycle_reviews SET applied = FALSE "
+                    "WHERE cycle_id = $1 AND applied IS TRUE "
+                    "AND verdict = 'merge_next'",
                     cycle_id,
                 )
 
@@ -1912,6 +2365,20 @@ async def apply_review_decision(
                     reset_analysis=True,
                 )
                 new_bounds_out = dict(effective_result.new_bounds)
+            elif (
+                effective_result.verdict == "merge_next"
+                and applied
+                and merge_next_target is not None
+            ):
+                new_bounds_out, merge_meta = await _apply_merge_next(
+                    conn,
+                    cycle,
+                    merge_next_target,
+                    through,
+                    now=now,
+                    venue=venue,
+                )
+                raw_out = {**raw_out, **merge_meta}
 
             review_row = await conn.fetchrow(
                 INSERT_REVIEW_SQL,
@@ -2123,13 +2590,21 @@ async def undo_review(
             old_bounds = json.loads(raw_old) if isinstance(raw_old, str) else raw_old
             if not old_bounds:
                 return None
-            info = {
+            raw_meta_val = rev["raw"]
+            raw_meta = (
+                json.loads(raw_meta_val)
+                if isinstance(raw_meta_val, str)
+                else (dict(raw_meta_val) if isinstance(raw_meta_val, Mapping) else {})
+            )
+            info: dict[str, Any] = {
                 "review_id": rev["id"],
                 "cycle_id": cycle["id"],
                 "symbol": cycle["symbol"],
                 "verdict": rev["verdict"],
                 "dry_run": dry_run,
             }
+            if rev["verdict"] == "merge_next" and raw_meta.get("merged_next_cycle_id"):
+                info["merged_next_cycle_id"] = int(raw_meta["merged_next_cycle_id"])
             if dry_run:
                 return info
 
@@ -2138,6 +2613,184 @@ async def undo_review(
                 "UPDATE library_cycle_reviews SET applied = FALSE WHERE id = $1",
                 rev["id"],
             )
+            if rev["verdict"] == "merge_next":
+                # 1) Restore this cycle FIRST (frees library_cycles_one_open if open).
+                old_end_at = (
+                    _as_utc(old_bounds["end_at"])
+                    if old_bounds.get("end_at") is not None
+                    else None
+                )
+                old_eval_at = (
+                    _as_utc(raw_meta["old_evaluated_at"])
+                    if raw_meta.get("old_evaluated_at") is not None
+                    else old_end_at
+                )
+                old_breakout = (
+                    _as_utc(raw_meta["old_breakout_at"])
+                    if raw_meta.get("old_breakout_at") is not None
+                    else None
+                )
+                restored_this = await conn.fetchrow(
+                    """
+                    UPDATE library_cycles
+                    SET status = $2,
+                        end_at = $3,
+                        end_reason = $4,
+                        evaluated_at = coalesce($5, evaluated_at),
+                        prior_high_close = $6,
+                        breakout_at = $7,
+                        updated_at = now()
+                    WHERE id = $1
+                    RETURNING *
+                    """,
+                    cycle["id"],
+                    old_status,
+                    old_end_at,
+                    old_bounds.get("end_reason"),
+                    old_eval_at,
+                    raw_meta.get("old_prior_high_close"),
+                    old_breakout,
+                )
+                if old_end_at is not None:
+                    await _apply_bounds_and_recompute(
+                        conn,
+                        restored_this,
+                        old_bounds,
+                        through,
+                        venue=venue,
+                        reset_analysis=False,
+                    )
+                await conn.execute(
+                    "DELETE FROM library_cycle_analyses "
+                    "WHERE cycle_id = $1 AND status IN ('pending', 'running')",
+                    cycle["id"],
+                )
+
+                # 2) Restore next cycle atomically in the same transaction.
+                next_id = raw_meta.get("merged_next_cycle_id")
+                next_old = raw_meta.get("merged_next_old_bounds")
+                if next_id is not None and isinstance(next_old, Mapping):
+                    next_row = await conn.fetchrow(
+                        "SELECT * FROM library_cycles WHERE id = $1 FOR UPDATE",
+                        int(next_id),
+                    )
+                    if next_row is not None:
+                        next_status = str(next_old.get("status") or "open")
+                        next_sources = list(next_old.get("sources") or ["detector"])
+                        next_start_at = _as_utc(next_old["start_at"])
+                        next_ext_at = _as_utc(next_old["extreme_at"])
+                        next_low_at = (
+                            _as_utc(next_old["low_at"])
+                            if next_old.get("low_at") is not None
+                            else None
+                        )
+                        next_end_at = (
+                            _as_utc(next_old["end_at"])
+                            if next_old.get("end_at") is not None
+                            else None
+                        )
+                        next_eval_at = (
+                            _as_utc(next_old["evaluated_at"])
+                            if next_old.get("evaluated_at") is not None
+                            else None
+                        )
+                        next_breakout = (
+                            _as_utc(next_old["breakout_at"])
+                            if next_old.get("breakout_at") is not None
+                            else None
+                        )
+                        restored_next = await conn.fetchrow(
+                            """
+                            UPDATE library_cycles
+                            SET status = $2,
+                                sources = $3,
+                                start_at = $4,
+                                start_price = $5,
+                                extreme_at = $6,
+                                extreme_price = $7,
+                                low_at = $8,
+                                low_price = $9,
+                                end_at = $10,
+                                end_reason = $11,
+                                evaluated_at = $12,
+                                kind = $13,
+                                move_pct = $14,
+                                fall_pct = $15,
+                                hours_up = $16,
+                                hours_down = $17,
+                                prior_high_close = $18,
+                                breakout_at = $19,
+                                updated_at = now()
+                            WHERE id = $1
+                            RETURNING *
+                            """,
+                            int(next_id),
+                            next_status,
+                            next_sources,
+                            next_start_at,
+                            float(next_old["start_price"]),
+                            next_ext_at,
+                            float(next_old["extreme_price"]),
+                            next_low_at,
+                            float(next_old["low_price"])
+                            if next_old.get("low_price") is not None
+                            else None,
+                            next_end_at,
+                            next_old.get("end_reason"),
+                            next_eval_at,
+                            str(next_old.get("kind") or next_row["kind"]),
+                            float(next_old["move_pct"])
+                            if next_old.get("move_pct") is not None
+                            else None,
+                            float(next_old["fall_pct"])
+                            if next_old.get("fall_pct") is not None
+                            else None,
+                            float(next_old["hours_up"])
+                            if next_old.get("hours_up") is not None
+                            else None,
+                            float(next_old["hours_down"])
+                            if next_old.get("hours_down") is not None
+                            else None,
+                            next_old.get("prior_high_close"),
+                            next_breakout,
+                        )
+                        if next_status == "complete" and next_end_at is not None:
+                            await _apply_bounds_and_recompute(
+                                conn,
+                                restored_next,
+                                next_old,
+                                through,
+                                venue=venue,
+                                reset_analysis=False,
+                            )
+                        else:
+                            earliest = (
+                                await earliest_hours(conn, [restored_next["symbol"]])
+                            ).get(restored_next["symbol"])
+                            open_profile = (
+                                restored_next["top_at"] >= through - 7 * DAY
+                                and not is_rebound_gated_out(
+                                    restored_next, venue=venue
+                                )
+                            )
+                            await finish_snapshot(
+                                conn,
+                                restored_next,
+                                through,
+                                open_profile=open_profile,
+                                venue=venue,
+                                earliest=earliest,
+                            )
+                        fb_ids = raw_meta.get("merged_next_resolved_feedback_ids")
+                        if isinstance(fb_ids, list) and fb_ids:
+                            await conn.execute(
+                                "UPDATE library_cycle_feedback "
+                                "SET resolved_at = NULL, resolution_note = NULL "
+                                "WHERE id = ANY($1::bigint[])",
+                                [int(fid) for fid in fb_ids],
+                            )
+                return info
+
             await conn.execute(
                 "UPDATE library_cycles SET status = $2, updated_at = now() "
                 "WHERE id = $1",
@@ -2170,6 +2823,10 @@ async def _load_cycle_context(
     start_utc = _as_utc(cycle["start_at"])
     nb_lo = start_utc - PRIOR_BAR_PAD
     bar_lo = start_utc - max(CONTEXT_LOOKBACK, PRIOR_BAR_PAD)
+    nb_hi = max(
+        _as_utc(cycle["top_at"]) + MAX_END_AFTER_TOP,
+        _as_utc(cycle["end_at"]) + MERGE_NEXT_MAX_GAP,
+    )
     nb_rows = [
         dict(r)
         for r in await conn.fetch(
@@ -2177,7 +2834,7 @@ async def _load_cycle_context(
             cycle["symbol"],
             cycle["id"],
             nb_lo,
-            _as_utc(cycle["top_at"]) + MAX_END_AFTER_TOP,
+            nb_hi,
         )
     ]
     bar_hi = min(now_utc, _as_utc(cycle["end_at"]) + WINDOW_PAD)
@@ -2241,6 +2898,7 @@ def _serialize_validation_result(res: ValidationResult) -> dict[str, Any]:
         ),
         "validation_error": res.validation_error,
         "downgraded_immaterial": res.downgraded_immaterial,
+        "merge_next_cycle_id": res.merge_next_cycle_id,
     }
 
 
@@ -2265,6 +2923,11 @@ def _deserialize_validation_result(raw: Mapping[str, Any]) -> ValidationResult:
             else None
         ),
         downgraded_immaterial=bool(raw.get("downgraded_immaterial")),
+        merge_next_cycle_id=(
+            int(raw["merge_next_cycle_id"])
+            if raw.get("merge_next_cycle_id") is not None
+            else None
+        ),
     )
 
 
@@ -2425,10 +3088,25 @@ async def apply_exported_responses(
             cycle_row = await conn.fetchrow(
                 "SELECT * FROM library_cycles WHERE id = $1", cycle_id
             )
-            existing_non_err = await conn.fetchval(
-                "SELECT 1 FROM library_cycle_reviews "
-                "WHERE cycle_id = $1 AND verdict <> 'error'",
-                cycle_id,
+            existing_non_err = (
+                await conn.fetchval(
+                    "SELECT 1 FROM library_cycle_reviews r "
+                    "WHERE r.cycle_id = $1 "
+                    "AND r.verdict <> 'error' "
+                    "AND NOT ("
+                    "r.verdict = 'merge_next' "
+                    "AND ("
+                    "(r.new_bounds->>'status') = 'open' "
+                    "OR (r.new_bounds->>'end_at') IS NULL "
+                    "OR ($2::timestamptz IS NOT NULL "
+                    "AND r.reviewed_at < $2::timestamptz)"
+                    ")"
+                    ")",
+                    cycle_id,
+                    cycle_row["end_at"],
+                )
+                if cycle_row is not None
+                else None
             )
             has_open_user_fb = await conn.fetchval(
                 "SELECT 1 FROM library_cycle_feedback "
@@ -2515,7 +3193,15 @@ async def apply_exported_responses(
             ),
         }
         resp = item.get("response")
-        res = validate_and_snap_verdict(cycle, resp, pivots, bars, nb_rows, now=now_utc)
+        res = validate_and_snap_verdict(
+            cycle,
+            resp,
+            pivots,
+            bars,
+            nb_rows,
+            now=now_utc,
+            has_open_user_feedback=bool(has_open_user_fb),
+        )
         calls.append(
             {
                 "response": resp,

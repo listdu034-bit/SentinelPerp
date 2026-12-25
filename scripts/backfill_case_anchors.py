@@ -57,6 +57,7 @@ SELECT id, symbol, direction, status, start_at, start_price, trigger_at,
        extreme_at, extreme_price, end_at, end_reason, evaluated_at
 FROM library_cycles
 WHERE direction = 'up'
+  AND status <> 'superseded'
   AND coalesce(end_reason, '') <> 'unverified'
   AND symbol <> ALL($1::text[])
   AND trigger_at >= $2
@@ -71,6 +72,7 @@ SELECT id, symbol, direction, status, start_at, start_price, trigger_at,
        prior_high_close, breakout_at
 FROM library_cycles
 WHERE direction = 'up'
+  AND status <> 'superseded'
   AND coalesce(end_reason, '') <> 'unverified'
   AND symbol <> ALL($1::text[])
   AND trigger_at >= $2

@@ -31,7 +31,9 @@ SNAPSHOT_TAIL = 48 * HOUR
 CASE_MIN_WINDOW = 7 * DAY
 REBOUND_LOOKBACK = 7 * DAY
 REBOUND_MIN_PRIOR_BARS = 72
-FIELDS = tuple(field.name for field in fields(Cycle) if field.name != "id")
+FIELDS = tuple(
+    field.name for field in fields(Cycle) if field.name not in ("id", "below_count")
+)
 VALUE_COLUMNS = (
     *FIELDS,
     "kind",
@@ -57,11 +59,12 @@ WHERE id=${len(VALUE_COLUMNS) + 1}
 RETURNING *
 """
 _BINANCE_REVIEW_GUARD = (
-    "library_cycles.status <> 'rejected' "
+    "(library_cycles.status = 'open' "
+    "OR (library_cycles.status NOT IN ('rejected', 'superseded') "
     "AND NOT EXISTS ("
     "SELECT 1 FROM library_cycle_reviews r "
     "WHERE r.cycle_id = library_cycles.id AND r.applied IS TRUE"
-    ")"
+    ")))"
 )
 BINANCE_UPSERT = f"""
 INSERT INTO library_cycles ({NAMES}, sources)
@@ -111,7 +114,11 @@ ORDER BY trigger_at, id
 BINANCE_EARLIEST_CTE_SQL = """
 earliest_by_sym AS (
     SELECT s.symbol, fh.earliest
-    FROM (SELECT DISTINCT symbol FROM library_cycles WHERE direction = 'up') s
+    FROM (
+        SELECT DISTINCT symbol
+        FROM library_cycles
+        WHERE direction = 'up' AND status <> 'superseded'
+    ) s
     LEFT JOIN LATERAL (
         SELECT min(hour) AS earliest
         FROM feature_hourly
@@ -378,6 +385,109 @@ async def append_snapshots(
     return statements + ref_statements
 
 
+async def supersede_cycle(
+    db,
+    cycle_id: int,
+    *,
+    reason: str = "superseded by re-detection",
+    now: datetime | None = None,
+) -> dict[str, Any] | None:
+    """Mark a cycle superseded without deleting it, cancelling active side effects."""
+    as_of = now or datetime.now(timezone.utc)
+    row = await db.fetchrow(
+        """
+        UPDATE library_cycles
+        SET status = 'superseded',
+            sources = array_replace(sources, 'detector', 'superseded_detector'),
+            end_at = coalesce(end_at, evaluated_at, trigger_at),
+            updated_at = now()
+        WHERE id = $1
+        RETURNING *
+        """,
+        cycle_id,
+    )
+    if row is None:
+        return None
+
+    reviews_unapplied = 0
+    if await db.fetchval("SELECT to_regclass('library_cycle_reviews') IS NOT NULL"):
+        res = await db.execute(
+            "UPDATE library_cycle_reviews SET applied = FALSE "
+            "WHERE cycle_id = $1 AND applied IS TRUE",
+            cycle_id,
+        )
+        reviews_unapplied = int(res.rsplit(" ", 1)[1])
+
+    if await db.fetchval(
+        "SELECT to_regclass('library_cycle_review_claims') IS NOT NULL"
+    ):
+        await db.execute(
+            "DELETE FROM library_cycle_review_claims WHERE cycle_id = $1",
+            cycle_id,
+        )
+
+    analyses_cancelled = 0
+    if await db.fetchval("SELECT to_regclass('library_cycle_analyses') IS NOT NULL"):
+        res = await db.execute(
+            "DELETE FROM library_cycle_analyses "
+            "WHERE cycle_id = $1 AND status IN ('pending', 'running')",
+            cycle_id,
+        )
+        analyses_cancelled = int(res.rsplit(" ", 1)[1])
+
+    if await db.fetchval("SELECT to_regclass('cycle_watch_squeeze') IS NOT NULL"):
+        await db.execute(
+            "UPDATE cycle_watch_squeeze "
+            "SET off_at = coalesce(off_at, $2), updated_at = $2 "
+            "WHERE cycle_id = $1 AND off_at IS NULL",
+            cycle_id,
+            as_of,
+        )
+
+    if await db.fetchval("SELECT to_regclass('cycle_watch_rocket') IS NOT NULL"):
+        await db.execute(
+            "DELETE FROM cycle_watch_rocket "
+            "WHERE cycle_id = $1 AND status = 'pending'",
+            cycle_id,
+        )
+
+    if await db.fetchval("SELECT to_regclass('cycle_type_events') IS NOT NULL"):
+        await db.execute(
+            "UPDATE cycle_type_events "
+            "SET cleared_at = coalesce(cleared_at, $2), "
+            "    clear_reason = coalesce(clear_reason, 'cycle_end') "
+            "WHERE cycle_id = $1 AND cleared_at IS NULL",
+            cycle_id,
+            as_of,
+        )
+
+    resolved_feedback_ids: list[int] = []
+    if await db.fetchval("SELECT to_regclass('library_cycle_feedback') IS NOT NULL"):
+        fb_rows = await db.fetch(
+            """
+            UPDATE library_cycle_feedback
+            SET resolved_at = $2,
+                resolved_review_id = NULL,
+                resolution_note = $3
+            WHERE cycle_id = $1
+              AND source = 'user'
+              AND resolved_at IS NULL
+            RETURNING id
+            """,
+            cycle_id,
+            as_of,
+            reason,
+        )
+        resolved_feedback_ids = [int(r["id"]) for r in fb_rows]
+
+    return {
+        "cycle_id": int(cycle_id),
+        "reviews_unapplied": reviews_unapplied,
+        "analyses_cancelled": analyses_cancelled,
+        "resolved_feedback_ids": resolved_feedback_ids,
+    }
+
+
 async def save(db, cycle, *, venue: str = "okx"):
     values = tuple(getattr(cycle, column) for column in VALUE_COLUMNS)
     if cycle.id is not None:
@@ -478,7 +588,9 @@ async def finish_snapshot(
                             "SELECT EXISTS("
                             "SELECT 1 FROM library_cycle_reviews r "
                             "WHERE r.cycle_id = $1 AND r.applied IS TRUE "
-                            "AND r.verdict IN ('keep', 'adjust')"
+                            "AND (r.verdict IN ('keep', 'adjust') "
+                            "OR (r.verdict = 'merge_next' "
+                            "AND (r.new_bounds->>'end_at') IS NOT NULL))"
                             ")",
                             cycle["id"],
                         )
@@ -643,7 +755,8 @@ async def run(db, now, *, venue: str = "okx"):
         ]
     )
     closed_rows = await db.fetch(
-        "SELECT * FROM library_cycles WHERE direction='up' AND status<>'open' "
+        "SELECT * FROM library_cycles WHERE direction='up' "
+        "AND status NOT IN ('open', 'superseded') "
         "AND coalesce(evaluated_at,end_at) >= $1 "
         "AND (status='rejected' OR end_reason IS DISTINCT FROM 'unverified') "
         "ORDER BY trigger_at, id",

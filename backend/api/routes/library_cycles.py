@@ -207,7 +207,7 @@ WITH completed AS (
                WHERE status='open' AND top_at < now() - interval '72 hours'
            ) AS topped_over_72h,
            count(*) FILTER (WHERE end_reason='stale') AS stale
-    FROM library_cycles WHERE direction='up'
+    FROM library_cycles WHERE direction='up' AND status <> 'superseded'
 )
 SELECT to_jsonb(overall) || jsonb_build_object(
     'by_rise', (SELECT jsonb_agg(to_jsonb(g) - 'rank' ORDER BY rank)
@@ -234,7 +234,10 @@ _BINANCE_REVIEWED_SQL = (
     "SELECT 1 FROM library_cycle_reviews r "
     "WHERE r.cycle_id = c.id "
     "AND r.applied IS TRUE "
-    "AND r.verdict IN ('keep', 'adjust')"
+    "AND ("
+    "r.verdict IN ('keep', 'adjust') "
+    "OR (r.verdict = 'merge_next' AND (r.new_bounds->>'end_at') IS NOT NULL)"
+    ")"
     ")"
 )
 _BINANCE_NOT_USER_FLAGGED_SQL = (
@@ -260,6 +263,7 @@ windowed AS (
     LEFT JOIN earliest_by_sym e ON e.symbol = c.symbol
     {_BINANCE_WIN_JOINS}
     WHERE c.direction = 'up'
+      AND c.status <> 'superseded'
 ), completed AS (
     SELECT rise_pct, fall_pct, hours_up, hours_down, end_reason, type
     FROM windowed

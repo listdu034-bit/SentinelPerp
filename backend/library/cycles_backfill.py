@@ -10,7 +10,8 @@ import argparse
 import asyncio
 import json
 import os
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from itertools import batched, groupby
 from time import perf_counter
@@ -37,14 +38,17 @@ from backend.library.cycles import (
     feature_columns,
     final_minute,
     finish_snapshot,
+    is_rebound_gated_out,
     merged_windows,
     minute_columns,
     save,
     snapshot_windows,
+    supersede_cycle,
 )
 
 BATCH_SIZE = 25
 BINANCE_DEFAULT_START = datetime(2026, 11, 5, 0, 0, tzinfo=timezone.utc)
+STATUS_ORDER = ("open", "complete", "abandoned", "rejected", "superseded")
 BINANCE_REPLACE_TABLES = (
     "case_signals",
     "case_anchors",
@@ -82,14 +86,28 @@ ORDER BY c.bottom_at, c.id
 """
 
 
-async def history(db, end, *, start=None, venue: str = "okx"):
+async def history(db, end, *, start=None, venue: str = "okx", symbols=None):
     oldest = await db.fetchval("SELECT min(hour) FROM feature_hourly")
     if oldest is None:
         return
     read_from = (
         max(oldest, start - BASE_HOURS * MINUTE * 60) if start is not None else oldest
     )
-    names = await db.fetch("SELECT DISTINCT symbol FROM feature_hourly ORDER BY symbol")
+    if symbols is not None:
+        symbol_list = sorted(set(symbols))
+        names = (
+            await db.fetch(
+                "SELECT DISTINCT symbol FROM feature_hourly "
+                "WHERE symbol = ANY($1::text[]) ORDER BY symbol",
+                symbol_list,
+            )
+            if symbol_list
+            else []
+        )
+    else:
+        names = await db.fetch(
+            "SELECT DISTINCT symbol FROM feature_hourly ORDER BY symbol"
+        )
     # Bound memory by one symbol, even when the permanent history grows.
     for batch in batched((row["symbol"] for row in names), 1):
         hours = await db.fetch(HOURS_SQL, batch, read_from, end)
@@ -127,7 +145,8 @@ async def plan(db, end, *, replace=False, start=None, venue: str = "okx"):
         if replace
         else await db.fetch(
             "SELECT * FROM library_cycles "
-            "WHERE direction='up' AND 'detector'=ANY(sources)"
+            "WHERE direction='up' AND 'detector'=ANY(sources) "
+            "AND status <> 'superseded'"
         )
     )
     exact = {(row["symbol"], row["trigger_at"]): row for row in stored}
@@ -571,6 +590,7 @@ async def backfill_rebound_gate(
                prior_high_close, breakout_at
         FROM library_cycles
         WHERE direction = 'up'
+          AND status <> 'superseded'
         ORDER BY symbol, id
         """
     )
@@ -780,7 +800,7 @@ async def backfill(
             status: sum(
                 count for (_, _, state), count in counts.items() if state == status
             )
-            for status in ("open", "complete", "abandoned", "rejected")
+            for status in STATUS_ORDER
         },
         "counts": [
             {"direction": direction, "kind": kind, "status": status, "count": count}
@@ -809,8 +829,7 @@ async def backfill(
             )
             by_status = {row["status"]: int(row["cnt"]) for row in db_counts}
             result["counts_by_status"] = {
-                status: by_status.get(status, 0)
-                for status in ("open", "complete", "abandoned", "rejected")
+                status: by_status.get(status, 0) for status in STATUS_ORDER
             }
     else:
         result["minutes_to_copy"] = minutes
@@ -876,6 +895,324 @@ async def backfill(
     return result
 
 
+def parse_symbols(raw: str | None) -> list[str] | None:
+    """Parse comma-separated symbol list preserving order without duplicates."""
+    if raw is None:
+        return None
+    symbols: list[str] = []
+    seen: set[str] = set()
+    for part in raw.split(","):
+        sym = part.strip()
+        if not sym:
+            continue
+        if sym not in seen:
+            seen.add(sym)
+            symbols.append(sym)
+    if not symbols:
+        raise ValueError("at least one symbol is required for --symbols")
+    return symbols
+
+
+def _cycle_key(item):
+    if isinstance(item, Mapping):
+        return (
+            item["trigger_at"],
+            item["start_at"],
+            item["extreme_at"],
+            item["end_at"],
+        )
+    return (item.trigger_at, item.start_at, item.extreme_at, item.end_at)
+
+
+def _cycle_summary(item) -> dict:
+    if isinstance(item, Mapping):
+        return {
+            "id": int(item["id"]) if item.get("id") is not None else None,
+            "symbol": item["symbol"],
+            "status": item["status"],
+            "start_at": item["start_at"].isoformat(),
+            "start_price": float(item["start_price"]),
+            "trigger_at": item["trigger_at"].isoformat(),
+            "extreme_at": item["extreme_at"].isoformat(),
+            "extreme_price": float(item["extreme_price"]),
+            "end_at": (
+                item["end_at"].isoformat() if item["end_at"] is not None else None
+            ),
+            "end_reason": item.get("end_reason"),
+        }
+    return {
+        "id": item.id,
+        "symbol": item.symbol,
+        "status": item.status,
+        "start_at": item.start_at.isoformat(),
+        "start_price": float(item.start_price),
+        "trigger_at": item.trigger_at.isoformat(),
+        "extreme_at": item.extreme_at.isoformat(),
+        "extreme_price": float(item.extreme_price),
+        "end_at": item.end_at.isoformat() if item.end_at is not None else None,
+        "end_reason": item.end_reason,
+    }
+
+
+async def redetect_symbols(
+    db,
+    now,
+    symbols: Sequence[str],
+    *,
+    apply: bool = False,
+    venue: str = "binance",
+    start=None,
+) -> dict:
+    """Targeted Binance re-detection for specific symbols, superseding changed rows.
+
+    A new cycle with identical (trigger_at, start_at, extreme_at, end_at) keeps its
+    existing row id, reviews, and feedback. Any changed/removed old row is marked
+    status='superseded' (not deleted) and new rows are inserted with minute copies,
+    rebound gate, and profile. Does NOT reapply stored reviews to changed cycles.
+    """
+    if venue != "binance":
+        raise ValueError("redetect_symbols is only allowed for venue='binance'")
+    await _assert_binance_schema(db)
+    symbol_list = list(dict.fromkeys(s.strip() for s in symbols if s.strip()))
+    if not symbol_list:
+        raise ValueError("at least one symbol is required")
+
+    began = perf_counter()
+    through = final_minute(now)
+    end = floor_hour(through + MINUTE)
+
+    per_symbol_plans = []
+    async with db.transaction(isolation="repeatable_read", readonly=True):
+        oldest = await db.fetchval("SELECT min(hour) FROM feature_hourly")
+        read_from = (
+            max(oldest, start - BASE_HOURS * HOUR)
+            if (oldest is not None and start is not None)
+            else oldest
+        )
+        for sym in symbol_list:
+            old_rows = [
+                dict(r)
+                for r in await db.fetch(
+                    "SELECT * FROM library_cycles "
+                    "WHERE symbol = $1 AND direction = 'up' "
+                    "AND 'detector' = ANY(sources) "
+                    "AND status <> 'superseded' "
+                    "ORDER BY trigger_at, id",
+                    sym,
+                )
+            ]
+            detected = []
+            if read_from is not None:
+                hours = await db.fetch(HOURS_SQL, [sym], read_from, end)
+                detected = list(
+                    detect(
+                        sym,
+                        hours,
+                        start=start,
+                        use_base_trigger=False,
+                        rt_tail=ROUND_TRIP_TAIL,
+                        split_on_new_high=True,
+                    )
+                )
+            existing_by_key: dict[tuple, deque[dict]] = defaultdict(deque)
+            for row in old_rows:
+                existing_by_key[_cycle_key(row)].append(row)
+
+            kept_rows = []
+            new_to_insert = []
+            for cycle in detected:
+                bucket = existing_by_key.get(_cycle_key(cycle))
+                if bucket:
+                    kept_rows.append(bucket.popleft())
+                else:
+                    new_to_insert.append(cycle)
+
+            old_to_supersede = sorted(
+                (row for bucket in existing_by_key.values() for row in bucket),
+                key=lambda r: (r["trigger_at"], r["id"]),
+            )
+            per_symbol_plans.append(
+                {
+                    "symbol": sym,
+                    "old_rows": old_rows,
+                    "detected": detected,
+                    "kept_rows": kept_rows,
+                    "old_to_supersede": old_to_supersede,
+                    "new_to_insert": new_to_insert,
+                }
+            )
+
+    own_copied = 0
+    refs_copied = 0
+    per_symbol_report = []
+
+    if apply:
+        columns = await minute_columns(db)
+        earliest_by_symbol = await earliest_hours(db, symbol_list)
+        existing_ref_rows = await db.fetch(
+            "SELECT symbol, status, start_at, end_at, extreme_at, snapshot_through "
+            "FROM library_cycles WHERE snapshot_through IS NOT NULL"
+        )
+        known_earliest = dict(earliest_by_symbol)
+        missing_syms = {
+            r["symbol"] for r in existing_ref_rows if r["symbol"] not in known_earliest
+        }
+        if missing_syms:
+            known_earliest.update(await earliest_hours(db, missing_syms))
+        reference_coverage = merged_windows(
+            [
+                (
+                    coverage(
+                        row,
+                        row["snapshot_through"],
+                        venue=venue,
+                        earliest=known_earliest.get(row["symbol"]),
+                    )[0],
+                    row["snapshot_through"],
+                )
+                for row in existing_ref_rows
+            ]
+        )
+
+        for sym_plan in per_symbol_plans:
+            sym = sym_plan["symbol"]
+            to_supersede = sym_plan["old_to_supersede"]
+            to_insert = sym_plan["new_to_insert"]
+            superseded_ids: list[int] = []
+            inserted_ids: list[int] = []
+
+            if to_supersede or to_insert:
+                async with db.transaction():
+                    await db.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+                    for old_row in to_supersede:
+                        await supersede_cycle(
+                            db,
+                            int(old_row["id"]),
+                            reason="superseded by re-detection",
+                            now=now,
+                        )
+                        superseded_ids.append(int(old_row["id"]))
+
+                    saved_rows = []
+                    for cycle in to_insert:
+                        cycle.id = None
+                        saved = await save(db, cycle, venue=venue)
+                        if saved is not None:
+                            saved_rows.append(saved)
+
+                    if saved_rows:
+                        updated_by_id = await _populate_rebound_gate(db, saved_rows)
+                        saved_rows = [
+                            updated_by_id.get(s["id"], s) for s in saved_rows
+                        ]
+                        earliest = known_earliest.get(sym)
+                        ref_windows = []
+                        for saved in saved_rows:
+                            inserted_ids.append(int(saved["id"]))
+                            windows = snapshot_windows(
+                                saved,
+                                through,
+                                venue=venue,
+                                earliest=earliest,
+                            )
+                            ref_windows.extend(windows)
+                            if saved["symbol"] not in REFERENCES and windows:
+                                own, _ = await copy_minutes(
+                                    db,
+                                    [
+                                        (saved["id"], saved["symbol"], lo, hi)
+                                        for lo, hi in windows
+                                    ],
+                                    columns,
+                                    references=False,
+                                )
+                                own_copied += own
+                        if ref_windows:
+                            copied, _ = await copy_reference_windows(
+                                db,
+                                uncovered_windows(ref_windows, reference_coverage),
+                                columns,
+                            )
+                            refs_copied += copied
+                            reference_coverage = merged_windows(
+                                [*reference_coverage, *ref_windows]
+                            )
+                        for saved in saved_rows:
+                            open_profile = (
+                                saved["status"] == "open"
+                                and saved["top_at"] >= through - 7 * DAY
+                                and not is_rebound_gated_out(saved, venue=venue)
+                            )
+                            await finish_snapshot(
+                                db,
+                                saved,
+                                through,
+                                open_profile=open_profile,
+                                venue=venue,
+                                earliest=earliest,
+                            )
+
+            per_symbol_report.append(
+                {
+                    "symbol": sym,
+                    "changed": bool(to_supersede or to_insert),
+                    "kept": [_cycle_summary(r) for r in sym_plan["kept_rows"]],
+                    "old_to_supersede": [_cycle_summary(r) for r in to_supersede],
+                    "new_to_insert": [_cycle_summary(c) for c in to_insert],
+                    "superseded_ids": superseded_ids,
+                    "inserted_ids": inserted_ids,
+                }
+            )
+    else:
+        for sym_plan in per_symbol_plans:
+            to_supersede = sym_plan["old_to_supersede"]
+            to_insert = sym_plan["new_to_insert"]
+            per_symbol_report.append(
+                {
+                    "symbol": sym_plan["symbol"],
+                    "changed": bool(to_supersede or to_insert),
+                    "kept": [_cycle_summary(r) for r in sym_plan["kept_rows"]],
+                    "old_to_supersede": [_cycle_summary(r) for r in to_supersede],
+                    "new_to_insert": [_cycle_summary(c) for c in to_insert],
+                }
+            )
+
+    db_counts = await db.fetch(
+        "SELECT status, count(*) AS cnt FROM library_cycles "
+        "WHERE direction='up' GROUP BY status"
+    )
+    by_status = {row["status"]: int(row["cnt"]) for row in db_counts}
+
+    return {
+        "mode": "apply" if apply else "dry-run",
+        "venue": venue,
+        "start": start.isoformat() if start is not None else None,
+        "symbols": symbol_list,
+        "totals": {
+            "kept": sum(len(s["kept"]) for s in per_symbol_report),
+            "superseded": sum(len(s["old_to_supersede"]) for s in per_symbol_report),
+            "inserted": sum(len(s["new_to_insert"]) for s in per_symbol_report),
+            "changed_symbols": sum(1 for s in per_symbol_report if s["changed"]),
+        },
+        "per_symbol": per_symbol_report,
+        "counts_by_status": {
+            status: by_status.get(status, 0) for status in STATUS_ORDER
+        },
+        **(
+            {
+                "minutes_copied": {
+                    "cycle_symbol_rows": own_copied,
+                    "shared_reference_rows": refs_copied,
+                    "total_rows": own_copied + refs_copied,
+                }
+            }
+            if apply
+            else {}
+        ),
+        "seconds": round(perf_counter() - began, 3),
+    }
+
+
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="persist the backfill")
@@ -906,6 +1243,12 @@ def arguments(argv=None):
         "binance, oldest available hour on okx)",
     )
     parser.add_argument(
+        "--symbols",
+        default=None,
+        help="comma-separated Binance symbols for targeted re-detection "
+        "(supersedes changed rows and keeps identical rows; dry-run unless --apply)",
+    )
+    parser.add_argument(
         "--backfill-rebound-gate",
         action="store_true",
         help="backfill prior_high_close and breakout_at on existing Binance "
@@ -915,9 +1258,24 @@ def arguments(argv=None):
     if args.backfill_rebound_gate:
         if args.venue != "binance":
             parser.error("--backfill-rebound-gate is only allowed with --venue binance")
+        if args.symbols is not None:
+            parser.error("--backfill-rebound-gate cannot be combined with --symbols")
         args.replace = False
         args.start_dt = None
+        args.symbol_list = None
         return args
+    if args.symbols is not None:
+        if args.venue != "binance":
+            parser.error("--symbols is only allowed with --venue binance")
+        if args.replace is True:
+            parser.error("--symbols cannot be combined with --replace")
+        try:
+            args.symbol_list = parse_symbols(args.symbols)
+        except ValueError as exc:
+            parser.error(str(exc))
+        args.replace = False
+    else:
+        args.symbol_list = None
     if args.replace is None:
         args.replace = args.venue == "binance"
     if args.replace and args.venue != "binance":
@@ -943,6 +1301,15 @@ async def main(argv=None):
         if args.backfill_rebound_gate:
             payload = await backfill_rebound_gate(
                 db, apply=args.apply, venue=args.venue
+            )
+        elif args.symbol_list is not None:
+            payload = await redetect_symbols(
+                db,
+                datetime.now(timezone.utc),
+                args.symbol_list,
+                apply=args.apply,
+                venue=args.venue,
+                start=args.start_dt,
             )
         else:
             payload = await backfill(

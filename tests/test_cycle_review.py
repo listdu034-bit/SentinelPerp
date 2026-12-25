@@ -155,7 +155,8 @@ def test_build_review_prompt_causal_cutoff_neighbours_and_crash_wick_rule():
     assert "7 日收盘新高" in SYSTEM_PROMPT
     assert "rebound" in SYSTEM_PROMPT
     assert "起涨前 8–30 天" in SYSTEM_PROMPT
-    assert cycle_review.PROMPT_VERSION == "cycle-review-v6"
+    assert "merge_next" in SYSTEM_PROMPT
+    assert cycle_review.PROMPT_VERSION == "cycle-review-v7"
     assert len(pivots) >= 3
 
     # Prompt v3 wick markers on both L and H wick pivots, including the 1.05x
@@ -1357,6 +1358,7 @@ async def test_host_claude_helper_command_parsing_and_limit_detection(tmp_path):
     spec.loader.exec_module(helper)
 
     assert helper.VERDICT_JSON_SCHEMA == cycle_review.VERDICT_JSON_SCHEMA
+    assert "merge_next" in helper.VERDICT_JSON_SCHEMA["properties"]["verdict"]["enum"]
     assert cycle_review.CLAIM_LEASE_DURATION == timedelta(minutes=30)
     cmd = helper.build_claude_command(
         claude_bin="/root/.local/bin/claude",
@@ -3730,7 +3732,7 @@ async def test_recheck_scans_applied_adjust_for_rebound_and_apply_exported_rebou
     #    s_exp with error='rebound' even when host Claude responds keep.
     exported = await cycle_review.export_review_tasks(conn, 10, now=now)
     assert [e["cycle_id"] for e in exported] == [c_exp["id"]]
-    assert exported[0]["prompt_version"] == "cycle-review-v6"
+    assert exported[0]["prompt_version"] == "cycle-review-v7"
     res_exp = await cycle_review.apply_exported_responses(
         conn,
         [
@@ -4091,7 +4093,7 @@ async def test_load_cycle_context_reads_30d_bars_and_keeps_neighbours_window(rev
 
     exported = await cycle_review.export_review_tasks(conn, 5, now=now)
     target_exp = next(e for e in exported if e["cycle_id"] == target["id"])
-    assert target_exp["prompt_version"] == "cycle-review-v6"
+    assert target_exp["prompt_version"] == "cycle-review-v7"
     assert (
         "起涨前 8–30 天背景，4 小时 K 线，只作背景，不得把起点挪到这里"
         in target_exp["user_prompt"]
@@ -4306,7 +4308,7 @@ async def test_export_and_apply_targeted_cycle_ids_rereview(rev_db):
         conn, 10, cycle_ids=[c_bounce["id"], c_pump["id"]], now=now
     )
     assert [e["cycle_id"] for e in exported] == [c_bounce["id"], c_pump["id"]]
-    assert all(e["prompt_version"] == "cycle-review-v6" for e in exported)
+    assert all(e["prompt_version"] == "cycle-review-v7" for e in exported)
     assert all(e["is_rereview"] is True for e in exported)
     assert (
         "14-day prior high close 156 is 20% above this cycle's top"
@@ -4368,7 +4370,7 @@ async def test_export_and_apply_targeted_cycle_ids_rereview(rev_db):
         )
         assert [(r["verdict"], r["prompt_version"], r["applied"]) for r in revs] == [
             ("keep", "cycle-review-v5", False),
-            (expected_verdict, "cycle-review-v6", True),
+            (expected_verdict, "cycle-review-v7", True),
         ]
     assert (
         await conn.fetchval(
@@ -4378,3 +4380,452 @@ async def test_export_and_apply_targeted_cycle_ids_rereview(rev_db):
         )
         == 0
     )
+
+
+def test_binding_user_flag_prompt_and_merge_next_validation():
+    """Part C unit: binding prompt, superseded filter, and merge_next guardrails."""
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    bars = _wave_bars(t0)
+    cyc = _sample_cycle(t0)
+    next_open = {
+        "id": 102,
+        "symbol": "TEST-USDT-SWAP",
+        "status": "open",
+        "start_at": t0 + 24 * HOUR,
+        "start_price": 110.0,
+        "trigger_at": t0 + 30 * HOUR,
+        "extreme_at": t0 + 36 * HOUR,
+        "extreme_price": 195.0,
+        "top_at": t0 + 36 * HOUR,
+        "top_price": 195.0,
+        "low_at": None,
+        "low_price": None,
+        "end_at": None,
+    }
+    superseded_nb = {
+        "id": 103,
+        "symbol": "TEST-USDT-SWAP",
+        "status": "superseded",
+        "start_at": t0 + 24 * HOUR,
+        "start_price": 108.0,
+        "trigger_at": t0 + 28 * HOUR,
+        "extreme_at": t0 + 32 * HOUR,
+        "extreme_price": 170.0,
+        "top_at": t0 + 32 * HOUR,
+        "top_price": 170.0,
+        "low_at": t0 + 34 * HOUR,
+        "low_price": 100.0,
+        "end_at": t0 + 34 * HOUR,
+    }
+    prompt, pivots, kept_bars = build_review_prompt(
+        cyc,
+        bars,
+        [superseded_nb, next_open],
+        now=t0 + 60 * HOUR,
+        user_feedback={"note": "跌完又反弹了", "prev_verdict": "adjust"},
+    )
+    assert "权威纠偏" in prompt
+    assert "绝不能返回 keep" in prompt
+    assert "merge_next" in prompt
+    assert "195" in prompt
+    assert "[superseded]" not in prompt
+
+    merge_resp = {
+        "verdict": "merge_next",
+        "error": "end",
+        "start": "",
+        "top": "",
+        "end": "",
+        "reason": "急跌后立刻反弹创出新高，与下一周期合并",
+    }
+
+    # Forbidden without open user feedback
+    r_no_fb = validate_and_snap_verdict(
+        cyc,
+        merge_resp,
+        pivots,
+        kept_bars,
+        [next_open],
+        now=t0 + 60 * HOUR,
+        has_open_user_feedback=False,
+    )
+    assert r_no_fb.valid is False
+    assert r_no_fb.validation_error == "merge_next_requires_user_feedback"
+
+    # Forbidden when next cycle is > 48h after this.end_at or rejected/superseded
+    far_next = {**next_open, "start_at": t0 + 73 * HOUR}
+    rej_next = {**next_open, "status": "rejected", "end_at": t0 + 40 * HOUR}
+    for bad_nbs in ([], [far_next], [rej_next], [superseded_nb]):
+        r_bad = validate_and_snap_verdict(
+            cyc,
+            merge_resp,
+            pivots,
+            kept_bars,
+            bad_nbs,
+            now=t0 + 80 * HOUR,
+            has_open_user_feedback=True,
+        )
+        assert r_bad.valid is False
+        assert r_bad.validation_error == "merge_next_no_eligible_next_cycle"
+
+    # Allowed under open user feedback with eligible open/complete next within 48h
+    r_ok = validate_and_snap_verdict(
+        cyc,
+        merge_resp,
+        pivots,
+        kept_bars,
+        [superseded_nb, next_open],
+        now=t0 + 60 * HOUR,
+        has_open_user_feedback=True,
+    )
+    assert r_ok.valid is True
+    assert r_ok.verdict == "merge_next"
+    assert r_ok.merge_next_cycle_id == 102
+
+
+async def test_merge_next_into_open_cycle_guard_eligibility_and_undo(rev_db):
+    """Part C DB: merge_next (open next), detector guard, post-close review, undo."""
+    conn, symbols, _ = rev_db
+    sym = f"MNOPEN-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.append(sym)
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    now_merge = t0 + 120 * HOUR
+
+    # Build hourly bars: pump 100->160, crash to 95 at h24, rebound to 200 at h36,
+    # then later drop below 100 at h125 and stay below for >48h -> completes!
+    bars = [_bar(t0, h, 100.0) for h in range(-168, 1)]
+    bars.extend(_wave_bars(t0)[1:36])
+    bars.append(_bar(t0, 36, 195.0, high=200.0, low=150.0))
+    for h in range(37, 122):
+        bars.append(_bar(t0, h, 165.0, high=175.0, low=155.0))
+    await _write_hourly(conn, sym, bars)
+    await _write_minute(conn, sym, t0 + 12 * HOUR, 160.0)
+    await _write_minute(conn, sym, t0 + 36 * HOUR, 200.0)
+
+    c1 = await _insert_complete_cycle(
+        conn,
+        sym,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=160.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=95.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 40 * HOUR,
+        copied_through=t0 + 200 * HOUR,
+        snapshot_through=t0 + 200 * HOUR,
+    )
+    c2 = await conn.fetchrow(
+        """
+        INSERT INTO bn.library_cycles (
+            symbol, direction, kind, status,
+            start_at, start_price, trigger_at,
+            extreme_at, extreme_price, evaluated_at,
+            move_pct, hours_up, sources
+        ) VALUES (
+            $1, 'up', 'fast', 'open',
+            $2, 95.0, $3, $3, 200.0, $4,
+            1.105, 12, ARRAY['detector']
+        ) RETURNING *
+        """,
+        sym,
+        t0 + 24 * HOUR,
+        t0 + 36 * HOUR,
+        t0 + 120 * HOUR,
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_analyses (cycle_id, status) "
+        "VALUES ($1, 'pending')",
+        c1["id"],
+    )
+    await conn.execute(
+        "UPDATE bn.library_cycles "
+        "SET fall_type = 'f1_waterfall', rise_type = 's1_slow' "
+        "WHERE id = $1",
+        c1["id"],
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_feedback "
+        "(cycle_id, symbol, trigger_at, source, label, note) "
+        "VALUES ($1, $2, $3, 'user', 'wrong', '跌完又反弹了，应该合并')",
+        c1["id"],
+        sym,
+        c1["trigger_at"],
+    )
+
+    exported = await cycle_review.export_review_tasks(conn, 10, now=now_merge)
+    assert [e["cycle_id"] for e in exported] == [c1["id"]]
+    assert "权威纠偏" in exported[0]["user_prompt"]
+    assert "200" in exported[0]["user_prompt"]
+
+    report = await cycle_review.apply_exported_responses(
+        conn,
+        [
+            {
+                "cycle_id": c1["id"],
+                "response": {
+                    "verdict": "merge_next",
+                    "error": "end",
+                    "start": "",
+                    "top": "",
+                    "end": "",
+                    "reason": "按用户反馈与后续进行中周期合并",
+                },
+            }
+        ],
+        now=now_merge,
+    )
+    assert report["applied"] == 1
+    assert report["verdicts"] == {"merge_next": 1}
+
+    c1_open = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycles WHERE id = $1", c1["id"]
+    )
+    c2_sup = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycles WHERE id = $1", c2["id"]
+    )
+    assert c1_open["status"] == "open"
+    assert c1_open["start_at"] == t0
+    assert c1_open["extreme_at"] == t0 + 36 * HOUR
+    assert c1_open["extreme_price"] == pytest.approx(200.0)
+    assert c1_open["end_at"] is None
+    assert c1_open["low_at"] is None
+    assert c1_open["low_price"] is None
+    assert c1_open["fall_pct"] is None
+    assert c1_open["hours_down"] is None
+    assert c1_open["fall_type"] is None
+    assert c1_open["rise_type"] is None
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_analyses WHERE cycle_id = $1",
+            c1["id"],
+        )
+        == 0
+    )
+    assert c2_sup["status"] == "superseded"
+    assert c2_sup["end_at"] is not None
+    assert "superseded_detector" in c2_sup["sources"]
+    assert "detector" not in c2_sup["sources"]
+
+    # 1) Undo restores BOTH c1 (complete) and c2 (open) atomically
+    merge_rev_id = await conn.fetchval(
+        "SELECT id FROM bn.library_cycle_reviews "
+        "WHERE cycle_id = $1 AND verdict = 'merge_next' AND applied IS TRUE",
+        c1["id"],
+    )
+    undo_res = await cycle_review.undo_review(conn, merge_rev_id, now=now_merge)
+    assert undo_res is not None
+    assert undo_res["merged_next_cycle_id"] == c2["id"]
+    c1_undone = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycles WHERE id = $1", c1["id"]
+    )
+    c2_undone = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycles WHERE id = $1", c2["id"]
+    )
+    assert c1_undone["status"] == "complete"
+    assert c1_undone["extreme_price"] == pytest.approx(160.0)
+    assert c1_undone["end_at"] == t0 + 24 * HOUR
+    assert c2_undone["status"] == "open"
+    assert c2_undone["end_at"] is None
+    assert "detector" in c2_undone["sources"]
+    assert c2_undone["extreme_price"] == pytest.approx(200.0)
+
+    # 2) Re-merge and verify _BINANCE_REVIEW_GUARD lets detector advance & complete c1,
+    #    and ELIGIBLE_CYCLES_SQL picks c1 for a fresh review once it completes!
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_feedback "
+        "(cycle_id, symbol, trigger_at, source, label, note) "
+        "VALUES ($1, $2, $3, 'user', 'wrong', '再次确认合并')",
+        c1["id"],
+        sym,
+        c1["trigger_at"],
+    )
+    await cycle_review.apply_exported_responses(
+        conn,
+        [
+            {
+                "cycle_id": c1["id"],
+                "response": {
+                    "verdict": "merge_next",
+                    "error": "end",
+                    "start": "",
+                    "top": "",
+                    "end": "",
+                    "reason": "合并进行中周期",
+                },
+            }
+        ],
+        now=now_merge,
+    )
+    # Feed a new higher high at h122 (220), then crash <= 100 at h125 and stay 52h
+    more_bars = [
+        _bar(t0, 122, 215.0, high=220.0, low=170.0),
+        _bar(t0, 125, 92.0, high=110.0, low=88.0),
+        *(_bar(t0, h, 96.0, high=102.0, low=90.0) for h in range(126, 180)),
+    ]
+    await _write_hourly(conn, sym, more_bars)
+
+    # Tick 1 at h124: merged open cycle MUST update extreme_price to 220 (not frozen!)
+    await cycles_mod.run(
+        conn, t0 + 124 * HOUR + 16 * timedelta(minutes=1), venue="binance"
+    )
+    c1_tick1 = await conn.fetchrow(
+        "SELECT status, extreme_price FROM bn.library_cycles WHERE id = $1", c1["id"]
+    )
+    assert c1_tick1["status"] == "open"
+    assert c1_tick1["extreme_price"] == pytest.approx(220.0)
+
+    # Tick 2 at h180: merged cycle completes as round_trip at h125 (low=88)
+    await cycles_mod.run(
+        conn, t0 + 180 * HOUR + 16 * timedelta(minutes=1), venue="binance"
+    )
+    c1_done = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycles WHERE id = $1", c1["id"]
+    )
+    assert c1_done["status"] == "complete"
+    assert c1_done["end_at"] == t0 + 125 * HOUR
+    assert c1_done["low_price"] == pytest.approx(88.0)
+
+    # Tick 3 (after 7d window + 48h final delay): ELIGIBLE_CYCLES_SQL MUST pick c1
+    # for a fresh review despite the earlier open merge_next review row!
+    now_final = t0 + 260 * HOUR
+    await conn.execute(
+        "UPDATE bn.library_cycles SET copied_through = $2, snapshot_through = $2 "
+        "WHERE id = $1",
+        c1["id"],
+        now_final,
+    )
+    fresh_exp = await cycle_review.export_review_tasks(conn, 10, now=now_final)
+    assert c1["id"] in [e["cycle_id"] for e in fresh_exp]
+
+
+async def test_merge_next_into_complete_cycle_max_extreme_and_undo(rev_db):
+    """Part C DB: merge_next (complete next), max extreme, analysis queued, undo."""
+    conn, symbols, _ = rev_db
+    sym = f"MNDONE-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.append(sym)
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    now = t0 + 260 * HOUR
+
+    bars = [_bar(t0, h, 100.0) for h in range(-168, 1)]
+    bars.extend(_wave_bars(t0)[1:])
+    bars.append(_bar(t0, 12, 175.0, high=180.0, low=150.0))
+    bars.append(_bar(t0, 48, 88.0, high=98.0, low=85.0))
+    await _write_hourly(conn, sym, bars)
+    await _write_minute(conn, sym, t0 + 12 * HOUR, 180.0)
+    await _write_minute(conn, sym, t0 + 48 * HOUR, 85.0)
+
+    # c1 has HIGHER extreme (180) than c2 (140) -> merged extreme must stay 180!
+    c1 = await _insert_complete_cycle(
+        conn,
+        sym,
+        start_at=t0,
+        start_price=100.0,
+        trigger_at=t0 + 4 * HOUR,
+        extreme_at=t0 + 12 * HOUR,
+        extreme_price=180.0,
+        low_at=t0 + 24 * HOUR,
+        low_price=110.0,
+        end_at=t0 + 24 * HOUR,
+        evaluated_at=t0 + 40 * HOUR,
+        copied_through=t0 + 240 * HOUR,
+        snapshot_through=t0 + 240 * HOUR,
+    )
+    c2 = await _insert_complete_cycle(
+        conn,
+        sym,
+        start_at=t0 + 24 * HOUR,
+        start_price=110.0,
+        trigger_at=t0 + 30 * HOUR,
+        extreme_at=t0 + 36 * HOUR,
+        extreme_price=140.0,
+        low_at=t0 + 48 * HOUR,
+        low_price=85.0,
+        end_at=t0 + 48 * HOUR,
+        evaluated_at=t0 + 72 * HOUR,
+        copied_through=t0 + 240 * HOUR,
+        snapshot_through=t0 + 240 * HOUR,
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_feedback "
+        "(cycle_id, symbol, trigger_at, source, label, note) "
+        "VALUES ($1, $2, $3, 'user', 'wrong', '后续那段反弹和继续跌是同一轮')",
+        c1["id"],
+        sym,
+        c1["trigger_at"],
+    )
+
+    report = await cycle_review.apply_exported_responses(
+        conn,
+        [
+            {
+                "cycle_id": c1["id"],
+                "response": {
+                    "verdict": "merge_next",
+                    "error": "end",
+                    "start": "",
+                    "top": "",
+                    "end": "",
+                    "reason": "合并后续已结束周期，保留更高顶点并延长结束点",
+                },
+            }
+        ],
+        now=now,
+    )
+    assert report["applied"] == 1
+    assert report["verdicts"] == {"merge_next": 1}
+
+    c1_after = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycles WHERE id = $1", c1["id"]
+    )
+    c2_after = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycles WHERE id = $1", c2["id"]
+    )
+    assert c1_after["status"] == "complete"
+    assert c1_after["start_at"] == t0
+    assert c1_after["extreme_at"] == t0 + 12 * HOUR
+    assert c1_after["extreme_price"] == pytest.approx(180.0)  # max(180, 140)
+    assert c1_after["end_at"] == t0 + 48 * HOUR
+    assert c1_after["low_at"] == t0 + 48 * HOUR
+    assert c1_after["low_price"] == pytest.approx(85.0)
+    assert c1_after["fall_pct"] == pytest.approx(100.0 * (1 - 85.0 / 180.0))
+    assert c1_after["hours_down"] == pytest.approx(36.0)
+    assert c2_after["status"] == "superseded"
+    assert "superseded_detector" in c2_after["sources"]
+
+    # Analysis queued for merged complete cycle (post-live)
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycle_analyses WHERE cycle_id = $1",
+            c1["id"],
+        )
+        == "pending"
+    )
+    # Not re-picked by ELIGIBLE_CYCLES_SQL (already reviewed post-completion)
+    assert await cycle_review.export_review_tasks(conn, 10, now=now) == []
+
+    # Undo atomically restores BOTH c1 and c2
+    rev_id = await conn.fetchval(
+        "SELECT id FROM bn.library_cycle_reviews "
+        "WHERE cycle_id = $1 AND verdict = 'merge_next' AND applied IS TRUE",
+        c1["id"],
+    )
+    undo_res = await cycle_review.undo_review(conn, rev_id, now=now)
+    assert undo_res is not None
+    assert undo_res["merged_next_cycle_id"] == c2["id"]
+
+    c1_restored = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycles WHERE id = $1", c1["id"]
+    )
+    c2_restored = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycles WHERE id = $1", c2["id"]
+    )
+    assert c1_restored["status"] == "complete"
+    assert c1_restored["end_at"] == t0 + 24 * HOUR
+    assert c1_restored["low_price"] == pytest.approx(110.0)
+    assert c2_restored["status"] == "complete"
+    assert c2_restored["end_at"] == t0 + 48 * HOUR
+    assert c2_restored["extreme_price"] == pytest.approx(140.0)
+    assert "detector" in c2_restored["sources"]

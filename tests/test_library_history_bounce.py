@@ -15,7 +15,13 @@ from backend.binance.features import LIVE_HOURLY_START, is_pre_live_cycle
 from backend.features.hourly import HOUR
 from backend.library import cycles as cycles_mod
 from backend.library import cycles_backfill
-from backend.library.cycle_detector import DAY, ROUND_TRIP_TAIL, Cycle, detect
+from backend.library.cycle_detector import (
+    BRIEF_CRASH_MAX_HOURS,
+    DAY,
+    ROUND_TRIP_TAIL,
+    Cycle,
+    detect,
+)
 from backend.library.cycles import CASE_MIN_WINDOW, case_window, coverage
 from backend.library.cycles_backfill import BINANCE_DEFAULT_START, backfill
 from backend.library.open_cycles import read_open_cycles
@@ -77,6 +83,25 @@ def test_cycles_backfill_arguments_venue_and_replace(capsys):
         ["--venue", "binance", "--start", "2026-11-10T00:00:00Z"]
     )
     assert bn_custom_start.start_dt == datetime(2026, 11, 10, 0, 0, tzinfo=UTC)
+
+    bn_syms = cycles_backfill.arguments(
+        [
+            "--venue",
+            "binance",
+            "--symbols",
+            "SKYAI-USDT-SWAP, AKE-USDT-SWAP,SKYAI-USDT-SWAP",
+        ]
+    )
+    assert bn_syms.venue == "binance"
+    assert bn_syms.replace is False
+    assert bn_syms.symbol_list == ["SKYAI-USDT-SWAP", "AKE-USDT-SWAP"]
+
+    with pytest.raises(SystemExit):
+        cycles_backfill.arguments(["--venue", "okx", "--symbols", "A-USDT-SWAP"])
+    with pytest.raises(SystemExit):
+        cycles_backfill.arguments(
+            ["--venue", "binance", "--replace", "--symbols", "A-USDT-SWAP"]
+        )
 
     with pytest.raises(SystemExit):
         cycles_backfill.arguments(["--venue", "okx", "--replace"])
@@ -1166,15 +1191,17 @@ def test_dump_tail_split_on_new_high_creates_second_cycle_with_current_base():
     t0 = datetime(2026, 11, 5, 0, 0, tzinfo=UTC)
     # 620h baseline at 1.0 so base30 is populated and changes between cycle 1 and split
     bars = [_bar(t0, i, 1.0) for i in range(620)]
-    # Cycle 1: triggers at 620, tops at 624 (1.8), dumps <= 1.0 at 628 (low 0.80)
+    # Cycle 1: triggers at 620, tops at 624 (1.8), then 7 closes <= 1.0 (628..634, > 6h)
     bars.append(_bar(t0, 620, 1.30, high=1.35, low=1.05))
     bars.append(_bar(t0, 624, 1.75, high=1.80, low=1.50))
     bars.append(_bar(t0, 628, 0.90, high=1.10, low=0.80))  # rt_reached, low=0.80
-    # Stays elevated a few hours to shift rolling base, then breaks above 1.80 at 640
-    for h in range(629, 640):
+    for h in range(629, 635):
+        bars.append(_bar(t0, h, 0.95, high=1.00, low=0.88))
+    # Stays elevated a few hours to shift rolling base, then breaks above 1.80 at 646
+    for h in range(635, 646):
         bars.append(_bar(t0, h, 1.50, high=1.60, low=1.40))
-    bars.append(_bar(t0, 640, 2.05, high=2.10, low=1.65))  # split bar (> 1.80)
-    bars.append(_bar(t0, 641, 2.20, high=2.30, low=2.00))
+    bars.append(_bar(t0, 646, 2.05, high=2.10, low=1.65))  # split bar (> 1.80)
+    bars.append(_bar(t0, 647, 2.20, high=2.30, low=2.00))
 
     cycles = list(
         detect(
@@ -1191,13 +1218,13 @@ def test_dump_tail_split_on_new_high_creates_second_cycle_with_current_base():
     assert old.end_reason == "round_trip"
     assert old.end_at == t0 + 628 * HOUR
     assert old.low_price == pytest.approx(0.80)
-    assert old.evaluated_at == t0 + 640 * HOUR
+    assert old.evaluated_at == t0 + 646 * HOUR
 
     assert new.status == "open"
     assert new.start_at == old.low_at
     assert new.start_price == pytest.approx(0.80)
-    assert new.trigger_at == t0 + 640 * HOUR
-    assert new.extreme_at == t0 + 641 * HOUR
+    assert new.trigger_at == t0 + 646 * HOUR
+    assert new.extreme_at == t0 + 647 * HOUR
     assert new.extreme_price == pytest.approx(2.30)
     assert new.base30 is not None and old.base30 is not None
     assert new.base30 > old.base30  # split Cycle received current base, not prev.base30
@@ -1313,20 +1340,22 @@ async def test_binance_dump_tail_and_split_through_cycles_run(bn_db):
     init_bars = _init_dump_tail_series(t0)
     await _write_hourly(conn, "bn", init_sym, init_bars)
 
-    # Split coin: pump 1.0 -> 1.8, dump to 0.80 at hour 35, break above 1.8 at hour 45
+    # Split coin: pump 1.0 -> 1.8, 7 closes <= 1.0 (hours 35..41), new high at 45
     split_bars = [_bar(t0, i, 1.0) for i in range(25)]
     split_bars.append(_bar(t0, 25, 1.30, high=1.35, low=1.05))
     split_bars.append(_bar(t0, 30, 1.75, high=1.80, low=1.50))
     split_bars.append(_bar(t0, 35, 0.90, high=1.10, low=0.80))
-    split_bars.append(_bar(t0, 40, 1.40, high=1.50, low=1.30))
+    for h in range(36, 42):
+        split_bars.append(_bar(t0, h, 0.95, high=1.00, low=0.85))
+    split_bars.append(_bar(t0, 43, 1.40, high=1.50, low=1.30))
     split_bars.append(_bar(t0, 45, 2.05, high=2.10, low=1.60))
     await _write_hourly(conn, "bn", split_sym, split_bars)
 
     await conn.execute("SET search_path TO bn, public")
 
-    # Tick 1 (hour 41): both coins open and in dump tail (rt_reached=True in bars)
+    # Tick 1 (hour 41): both coins open and in dump tail (rt_reached=True, below=7)
     await cycles_mod.run(
-        conn, t0 + 41 * HOUR + 16 * timedelta(minutes=1), venue="binance"
+        conn, t0 + 42 * HOUR + 16 * timedelta(minutes=1), venue="binance"
     )
     init_1 = await conn.fetch(
         "SELECT status, low_price FROM bn.library_cycles WHERE symbol = $1", init_sym
@@ -1376,3 +1405,686 @@ async def test_binance_dump_tail_and_split_through_cycles_run(bn_db):
     assert init_3[0]["end_at"] == t0 + 52 * HOUR
     assert init_3[0]["low_at"] == t0 + 52 * HOUR
     assert init_3[0]["low_price"] == pytest.approx(0.108)
+
+
+# ---------------------------------------------------------------------------
+# Decision 78 — Brief crash no-split + targeted re-detection
+# ---------------------------------------------------------------------------
+
+
+def _crash_rebound_series(
+    t0: datetime,
+    *,
+    below_hours: int,
+    new_high: bool = True,
+    rebound_gap_hours: int = 18,
+    base: float = 0.048,
+    top1: float = 0.1216,
+    crash_low: float = 0.042,
+    top2: float = 0.1414,
+) -> list[dict]:
+    """Build hourly series: base -> top1 -> `below_hours` closes <= base -> rebound."""
+    bars = [_bar(t0, h, base) for h in range(25)]
+    bars.append(_bar(t0, 25, base * 1.30, high=base * 1.35, low=base * 1.05))
+    bars.append(_bar(t0, 30, top1 * 0.96, high=top1, low=top1 * 0.90))
+    # Crash below start_price for `below_hours` consecutive hourly closes
+    crash_start = 35
+    for k in range(below_hours):
+        h = crash_start + k
+        lo = crash_low if k == 0 else base * 0.94
+        bars.append(_bar(t0, h, base * 0.96, high=base * 0.99, low=lo))
+    after_crash = crash_start + below_hours
+    if new_high:
+        # Rebound above start_price then make a new high within 48h of low_at
+        for k in range(rebound_gap_hours):
+            bars.append(
+                _bar(
+                    t0,
+                    after_crash + k,
+                    base * 1.55,
+                    high=base * 1.65,
+                    low=base * 1.40,
+                )
+            )
+        hi_h = after_crash + rebound_gap_hours
+        bars.append(_bar(t0, hi_h, top2 * 0.96, high=top2, low=base * 1.60))
+        bars.append(_bar(t0, hi_h + 1, base * 1.58, high=base * 1.65, low=base * 1.50))
+    else:
+        # No new high for > 48h after crash_low -> must still close as round_trip
+        for k in range(55):
+            bars.append(
+                _bar(
+                    t0,
+                    after_crash + k,
+                    base * 1.40,
+                    high=base * 1.50,
+                    low=base * 1.30,
+                )
+            )
+    return bars
+
+
+def test_brief_crash_skyai_and_boundary_do_not_split_and_no_high_still_ends():
+    assert BRIEF_CRASH_MAX_HOURS == 6
+    t0 = datetime(2026, 12, 17, 0, 0, tzinfo=UTC)
+
+    # 1) SKYAI-like: 1 hourly close <= start, rebound to new high 18h later -> ONE cycle
+    skyai_bars = _crash_rebound_series(
+        t0, below_hours=1, new_high=True, rebound_gap_hours=18
+    )
+    skyai_cycles = list(
+        detect(
+            "SKYAI-USDT-SWAP",
+            skyai_bars,
+            use_base_trigger=False,
+            rt_tail=ROUND_TRIP_TAIL,
+            split_on_new_high=True,
+        )
+    )
+    assert len(skyai_cycles) == 1
+    cyc = skyai_cycles[0]
+    assert cyc.status == "open"
+    assert cyc.end_at is None
+    assert cyc.extreme_price == pytest.approx(0.1414)
+    assert cyc.below_count == 0
+    assert cyc.low_price == pytest.approx(0.048 * 1.50)
+
+    # 2) Exact boundary: 6 closes <= start -> still ONE cycle (<= BRIEF_CRASH_MAX_HOURS)
+    six_bars = _crash_rebound_series(
+        t0, below_hours=6, new_high=True, rebound_gap_hours=6
+    )
+    six_cycles = list(
+        detect(
+            "SIX-USDT-SWAP",
+            six_bars,
+            use_base_trigger=False,
+            rt_tail=ROUND_TRIP_TAIL,
+            split_on_new_high=True,
+        )
+    )
+    assert len(six_cycles) == 1
+    assert six_cycles[0].status == "open"
+    assert six_cycles[0].extreme_price == pytest.approx(0.1414)
+
+    # 3) 1..6 closes <= start with NO new high for 48h -> still round_trip end
+    no_high_bars = _crash_rebound_series(t0, below_hours=2, new_high=False)
+    no_high_cycles = list(
+        detect(
+            "NOHI-USDT-SWAP",
+            no_high_bars,
+            use_base_trigger=False,
+            rt_tail=ROUND_TRIP_TAIL,
+            split_on_new_high=True,
+        )
+    )
+    assert len(no_high_cycles) == 1
+    assert no_high_cycles[0].status == "complete"
+    assert no_high_cycles[0].end_reason == "round_trip"
+    assert no_high_cycles[0].end_at == t0 + 35 * HOUR
+
+
+def test_real_round_trip_play_and_seven_hours_split_and_incremental_equals_oneshot():
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+
+    # 1) Exact threshold + 1 (7 closes <= start) -> splits on new high
+    seven_bars = _crash_rebound_series(
+        t0, below_hours=7, new_high=True, rebound_gap_hours=6
+    )
+    seven_cycles = list(
+        detect(
+            "SEVEN-USDT-SWAP",
+            seven_bars,
+            use_base_trigger=False,
+            rt_tail=ROUND_TRIP_TAIL,
+            split_on_new_high=True,
+        )
+    )
+    assert len(seven_cycles) == 2
+    assert seven_cycles[0].status == "complete"
+    assert seven_cycles[0].end_reason == "round_trip"
+    assert seven_cycles[1].status == "open"
+    assert seven_cycles[1].extreme_price == pytest.approx(0.1414)
+
+    # 2) PLAY-like: 39 closes <= start -> splits on new high (need new low near end
+    #    so the new high lands within 48h of low_at while below_count == 39)
+    play_bars = [_bar(t0, h, 1.0) for h in range(25)]
+    play_bars.append(_bar(t0, 25, 1.30, high=1.35, low=1.05))
+    play_bars.append(_bar(t0, 30, 1.75, high=1.80, low=1.50))
+    for k in range(39):
+        # Gradually drifts lower so low_at stays fresh within 48h tail
+        lo = 0.90 - k * 0.005
+        play_bars.append(_bar(t0, 35 + k, 0.95, high=0.99, low=lo))
+    play_bars.append(_bar(t0, 76, 1.50, high=1.60, low=1.30))
+    play_bars.append(_bar(t0, 78, 2.05, high=2.10, low=1.70))
+    play_cycles = list(
+        detect(
+            "PLAY-USDT-SWAP",
+            play_bars,
+            use_base_trigger=False,
+            rt_tail=ROUND_TRIP_TAIL,
+            split_on_new_high=True,
+        )
+    )
+    assert len(play_cycles) == 2
+    assert play_cycles[0].status == "complete"
+    assert play_cycles[0].end_reason == "round_trip"
+    assert play_cycles[1].status == "open"
+    assert play_cycles[1].extreme_price == pytest.approx(2.10)
+
+    # 3) Incremental replay (reconstructing Cycle purely from DB columns without
+    #    below_count) matches one-shot detect() for BOTH brief crash and real split!
+    for sym, bars, cut_hour in (
+        (
+            "SKYAI-USDT-SWAP",
+            _crash_rebound_series(t0, below_hours=2, rebound_gap_hours=10),
+            40,
+        ),
+        ("SEVEN-USDT-SWAP", seven_bars, 44),
+        ("PLAY-USDT-SWAP", play_bars, 75),
+    ):
+        oneshot = list(
+            detect(
+                sym,
+                bars,
+                use_base_trigger=False,
+                rt_tail=ROUND_TRIP_TAIL,
+                split_on_new_high=True,
+            )
+        )
+        prefix = [b for b in bars if b["hour"] <= t0 + cut_hour * HOUR]
+        [mid] = detect(
+            sym,
+            prefix,
+            use_base_trigger=False,
+            rt_tail=ROUND_TRIP_TAIL,
+            split_on_new_high=True,
+        )
+        assert mid.status == "open"
+        # Reconstruct from persisted DB columns only (below_count defaults to 0)
+        restored = Cycle(
+            symbol=mid.symbol,
+            direction=mid.direction,
+            start_at=mid.start_at,
+            start_price=mid.start_price,
+            trigger_at=mid.trigger_at,
+            extreme_at=mid.extreme_at,
+            extreme_price=mid.extreme_price,
+            base30=mid.base30,
+            end_at=mid.end_at,
+            end_reason=mid.end_reason,
+            evaluated_at=mid.evaluated_at,
+            id=42,
+            low_at=mid.low_at,
+            low_price=mid.low_price,
+        )
+        resumed = list(
+            detect(
+                sym,
+                bars,
+                start=t0 + (cut_hour + 1) * HOUR,
+                existing=[restored],
+                use_base_trigger=False,
+                rt_tail=ROUND_TRIP_TAIL,
+                split_on_new_high=True,
+            )
+        )
+        assert len(resumed) == len(oneshot)
+        for a, b in zip(resumed, oneshot, strict=True):
+            assert (
+                a.status,
+                a.start_at,
+                a.trigger_at,
+                a.extreme_at,
+                a.end_at,
+                a.end_reason,
+            ) == (
+                b.status,
+                b.start_at,
+                b.trigger_at,
+                b.extreme_at,
+                b.end_at,
+                b.end_reason,
+            )
+            assert a.extreme_price == pytest.approx(b.extreme_price)
+
+
+def test_full_replay_fixture_only_brief_crash_symbols_change():
+    """Full detect() across mixed fixture: only <=6h brief-crash coins change."""
+    t0 = datetime(2026, 11, 5, 0, 0, tzinfo=UTC)
+    brief_specs = {"AKE": 1, "BTW": 1, "SKYAI": 1, "IDOL": 2}
+    long_specs = {"NORM": 0, "PLAY": 39, "LONG9": 9, "LONG23": 23}
+
+    def _build_series(below_h: int) -> list[dict]:
+        if below_h == 0:
+            return _pump_bars(t0, base=1.0, tail_hours=55)
+        bars = [_bar(t0, h, 1.0) for h in range(25)]
+        bars.append(_bar(t0, 25, 1.30, high=1.35, low=1.05))
+        bars.append(_bar(t0, 30, 1.75, high=1.80, low=1.50))
+        for k in range(below_h):
+            lo = 0.90 - k * 0.002
+            bars.append(_bar(t0, 35 + k, 0.95, high=0.99, low=lo))
+        bars.append(_bar(t0, 35 + below_h + 2, 1.50, high=1.60, low=1.30))
+        bars.append(_bar(t0, 35 + below_h + 4, 2.05, high=2.10, low=1.70))
+        return bars
+
+    for sym, bh in brief_specs.items():
+        cycles = list(
+            detect(
+                f"{sym}-USDT-SWAP",
+                _build_series(bh),
+                use_base_trigger=False,
+                rt_tail=ROUND_TRIP_TAIL,
+                split_on_new_high=True,
+            )
+        )
+        # Brief crash: stays merged into 1 cycle (previously split into 2)
+        assert len(cycles) == 1, f"{sym} should merge brief crash ({bh}h)"
+        assert cycles[0].extreme_price == pytest.approx(2.10)
+
+    for sym, bh in long_specs.items():
+        cycles = list(
+            detect(
+                f"{sym}-USDT-SWAP",
+                _build_series(bh),
+                use_base_trigger=False,
+                rt_tail=ROUND_TRIP_TAIL,
+                split_on_new_high=True,
+            )
+        )
+        if bh == 0:
+            assert len(cycles) == 1 and cycles[0].status == "complete"
+        else:
+            # Real round-trip (>6h): still splits into 2 cycles identically
+            assert len(cycles) == 2, f"{sym} ({bh}h) must still split"
+            assert cycles[0].status == "complete"
+            assert cycles[1].status == "open"
+
+
+async def test_targeted_redetect_symbols_supersedes_and_hides_from_readers(bn_db):
+    """Part B: --symbols dry-run & --apply supersede changed rows, keep identical."""
+    from backend.library import case_anchors, cycle_review
+    from backend.opportunities import cycle_watch
+
+    conn, _, bn_symbols = bn_db
+    skyai = f"SKYAI-{uuid4().hex[:6]}-USDT-SWAP"
+    done_brief = f"AKE-{uuid4().hex[:6]}-USDT-SWAP"
+    keep_sym = f"KEEP-{uuid4().hex[:6]}-USDT-SWAP"
+    bn_symbols.extend([skyai, done_brief, keep_sym])
+
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    now = t0 + 260 * HOUR
+
+    # 1) SKYAI-like: 1h brief crash then new high -> 1 open cycle under new detector
+    skyai_bars = _crash_rebound_series(
+        t0, below_hours=1, new_high=True, rebound_gap_hours=18
+    )
+    await _write_hourly(conn, "bn", skyai, skyai_bars)
+
+    # 2) Completed brief-crash coin: 1h brief crash, new high, then full round trip
+    done_bars = _crash_rebound_series(
+        t0, below_hours=1, new_high=True, rebound_gap_hours=10
+    )
+    last_h = int((done_bars[-1]["hour"] - t0) / HOUR)
+    for k in range(1, 60):
+        done_bars.append(_bar(t0, last_h + k, 0.044, high=0.047, low=0.041))
+    await _write_hourly(conn, "bn", done_brief, done_bars)
+
+    # 3) Unchanged normal completed coin
+    keep_bars = _pump_bars(t0, base=1.0, tail_hours=60)
+    await _write_hourly(conn, "bn", keep_sym, keep_bars)
+
+    # Write a few 1m rows so minute snapshots succeed
+    for sym in (skyai, done_brief, keep_sym):
+        await conn.execute(
+            """
+            INSERT INTO bn.market_features_1m
+                (symbol, time, price_close, is_final, quality, coverage,
+                 age_seconds, source_flags)
+            VALUES ($1, $2, 1.0, TRUE, 1, 1, 0, 0)
+            ON CONFLICT (symbol, time) DO NOTHING
+            """,
+            sym,
+            t0 + 30 * HOUR,
+        )
+
+    await conn.execute("SET search_path TO bn, public")
+
+    # Seed old DB state BEFORE brief-crash fix:
+    # - SKYAI had 2 rows: old complete #1 (with applied adjust review + open user
+    #   feedback + pending analysis) + old open #2 (with active squeeze, pending
+    #   rocket, active type event).
+    sky_old_1 = await conn.fetchrow(
+        """
+        INSERT INTO bn.library_cycles (
+            symbol, direction, kind, status,
+            start_at, start_price, trigger_at,
+            extreme_at, extreme_price, low_at, low_price,
+            end_at, end_reason, evaluated_at,
+            move_pct, fall_pct, hours_up, hours_down, sources
+        ) VALUES (
+            $1, 'up', 'fast', 'complete',
+            $2, 0.048, $3, $4, 0.1216, $5, 0.042,
+            $5, 'round_trip', $6,
+            1.533, 65.46, 30, 5, ARRAY['detector']
+        ) RETURNING *
+        """,
+        skyai,
+        t0,
+        t0 + 25 * HOUR,
+        t0 + 30 * HOUR,
+        t0 + 35 * HOUR,
+        t0 + 54 * HOUR,
+    )
+    sky_old_2 = await conn.fetchrow(
+        """
+        INSERT INTO bn.library_cycles (
+            symbol, direction, kind, status,
+            start_at, start_price, trigger_at,
+            extreme_at, extreme_price, evaluated_at,
+            move_pct, hours_up, sources
+        ) VALUES (
+            $1, 'up', 'fast', 'open',
+            $2, 0.042, $3, $3, 0.1414, $4,
+            2.366, 19, ARRAY['detector']
+        ) RETURNING *
+        """,
+        skyai,
+        t0 + 35 * HOUR,
+        t0 + 54 * HOUR,
+        t0 + 55 * HOUR,
+    )
+    # Seed applied review, open user feedback, pending analysis, and watch rows
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, model, "
+        "prompt_version, applied) "
+        "VALUES ($1, $2, $3, 'adjust', 'end', 'claude-opus-5-5', "
+        "'cycle-review-v6', TRUE)",
+        sky_old_1["id"],
+        skyai,
+        sky_old_1["trigger_at"],
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_feedback "
+        "(cycle_id, symbol, trigger_at, source, label, note) "
+        "VALUES ($1, $2, $3, 'user', 'wrong', '跌完又反弹了')",
+        sky_old_1["id"],
+        skyai,
+        sky_old_1["trigger_at"],
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_analyses (cycle_id, status) "
+        "VALUES ($1, 'pending')",
+        sky_old_1["id"],
+    )
+    await conn.execute(
+        "INSERT INTO bn.cycle_watch_squeeze "
+        "(cycle_id, kind, symbol, on_at, updated_at) "
+        "VALUES ($1, 'pump', $2, $3, $3)",
+        sky_old_2["id"],
+        skyai,
+        t0 + 54 * HOUR,
+    )
+    await conn.execute(
+        "INSERT INTO bn.cycle_watch_rocket "
+        "(cycle_id, symbol, anchor_at, start_at, start_price, running_high, "
+        "high_hour, rise_pct, hours_up, status, created_at) "
+        "VALUES ($1, $2, $3, $4, 0.042, 0.1414, $3, 236.6, 19, 'pending', $3)",
+        sky_old_2["id"],
+        skyai,
+        t0 + 54 * HOUR,
+        t0 + 35 * HOUR,
+    )
+    await conn.execute(
+        "INSERT INTO bn.cycle_type_events "
+        "(symbol, cycle_id, kind, type, first_at, price_at, ref_high, ref_high_at, "
+        "entry_bar_time) VALUES ($1, $2, 'rise', 's1_slow', $3, 0.12, 0.1414, $3, $3)",
+        skyai,
+        sky_old_2["id"],
+        t0 + 54 * HOUR,
+    )
+
+    # Seed old completed brief-crash row with a prior applied review on same trigger_at
+    done_old = await conn.fetchrow(
+        """
+        INSERT INTO bn.library_cycles (
+            symbol, direction, kind, status,
+            start_at, start_price, trigger_at,
+            extreme_at, extreme_price, low_at, low_price,
+            end_at, end_reason, evaluated_at,
+            move_pct, fall_pct, hours_up, hours_down, sources
+        ) VALUES (
+            $1, 'up', 'fast', 'complete',
+            $2, 0.048, $3, $4, 0.1216, $5, 0.042,
+            $5, 'round_trip', $6,
+            1.533, 65.46, 30, 5, ARRAY['detector']
+        ) RETURNING *
+        """,
+        done_brief,
+        t0,
+        t0 + 25 * HOUR,
+        t0 + 30 * HOUR,
+        t0 + 35 * HOUR,
+        t0 + 46 * HOUR,
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, model, "
+        "prompt_version, applied) "
+        "VALUES ($1, $2, $3, 'reject', 'bounce', 'claude-opus-5-5', "
+        "'cycle-review-v6', TRUE)",
+        done_old["id"],
+        done_brief,
+        done_old["trigger_at"],
+    )
+
+    # Seed unchanged symbol with exact detector bounds + applied review + feedback
+    [keep_det] = list(
+        detect(
+            keep_sym,
+            keep_bars,
+            use_base_trigger=False,
+            rt_tail=ROUND_TRIP_TAIL,
+            split_on_new_high=True,
+        )
+    )
+    keep_saved = await cycles_mod.save(conn, keep_det, venue="binance")
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, model, "
+        "prompt_version, applied) "
+        "VALUES ($1, $2, $3, 'keep', 'none', 'claude-opus-5-5', "
+        "'cycle-review-v6', TRUE)",
+        keep_saved["id"],
+        keep_sym,
+        keep_saved["trigger_at"],
+    )
+
+    # 1) Dry-run prints old vs new per symbol and writes NOTHING
+    dry = await cycles_backfill.redetect_symbols(
+        conn, now, [skyai, done_brief, keep_sym], apply=False, venue="binance"
+    )
+    assert dry["mode"] == "dry-run"
+    assert dry["totals"] == {
+        "kept": 1,
+        "superseded": 3,
+        "inserted": 2,
+        "changed_symbols": 2,
+    }
+    by_sym = {entry["symbol"]: entry for entry in dry["per_symbol"]}
+    assert by_sym[keep_sym]["changed"] is False
+    assert len(by_sym[keep_sym]["kept"]) == 1
+    assert by_sym[skyai]["changed"] is True
+    assert len(by_sym[skyai]["old_to_supersede"]) == 2
+    assert len(by_sym[skyai]["new_to_insert"]) == 1
+    assert by_sym[skyai]["new_to_insert"][0]["status"] == "open"
+    assert by_sym[skyai]["new_to_insert"][0]["extreme_price"] == pytest.approx(0.1414)
+    # Still untouched in DB
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycles WHERE status = 'superseded'"
+        )
+        == 0
+    )
+
+    # 2) Apply targeted re-detection
+    applied = await cycles_backfill.redetect_symbols(
+        conn, now, [skyai, done_brief, keep_sym], apply=True, venue="binance"
+    )
+    assert applied["mode"] == "apply"
+    assert applied["counts_by_status"]["superseded"] == 3
+    assert applied["totals"]["kept"] == 1
+    assert applied["totals"]["superseded"] == 3
+    assert applied["totals"]["inserted"] == 2
+
+    # Unchanged symbol kept exact row id and applied review!
+    keep_after = await conn.fetchrow(
+        "SELECT id, status, sources FROM bn.library_cycles WHERE symbol = $1",
+        keep_sym,
+    )
+    assert keep_after["id"] == keep_saved["id"]
+    assert keep_after["status"] == "complete"
+    assert (
+        await conn.fetchval(
+            "SELECT applied FROM bn.library_cycle_reviews WHERE cycle_id = $1",
+            keep_saved["id"],
+        )
+        is True
+    )
+
+    # Old SKYAI rows superseded (not deleted), sources stripped, end_at non-null,
+    # applied review -> applied=FALSE, pending analysis cancelled, watch events
+    # closed/cancelled, open user feedback resolved with resolved_review_id NULL.
+    old1_after = await conn.fetchrow(
+        "SELECT status, sources, end_at FROM bn.library_cycles WHERE id = $1",
+        sky_old_1["id"],
+    )
+    old2_after = await conn.fetchrow(
+        "SELECT status, sources, end_at FROM bn.library_cycles WHERE id = $1",
+        sky_old_2["id"],
+    )
+    assert old1_after["status"] == "superseded"
+    assert "superseded_detector" in old1_after["sources"]
+    assert "detector" not in old1_after["sources"]
+    assert old2_after["status"] == "superseded"
+    assert old2_after["end_at"] is not None
+    assert "superseded_detector" in old2_after["sources"]
+    assert (
+        await conn.fetchval(
+            "SELECT applied FROM bn.library_cycle_reviews WHERE cycle_id = $1",
+            sky_old_1["id"],
+        )
+        is False
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_analyses WHERE cycle_id = $1",
+            sky_old_1["id"],
+        )
+        == 0
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT off_at IS NOT NULL FROM bn.cycle_watch_squeeze WHERE cycle_id = $1",
+            sky_old_2["id"],
+        )
+        is True
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.cycle_watch_rocket WHERE cycle_id = $1",
+            sky_old_2["id"],
+        )
+        == 0
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT cleared_at IS NOT NULL FROM bn.cycle_type_events "
+            "WHERE cycle_id = $1",
+            sky_old_2["id"],
+        )
+        is True
+    )
+    fb_after = await conn.fetchrow(
+        "SELECT resolved_at, resolved_review_id, resolution_note "
+        "FROM bn.library_cycle_feedback WHERE cycle_id = $1",
+        sky_old_1["id"],
+    )
+    assert fb_after["resolved_at"] is not None
+    assert fb_after["resolved_review_id"] is None
+    assert "re-detection" in (fb_after["resolution_note"] or "")
+
+    # New SKYAI open cycle exists on the same trigger_at with no unique collision
+    sky_new = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycles "
+        "WHERE symbol = $1 AND status <> 'superseded'",
+        skyai,
+    )
+    assert sky_new["id"] not in (sky_old_1["id"], sky_old_2["id"])
+    assert sky_new["status"] == "open"
+    assert sky_new["extreme_price"] == pytest.approx(0.1414)
+    assert "detector" in sky_new["sources"]
+
+    # New completed brief-crash cycle did NOT get old rejected review reapplied and
+    # IS eligible for Claude review!
+    done_new = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycles "
+        "WHERE symbol = $1 AND status <> 'superseded'",
+        done_brief,
+    )
+    assert done_new["status"] == "complete"
+    assert done_new["id"] != done_old["id"]
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_reviews WHERE cycle_id = $1",
+            done_new["id"],
+        )
+        == 0
+    )
+    eligible = await conn.fetch(
+        cycle_review.ELIGIBLE_CYCLES_SQL,
+        now - cycle_review.FINAL_DELAY,
+        now - cycle_review.ERROR_RETRY_COOLDOWN,
+        [],
+        now,
+        20,
+    )
+    assert done_new["id"] in {r["id"] for r in eligible}
+    assert done_old["id"] not in {r["id"] for r in eligible}
+    assert sky_old_1["id"] not in {r["id"] for r in eligible}
+
+    # Readers ignore 'superseded' rows
+    nbs = await conn.fetch(
+        cycle_review.NEIGHBOURS_SQL,
+        skyai,
+        sky_new["id"],
+        t0 - 10 * DAY,
+        now,
+    )
+    assert nbs == []
+
+    open_payload = await read_open_cycles(conn, now=now, venue="binance")
+    open_ids = {c["id"] for c in open_payload["cycles"]}
+    assert sky_old_1["id"] not in open_ids
+    assert sky_old_2["id"] not in open_ids
+
+    rockets = await conn.fetch(
+        cycle_watch.BINANCE_ROCKET_CANDIDATES_SQL,
+        ["BTC-USDT-SWAP", "ETH-USDT-SWAP"],
+        t0 - DAY,
+    )
+    rocket_ids = {r["id"] for r in rockets}
+    assert sky_old_1["id"] not in rocket_ids
+    assert sky_old_2["id"] not in rocket_ids
+    assert done_old["id"] not in rocket_ids
+
+    anchors = await conn.fetch(
+        case_anchors.BINANCE_HOURLY_ACTIVE_CYCLES_SQL,
+        ["BTC-USDT-SWAP", "ETH-USDT-SWAP"],
+        now,
+        t0 - DAY,
+    )
+    anchor_ids = {r["id"] for r in anchors}
+    assert sky_old_1["id"] not in anchor_ids
+    assert sky_old_2["id"] not in anchor_ids
+    assert done_old["id"] not in anchor_ids

@@ -10,6 +10,7 @@ from backend.opportunities.phase_hourly import BASE_HOURS, BASE_MIN_CLOSES
 
 DAY = 24 * HOUR
 ROUND_TRIP_TAIL = 48 * HOUR
+BRIEF_CRASH_MAX_HOURS = 6
 
 
 def price(value):
@@ -48,6 +49,7 @@ class Cycle:
     id: int | None = None
     low_at: datetime | None = None
     low_price: float | None = None
+    below_count: int = 0
 
     @property
     def kind(self):
@@ -93,12 +95,18 @@ class Cycle:
             self.end_reason, self.end_at = "stale", deadline
             return rt_reached, None
         if price(high) and high > self.extreme_price:
-            if rt_reached and split_on_new_high and self.low_at is not None:
+            if (
+                rt_reached
+                and split_on_new_high
+                and self.low_at is not None
+                and self.below_count > BRIEF_CRASH_MAX_HOURS
+            ):
                 self.end_reason, self.end_at = "round_trip", self.low_at
                 return rt_reached, high
             self.extreme_at, self.extreme_price = stamp, high
             self.low_at = self.low_price = None
             rt_reached = False
+            self.below_count = 0
         if stamp <= self.extreme_at:
             return rt_reached, None
 
@@ -114,8 +122,9 @@ class Cycle:
                 self.end_reason, self.end_at = "stale", stamp
             return False, None
 
-        if not rt_reached and price(close) and close <= self.start_price:
+        if price(close) and close <= self.start_price:
             rt_reached = True
+            self.below_count += 1
         if rt_reached:
             if self.low_at is not None and (
                 stamp - self.low_at >= rt_tail or stamp - self.extreme_at >= 30 * DAY
@@ -155,6 +164,8 @@ def detect(
         None,
     )
     rt_reached = False
+    if rt_tail is not None and cycle is not None:
+        cycle.below_count = 0
     ended = deque(
         item for item in existing if item.direction == "up" and item.end_at is not None
     )
@@ -196,11 +207,11 @@ def detect(
             and cycle.evaluated_at is not None
             and stamp >= cycle.trigger_at
             and cycle.extreme_at < stamp <= cycle.evaluated_at
-            and not rt_reached
             and valid
             and close <= cycle.start_price
         ):
             rt_reached = True
+            cycle.below_count += 1
 
         while ended and (ended[0].evaluated_at or ended[0].end_at) < stamp:
             ended.popleft()
