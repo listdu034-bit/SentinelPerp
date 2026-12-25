@@ -924,6 +924,95 @@ def _cycle_key(item):
     return (item.trigger_at, item.start_at, item.extreme_at, item.end_at)
 
 
+def _decode_json_map(value) -> dict | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+    return dict(value) if isinstance(value, Mapping) else None
+
+
+def _parse_bound_ts(value, fallback):
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        return _parse_iso_utc(value)
+    return fallback
+
+
+def _bounds_triple(bounds: Mapping | None) -> tuple | None:
+    if not bounds or not bounds.get("start_at") or not bounds.get("extreme_at"):
+        return None
+    start_at = _parse_bound_ts(bounds.get("start_at"), None)
+    extreme_at = _parse_bound_ts(bounds.get("extreme_at"), None)
+    end_at = _parse_bound_ts(bounds.get("end_at"), None) if "end_at" in bounds else None
+    if start_at is None or extreme_at is None:
+        return None
+    return (start_at, extreme_at, end_at)
+
+
+def _stored_detector_key(row: Mapping, reviews: Sequence[Mapping] = ()) -> tuple:
+    """Return raw detector (trigger_at, start_at, extreme_at, end_at) for a stored row.
+
+    When the row has applied review(s), use old_bounds of its earliest applied review
+    (walking back any contiguous prior adjust chain superseded by re-review) instead
+    of the current reviewed/adjusted bounds.
+    """
+    applied_reviews = [r for r in reviews if r.get("applied")]
+    if applied_reviews:
+        applied_reviews.sort(key=lambda r: int(r["id"]))
+        earliest_applied = next(
+            (r for r in applied_reviews if _decode_json_map(r.get("old_bounds"))),
+            None,
+        )
+        if earliest_applied is not None:
+            cur_old = _decode_json_map(earliest_applied.get("old_bounds"))
+            cur_id = int(earliest_applied["id"])
+            prior_adjusts = sorted(
+                (
+                    r
+                    for r in reviews
+                    if int(r["id"]) < cur_id and r.get("verdict") == "adjust"
+                ),
+                key=lambda r: int(r["id"]),
+                reverse=True,
+            )
+            for prev in prior_adjusts:
+                prev_new = _decode_json_map(prev.get("new_bounds"))
+                prev_old = _decode_json_map(prev.get("old_bounds"))
+                if (
+                    prev_new is not None
+                    and prev_old is not None
+                    and _bounds_triple(prev_new) is not None
+                    and _bounds_triple(prev_new) == _bounds_triple(cur_old)
+                ):
+                    cur_old = prev_old
+            if cur_old is not None:
+                start_at = (
+                    _parse_bound_ts(cur_old.get("start_at"), row["start_at"])
+                    if "start_at" in cur_old
+                    else row["start_at"]
+                )
+                extreme_at = (
+                    _parse_bound_ts(cur_old.get("extreme_at"), row["extreme_at"])
+                    if "extreme_at" in cur_old
+                    else row["extreme_at"]
+                )
+                end_at = (
+                    _parse_bound_ts(cur_old.get("end_at"), row["end_at"])
+                    if "end_at" in cur_old
+                    else row["end_at"]
+                )
+                return (row["trigger_at"], start_at, extreme_at, end_at)
+    return _cycle_key(row)
+
+
 def _cycle_summary(item) -> dict:
     if isinstance(item, Mapping):
         return {
@@ -1014,9 +1103,24 @@ async def redetect_symbols(
                         split_on_new_high=True,
                     )
                 )
+            reviews_by_cycle: dict[int, list[dict]] = defaultdict(list)
+            if old_rows and await db.fetchval(
+                "SELECT to_regclass('library_cycle_reviews') IS NOT NULL"
+            ):
+                rev_rows = await db.fetch(
+                    "SELECT id, cycle_id, verdict, applied, old_bounds, new_bounds "
+                    "FROM library_cycle_reviews "
+                    "WHERE cycle_id = ANY($1::bigint[]) "
+                    "ORDER BY id ASC",
+                    [int(r["id"]) for r in old_rows],
+                )
+                for rev in rev_rows:
+                    reviews_by_cycle[int(rev["cycle_id"])].append(dict(rev))
+
             existing_by_key: dict[tuple, deque[dict]] = defaultdict(deque)
             for row in old_rows:
-                existing_by_key[_cycle_key(row)].append(row)
+                revs = reviews_by_cycle.get(int(row["id"]), ())
+                existing_by_key[_stored_detector_key(row, revs)].append(row)
 
             kept_rows = []
             new_to_insert = []
