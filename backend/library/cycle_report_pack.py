@@ -1602,8 +1602,7 @@ def format_pack_for_prompt(pack: Mapping[str, Any]) -> str:
         f"- 起涨→见顶（{s2t['start_bj']}→{s2t['top_bj']}）："
         f"价格 {s2t['price_start']}→{s2t['price_top']} ({s2t_px_chg})；"
         f"持仓(币) {s2t_oi_s}→{s2t_oi_t} ({s2t_oi_chg}，峰值倍数 {s2t_oi_ratio})；"
-        f"成交 {s2t['vol_sum_m']}M，主动净买 {s2t['delta_sum_m']:+.2f}M"
-        + s2t_liq_note
+        f"成交 {s2t['vol_sum_m']}M，主动净买 {s2t['delta_sum_m']:+.2f}M{s2t_liq_note}"
     )
     t2l_px_e = _fmt_num(t2l["price_end"])
     t2l_px_chg = _fmt_num(t2l["price_chg_pct"], "%")
@@ -1625,8 +1624,7 @@ def format_pack_for_prompt(pack: Mapping[str, Any]) -> str:
         f"- 见顶→最新/结束（{t2l['top_bj']}→{_fmt_num(t2l['end_bj'])}）："
         f"价格 {t2l['price_top']}→{t2l_px_e} ({t2l_px_chg})；"
         f"持仓(币) {t2l_oi_t}→{t2l_oi_e} ({t2l_oi_chg})；"
-        f"成交 {t2l['vol_sum_m']}M，主动净买 {t2l['delta_sum_m']:+.2f}M"
-        + t2l_liq_note
+        f"成交 {t2l['vol_sum_m']}M，主动净买 {t2l['delta_sum_m']:+.2f}M{t2l_liq_note}"
     )
     cur_vs_s = _fmt_num(cur["vs_start_pct"], "%")
     cur_vs_t = _fmt_num(cur["vs_top_pct"], "%")

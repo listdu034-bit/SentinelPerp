@@ -675,8 +675,7 @@ def test_meta_talk_lint_and_v2_prompts_and_auditor_schema():
 
     t0 = LIVE_HOURLY_START + 24 * HOUR
     rows = [
-        _make_raw_row(t0 + h * HOUR, close=1.0 + 0.1 * max(0, h))
-        for h in range(-2, 6)
+        _make_raw_row(t0 + h * HOUR, close=1.0 + 0.1 * max(0, h)) for h in range(-2, 6)
     ]
     cycle = {
         "id": 77,

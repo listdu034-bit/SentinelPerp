@@ -548,9 +548,7 @@ def _lint_tags_against_pack(
         else (s2t.get("short_liq_k") is not None)
     )
     s2t_has_book = (
-        bool(s2t["has_book"])
-        if "has_book" in s2t
-        else bool(gaps.get("has_book"))
+        bool(s2t["has_book"]) if "has_book" in s2t else bool(gaps.get("has_book"))
     )
     t2l_has_liq = (
         bool(t2l["has_liq"])
@@ -645,10 +643,7 @@ def _lint_tags_against_pack(
             )
         else:
             top_shares: list[float] = []
-            if (
-                top_phase is not None
-                and top_phase.get("short_liq_vol_pct") is not None
-            ):
+            if top_phase is not None and top_phase.get("short_liq_vol_pct") is not None:
                 top_shares.append(float(top_phase["short_liq_vol_pct"]))
             if s2t_has_liq and s2t.get("short_liq_vol_pct") is not None:
                 top_shares.append(float(s2t["short_liq_vol_pct"]))
