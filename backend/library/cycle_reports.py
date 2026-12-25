@@ -38,6 +38,7 @@ from backend.library.cycle_report_pack import (
     build_cycle_report_pack,
     format_pack_for_prompt,
 )
+from backend.library.cycle_review import is_tempfail_response
 
 # Next reserved advisory lock after cycle_review.LOCK=420231.
 LOCK = 420232
@@ -1595,6 +1596,7 @@ async def apply_report_responses(
     passed = 0
     flagged = 0
     requeued_rewrite = 0
+    tempfail = 0
     failed = 0
     skipped = 0
     details: list[dict[str, Any]] = []
@@ -1624,6 +1626,31 @@ async def apply_report_responses(
                 pack = _decode_json(row["pack"])
                 rewrite_count = int(row["rewrite_count"] or 0)
                 attempts = int(row["attempts"] or 0)
+
+                if item.get("response") is None and is_tempfail_response(item):
+                    err_msg = str(item.get("error") or "rate_limited")[:300]
+                    restore_status = (
+                        "written" if task_type == "report_audit" else "pending"
+                    )
+                    await conn.execute(
+                        "UPDATE library_cycle_reports "
+                        "SET status = $2, claimed_until = NULL, "
+                        "    next_at = $3, updated_at = $3 "
+                        "WHERE id = $1",
+                        row["id"],
+                        restore_status,
+                        now_utc,
+                    )
+                    tempfail += 1
+                    details.append(
+                        {
+                            "cycle_id": cycle_id,
+                            "action": "tempfail",
+                            "status": restore_status,
+                            "error": err_msg,
+                        }
+                    )
+                    continue
 
                 if item.get("error") and item.get("response") is None:
                     err_msg = str(item["error"])[:300]
@@ -1858,6 +1885,7 @@ async def apply_report_responses(
         "passed": passed,
         "flagged": flagged,
         "requeued_rewrite": requeued_rewrite,
+        "tempfail": tempfail,
         "failed": failed,
         "skipped": skipped,
         "details": details,

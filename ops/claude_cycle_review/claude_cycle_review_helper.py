@@ -257,6 +257,8 @@ _LIMIT_PATTERNS = (
     "usage limit",
     "rate limit",
     "hit your limit",
+    "5-hour limit",
+    "weekly limit",
     "out of extra usage",
     "quota exceeded",
     "too many requests",
@@ -266,6 +268,7 @@ _LIMIT_PATTERNS = (
     "error 429",
     "code 429",
 )
+_LIMIT_REGEXES = (re.compile(r"hit your\b.{0,40}\blimit", re.IGNORECASE),)
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 
@@ -277,7 +280,11 @@ def _log(message: str) -> None:
 
 def is_subscription_limit(text: str) -> bool:
     low = text.lower()
-    return any(pat in low for pat in _LIMIT_PATTERNS)
+    if any(pat in low for pat in _LIMIT_PATTERNS):
+        return True
+    if "resets " in low and "limit" in low:
+        return True
+    return any(rx.search(text) is not None for rx in _LIMIT_REGEXES)
 
 
 def extract_json_object(
