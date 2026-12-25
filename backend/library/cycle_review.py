@@ -188,7 +188,8 @@ SYSTEM_PROMPT = (
     "- keep：start/top/end 填程序当前对应的转折点，error 填 none。\n"
     "- adjust：start 和 end 必须是 L 点，top 必须是 H 点，"
     "start 在 top 之前，top 在 end 之前。error 填主要划错的地方。\n"
-    "- reject：start/top/end 填空字符串，error 填 bounce、rebound、too_small 或 other。\n"
+    "- reject：start/top/end 填空字符串，"
+    "error 填 bounce、rebound、too_small 或 other。\n"
     "- merge_next：仅在用户人工复核提醒下可用，当本周期与紧邻的下一个同币种周期"
     "（状态为 open 或 complete，且起涨时间在本周期结束点后 48 小时内）属于同一轮周期时"
     "使用；start/top/end 填空字符串，error 填 end，reason 说明合并依据。"
@@ -874,7 +875,8 @@ def build_review_prompt(
             "用户说明是权威纠偏结论，不是普通提示，你必须落实它，绝不能返回 keep。"
             "若选 adjust，reason 必须明确说明新边界如何落实了用户说明；"
             "若本周期与紧邻的下一个同币种周期（起涨在本周期结束点后 48 小时内、"
-            "状态为 open 或 complete）实际属于同一轮周期，请选 merge_next 并在 reason 说明；"
+            "状态为 open 或 complete）实际属于同一轮周期，"
+            "请选 merge_next 并在 reason 说明；"
             "若无法在规则内落实用户说明，必须返回 reject 并说明原因，绝不能返回 keep。"
         ]
         if prev_v:
