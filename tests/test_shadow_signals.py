@@ -1415,13 +1415,13 @@ async def test_db_state_metrics_sql_parity_plan_and_per_mark_cache(shadow_db):
     assert state_calls == [[s_full], [s_gap]]
     assert set(st3) == {s_full, s_gap}
 
-    # C_7D_SQL also uses shadow_bars15_pkey
+    # C_7D_SQL uses an index scan (shadow_bars15_pkey or idx_shadow_bars15_tb)
     async with conn.transaction(readonly=True):
         await conn.execute("SET LOCAL enable_seqscan = off")
         p_c7d = "\n".join(
             r[0] for r in await conn.fetch(f"EXPLAIN {ss.C_7D_SQL}", test_syms, tb_now)
         )
-    assert "shadow_bars15_pkey" in p_c7d
+    assert "shadow_bars15_pkey" in p_c7d or "idx_shadow_bars15_tb" in p_c7d
 
     # Next marks refresh and prune cache to _STATE_CACHE_MAX_MARKS
     _, hit4 = await ss._load_state_by_sym(

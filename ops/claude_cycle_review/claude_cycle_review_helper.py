@@ -37,7 +37,10 @@ VERDICT_JSON_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
     "required": ["verdict", "error", "start", "top", "end", "reason"],
     "properties": {
-        "verdict": {"type": "string", "enum": ["keep", "adjust", "reject"]},
+        "verdict": {
+            "type": "string",
+            "enum": ["keep", "adjust", "reject", "merge_next"],
+        },
         "error": {
             "type": "string",
             "enum": [

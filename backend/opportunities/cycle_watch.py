@@ -125,6 +125,7 @@ CYCLE_WATERMARK_SQL = """
 SELECT max(updated_at)
 FROM library_cycles
 WHERE direction = 'up'
+  AND status <> 'superseded'
   AND coalesce(end_reason, '') <> 'unverified'
   AND symbol <> ALL($1::text[])
 """
@@ -158,6 +159,7 @@ ROCKET_CANDIDATES_SQL = """
 SELECT c.id, c.symbol, c.start_at, c.start_price, c.trigger_at, c.base30
 FROM library_cycles c
 WHERE c.direction = 'up'
+  AND c.status <> 'superseded'
   AND coalesce(c.end_reason, '') <> 'unverified'
   AND c.symbol <> ALL($1::text[])
   AND c.trigger_at >= $2
@@ -171,6 +173,7 @@ BINANCE_ROCKET_CANDIDATES_SQL = """
 SELECT c.id, c.symbol, c.start_at, c.start_price, c.trigger_at, c.base30
 FROM library_cycles c
 WHERE c.direction = 'up'
+  AND c.status <> 'superseded'
   AND coalesce(c.end_reason, '') <> 'unverified'
   AND c.symbol <> ALL($1::text[])
   AND c.trigger_at >= $2

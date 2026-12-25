@@ -436,6 +436,7 @@ async def test_reconcile_dry_run_documents_and_analysis_queue(db, monkeypatch, c
         "complete": 1,
         "abandoned": 1,
         "rejected": 0,
+        "superseded": 0,
     }
     assert dry["analysis_estimate"]["maximum_new_jobs"] == 1
     assert await db.fetchval("SELECT count(*) FROM library_cycles") == 1
