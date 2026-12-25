@@ -696,9 +696,7 @@ def _summarize_phase(
         },
         "oi_coin": {
             "unit": oi_unit,
-            "start": _round_opt(
-                prev_oic / oi_div if prev_oic is not None else None, 2
-            ),
+            "start": _round_opt(prev_oic / oi_div if prev_oic is not None else None, 2),
             "end": _round_opt(end_oic / oi_div if end_oic is not None else None, 2),
             "chg_pct": _round_opt(oic_chg, 1),
             "max": _round_opt(oic_max[1] / oi_div if oic_max else None, 2),
@@ -1066,7 +1064,14 @@ def build_cycle_report_pack_from_rows(
         else None
     )
 
-    top_price = float(cycle.get("top_price") or cycle["extreme_price"])
+    fallback_top = (
+        max(float(r["high"]) for r in top_rows)
+        if top_rows
+        else (float(rows[0]["close"]) if rows else 1.0)
+    )
+    top_price = float(
+        cycle.get("top_price") or cycle.get("extreme_price") or fallback_top
+    )
     start_price = float(cycle["start_price"])
     top_oics = [float(r["oi_coin"]) for r in top_rows if r["oi_coin"] is not None]
     cycle_oics = [float(r["oi_coin"]) for r in cycle_rows if r["oi_coin"] is not None]
@@ -1129,9 +1134,7 @@ def build_cycle_report_pack_from_rows(
         if post_top_rows
         else None
     )
-    post_top_px_end = (
-        float(post_top_rows[-1]["close"]) if post_top_rows else None
-    )
+    post_top_px_end = float(post_top_rows[-1]["close"]) if post_top_rows else None
     top_to_latest: dict[str, Any] = {
         "top_bj": _fmt_bj(top_at),
         "end_bj": _fmt_bj(post_top_rows[-1]["hour"], end_of_hour=True)
@@ -1503,10 +1506,7 @@ def format_pack_for_prompt(pack: Mapping[str, Any]) -> str:
         f"基差 {_fmt_num(cur['basis_bps'], 'bp')}"
     )
 
-    lines.append(
-        "\n## 逐段汇总（时间严格连续，写报告必须逐段一一对应，"
-        "不得合并、拆分或跳段）"
-    )
+    lines.append("\n## 逐段汇总（时间严格连续，逐段一一对应，不得合并拆分或跳段）")
     for ph in pack["phases"]:
         px = ph["price"]
         oi = ph["oi_coin"]
@@ -1564,10 +1564,8 @@ def format_pack_for_prompt(pack: Mapping[str, Any]) -> str:
         lines.append(extra)
 
     lc = pack["library_comparison"]
-    lines.append(
-        f"\n## 特征库对比（共 {lc['reviewed_count']} 个已审核周期，"
-        "均用币本位 oi_coin）"
-    )
+    reviewed_n = lc["reviewed_count"]
+    lines.append(f"\n## 特征库对比（{reviewed_n} 个已审核周期，币本位 oi_coin）")
     for metric_key, label in (
         ("peak_oi_coin_vs_pre_start", "峰值持仓(币)/起涨前"),
         ("min_account_ls_vs_start", "最低账户多空比/起点"),

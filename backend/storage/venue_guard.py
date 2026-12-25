@@ -50,6 +50,7 @@ BN_DERIVED_TABLES: tuple[str, ...] = (
     "library_cycle_review_claims",
     "library_cycle_feedback",
     "library_review_lessons",
+    "library_cycle_reports",
     "shadow_bars15",
     "shadow_signal_events",
     "cycle_watch_squeeze",

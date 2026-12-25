@@ -456,9 +456,7 @@ def _number_matches_pack(
     return False
 
 
-def _extract_unmatched_numbers(
-    text: str, pack_nums: Sequence[float]
-) -> list[str]:
+def _extract_unmatched_numbers(text: str, pack_nums: Sequence[float]) -> list[str]:
     cleaned = _TIMESTAMP_RE.sub(" ", text)
     cleaned = _STRUCTURAL_RE.sub(" ", cleaned)
     bad: list[str] = []
@@ -629,9 +627,7 @@ def lint_report(
             {
                 "category": "other",
                 "location": "data_gaps_note",
-                "detail": (
-                    "数据包标记 no_book，但 data_gaps_note 未披露盘口深度缺失"
-                ),
+                "detail": "数据包标记 no_book，但 data_gaps_note 未披露盘口缺失",
             }
         )
     if (
@@ -643,9 +639,7 @@ def lint_report(
             {
                 "category": "other",
                 "location": "data_gaps_note",
-                "detail": (
-                    "数据包标记 no_tacc，但 data_gaps_note 未披露大户账户多空比缺失"
-                ),
+                "detail": "数据包标记 no_tacc，但 data_gaps_note 未披露大户账户比",
             }
         )
     if "hourly_only" in dq and "小时" not in gaps_note:
@@ -653,9 +647,7 @@ def lint_report(
             {
                 "category": "other",
                 "location": "data_gaps_note",
-                "detail": (
-                    "数据包标记 hourly_only，但 data_gaps_note 未披露仅小时线数据"
-                ),
+                "detail": "数据包标记 hourly_only，但 data_gaps_note 未披露仅小时线",
             }
         )
 
@@ -844,16 +836,13 @@ def build_writer_prompt(
     sections = [format_pack_for_prompt(pack)]
     if user_feedback_note:
         wrapped = wrap_user_note(user_feedback_note)
-        sections.append(
+        fb_hdr = (
             "## 用户反馈（权威纠偏，必须逐条落实）\n"
-            "用户标记本报告有问题，请在保持所有数字严格来自数据包的前提下"
-            "落实用户意见：\n"
-            + (wrapped or sanitize_user_note(user_feedback_note))
+            "用户标记本报告有问题，请在保持数字严格来自数据包的前提下落实：\n"
         )
+        sections.append(fb_hdr + (wrapped or sanitize_user_note(user_feedback_note)))
     if prior_faults:
-        fault_lines = [
-            "## 上次复核发现的问题（这是最后一次重写机会，必须逐条修正）"
-        ]
+        fault_lines = ["## 上次复核发现的问题（最后一次重写机会，须逐条修正）"]
         for flt in prior_faults:
             fault_lines.append(
                 f"- [{flt.get('category', 'other')}] {flt.get('location', '')}："
@@ -1487,9 +1476,7 @@ async def apply_report_responses(
                             now_utc,
                         )
                         written += 1
-                        details.append(
-                            {"cycle_id": cycle_id, "action": "written"}
-                        )
+                        details.append({"cycle_id": cycle_id, "action": "written"})
                 elif task_type == "report_audit":
                     if not isinstance(resp, Mapping) or resp.get("verdict") not in (
                         "pass",

@@ -262,7 +262,9 @@ def test_pack_contiguous_phases_oi_coin_math_and_oi_flip_split():
         "symbol": "SKYAI-USDT-SWAP",
         "status": "complete",
         "start_at": t0,
+        "start_price": 1.0,
         "extreme_at": t0 + 5 * HOUR,
+        "extreme_price": 2.02,
         "end_at": t0 + 17 * HOUR,
     }
     cohort = [
@@ -373,7 +375,9 @@ def test_pack_light_mode_pre_live_and_hourly_only_flags():
         "symbol": "OLD-USDT-SWAP",
         "status": "complete",
         "start_at": t0,
+        "start_price": 10.0,
         "extreme_at": t0 + 4 * HOUR,
+        "extreme_price": 14.0,
         "end_at": t0 + 8 * HOUR,
     }
     pack = build_cycle_report_pack_from_rows(
@@ -423,7 +427,9 @@ def test_lint_report_valid_and_all_failure_modes():
         "symbol": "ALPHA-USDT-SWAP",
         "status": "complete",
         "start_at": t0,
+        "start_price": 1.0,
         "extreme_at": t0 + 2 * HOUR,
+        "extreme_price": 1.5,
         "end_at": t0 + 4 * HOUR,
     }
     pack = build_cycle_report_pack_from_rows(
@@ -526,9 +532,8 @@ def test_parse_cycle_ids_and_helper_schema_parity(tmp_path):
     fake_cli.chmod(0o755)
 
     async def _run_both():
-        sem = asyncio.Semaphore(2)
         ev = asyncio.Event()
-        w_res = await helper.run_one(
+        w_res, w_lim = await helper.run_one(
             {
                 "task_type": "report_write",
                 "cycle_id": 561,
@@ -539,10 +544,9 @@ def test_parse_cycle_ids_and_helper_schema_parity(tmp_path):
             model="claude-opus-5-5",
             auditor_model="claude-sonnet-5-5",
             timeout=10.0,
-            sem=sem,
-            rate_limited=ev,
+            limit_hit=ev,
         )
-        a_res = await helper.run_one(
+        a_res, a_lim = await helper.run_one(
             {
                 "task_type": "report_audit",
                 "cycle_id": 561,
@@ -553,9 +557,9 @@ def test_parse_cycle_ids_and_helper_schema_parity(tmp_path):
             model="claude-opus-5-5",
             auditor_model="claude-sonnet-5-5",
             timeout=10.0,
-            sem=sem,
-            rate_limited=ev,
+            limit_hit=ev,
         )
+        assert not w_lim and not a_lim
         return w_res, a_res
 
     w_res, a_res = asyncio.run(_run_both())
@@ -1181,9 +1185,7 @@ async def test_db_backlog_priority_daily_cap_and_open_cycle_refresh(rep_db):
 
     # Not yet 24h and no new high/drop -> no refresh
     assert (
-        await export_report_tasks(
-            conn, 5, backlog_enabled=True, now=now + 6 * HOUR
-        )
+        await export_report_tasks(conn, 5, backlog_enabled=True, now=now + 6 * HOUR)
         == []
     )
 
