@@ -1,0 +1,67 @@
+I001 [*] Import block is un-sorted or un-formatted
+  --> tests/test_cycle_reports.py:3:1
+   |
+ 1 |   """Unit and DB integration tests for deep per-cycle reports (decision 79)."""
+ 2 |
+ 3 | / from __future__ import annotations
+ 4 | |
+ 5 | | import asyncio
+ 6 | | import importlib.util
+ 7 | | import json
+ 8 | | import os
+ 9 | | import sys
+10 | | from datetime import datetime, timedelta, timezone
+11 | | from pathlib import Path
+12 | | from types import SimpleNamespace
+13 | | from uuid import uuid4
+14 | |
+15 | | import asyncpg
+16 | | import httpx
+17 | | import pytest
+18 | | from fastapi import FastAPI
+19 | |
+20 | | from backend.api.dependencies import get_db, get_redis
+21 | | from backend.api.routes.library_cycles import router as library_cycles_router
+22 | | from backend.binance.features import LIVE_HOURLY_START
+23 | | from backend.config.settings import Settings
+24 | | from backend.features.hourly import HOUR
+25 | | from backend.library import cycles_backfill
+26 | | from backend.library.cycle_report_pack import (
+27 | |     PACK_FACTS,
+28 | |     build_cycle_report_pack,
+29 | |     build_cycle_report_pack_from_rows,
+30 | |     format_pack_for_prompt,
+31 | | )
+32 | | from backend.library.cycle_reports import (
+33 | |     AUDITOR_SYSTEM_PROMPT,
+34 | |     REPORT_AUDITOR_JSON_SCHEMA,
+35 | |     REPORT_PROMPT_VERSION,
+36 | |     REPORT_WRITER_JSON_SCHEMA,
+37 | |     WRITER_SYSTEM_PROMPT,
+38 | |     apply_report_responses,
+39 | |     arguments as report_cli_arguments,
+40 | |     diagnose_unexported_cycles,
+41 | |     export_report_tasks,
+42 | |     lint_report,
+43 | |     parse_cycle_ids,
+44 | |     release_report_claims,
+45 | |     render_report_markdown,
+46 | |     submit_report_feedback,
+47 | | )
+   | |_^
+48 |
+49 |   UTC = timezone.utc
+   |
+help: Organize imports
+   |
+38 |     apply_report_responses,
+   -     arguments as report_cli_arguments,
+39 |     diagnose_unexported_cycles,
+--------------------------------------------------------------------------------
+46 | )
+47 + from backend.library.cycle_reports import arguments as report_cli_arguments
+48 |
+   |
+
+Found 1 error.
+[*] 1 fixable with `--fix`.

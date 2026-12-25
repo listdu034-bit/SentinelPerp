@@ -1,0 +1,30 @@
+unformatted: File would be reformatted
+   --> ops/claude_cycle_review/advisor_backfill.py:507:35
+    |
+506 |             unreturned = [
+    -                 int(t["cycle_id"])
+    -                 for t in tasks
+    -                 if int(t["cycle_id"]) not in done_ids
+507 +                 int(t["cycle_id"]) for t in tasks if int(t["cycle_id"]) not in done_ids
+508 |             ]
+--------------------------------------------------------------------------------
+524 |             unreturned = [
+    -                 int(t["cycle_id"])
+    -                 for t in tasks
+    -                 if int(t["cycle_id"]) not in done_ids
+525 +                 int(t["cycle_id"]) for t in tasks if int(t["cycle_id"]) not in done_ids
+526 |             ]
+--------------------------------------------------------------------------------
+560 |                         any_exported = True
+    -                         writes = [
+    -                             t for t in tasks if t["task_type"] == "report_write"
+    -                         ]
+    -                         audits = [
+    -                             t for t in tasks if t["task_type"] != "report_write"
+    -                         ]
+561 +                         writes = [t for t in tasks if t["task_type"] == "report_write"]
+562 +                         audits = [t for t in tasks if t["task_type"] != "report_write"]
+563 |                         if writes:
+    |
+
+1 file would be reformatted, 341 files already formatted
