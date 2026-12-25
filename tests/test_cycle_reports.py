@@ -1822,18 +1822,76 @@ async def test_db_limit_tempfail_never_burns_attempts_in_reports_and_reviews(rep
     )
 
 
-def test_advisor_backfill_pure_pass_wait_fresh_outputs_and_safety(tmp_path):
+def test_advisor_backfill_pure_pass_wait_fresh_outputs_and_safety(
+    tmp_path, monkeypatch
+):
     """Pure function tests for ops/claude_cycle_review/advisor_backfill.py."""
+    for env_key in (
+        "AGENT",
+        "ADVISOR_AGENT",
+        "PANE",
+        "SHARD",
+        "NSHARD",
+        "ADVISOR_MODEL",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
     spec = importlib.util.spec_from_file_location("advisor_backfill_mod", BACKFILL_PATH)
     assert spec is not None and spec.loader is not None
     bf = importlib.util.module_from_spec(spec)
     sys.modules["advisor_backfill_mod"] = bf
     spec.loader.exec_module(bf)
 
-    # Unique run tags across PIDs / timestamps
+    # Unique run tags across PIDs / timestamps / agents
     assert bf.make_run_tag(now=1700000000.0, pid=101) != bf.make_run_tag(
         now=1700000000.0, pid=102
     )
+    tag_adv = bf.make_run_tag(now=1700000000.0, pid=101, agent="advisor")
+    tag_w2 = bf.make_run_tag(now=1700000000.0, pid=101, agent="writer2")
+    assert tag_adv != tag_w2
+    assert "advisor" in tag_adv and "writer2" in tag_w2
+
+    # Per-agent model label, sharding, submit command, and CLI parsing
+    assert bf.default_advisor_model("advisor") == "gemini (advisor agy)"
+    assert bf.default_advisor_model("writer2") == "gemini (writer2 agy)"
+    assert bf.build_submit_cmd("w4:p2") == [
+        "herdr",
+        "pane",
+        "send-keys",
+        "w4:p2",
+        "alt+m",
+    ]
+    sample_ids = [10, 11, 12, 13, 14, 15, 16]
+    assert bf.filter_shard_ids(sample_ids, 0, 1) == sample_ids
+    s0 = bf.filter_shard_ids(sample_ids, 0, 3)
+    s1 = bf.filter_shard_ids(sample_ids, 1, 3)
+    s2 = bf.filter_shard_ids(sample_ids, 2, 3)
+    assert s0 == [12, 15] and s1 == [10, 13, 16] and s2 == [11, 14]
+    assert sorted(s0 + s1 + s2) == sample_ids
+    with pytest.raises(ValueError):
+        bf.filter_shard_ids(sample_ids, 3, 3)
+    with pytest.raises(ValueError):
+        bf.filter_shard_ids(sample_ids, 0, 0)
+
+    a_def = bf.arguments([])
+    assert a_def.advisor_agent == "advisor"
+    assert a_def.pane == "w4:p1"
+    assert a_def.shard == 0 and a_def.nshard == 1
+    assert a_def.advisor_model == "gemini (advisor agy)"
+    assert a_def.submit_delay == 4.0
+
+    a_w2 = bf.arguments(
+        ["--agent", "writer2", "--pane", "w4:p2", "--shard", "1", "--nshard", "3"]
+    )
+    assert a_w2.advisor_agent == "writer2"
+    assert a_w2.pane == "w4:p2"
+    assert a_w2.shard == 1 and a_w2.nshard == 3
+    assert a_w2.advisor_model == "gemini (writer2 agy)"
+
+    a_custom = bf.arguments(["--agent", "writer3", "--advisor-model", "custom-model"])
+    assert a_custom.advisor_model == "custom-model"
+    with pytest.raises(SystemExit):
+        bf.arguments(["--shard", "2", "--nshard", "2"])
+
     assert bf.chunk_batches([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]
     assert bf.should_continue_pass([10], pass_num=1, max_passes=3) is True
     assert bf.should_continue_pass([10], pass_num=3, max_passes=3) is True
@@ -1943,11 +2001,13 @@ def test_advisor_backfill_pure_pass_wait_fresh_outputs_and_safety(tmp_path):
     assert "/in/2.json" in prompt
     assert "do NOT run any shell" in prompt
 
-    # Static safety checks: no send-keys, release-claims wired, .cycle_reports ignored
+    # Static safety checks: only alt+m submit key (never auto-answer dialogs),
+    # release-claims wired, and .cycle_reports git-excluded
     bf_src = BACKFILL_PATH.read_text(encoding="utf-8")
     sh_src = SCRIPT_PATH.read_text(encoding="utf-8")
     gi_src = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
-    assert "send-keys" not in bf_src
+    assert bf_src.count("send-keys") == 1
+    assert '["herdr", "pane", "send-keys", target, "alt+m"]' in bf_src
     assert "--release-claims" in bf_src
     assert "--release-claims" in sh_src
     assert "ACTIVE_REPORT_IDS" in sh_src

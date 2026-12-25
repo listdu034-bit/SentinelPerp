@@ -13,8 +13,11 @@ Safety guarantees:
   export stderr diagnostics whenever a batch exports fewer tasks than expected.
 - Waits until all expected output files exist with mtime > prompt time AND the
   advisor agent is idle (agent_status != 'working') for 30s before reading.
-- Never auto-answers advisor permission dialogs (no keystroke injection); if
-  advisor is 'blocked' for > 2 min, logs cleanly, releases claims, and stops.
+- Never auto-answers agent permission dialogs (the only pane key sent is the
+  single `alt+m` submit key 4s after `herdr agent prompt`); if an agent is
+  'blocked' for > 2 min, logs cleanly, releases claims, and stops.
+- Supports parallel writer agents via `--shard K --nshard N` (`cycle_id % N == K`)
+  with per-agent run tags/folders and `gemini (<agent> agy)` model labels.
 """
 
 from __future__ import annotations
@@ -35,6 +38,10 @@ DEFAULT_COMPOSE_FILE = "/root/SentinelPerp/docker-compose.yml"
 DEFAULT_HELPER = "/root/ops-tools/claude_cycle_review_helper.py"
 DEFAULT_CLAUDE_BIN = "/root/.local/bin/claude"
 DEFAULT_ADVISOR_AGENT = "advisor"
+DEFAULT_PANE = "w4:p1"
+DEFAULT_SHARD = 0
+DEFAULT_NSHARD = 1
+DEFAULT_SUBMIT_DELAY_SECONDS = 4.0
 DEFAULT_ADVISOR_MODEL = "gemini (advisor agy)"
 DEFAULT_WRITER_MODEL = "claude-opus-5-5"
 DEFAULT_AUDITOR_MODEL = "claude-sonnet-5-5"
@@ -88,11 +95,46 @@ class ShutdownRequestedError(RuntimeError):
     """Raised on SIGTERM/SIGINT so the driver releases claims and exits cleanly."""
 
 
-def make_run_tag(now: float | None = None, pid: int | None = None) -> str:
-    """Return a unique run tag so restarted runs never collide on folders."""
+def default_advisor_model(agent: str) -> str:
+    """Return the default model label for a writer agent."""
+    name = (agent or DEFAULT_ADVISOR_AGENT).strip() or DEFAULT_ADVISOR_AGENT
+    return f"gemini ({name} agy)"
+
+
+def make_run_tag(
+    now: float | None = None,
+    pid: int | None = None,
+    agent: str | None = None,
+) -> str:
+    """Return a unique run tag so parallel/restarted runs never collide."""
     ts = time.strftime("r%m%d%H%M%S", time.gmtime(now))
     proc_id = os.getpid() if pid is None else int(pid)
+    if agent:
+        slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", agent.strip()).strip("-")
+        if slug:
+            return f"{ts}-{slug}-{proc_id}"
     return f"{ts}-{proc_id}"
+
+
+def filter_shard_ids(
+    ids: Sequence[int], shard: int = DEFAULT_SHARD, nshard: int = DEFAULT_NSHARD
+) -> list[int]:
+    """Filter cycle IDs to one shard (cycle_id % nshard == shard)."""
+    total = int(nshard)
+    index = int(shard)
+    if total < 1:
+        raise ValueError(f"nshard must be >= 1, got {total}")
+    if not (0 <= index < total):
+        raise ValueError(f"shard must be in [0, {total - 1}], got {index}")
+    if total == 1:
+        return [int(x) for x in ids]
+    return [int(x) for x in ids if int(x) % total == index]
+
+
+def build_submit_cmd(pane: str) -> list[str]:
+    """Return the herdr command to submit a queued prompt in agy's pane."""
+    target = (pane or DEFAULT_PANE).strip() or DEFAULT_PANE
+    return ["herdr", "pane", "send-keys", target, "alt+m"]
 
 
 def chunk_batches(ids: Sequence[int], batch_size: int) -> list[list[int]]:
@@ -288,7 +330,7 @@ class BackfillDriver:
             "--claude-bin",
             args.claude_bin,
         ]
-        self.run_tag = make_run_tag()
+        self.run_tag = make_run_tag(agent=args.advisor_agent)
         self.active_claimed: set[int] = set()
         self.stop_requested = False
 
@@ -309,7 +351,8 @@ class BackfillDriver:
         if res.returncode != 0:
             _log("backlog query failed:", format_export_stderr(res.stderr))
             return []
-        return [int(x) for x in res.stdout.split() if x.strip().isdigit()]
+        all_ids = [int(x) for x in res.stdout.split() if x.strip().isdigit()]
+        return filter_shard_ids(all_ids, shard=self.args.shard, nshard=self.args.nshard)
 
     def release_claims(self, cycle_ids: Sequence[int]) -> None:
         ids = sorted({int(x) for x in cycle_ids})
@@ -411,9 +454,21 @@ class BackfillDriver:
             )
             time.sleep(3)
         if not prompted:
-            _log(f"failed to prompt advisor for ids={expected_ids}; releasing claims")
+            _log(
+                f"failed to prompt {self.args.advisor_agent} "
+                f"for ids={expected_ids}; releasing claims"
+            )
             self.release_claims(expected_ids)
             return []
+
+        if self.args.submit_delay > 0:
+            time.sleep(self.args.submit_delay)
+        submit_res = _sh(build_submit_cmd(self.args.pane))
+        if submit_res.returncode != 0:
+            _log(
+                f"herdr submit key failed (pane={self.args.pane}):",
+                format_export_stderr(submit_res.stderr),
+            )
 
         expected_set = set(expected_ids)
         deadline = time.time() + self.args.wait_timeout
@@ -530,8 +585,11 @@ class BackfillDriver:
 
     def run(self) -> int:
         _log(
-            f"start run_tag={self.run_tag} batch={self.args.batch_size} "
-            f"max_passes={self.args.max_passes} root={self.root}"
+            f"start agent={self.args.advisor_agent} pane={self.args.pane} "
+            f"shard={self.args.shard}/{self.args.nshard} "
+            f"model={self.args.advisor_model!r} run_tag={self.run_tag} "
+            f"batch={self.args.batch_size} max_passes={self.args.max_passes} "
+            f"root={self.root}"
         )
         try:
             for pass_num in range(1, self.args.max_passes + 1):
@@ -610,11 +668,34 @@ def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--advisor-agent",
-        default=os.environ.get("ADVISOR_AGENT", DEFAULT_ADVISOR_AGENT),
+        "--agent",
+        dest="advisor_agent",
+        default=os.environ.get(
+            "ADVISOR_AGENT", os.environ.get("AGENT", DEFAULT_ADVISOR_AGENT)
+        ),
+    )
+    parser.add_argument(
+        "--pane",
+        default=os.environ.get("PANE", DEFAULT_PANE),
+    )
+    parser.add_argument(
+        "--shard",
+        type=int,
+        default=int(os.environ.get("SHARD", str(DEFAULT_SHARD))),
+    )
+    parser.add_argument(
+        "--nshard",
+        type=int,
+        default=int(os.environ.get("NSHARD", str(DEFAULT_NSHARD))),
+    )
+    parser.add_argument(
+        "--submit-delay",
+        type=float,
+        default=DEFAULT_SUBMIT_DELAY_SECONDS,
     )
     parser.add_argument(
         "--advisor-model",
-        default=os.environ.get("ADVISOR_MODEL", DEFAULT_ADVISOR_MODEL),
+        default=os.environ.get("ADVISOR_MODEL"),
     )
     parser.add_argument(
         "--writer-model",
@@ -647,7 +728,14 @@ def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--poll-seconds", type=float, default=DEFAULT_POLL_SECONDS)
     parser.add_argument("--limit-sleep", type=int, default=DEFAULT_LIMIT_SLEEP_SECONDS)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.nshard < 1:
+        parser.error(f"--nshard must be >= 1, got {args.nshard}")
+    if not (0 <= args.shard < args.nshard):
+        parser.error(f"--shard must be in [0, {args.nshard - 1}], got {args.shard}")
+    if not (args.advisor_model or "").strip():
+        args.advisor_model = default_advisor_model(args.advisor_agent)
+    return args
 
 
 def main(argv: Sequence[str] | None = None) -> int:
