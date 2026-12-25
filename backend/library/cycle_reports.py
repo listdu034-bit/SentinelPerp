@@ -397,12 +397,9 @@ def _collect_pack_numbers(pack: Mapping[str, Any]) -> list[float]:
             # Allow k <-> 万 (e.g. 1313k USD == 131.3 万 USD) and M <-> 亿 / 万
             if key.endswith("_k") or key in ("lliq_k", "sliq_k", "bid10_k", "ask10_k"):
                 _add(val / 10.0)  # k USD -> 万 USD
-                _add(val * 1000.0)  # k USD -> USD
-                _add(val / 1000.0)  # k USD -> M USD
             if key.endswith("_m") or key in ("vol_m", "delta_m"):
                 _add(val * 100.0)  # M -> 万
                 _add(val / 100.0)  # M -> 亿
-                _add(val * 1000.0)  # M -> k
             # Allow ratio <-> percentage (e.g. 0.27 <-> 27%, 1.58 <-> 58%)
             if key in ("value", "median") or "ratio" in key:
                 _add(val * 100.0)
@@ -442,11 +439,13 @@ def _number_matches_pack(
     # Handle explicit unit suffixes (e.g. 131万 == 1310k, 1.3M == 1300k)
     u = (unit or "").lower()
     if u == "万":
-        candidates.extend([value * 10.0, value * 10000.0, value / 100.0])
+        candidates.extend([value * 10.0, value / 100.0])
+    elif u == "亿":
+        candidates.extend([value * 100.0])
     elif u == "k":
-        candidates.extend([value / 10.0, value * 1000.0, value / 1000.0])
+        candidates.extend([value / 10.0, value / 1000.0])
     elif u == "m":
-        candidates.extend([value * 1000.0, value * 1e6])
+        candidates.extend([value * 1000.0])
 
     for cand in candidates:
         tol = max(abs_tol, abs(cand) * 0.015)
