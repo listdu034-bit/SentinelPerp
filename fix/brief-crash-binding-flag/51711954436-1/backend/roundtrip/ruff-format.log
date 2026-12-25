@@ -1,0 +1,64 @@
+unformatted: File would be reformatted
+    --> backend/library/cycle_review.py:2077:24
+     |
+2076 |             await copy_reference_windows(conn, windows, columns)
+     -         open_profile = (
+     -             updated_dict["top_at"] >= through - 7 * DAY
+     -             and not is_rebound_gated_out(updated_dict, venue=venue)
+     -         )
+2077 +         open_profile = updated_dict[
+2078 +             "top_at"
+2079 +         ] >= through - 7 * DAY and not is_rebound_gated_out(updated_dict, venue=venue)
+2080 |         await finish_snapshot(
+--------------------------------------------------------------------------------
+2768 |                             ).get(restored_next["symbol"])
+     -                             open_profile = (
+     -                                 restored_next["top_at"] >= through - 7 * DAY
+     -                                 and not is_rebound_gated_out(
+     -                                     restored_next, venue=venue
+     -                                 )
+2769 +                             open_profile = restored_next[
+2770 +                                 "top_at"
+2771 +                             ] >= through - 7 * DAY and not is_rebound_gated_out(
+2772 +                                 restored_next, venue=venue
+2773 |                             )
+     |
+
+unformatted: File would be reformatted
+   --> backend/library/cycles.py:449:45
+    |
+448 |         await db.execute(
+    -             "DELETE FROM cycle_watch_rocket "
+    -             "WHERE cycle_id = $1 AND status = 'pending'",
+449 +             "DELETE FROM cycle_watch_rocket WHERE cycle_id = $1 AND status = 'pending'",
+450 |             cycle_id,
+    |
+
+unformatted: File would be reformatted
+    --> backend/library/cycles_backfill.py:1105:39
+     |
+1104 |                         updated_by_id = await _populate_rebound_gate(db, saved_rows)
+     -                         saved_rows = [
+     -                             updated_by_id.get(s["id"], s) for s in saved_rows
+     -                         ]
+1105 +                         saved_rows = [updated_by_id.get(s["id"], s) for s in saved_rows]
+1106 |                         earliest = known_earliest.get(sym)
+     |
+
+unformatted: File would be reformatted
+    --> tests/test_library_history_bounce.py:2019:42
+     |
+2018 |     sky_new = await conn.fetchrow(
+     -         "SELECT * FROM bn.library_cycles "
+     -         "WHERE symbol = $1 AND status <> 'superseded'",
+2019 +         "SELECT * FROM bn.library_cycles WHERE symbol = $1 AND status <> 'superseded'",
+2020 |         skyai,
+--------------------------------------------------------------------------------
+2029 |     done_new = await conn.fetchrow(
+     -         "SELECT * FROM bn.library_cycles "
+     -         "WHERE symbol = $1 AND status <> 'superseded'",
+2030 +         "SELECT * FROM bn.library_cycles WHERE symbol = $1 AND status <> 'superseded'",
+2031 |         done_brief,
+     |
+
+4 files would be reformatted, 334 files already formatted

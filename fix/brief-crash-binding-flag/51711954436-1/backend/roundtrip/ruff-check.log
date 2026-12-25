@@ -1,0 +1,23 @@
+E501 Line too long (90 > 88)
+   --> backend/library/cycle_review.py:191:77
+    |
+189 |     "- adjust：start 和 end 必须是 L 点，top 必须是 H 点，"
+190 |     "start 在 top 之前，top 在 end 之前。error 填主要划错的地方。\n"
+191 |     "- reject：start/top/end 填空字符串，error 填 bounce、rebound、too_small 或 other。\n"
+    |                                                                                         ^^
+192 |     "- merge_next：仅在用户人工复核提醒下可用，当本周期与紧邻的下一个同币种周期"
+193 |     "（状态为 open 或 complete，且起涨时间在本周期结束点后 48 小时内）属于同一轮周期时"
+    |
+
+E501 Line too long (93 > 88)
+   --> backend/library/cycle_review.py:877:69
+    |
+875 |             "若选 adjust，reason 必须明确说明新边界如何落实了用户说明；"
+876 |             "若本周期与紧邻的下一个同币种周期（起涨在本周期结束点后 48 小时内、"
+877 |             "状态为 open 或 complete）实际属于同一轮周期，请选 merge_next 并在 reason 说明；"
+    |                                                                                         ^^^^^
+878 |             "若无法在规则内落实用户说明，必须返回 reject 并说明原因，绝不能返回 keep。"
+879 |         ]
+    |
+
+Found 2 errors.
