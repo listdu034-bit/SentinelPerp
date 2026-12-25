@@ -451,6 +451,7 @@ def is_tempfail_response(item: Mapping[str, Any]) -> bool:
     err = item.get("error")
     return isinstance(err, str) and is_limit_error_text(err)
 
+
 BARS_SQL = """
 SELECT hour, open, high, low, close, volume_usd
 FROM feature_hourly

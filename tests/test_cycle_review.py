@@ -1433,7 +1433,7 @@ async def test_host_claude_helper_command_parsing_and_limit_detection(tmp_path):
         "#!/usr/bin/env python3\n"
         "import json, sys\n"
         "print(json.dumps({'is_error': True, 'result': "
-        "\"You've hit your 5-hour limit · resets 12pm (UTC)\"}))\n"
+        '"You\'ve hit your 5-hour limit · resets 12pm (UTC)"}))\n'
         "sys.exit(1)\n",
         encoding="utf-8",
     )
