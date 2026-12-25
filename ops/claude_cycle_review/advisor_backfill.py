@@ -13,8 +13,8 @@ Safety guarantees:
   export stderr diagnostics whenever a batch exports fewer tasks than expected.
 - Waits until all expected output files exist with mtime > prompt time AND the
   advisor agent is idle (agent_status != 'working') for 30s before reading.
-- Never auto-answers advisor permission dialogs (no send-keys); if advisor is
-  'blocked' for > 2 min, logs cleanly, releases claims, and stops.
+- Never auto-answers advisor permission dialogs (no keystroke injection); if
+  advisor is 'blocked' for > 2 min, logs cleanly, releases claims, and stops.
 """
 
 from __future__ import annotations
@@ -504,9 +504,7 @@ class BackfillDriver:
             # Release any audited IDs that did not return a response before sleeping
             done_ids = {int(x["cycle_id"]) for x in responses}
             unreturned = [
-                int(t["cycle_id"])
-                for t in tasks
-                if int(t["cycle_id"]) not in done_ids
+                int(t["cycle_id"]) for t in tasks if int(t["cycle_id"]) not in done_ids
             ]
             if unreturned:
                 self.release_claims(unreturned)
@@ -524,9 +522,7 @@ class BackfillDriver:
             )
             done_ids = {int(x["cycle_id"]) for x in responses}
             unreturned = [
-                int(t["cycle_id"])
-                for t in tasks
-                if int(t["cycle_id"]) not in done_ids
+                int(t["cycle_id"]) for t in tasks if int(t["cycle_id"]) not in done_ids
             ]
             if unreturned:
                 self.release_claims(unreturned)
@@ -562,12 +558,8 @@ class BackfillDriver:
                                 )
                             break
                         any_exported = True
-                        writes = [
-                            t for t in tasks if t["task_type"] == "report_write"
-                        ]
-                        audits = [
-                            t for t in tasks if t["task_type"] != "report_write"
-                        ]
+                        writes = [t for t in tasks if t["task_type"] == "report_write"]
+                        audits = [t for t in tasks if t["task_type"] != "report_write"]
                         if writes:
                             tag = f"{self.run_tag}-p{pass_num}b{b_idx}s{step}"
                             res = self.advisor_write(writes, tag)

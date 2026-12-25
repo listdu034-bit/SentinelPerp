@@ -36,7 +36,6 @@ from backend.library.cycle_reports import (
     REPORT_WRITER_JSON_SCHEMA,
     WRITER_SYSTEM_PROMPT,
     apply_report_responses,
-    arguments as report_cli_arguments,
     diagnose_unexported_cycles,
     export_report_tasks,
     lint_report,
@@ -45,6 +44,7 @@ from backend.library.cycle_reports import (
     render_report_markdown,
     submit_report_feedback,
 )
+from backend.library.cycle_reports import arguments as report_cli_arguments
 
 UTC = timezone.utc
 REPO_ROOT = Path(__file__).resolve().parent.parent
