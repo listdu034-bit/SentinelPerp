@@ -946,6 +946,8 @@ try {
             const phaseTable = page.getByRole('table', { name: '阶段数据' });
             if (await phaseTable.locator('tbody tr').count() !== 5) throw new Error('Expected five phase rows');
             await page.getByRole('heading', { name: 'AI 分析' }).waitFor();
+            await page.getByRole('table', { name: '逐段走势' }).waitFor();
+            await page.getByRole('button', { name: '报告有问题' }).waitFor();
           }
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
             throw new Error('Directional cycle page horizontal overflow');

@@ -24,6 +24,10 @@ from backend.library.cycle_feedback import (
 )
 from backend.library.cycle_matches import RISE_BUCKETS, latest_match
 from backend.library.cycle_profiles import first_hour, segments
+from backend.library.cycle_reports import (
+    build_api_report_payload,
+    submit_report_feedback,
+)
 from backend.library.cycle_review import (
     BARS_SQL as REVIEW_BARS_SQL,
 )
@@ -653,6 +657,18 @@ async def cycle_detail(
             series_lo = min(series_lo, cycle["window_start"])
         if cycle.get("window_end") is not None:
             series_hi = max(series_hi, cycle["window_end"])
+        deep_report = None
+        deep_report_status = None
+        if await db.fetchval("SELECT to_regclass('library_cycle_reports') IS NOT NULL"):
+            rep_row = await db.fetchrow(
+                "SELECT * FROM library_cycle_reports WHERE cycle_id = $1",
+                cycle_id,
+            )
+            if rep_row is not None:
+                deep_report_status = str(rep_row["status"])
+                deep_report = build_api_report_payload(dict(rep_row))
+        cycle["deep_report"] = deep_report
+        cycle["deep_report_status"] = deep_report_status
     cycle["hourly"] = [
         dict(bar)
         for bar in await db.fetch(
@@ -763,6 +779,27 @@ async def submit_cycle_feedback(
         "note": stored_note,
         "updated": updated,
     }
+
+
+@router.post("/{cycle_id}/report-feedback")
+async def submit_cycle_report_feedback(
+    cycle_id: int,
+    db: DB,
+    body: CycleFeedbackRequest | None = None,
+    request: Request = None,  # type: ignore[assignment]
+):
+    venue = request_venue(request) if request is not None else "okx"
+    if venue != "binance":
+        raise HTTPException(404, "Report not found")
+    raw_note = body.note if body is not None else None
+    if raw_note is not None and len(raw_note.strip()) > MAX_USER_NOTE_LEN:
+        raise HTTPException(422, f"补充说明最多 {MAX_USER_NOTE_LEN} 字")
+    if not await db.fetchval("SELECT to_regclass('library_cycle_reports') IS NOT NULL"):
+        raise HTTPException(404, "Report not found")
+    result = await submit_report_feedback(db, cycle_id, raw_note)
+    if result is None:
+        raise HTTPException(404, "Report not found")
+    return result
 
 
 @router.post("/{cycle_id}/analysis", status_code=202)

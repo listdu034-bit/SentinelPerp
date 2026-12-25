@@ -894,3 +894,129 @@ it('renders CycleBarsChart timeframe buttons, switches tf, and displays the Beij
     ).toEqual({ tf: '1m' });
   });
 });
+
+it('renders DeepReportView (passed & flagged) and submits report-feedback', async () => {
+  const sampleReport = {
+    version: 1,
+    status: 'passed' as const,
+    feedback_pending: false,
+    mode: 'full' as const,
+    updated_at: '2026-12-25T08:00:00Z',
+    writer_model: 'claude-opus-5-5',
+    auditor_model: 'claude-sonnet-5-5',
+    data_quality: ['full_1m', 'no_tacc'],
+    data_gaps: {
+      has_1m: true,
+      has_liq: true,
+      liq_first_at_bj: '12-04 08:00',
+      liq_partial: false,
+      has_book: true,
+      book_first_at_bj: '12-04 08:00',
+      book_partial: false,
+      has_top_account_ls: false,
+    },
+    reviewed_cohort_count: 151,
+    one_liner: '多头主动追买推动 116% 拉升，随后获利盘集中兑现回落。',
+    phases: [
+      {
+        id: 'P1',
+        start_bj: '12-04 08:00',
+        end_bj: '12-05 07:59',
+        hours: 24,
+        title: '放量拉升',
+        price_summary: '0.95→2.05（+116.0%），高 2.08 / 低 0.94',
+        oi_coin_summary: '10.0→14.2M，+42.0%',
+        narrative: '主动买盘与空头平仓叠加，持仓(币)增加 42.0%。',
+        who_buys: '主动追买资金',
+        who_sells: '早期低位多头逢高派发',
+        evidence: [{ ref: 'P1.oi_coin.chg_pct', value: '+42.0%' }],
+      },
+    ],
+    anomalies: [
+      { metric: '峰值持仓(币)', summary: '本周期峰值持仓处于 151 个周期前 10%。' },
+    ],
+    tags: {
+      rise_driver: ['active_chase_buy'],
+      top_signal: ['abrupt_dump'],
+      fall_driver: ['voluntary_unwind'],
+      crowd_pattern: 'broad_consensus_long',
+    },
+    tag_labels: {
+      active_chase_buy: '主动追买',
+      abrupt_dump: '突然出货',
+      voluntary_unwind: '主动平仓',
+      broad_consensus_long: '全市场顺势偏多',
+    },
+    hypotheses: ['推测有外部现货配合，但合约数据无法证实。'],
+    watch: ['观察持仓(币)是否继续回落至起涨前水平。'],
+    data_gaps_note: '缺少大户账户多空比（top_account_ls）及现货数据。',
+    audit_faults: [],
+    audit_summary: '审核通过',
+    markdown: '# BICO 周期深度报告',
+    user_feedback: null,
+  };
+
+  mock.onGet('/library/cycles/1').reply(200, {
+    ...detail,
+    venue: 'binance',
+    deep_report: sampleReport,
+    deep_report_status: 'passed',
+  });
+  mock.onPost('/library/cycles/1/report-feedback').reply(200, {
+    cycle_id: 1,
+    status: 'pending',
+    user_feedback: {
+      note: '第一段卖方判断需要细化',
+      submitted_at: '2026-12-25T08:05:00Z',
+      resolved_at: null,
+    },
+  });
+
+  mountDetail();
+  await screen.findByText(sampleReport.one_liner);
+  const table = screen.getByRole('table', { name: '逐段走势' });
+  expect(within(table).getByText('P1 放量拉升')).toBeTruthy();
+  expect(screen.getByText('主动追买')).toBeTruthy();
+  expect(screen.getByText('突然出货')).toBeTruthy();
+  expect(screen.getByText('主动平仓')).toBeTruthy();
+  expect(screen.getByText('全市场顺势偏多')).toBeTruthy();
+  expect(screen.getByText('推测有外部现货配合，但合约数据无法证实。')).toBeTruthy();
+  expect(screen.getByText('观察持仓(币)是否继续回落至起涨前水平。')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '重新生成' })).toBeNull();
+
+  // Submit report feedback
+  fireEvent.click(screen.getByRole('button', { name: '报告有问题' }));
+  fireEvent.change(screen.getByLabelText('报告哪里写错了（可选，最多 300 字）'), {
+    target: { value: '第一段卖方判断需要细化' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: '确认提交' }));
+  await waitFor(() => {
+    const post = mock.history.post.find(r => r.url === '/library/cycles/1/report-feedback');
+    expect(post).toBeTruthy();
+    expect(JSON.parse(post!.data)).toEqual({ note: '第一段卖方判断需要细化' });
+  });
+  expect(await screen.findByText('已记下，会按你的说明重写报告')).toBeTruthy();
+
+  // Flagged report renders warning banner and audit faults
+  cleanup();
+  client.clear();
+  mock.onGet('/library/cycles/1').reply(200, {
+    ...detail,
+    venue: 'binance',
+    deep_report: {
+      ...sampleReport,
+      status: 'flagged',
+      feedback_pending: true,
+      audit_faults: [
+        { category: 'oi_drop_overclaim', location: 'P1', detail: '持仓下降未结合 delta' },
+      ],
+    },
+    deep_report_status: 'flagged',
+  });
+  mountDetail();
+  expect(
+    await screen.findByText('该报告未通过自动复核，部分解读可能与数据包存在偏差，请结合原始数据核对。'),
+  ).toBeTruthy();
+  expect(screen.getByText(/持仓下降未结合 delta/)).toBeTruthy();
+  expect(screen.getByText('已反馈，等待重写')).toBeTruthy();
+});

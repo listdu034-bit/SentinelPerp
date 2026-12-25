@@ -179,3 +179,21 @@
   .cycle-bars-tf-btn { padding: 4px 8px; font-size: .76rem; }
   .cycle-bars-readout { font-size: .72rem; gap: 3px 8px; padding: 6px 8px; }
 }
+.cycle-deep-report { display: grid; gap: 14px; margin-top: 10px; min-width: 0; }
+.cycle-deep-report-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .76rem; color: var(--sg-text-2); }
+.cycle-report-warning { padding: 10px 12px; border: 1px solid rgba(245, 158, 11, 0.55); border-radius: 6px; background: rgba(245, 158, 11, 0.1); color: #f6c453; font-size: .82rem; line-height: 1.55; }
+.cycle-report-warning ul { margin: 6px 0 0; padding-left: 18px; }
+.cycle-report-block { display: grid; gap: 6px; min-width: 0; }
+.cycle-report-block h3 { margin: 0; font-size: .92rem; color: var(--sg-text); }
+.cycle-report-oneliner { margin: 0; font-size: .92rem; line-height: 1.7; max-width: 78ch; }
+.cycle-report-table { overflow-x: auto; max-width: 100%; }
+.cycle-report-table table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+.cycle-report-table th, .cycle-report-table td { text-align: left; vertical-align: top; padding: 7px 9px; }
+.cycle-report-table td.is-nowrap, .cycle-report-table th { white-space: nowrap; }
+.cycle-report-narrative { min-width: 260px; white-space: normal; line-height: 1.55; }
+.cycle-report-who { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; font-size: .74rem; color: var(--sg-text-2); }
+.cycle-report-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: .84rem; line-height: 1.6; max-width: 78ch; }
+.cycle-report-tags { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0; font-size: .8rem; }
+.cycle-report-tags > div { display: inline-flex; align-items: center; gap: 6px; }
+.cycle-report-tags dt { color: var(--sg-text-2); }
+.cycle-report-tags dd { margin: 0; display: inline-flex; flex-wrap: wrap; gap: 5px; }

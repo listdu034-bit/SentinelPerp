@@ -1,0 +1,1263 @@
+"""Unit and DB integration tests for deep per-cycle reports (decision 79)."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import asyncpg
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from backend.api.dependencies import get_db, get_redis
+from backend.api.routes.library_cycles import router as library_cycles_router
+from backend.binance.features import LIVE_HOURLY_START
+from backend.features.hourly import HOUR
+from backend.library import (
+    cycle_reports,
+    cycles_backfill,
+)
+from backend.library.cycle_report_pack import (
+    PACK_FACTS,
+    build_cycle_report_pack,
+    build_cycle_report_pack_from_rows,
+    format_pack_for_prompt,
+)
+from backend.library.cycle_reports import (
+    DAILY_BACKLOG_CAP,
+    REPORT_AUDITOR_JSON_SCHEMA,
+    REPORT_WRITER_JSON_SCHEMA,
+    apply_report_responses,
+    export_report_tasks,
+    lint_report,
+    parse_cycle_ids,
+    render_report_markdown,
+)
+
+UTC = timezone.utc
+REPO_ROOT = Path(__file__).resolve().parent.parent
+OPS_DIR = REPO_ROOT / "ops" / "claude_cycle_review"
+HELPER_PATH = OPS_DIR / "claude_cycle_review_helper.py"
+SCRIPT_PATH = OPS_DIR / "claude_cycle_review.sh"
+SERVICE_PATH = OPS_DIR / "claude-cycle-review.service"
+
+
+def _load_helper_module():
+    spec = importlib.util.spec_from_file_location("claude_review_helper", HELPER_PATH)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["claude_review_helper"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _make_raw_row(
+    hour: datetime,
+    *,
+    close: float,
+    open_p: float | None = None,
+    high: float | None = None,
+    low: float | None = None,
+    volume_usd: float = 1_000_000.0,
+    delta_usd: float = 100_000.0,
+    oi_coin: float | None = 10_000_000.0,
+    funding_rate: float | None = 0.00005,
+    funding_interval_hours: int | None = 4,
+    account_ls: float | None = 1.20,
+    top_position_ls: float | None = 1.15,
+    top_account_ls: float | None = None,
+    long_liq_usd: float | None = 5_000.0,
+    short_liq_usd: float | None = 10_000.0,
+    liq_minutes: int = 60,
+    bid_depth_10bps_usd: float | None = 120_000.0,
+    ask_depth_10bps_usd: float | None = 130_000.0,
+    avg_trade_size_usd: float | None = 250.0,
+    basis_bps: float | None = 5.0,
+    minutes: int = 60,
+) -> dict:
+    o = close if open_p is None else open_p
+    h = max(o, close) if high is None else high
+    lo = min(o, close) if low is None else low
+    return {
+        "hour": hour,
+        "open": o,
+        "high": h,
+        "low": lo,
+        "close": close,
+        "volume_usd": volume_usd,
+        "delta_usd": delta_usd,
+        "oi_coin": oi_coin,
+        "funding_rate": funding_rate,
+        "funding_interval_hours": funding_interval_hours,
+        "account_ls": account_ls,
+        "top_position_ls": top_position_ls,
+        "top_account_ls": top_account_ls,
+        "long_liq_usd": long_liq_usd,
+        "short_liq_usd": short_liq_usd,
+        "liq_minutes": liq_minutes,
+        "bid_depth_10bps_usd": bid_depth_10bps_usd,
+        "ask_depth_10bps_usd": ask_depth_10bps_usd,
+        "avg_trade_size_usd": avg_trade_size_usd,
+        "basis_bps": basis_bps,
+        "minutes": minutes,
+    }
+
+
+def _valid_report_for_pack(pack: dict) -> dict:
+    """Construct a schema-valid report referencing only numbers in pack."""
+    s2t = pack["aggregates"]["start_to_top"]
+    t2l = pack["aggregates"]["top_to_latest"]
+    cur = pack["aggregates"]["current_state"]
+    phases_out = []
+    for ph in pack["phases"]:
+        px = ph["price"]
+        oi = ph["oi_coin"]
+        oi_end = oi["end"]
+        oi_str = f"{oi_end}{oi['unit']}" if oi_end is not None else "无"
+        phases_out.append(
+            {
+                "id": ph["id"],
+                "start_bj": ph["start_bj"],
+                "end_bj": ph["end_bj"],
+                "title": "阶段推进",
+                "narrative": (
+                    f"价格从 {px['start']} 走到 {px['end']}，"
+                    f"成交 {ph['volume_m']}M，持仓至 {oi_str}。"
+                ),
+                "who_buys": "主动买盘承接",
+                "who_sells": "获利盘逢高兑现",
+                "evidence": [
+                    {"ref": f"{ph['id']}.price.end", "value": str(px["end"])},
+                    {"ref": f"{ph['id']}.volume_m", "value": f"{ph['volume_m']}M"},
+                ],
+            }
+        )
+
+    dq = set(pack.get("data_quality") or ())
+    gap_bits = ["无现货和新闻数据"]
+    if "no_liq" in dq:
+        gap_bits.append("无爆仓数据")
+    if "no_book" in dq:
+        gap_bits.append("无盘口深度数据")
+    if "no_tacc" in dq:
+        gap_bits.append("缺少大户账户多空比（top_account_ls）")
+    if "hourly_only" in dq:
+        gap_bits.append("仅小时线数据（无 1 分钟特征）")
+
+    return {
+        "one_liner": (
+            f"价格从 {s2t['price_start']} 涨至 {s2t['price_top']}，"
+            f"随后回落至 {t2l['price_end']}，当前价 {cur['price']}。"
+        ),
+        "phases": phases_out,
+        "anomalies": [
+            {
+                "metric": "峰值持仓(币)",
+                "summary": (
+                    f"起涨至见顶成交 {s2t['vol_sum_m']}M，"
+                    f"持仓(币)到达 {s2t['oi_coin_top']}{pack['oi_coin_unit']}。"
+                ),
+            }
+        ],
+        "tags": {
+            "rise_driver": ["active_chase_buy"],
+            "top_signal": ["abrupt_dump"],
+            "fall_driver": ["voluntary_unwind"],
+            "crowd_pattern": "broad_consensus_long",
+        },
+        "hypotheses": ["推测可能存在外部资金集中推动，但仅靠合约数据无法证实。"],
+        "watch": [f"盯紧当前价 {cur['price']} 附近成交与持仓(币)变化。"],
+        "data_gaps_note": "；".join(gap_bits) + "。",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Pure unit tests: deterministic pack builder
+# ---------------------------------------------------------------------------
+
+
+def test_pack_contiguous_phases_oi_coin_math_and_oi_flip_split():
+    """Verify 100% hour coverage, oi_coin (not oi_usd), and SKYAI 9a/9b flip split."""
+    t0 = LIVE_HOURLY_START + 24 * HOUR
+    # Build 26 hours: pre(4h) -> rise(6h) -> dump with OI flip(12h) -> tail(4h)
+    rows: list[dict] = []
+    # Pre-start h-4..h-1: flat price 1.0, oi_coin 100M
+    for h in range(-4, 0):
+        rows.append(
+            _make_raw_row(
+                t0 + h * HOUR,
+                close=1.0,
+                volume_usd=2_000_000.0,
+                delta_usd=0.0,
+                oi_coin=100_000_000.0,
+                long_liq_usd=1_000.0,
+                short_liq_usd=1_000.0,
+            )
+        )
+    # Rise h0..h5: price 1.0 -> 2.0 (doubles!), oi_usd rises 100M -> 160M (+60% USD),
+    # BUT oi_coin DROPS 100M -> 80M (-20% in coin terms!).
+    for idx in range(6):
+        px = 1.0 + (idx + 1) * (1.0 / 6.0)
+        oic = 100_000_000.0 - (idx + 1) * (20_000_000.0 / 6.0)
+        rows.append(
+            _make_raw_row(
+                t0 + idx * HOUR,
+                close=px,
+                high=px * 1.01,
+                low=px * 0.99,
+                volume_usd=10_000_000.0,
+                delta_usd=2_000_000.0,
+                oi_coin=oic,
+                short_liq_usd=50_000.0,
+                long_liq_usd=5_000.0,
+                account_ls=1.20 - idx * 0.08,
+                top_position_ls=1.10 + idx * 0.03,
+            )
+        )
+    # Fall h6..h17 (12h smooth drop 2.0 -> 1.1):
+    # First 6h (h6..h11): oi_coin drops 80M -> 56M (-30%, unwind)
+    # Next 6h (h12..h17): oi_coin rises 56M -> 78M (+39%, new shorts enter)
+    for idx in range(12):
+        h = 6 + idx
+        px = 2.0 - (idx + 1) * (0.9 / 12.0)
+        if idx < 6:
+            oic = 80_000_000.0 - (idx + 1) * 4_000_000.0
+            delta = -1_500_000.0
+        else:
+            oic = 56_000_000.0 + (idx - 5) * 3_666_667.0
+            delta = -2_500_000.0
+        rows.append(
+            _make_raw_row(
+                t0 + h * HOUR,
+                close=px,
+                volume_usd=8_000_000.0,
+                delta_usd=delta,
+                oi_coin=oic,
+                long_liq_usd=40_000.0,
+                short_liq_usd=2_000.0,
+            )
+        )
+    # Tail h18..h21: flat 1.1
+    for h in range(18, 22):
+        rows.append(
+            _make_raw_row(
+                t0 + h * HOUR,
+                close=1.1,
+                volume_usd=3_000_000.0,
+                delta_usd=100_000.0,
+                oi_coin=78_000_000.0,
+            )
+        )
+
+    cycle = {
+        "id": 561,
+        "symbol": "SKYAI-USDT-SWAP",
+        "status": "complete",
+        "start_at": t0,
+        "start_price": 1.0,
+        "extreme_at": t0 + 5 * HOUR,
+        "extreme_price": 2.02,
+        "end_at": t0 + 17 * HOUR,
+    }
+    cohort = [
+        {
+            "id": 1,
+            "oi_coin_pre": 50_000_000.0,
+            "peak_oi_coin": 75_000_000.0,
+            "acc_start": 1.3,
+            "min_acc": 0.9,
+            "min_tpos": 0.95,
+            "vol_7d_mean": 1_000_000.0,
+            "peak_vol": 6_000_000.0,
+            "max_fr_pct": 0.02,
+        },
+        {
+            "id": 2,
+            "oi_coin_pre": 50_000_000.0,
+            "peak_oi_coin": 120_000_000.0,
+            "acc_start": 1.3,
+            "min_acc": 0.7,
+            "min_tpos": 0.85,
+            "vol_7d_mean": 1_000_000.0,
+            "peak_vol": 15_000_000.0,
+            "max_fr_pct": 0.05,
+        },
+    ]
+
+    pack = build_cycle_report_pack_from_rows(
+        cycle,
+        rows,
+        prior_7d_vols=[1_500_000.0, 2_000_000.0, 2_500_000.0],
+        library_cohort=cohort,
+        has_1m=True,
+        funding_interval_hours=4,
+        now=t0 + 22 * HOUR,
+    )
+
+    assert pack["mode"] == "full"
+    assert pack["timezone"] == "Asia/Shanghai"
+    assert "full_1m" in pack["data_quality"]
+    assert "no_tacc" in pack["data_quality"]
+    assert pack["facts"] == list(PACK_FACTS)
+    # top_account_ls was all NULL -> omitted from phases and hourly rows
+    assert all("top_account_ls" not in p for p in pack["phases"])
+    assert all("tacc" not in h for h in pack["hourly"])
+
+    # Contiguous 100% coverage of all 26 hours with zero gaps/overlaps
+    phases = pack["phases"]
+    assert sum(p["hours"] for p in phases) == len(rows)
+    assert phases[0]["start_utc"] == rows[0]["hour"].isoformat()
+    assert phases[-1]["end_utc"] == rows[-1]["hour"].isoformat()
+    for prev_p, next_p in zip(phases, phases[1:], strict=False):
+        prev_end = datetime.fromisoformat(prev_p["end_utc"])
+        next_start = datetime.fromisoformat(next_p["start_utc"])
+        assert next_start - prev_end == HOUR
+
+    # Exact sums match fixture totals
+    total_vol = sum(r["volume_usd"] for r in rows) / 1e6
+    assert sum(p["volume_m"] for p in phases) == pytest.approx(total_vol, abs=0.05)
+
+    # Start-to-top OI is in COIN terms (-20%), NOT USD terms (+60%)!
+    s2t = pack["aggregates"]["start_to_top"]
+    assert s2t["oi_coin_chg_pct"] == pytest.approx(-20.0, abs=0.2)
+
+    # Fall segment (h6..h17) MUST split at the Δoi_coin sign flip into >= 2 sub-phases:
+    # first negative Δoi_coin (unwind), then positive Δoi_coin (new shorts)
+    fall_phases = [
+        p
+        for p in phases
+        if datetime.fromisoformat(p["start_utc"]) >= t0 + 6 * HOUR
+        and datetime.fromisoformat(p["end_utc"]) <= t0 + 17 * HOUR
+    ]
+    assert len(fall_phases) >= 2
+    assert any((p["oi_coin"]["chg_pct"] or 0.0) < -10.0 for p in fall_phases)
+    assert any((p["oi_coin"]["chg_pct"] or 0.0) > 10.0 for p in fall_phases)
+
+    # Library comparison populated
+    lc = pack["library_comparison"]
+    assert lc["reviewed_count"] == 2
+    assert lc["peak_volume_vs_prior_7d_mean"]["cohort_n"] == 2
+
+    # Prompt formatting renders cleanly in Beijing time
+    prompt_txt = format_pack_for_prompt(pack)
+    assert "SKYAI" in prompt_txt
+    assert "北京时间" in prompt_txt
+    assert "0.005%/4h" in prompt_txt
+
+
+def test_pack_light_mode_pre_live_and_hourly_only_flags():
+    """Pre-2026-12-21 / missing liq+book sets mode='light' and omits liq/book fields."""
+    t0 = LIVE_HOURLY_START - 72 * HOUR
+    rows = [
+        _make_raw_row(
+            t0 + h * HOUR,
+            close=10.0 + (h if h <= 4 else max(0, 8 - h)),
+            oi_coin=500_000.0 + h * 10_000.0,
+            long_liq_usd=None,
+            short_liq_usd=None,
+            liq_minutes=0,
+            bid_depth_10bps_usd=None,
+            ask_depth_10bps_usd=None,
+            avg_trade_size_usd=None,
+        )
+        for h in range(-2, 10)
+    ]
+    cycle = {
+        "id": 99,
+        "symbol": "OLD-USDT-SWAP",
+        "status": "complete",
+        "start_at": t0,
+        "start_price": 10.0,
+        "extreme_at": t0 + 4 * HOUR,
+        "extreme_price": 14.0,
+        "end_at": t0 + 8 * HOUR,
+    }
+    pack = build_cycle_report_pack_from_rows(
+        cycle,
+        rows,
+        prior_7d_vols=[1_000_000.0],
+        library_cohort=[],
+        has_1m=False,
+        funding_interval_hours=8,
+        now=t0 + 10 * HOUR,
+    )
+    assert pack["mode"] == "light"
+    assert "hourly_only" in pack["data_quality"]
+    assert "no_liq" in pack["data_quality"]
+    assert "no_book" in pack["data_quality"]
+    assert "no_tacc" in pack["data_quality"]
+    for ph in pack["phases"]:
+        assert "long_liq_k" not in ph
+        assert "bid_depth_10bps_k" not in ph
+    for hr in pack["hourly"]:
+        assert "lliq_k" not in hr
+        assert "bid10_k" not in hr
+
+
+# ---------------------------------------------------------------------------
+# Pure unit tests: code lint & markdown renderer
+# ---------------------------------------------------------------------------
+
+
+def test_lint_report_valid_and_all_failure_modes():
+    """lint_report passes valid pack-grounded reports and catches every fault class."""
+    t0 = LIVE_HOURLY_START + 24 * HOUR
+    rows = [
+        _make_raw_row(
+            t0 + h * HOUR,
+            close=1.0 if h < 0 else (1.5 if h == 2 else 1.2),
+            volume_usd=5_000_000.0,
+            delta_usd=500_000.0,
+            oi_coin=20_000_000.0,
+            short_liq_usd=120_000.0,
+            long_liq_usd=30_000.0,
+        )
+        for h in range(-2, 6)
+    ]
+    cycle = {
+        "id": 10,
+        "symbol": "ALPHA-USDT-SWAP",
+        "status": "complete",
+        "start_at": t0,
+        "start_price": 1.0,
+        "extreme_at": t0 + 2 * HOUR,
+        "extreme_price": 1.5,
+        "end_at": t0 + 4 * HOUR,
+    }
+    pack = build_cycle_report_pack_from_rows(
+        cycle, rows, prior_7d_vols=[1_000_000.0], library_cohort=[], now=t0 + 6 * HOUR
+    )
+
+    valid = _valid_report_for_pack(pack)
+    assert lint_report(pack, valid) == []
+
+    # Unit conversion tolerance: 120k == 12万
+    unit_ok = json.loads(json.dumps(valid))
+    unit_ok["phases"][0]["narrative"] += " 空头爆仓约 12万。"
+    assert lint_report(pack, unit_ok) == []
+
+    # 1) Hallucinated number not in pack -> number_mismatch
+    bad_num = json.loads(json.dumps(valid))
+    bad_num["one_liner"] += " 持仓暴增至 987.65M。"
+    faults = lint_report(pack, bad_num)
+    assert any(f["category"] == "number_mismatch" for f in faults)
+
+    # 2) Skipped / altered phase boundary -> number_mismatch on phases
+    bad_phase = json.loads(json.dumps(valid))
+    bad_phase["phases"] = bad_phase["phases"][:-1]
+    assert any(
+        f["location"] == "phases" and f["category"] == "number_mismatch"
+        for f in lint_report(pack, bad_phase)
+    )
+
+    # 3) Invalid tag outside fixed vocabulary
+    bad_tag = json.loads(json.dumps(valid))
+    bad_tag["tags"]["rise_driver"] = ["magic_pump"]
+    assert any(f["location"] == "tags.rise_driver" for f in lint_report(pack, bad_tag))
+
+    # 4) Missing data_quality disclosure (no_tacc not mentioned)
+    bad_gap = json.loads(json.dumps(valid))
+    bad_gap["data_gaps_note"] = "无现货数据。"
+    assert any(f["location"] == "data_gaps_note" for f in lint_report(pack, bad_gap))
+
+    # 5) Forbidden phrases (funding floor, forward prediction, leverage trap)
+    bad_phrase = json.loads(json.dumps(valid))
+    bad_phrase["one_liner"] += " 资金费率降到最低档，后面还会被逼空，大户用杠杆做多。"
+    phrase_cats = {f["category"] for f in lint_report(pack, bad_phrase)}
+    assert "funding_floor_trap" in phrase_cats
+    assert "forward_prediction" in phrase_cats
+    assert "ratio_leverage_trap" in phrase_cats
+
+    # 6) Light mode rejects fabricated liq/book numbers
+    light_pack = json.loads(json.dumps(pack))
+    light_pack["mode"] = "light"
+    light_pack["data_quality"] = ["no_liq", "no_book", "no_tacc"]
+    bad_light = _valid_report_for_pack(light_pack)
+    bad_light["phases"][0]["narrative"] += " 空爆 120k。"
+    assert any(
+        f["category"] == "liq_overclaim" for f in lint_report(light_pack, bad_light)
+    )
+
+    # Markdown renderer includes phase table and flagged warning banner
+    md_flagged = render_report_markdown(
+        pack,
+        valid,
+        audit_status="flagged",
+        audit_faults=[
+            {
+                "category": "oi_drop_overclaim",
+                "location": "P2",
+                "detail": "未配对 delta",
+            }
+        ],
+    )
+    assert "| 阶段 | 时间 | 价格 | 持仓（币） | 谁在买、谁在卖 |" in md_flagged
+    assert "未通过自动复核" in md_flagged
+    assert "主动追买" in md_flagged
+
+
+def test_parse_cycle_ids_and_helper_schema_parity(tmp_path):
+    """Verify CLI cycle-id parser, helper JSON schema parity, and model routing."""
+    assert parse_cycle_ids("561, 418, 561") == [561, 418]
+    assert parse_cycle_ids(None) is None
+    with pytest.raises(ValueError):
+        parse_cycle_ids("0")
+
+    helper = _load_helper_module()
+    assert helper.REPORT_WRITER_JSON_SCHEMA == REPORT_WRITER_JSON_SCHEMA
+    assert helper.REPORT_AUDITOR_JSON_SCHEMA == REPORT_AUDITOR_JSON_SCHEMA
+    assert helper.DEFAULT_AUDITOR_MODEL == "claude-sonnet-5-5"
+
+    # Fake claude CLI records --model and --json-schema per task_type
+    fake_cli = tmp_path / "fake_claude.py"
+    fake_cli.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        "args = sys.argv[1:]\n"
+        "model = args[args.index('--model') + 1]\n"
+        "schema = json.loads(args[args.index('--json-schema') + 1])\n"
+        "req_fields = schema.get('required', [])\n"
+        "out = {'seen_model': model, 'required': req_fields}\n"
+        "print(json.dumps({'structured_output': out}))\n",
+        encoding="utf-8",
+    )
+    fake_cli.chmod(0o755)
+
+    async def _run_both():
+        ev = asyncio.Event()
+        w_res, w_lim = await helper.run_one(
+            {
+                "task_type": "report_write",
+                "cycle_id": 561,
+                "system_prompt": "sys",
+                "user_prompt": "usr",
+            },
+            claude_bin=str(fake_cli),
+            model="claude-opus-5-5",
+            auditor_model="claude-sonnet-5-5",
+            timeout=10.0,
+            limit_hit=ev,
+        )
+        a_res, a_lim = await helper.run_one(
+            {
+                "task_type": "report_audit",
+                "cycle_id": 561,
+                "system_prompt": "sys",
+                "user_prompt": "usr",
+            },
+            claude_bin=str(fake_cli),
+            model="claude-opus-5-5",
+            auditor_model="claude-sonnet-5-5",
+            timeout=10.0,
+            limit_hit=ev,
+        )
+        assert not w_lim and not a_lim
+        return w_res, a_res
+
+    w_res, a_res = asyncio.run(_run_both())
+    assert w_res["task_type"] == "report_write"
+    assert w_res["response"]["seen_model"] == "claude-opus-5-5"
+    assert "one_liner" in w_res["response"]["required"]
+    assert a_res["task_type"] == "report_audit"
+    assert a_res["response"]["seen_model"] == "claude-sonnet-5-5"
+    assert a_res["response"]["required"] == ["verdict", "faults", "summary"]
+
+    # Check host wrapper & systemd service wire report config
+    svc_txt = SERVICE_PATH.read_text(encoding="utf-8")
+    sh_txt = SCRIPT_PATH.read_text(encoding="utf-8")
+    assert "REPORT_BATCH=" in svc_txt
+    assert "REPORT_WRITER_MODEL=" in svc_txt
+    assert "REPORT_AUDITOR_MODEL=" in svc_txt
+    assert "--report-export" in sh_txt
+    assert "--pending-only" in sh_txt
+
+
+# ---------------------------------------------------------------------------
+# Disposable TimescaleDB integration tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def rep_db():
+    dsn = os.getenv("TEST_M2_DATABASE_URL")
+    if not dsn:
+        pytest.skip("Requires dedicated M2 test database")
+    conn = await asyncpg.connect(dsn)
+    symbols: list[str] = []
+    try:
+        await conn.execute("SET search_path TO bn, public")
+        await conn.execute("DELETE FROM bn.library_cycle_reports")
+        await conn.execute("DELETE FROM bn.library_cycle_feedback")
+        await conn.execute("DELETE FROM bn.library_cycle_reviews")
+        await cycles_backfill._clear_binance_tables(conn)
+        yield conn, symbols
+    finally:
+        await conn.execute("SET search_path TO bn, public")
+        await conn.execute("DELETE FROM bn.library_cycle_reports")
+        await conn.execute("DELETE FROM bn.library_cycle_feedback")
+        await conn.execute("DELETE FROM bn.library_cycle_reviews")
+        await cycles_backfill._clear_binance_tables(conn)
+        if symbols:
+            await conn.execute(
+                "DELETE FROM bn.feature_hourly WHERE symbol = ANY($1::text[])",
+                symbols,
+            )
+            await conn.execute(
+                "DELETE FROM bn.market_features_1m WHERE symbol = ANY($1::text[])",
+                symbols,
+            )
+        await conn.close()
+
+
+async def _write_1m_hours(
+    conn,
+    symbol: str,
+    start: datetime,
+    hours: range,
+    *,
+    base_price: float = 1.0,
+    with_liq_book: bool = True,
+) -> None:
+    rows = []
+    for h in hours:
+        mult = 1.0 + (0.12 * h if 0 <= h <= 5 else (0.6 - 0.05 * max(0, h - 5)))
+        px = max(0.5, base_price * mult)
+        oic = 10_000_000.0 + (500_000.0 * h if 0 <= h <= 5 else 2_000_000.0)
+        ts = start + h * HOUR
+        rows.append(
+            (
+                ts,
+                symbol,
+                px,
+                px * 1.01,
+                px * 0.99,
+                px,
+                2_000_000.0,
+                1_200_000.0,
+                800_000.0,
+                400_000.0,
+                oic * px,
+                0.00005,
+                4,
+                1.1,
+                1.2,
+                None,
+                10_000.0 if with_liq_book else None,
+                25_000.0 if with_liq_book else None,
+                "OBSERVED" if with_liq_book else "NOT_COLLECTED",
+                120_000.0 if with_liq_book else None,
+                130_000.0 if with_liq_book else None,
+                300.0,
+                6.0,
+            )
+        )
+    await conn.executemany(
+        """
+        INSERT INTO bn.market_features_1m (
+            time, symbol, price_open, price_high, price_low, price_close,
+            volume_usd, buy_volume_usd, sell_volume_usd, delta_usd,
+            oi_usd, funding_rate, funding_interval_hours,
+            account_ls_ratio, top_position_ls_ratio, top_account_ls_ratio,
+            long_liq_usd, short_liq_usd, liq_status,
+            bid_depth_10bps_usd, ask_depth_10bps_usd,
+            avg_trade_size_usd, basis_mark_index_bps,
+            coverage, quality, age_seconds, source_flags, is_final
+        ) VALUES (
+            $1, $2, $3, $4, $5, $6,
+            $7, $8, $9, $10,
+            $11, $12, $13,
+            $14, $15, $16,
+            $17, $18, $19,
+            $20, $21,
+            $22, $23,
+            1.0, 1.0, 0, 0, TRUE
+        ) ON CONFLICT (time, symbol) DO NOTHING
+        """,
+        rows,
+    )
+
+
+async def _write_hourly_rows(
+    conn, symbol: str, start: datetime, hours: range, *, base_price: float = 1.0
+) -> None:
+    rows = []
+    for h in hours:
+        px = max(0.5, base_price * (1.0 + (0.12 * h if 0 <= h <= 5 else 0.1)))
+        rows.append(
+            (
+                symbol,
+                start + h * HOUR,
+                px,
+                px * 1.01,
+                px * 0.99,
+                px,
+                1_500_000.0,
+                100_000.0,
+                10_000_000.0 * px,
+                0.00005,
+                1.1,
+                1.2,
+            )
+        )
+    await conn.executemany(
+        """
+        INSERT INTO bn.feature_hourly (
+            symbol, hour, open, high, low, close,
+            volume_usd, delta_usd, oi_usd, funding_avg,
+            account_ls_last, top_position_ls_last,
+            long_liq_usd, short_liq_usd,
+            minutes, final_minutes, trade_minutes,
+            oi_minutes, funding_minutes, basis_minutes, obi_minutes
+        ) VALUES (
+            $1, $2, $3, $4, $5, $6,
+            $7, $8, $9, $10,
+            $11, $12,
+            0, 0,
+            60, 60, 60,
+            60, 60, 60, 0
+        ) ON CONFLICT (symbol, hour) DO NOTHING
+        """,
+        rows,
+    )
+
+
+async def _insert_reviewed_cycle(
+    conn,
+    symbol: str,
+    *,
+    start_at: datetime,
+    extreme_at: datetime | None = None,
+    end_at: datetime | None = None,
+    extreme_price: float = 1.6,
+    low_price: float = 1.05,
+    reviewed: bool = True,
+) -> dict:
+    ext = extreme_at or (start_at + 5 * HOUR)
+    end = end_at or (start_at + 12 * HOUR)
+    row = await conn.fetchrow(
+        """
+        INSERT INTO bn.library_cycles (
+            symbol, direction, kind, status,
+            start_at, start_price, trigger_at,
+            extreme_at, extreme_price, low_at, low_price,
+            end_at, end_reason, evaluated_at,
+            move_pct, fall_pct, hours_up, hours_down,
+            copied_through, snapshot_through,
+            sources
+        ) VALUES (
+            $1, 'up', 'fast', 'complete',
+            $2, 1.0, $3,
+            $4, $5, $6, $7,
+            $6, 'round_trip', $8,
+            $9, $10, 5.0, 7.0,
+            $11, $11,
+            ARRAY['detector']
+        ) RETURNING *
+        """,
+        symbol,
+        start_at,
+        start_at + 2 * HOUR,
+        ext,
+        extreme_price,
+        end,
+        low_price,
+        end + 48 * HOUR,
+        extreme_price - 1.0,
+        100.0 * (1.0 - low_price / extreme_price),
+        end + 200 * HOUR,
+    )
+    if reviewed:
+        await conn.execute(
+            "INSERT INTO bn.library_cycle_reviews "
+            "(cycle_id, symbol, trigger_at, verdict, error, reason, model, "
+            "prompt_version, raw, applied) VALUES "
+            "($1, $2, $3, 'keep', 'none', 'ok', 'claude-opus-5-5', 'v7', "
+            "'{}'::jsonb, TRUE)",
+            row["id"],
+            symbol,
+            row["trigger_at"],
+        )
+    return dict(row)
+
+
+async def test_db_pack_1m_and_hourly_fallback_plus_happy_and_flagged_loops(rep_db):
+    """DB test: 1m pack, fallback, write->audit->passed, rewrite->flagged, API."""
+    conn, symbols = rep_db
+    s_full = f"RPFULL-{uuid4().hex[:6]}-USDT-SWAP"
+    s_flag = f"RPFLAG-{uuid4().hex[:6]}-USDT-SWAP"
+    s_old = f"RPOLD-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([s_full, s_flag, s_old])
+
+    t_live = LIVE_HOURLY_START + 24 * HOUR
+    t_old = LIVE_HOURLY_START - 96 * HOUR
+    now = t_live + 240 * HOUR
+
+    await _write_1m_hours(conn, s_full, t_live, range(-6, 16))
+    await _write_hourly_rows(conn, s_full, t_live, range(-48, 16))
+    await _write_1m_hours(conn, s_flag, t_live, range(-6, 16))
+    await _write_hourly_rows(conn, s_flag, t_live, range(-48, 16))
+    # Old cycle has ONLY feature_hourly (no 1m rows) -> tests hourly_only + light mode
+    await _write_hourly_rows(conn, s_old, t_old, range(-12, 16))
+
+    c_full = await _insert_reviewed_cycle(conn, s_full, start_at=t_live)
+    c_flag = await _insert_reviewed_cycle(conn, s_flag, start_at=t_live)
+    c_old = await _insert_reviewed_cycle(conn, s_old, start_at=t_old)
+
+    # Legacy analysis row proves deep reports NEVER touch library_cycle_analyses
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_analyses (cycle_id, status, text) "
+        "VALUES ($1, 'completed', '旧版分析保留')",
+        c_full["id"],
+    )
+
+    # 1) Direct pack build on 1m vs hourly fallback
+    pack_full = await build_cycle_report_pack(conn, c_full, now=now)
+    assert pack_full["mode"] == "full"
+    assert "full_1m" in pack_full["data_quality"]
+    assert pack_full["library_comparison"]["reviewed_count"] == 3
+
+    pack_old = await build_cycle_report_pack(conn, c_old, now=now)
+    assert pack_old["mode"] == "light"
+    assert "hourly_only" in pack_old["data_quality"]
+
+    # 2) backlog_enabled=False blocks auto backlog, allows targeted cycle_ids
+    assert await export_report_tasks(conn, 5, backlog_enabled=False, now=now) == []
+    targeted = await export_report_tasks(
+        conn, 2, cycle_ids=[c_full["id"], c_flag["id"]], backlog_enabled=False, now=now
+    )
+    assert [t["cycle_id"] for t in targeted] == [c_flag["id"], c_full["id"]]
+    assert all(t["task_type"] == "report_write" for t in targeted)
+
+    # 3) Happy path for c_full: write (lint pass -> written) -> audit (pass -> passed)
+    full_row_pack = json.loads(
+        await conn.fetchval(
+            "SELECT pack::text FROM bn.library_cycle_reports WHERE cycle_id = $1",
+            c_full["id"],
+        )
+    )
+    valid_full = _valid_report_for_pack(full_row_pack)
+    res_w = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c_full["id"],
+                "task_type": "report_write",
+                "response": valid_full,
+            }
+        ],
+        now=now,
+    )
+    assert res_w["written"] == 1
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycle_reports WHERE cycle_id = $1",
+            c_full["id"],
+        )
+        == "written"
+    )
+
+    audit_tasks = await export_report_tasks(
+        conn, 2, cycle_ids=[c_full["id"]], stage="auto", only_incomplete=True, now=now
+    )
+    assert len(audit_tasks) == 1
+    assert audit_tasks[0]["task_type"] == "report_audit"
+
+    res_a = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c_full["id"],
+                "task_type": "report_audit",
+                "response": {
+                    "verdict": "pass",
+                    "faults": [],
+                    "summary": "全部核实通过",
+                },
+            }
+        ],
+        now=now,
+    )
+    assert res_a["passed"] == 1
+    # --pending-only skips already-passed c_full
+    assert (
+        await export_report_tasks(
+            conn,
+            2,
+            cycle_ids=[c_full["id"]],
+            only_incomplete=True,
+            backlog_enabled=False,
+            now=now,
+        )
+        == []
+    )
+    # library_cycle_analyses untouched!
+    assert (
+        await conn.fetchval(
+            "SELECT text FROM bn.library_cycle_analyses WHERE cycle_id = $1",
+            c_full["id"],
+        )
+        == "旧版分析保留"
+    )
+
+    # 4) Rewrite loop -> flagged on c_flag:
+    #    Attempt 1 fails code lint -> requeues pending with rewrite_count=1
+    flag_row_pack = json.loads(
+        await conn.fetchval(
+            "SELECT pack::text FROM bn.library_cycle_reports WHERE cycle_id = $1",
+            c_flag["id"],
+        )
+    )
+    bad_flag = _valid_report_for_pack(flag_row_pack)
+    bad_flag["one_liner"] += " 资金费率到了最低档，持仓达到 9999.9M。"
+    r1 = await apply_report_responses(
+        conn,
+        [{"cycle_id": c_flag["id"], "task_type": "report_write", "response": bad_flag}],
+        now=now,
+    )
+    assert r1["requeued_rewrite"] == 1
+    row_after_r1 = await conn.fetchrow(
+        "SELECT status, rewrite_count FROM bn.library_cycle_reports "
+        "WHERE cycle_id = $1",
+        c_flag["id"],
+    )
+    assert row_after_r1["status"] == "pending"
+    assert row_after_r1["rewrite_count"] == 1
+
+    # Re-export includes prior_faults even with backlog_enabled=False
+    rw_tasks = await export_report_tasks(conn, 2, backlog_enabled=False, now=now)
+    assert [t["cycle_id"] for t in rw_tasks] == [c_flag["id"]]
+    assert "上次复核发现的问题" in rw_tasks[0]["user_prompt"]
+
+    # Rewrite passes lint -> written -> auditor fails -> flagged (max 1 rewrite!)
+    ok_flag = _valid_report_for_pack(flag_row_pack)
+    assert (
+        await apply_report_responses(
+            conn,
+            [
+                {
+                    "cycle_id": c_flag["id"],
+                    "task_type": "report_write",
+                    "response": ok_flag,
+                }
+            ],
+            now=now,
+        )
+    )["written"] == 1
+
+    aud_flag = await export_report_tasks(conn, 2, backlog_enabled=False, now=now)
+    assert len(aud_flag) == 1 and aud_flag[0]["task_type"] == "report_audit"
+
+    r_flagged = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c_flag["id"],
+                "task_type": "report_audit",
+                "response": {
+                    "verdict": "fail",
+                    "faults": [
+                        {
+                            "category": "oi_drop_overclaim",
+                            "location": "P2",
+                            "detail": "持仓下降未结合 delta 判断方向",
+                        }
+                    ],
+                    "summary": "存在过度推论",
+                },
+            }
+        ],
+        now=now,
+    )
+    assert r_flagged["flagged"] == 1
+    flag_row = await conn.fetchrow(
+        "SELECT status, markdown FROM bn.library_cycle_reports WHERE cycle_id = $1",
+        c_flag["id"],
+    )
+    assert flag_row["status"] == "flagged"
+    assert "未通过自动复核" in flag_row["markdown"]
+
+    # 5) FastAPI GET /library/cycles/{id} & POST /library/cycles/{id}/report-feedback
+    app_bn = FastAPI()
+    app_bn.state.settings = SimpleNamespace(venue="binance")
+    app_bn.include_router(library_cycles_router)
+    app_bn.dependency_overrides[get_db] = lambda: conn
+    app_bn.dependency_overrides[get_redis] = lambda: None
+
+    app_okx = FastAPI()
+    app_okx.state.settings = SimpleNamespace(venue="okx")
+    app_okx.include_router(library_cycles_router)
+    app_okx.dependency_overrides[get_db] = lambda: conn
+    app_okx.dependency_overrides[get_redis] = lambda: None
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_okx), base_url="http://test"
+    ) as okx_cli:
+        okx_res = await okx_cli.post(
+            f"/library/cycles/{c_full['id']}/report-feedback", json={}
+        )
+        assert okx_res.status_code == 404
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_bn), base_url="http://test"
+    ) as cli:
+        g_full = await cli.get(f"/library/cycles/{c_full['id']}")
+        assert g_full.status_code == 200
+        d_full = g_full.json()
+        assert d_full["deep_report"]["status"] == "passed"
+        assert d_full["deep_report"]["feedback_pending"] is False
+        assert len(d_full["deep_report"]["phases"]) == len(full_row_pack["phases"])
+        assert d_full["analysis_text"] == "旧版分析保留"
+
+        g_flag = await cli.get(f"/library/cycles/{c_flag['id']}")
+        assert g_flag.status_code == 200
+        assert g_flag.json()["deep_report"]["status"] == "flagged"
+        assert len(g_flag.json()["deep_report"]["audit_faults"]) == 1
+
+        # Cycle without a report returns deep_report=None
+        g_old = await cli.get(f"/library/cycles/{c_old['id']}")
+        assert g_old.status_code == 200
+        assert g_old.json()["deep_report"] is None
+        assert (
+            await cli.post(f"/library/cycles/{c_old['id']}/report-feedback", json={})
+        ).status_code == 404
+
+        # Note > 300 chars -> 422
+        assert (
+            await cli.post(
+                f"/library/cycles/{c_full['id']}/report-feedback",
+                json={"note": "错" * 301},
+            )
+        ).status_code == 422
+
+        # Submit valid feedback on c_full -> requeues pending, keeps report visible
+        fb_res = await cli.post(
+            f"/library/cycles/{c_full['id']}/report-feedback",
+            json={"note": "第二段卖方判断太笼统，请补充主动净卖数据"},
+        )
+        assert fb_res.status_code == 200
+        assert fb_res.json()["status"] == "pending"
+
+        g_after_fb = await cli.get(f"/library/cycles/{c_full['id']}")
+        assert g_after_fb.json()["deep_report"] is not None
+        assert g_after_fb.json()["deep_report"]["feedback_pending"] is True
+
+    # Feedback rewrite exports automatically even with backlog_enabled=False
+    fb_tasks = await export_report_tasks(conn, 2, backlog_enabled=False, now=now)
+    assert [t["cycle_id"] for t in fb_tasks] == [c_full["id"]]
+    assert "用户反馈（权威纠偏" in fb_tasks[0]["user_prompt"]
+    assert "第二段卖方判断太笼统" in fb_tasks[0]["user_prompt"]
+
+    # Complete write + audit pass -> resolves user_feedback
+    assert (
+        await apply_report_responses(
+            conn,
+            [
+                {
+                    "cycle_id": c_full["id"],
+                    "task_type": "report_write",
+                    "response": valid_full,
+                }
+            ],
+            now=now + timedelta(minutes=1),
+        )
+    )["written"] == 1
+    assert (
+        await apply_report_responses(
+            conn,
+            [
+                {
+                    "cycle_id": c_full["id"],
+                    "task_type": "report_audit",
+                    "response": {"verdict": "pass", "faults": [], "summary": "已落实"},
+                }
+            ],
+            now=now + timedelta(minutes=2),
+        )
+    )["passed"] == 1
+    fb_stored = json.loads(
+        await conn.fetchval(
+            "SELECT user_feedback::text FROM bn.library_cycle_reports "
+            "WHERE cycle_id = $1",
+            c_full["id"],
+        )
+    )
+    assert fb_stored["resolved_at"] is not None
+
+
+async def test_db_backlog_priority_daily_cap_and_open_cycle_refresh(rep_db):
+    """Verify post-live priority, daily cap, open rebound gate, and refresh triggers."""
+    conn, symbols = rep_db
+    s_live = f"RPLIVE-{uuid4().hex[:6]}-USDT-SWAP"
+    s_pre = f"RPPRE-{uuid4().hex[:6]}-USDT-SWAP"
+    s_open_ok = f"RPOPOK-{uuid4().hex[:6]}-USDT-SWAP"
+    s_open_blk = f"RPOPBK-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([s_live, s_pre, s_open_ok, s_open_blk])
+
+    t_live = LIVE_HOURLY_START + 48 * HOUR
+    t_pre = LIVE_HOURLY_START - 48 * HOUR
+    now = t_live + 20 * HOUR
+
+    for sym, t0 in (
+        (s_live, t_live),
+        (s_pre, t_pre),
+        (s_open_ok, t_live),
+        (s_open_blk, t_live),
+    ):
+        await _write_hourly_rows(conn, sym, t0, range(-6, 16))
+
+    c_live = await _insert_reviewed_cycle(conn, s_live, start_at=t_live)
+    c_pre = await _insert_reviewed_cycle(conn, s_pre, start_at=t_pre)
+
+    # Open cycle passing rebound gate (prior_high_close IS NULL)
+    c_open_ok_id = await conn.fetchval(
+        """
+        INSERT INTO bn.library_cycles (
+            symbol, direction, kind, status,
+            start_at, start_price, trigger_at,
+            extreme_at, extreme_price, evaluated_at,
+            move_pct, prior_high_close, breakout_at, sources
+        ) VALUES (
+            $1, 'up', 'fast', 'open',
+            $2, 1.0, $3,
+            $4, 1.6, $4,
+            0.6, NULL, NULL, ARRAY['detector']
+        ) RETURNING id
+        """,
+        s_open_ok,
+        t_live,
+        t_live + 2 * HOUR,
+        t_live + 5 * HOUR,
+    )
+    # Open cycle blocked by rebound gate (prior_high_close set, breakout_at NULL)
+    c_open_blk_id = await conn.fetchval(
+        """
+        INSERT INTO bn.library_cycles (
+            symbol, direction, kind, status,
+            start_at, start_price, trigger_at,
+            extreme_at, extreme_price, evaluated_at,
+            move_pct, prior_high_close, breakout_at, sources
+        ) VALUES (
+            $1, 'up', 'fast', 'open',
+            $2, 1.0, $3,
+            $4, 1.6, $4,
+            0.6, 2.5, NULL, ARRAY['detector']
+        ) RETURNING id
+        """,
+        s_open_blk,
+        t_live,
+        t_live + 2 * HOUR,
+        t_live + 5 * HOUR,
+    )
+
+    # With backlog_enabled=True, post-live cycles come BEFORE pre-live c_pre,
+    # and rebound-blocked open cycle is excluded.
+    exported = await export_report_tasks(conn, 10, backlog_enabled=True, now=now)
+    exported_ids = [t["cycle_id"] for t in exported]
+    assert c_open_blk_id not in exported_ids
+    assert c_open_ok_id in exported_ids
+    assert c_live["id"] in exported_ids
+    assert c_pre["id"] in exported_ids
+    assert exported_ids.index(c_live["id"]) < exported_ids.index(c_pre["id"])
+    assert exported_ids.index(c_open_ok_id) < exported_ids.index(c_pre["id"])
+
+    # Mark c_open_ok as passed at `now` with extreme_price=1.6
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports "
+        "SET status = 'passed', claimed_until = NULL, updated_at = $2, "
+        "    last_cycle_extreme_price = 1.6, last_cycle_low_price = NULL "
+        "WHERE cycle_id = $1",
+        c_open_ok_id,
+        now,
+    )
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports SET status = 'passed', claimed_until = NULL "
+        "WHERE cycle_id = ANY($1::bigint[])",
+        [c_live["id"], c_pre["id"]],
+    )
+
+    # Not yet 24h and no new high/drop -> no refresh
+    assert (
+        await export_report_tasks(conn, 5, backlog_enabled=True, now=now + 6 * HOUR)
+        == []
+    )
+
+    # Trigger 1: new high > +15% (1.6 * 1.15 = 1.84 -> set 1.90)
+    await conn.execute(
+        "UPDATE bn.library_cycles SET extreme_price = 1.90 WHERE id = $1",
+        c_open_ok_id,
+    )
+    t_high = await export_report_tasks(
+        conn, 5, backlog_enabled=True, now=now + 6 * HOUR
+    )
+    assert [t["cycle_id"] for t in t_high] == [c_open_ok_id]
+    assert (
+        await conn.fetchval(
+            "SELECT version FROM bn.library_cycle_reports WHERE cycle_id = $1",
+            c_open_ok_id,
+        )
+        == 2
+    )
+
+    # Mark passed at 1.90, then Trigger 2: drop > 25% from peak (1.90*0.75=1.425)
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports "
+        "SET status = 'passed', claimed_until = NULL, updated_at = $2, "
+        "    last_cycle_extreme_price = 1.90, last_cycle_low_price = NULL "
+        "WHERE cycle_id = $1",
+        c_open_ok_id,
+        now + 6 * HOUR,
+    )
+    await conn.execute(
+        "UPDATE bn.library_cycles SET low_price = 1.35 WHERE id = $1",
+        c_open_ok_id,
+    )
+    t_drop = await export_report_tasks(
+        conn, 5, backlog_enabled=True, now=now + 8 * HOUR
+    )
+    assert [t["cycle_id"] for t in t_drop] == [c_open_ok_id]
+
+    # Daily backlog cap check: monkeypatch cap to 1 when reports exist in last 24h
+    assert DAILY_BACKLOG_CAP == 20
+    old_cap = cycle_reports.DAILY_BACKLOG_CAP
+    try:
+        cycle_reports.DAILY_BACKLOG_CAP = 1
+        # Mark passed at now+8h, advance 30h -> 24h refresh due, but cap blocks it
+        await conn.execute(
+            "UPDATE bn.library_cycle_reports "
+            "SET status = 'passed', claimed_until = NULL, updated_at = $2, "
+            "    created_at = $2, last_cycle_low_price = 1.35 "
+            "WHERE cycle_id = $1",
+            c_open_ok_id,
+            now + 8 * HOUR,
+        )
+        # Another report created recently pushes recent_24h >= 1
+        await conn.execute(
+            "UPDATE bn.library_cycle_reports SET created_at = $2 WHERE cycle_id = $1",
+            c_live["id"],
+            now + 30 * HOUR,
+        )
+        assert (
+            await export_report_tasks(
+                conn, 5, backlog_enabled=True, now=now + 36 * HOUR
+            )
+            == []
+        )
+        # Targeted cycle_ids STILL bypasses daily backlog cap!
+        bypass = await export_report_tasks(
+            conn,
+            5,
+            cycle_ids=[c_open_ok_id],
+            backlog_enabled=True,
+            now=now + 36 * HOUR,
+        )
+        assert [t["cycle_id"] for t in bypass] == [c_open_ok_id]
+    finally:
+        cycle_reports.DAILY_BACKLOG_CAP = old_cap

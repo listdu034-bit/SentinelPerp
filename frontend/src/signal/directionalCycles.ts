@@ -324,6 +324,72 @@ export interface CycleBarsResponse {
   bars: CycleBarsColumns;
 }
 
+export interface DeepReportEvidence {
+  ref: string;
+  value: string;
+}
+
+export interface DeepReportPhase {
+  id: string;
+  start_bj: string;
+  end_bj: string;
+  hours: number | null;
+  title: string;
+  price_summary: string | null;
+  oi_coin_summary: string | null;
+  narrative: string;
+  who_buys: string;
+  who_sells: string;
+  evidence: DeepReportEvidence[];
+}
+
+export interface DeepReportAnomaly {
+  metric: string;
+  summary: string;
+}
+
+export interface DeepReportAuditFault {
+  category: string;
+  location: string;
+  detail: string;
+}
+
+export interface DeepReportTags {
+  rise_driver: string[];
+  top_signal: string[];
+  fall_driver: string[];
+  crowd_pattern: string | null;
+}
+
+export interface DeepReport {
+  version: number;
+  status: 'passed' | 'flagged';
+  feedback_pending?: boolean;
+  mode: 'full' | 'light';
+  updated_at: string | null;
+  writer_model?: string | null;
+  auditor_model?: string | null;
+  data_quality: string[];
+  data_gaps?: Record<string, unknown>;
+  reviewed_cohort_count?: number | null;
+  one_liner: string;
+  phases: DeepReportPhase[];
+  anomalies: DeepReportAnomaly[];
+  tags: DeepReportTags;
+  tag_labels?: Record<string, string>;
+  hypotheses: string[];
+  watch: string[];
+  data_gaps_note: string;
+  audit_faults: DeepReportAuditFault[];
+  audit_summary?: string | null;
+  markdown?: string;
+  user_feedback?: {
+    note: string | null;
+    submitted_at: string;
+    resolved_at: string | null;
+  } | null;
+}
+
 export interface CycleDetail extends Cycle {
   segments: Record<Phase, [string, string]>;
   profile: Record<Phase, Record<string, number | null>> | null;
@@ -331,6 +397,8 @@ export interface CycleDetail extends Cycle {
   analysis_text: string | null;
   analysis_error: string | null;
   legacy_analysis: { summary?: string; phases?: Record<string, string> } | null;
+  deep_report?: DeepReport | null;
+  deep_report_status?: string | null;
   window_start?: string | null;
   window_end?: string | null;
   venue?: 'okx' | 'binance' | string;

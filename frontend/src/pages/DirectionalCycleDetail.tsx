@@ -15,6 +15,7 @@ import {
   phases,
   signedPercent,
   type CycleDetail,
+  type DeepReport,
   type Phase,
 } from '../signal/directionalCycles';
 import { libraryGet } from '../signal/library';
@@ -29,6 +30,278 @@ const columns = [
   '阶段', '用时 (h)', '价格变化', '成交额 (USD/h)', '成交额 / 蓄势', 'OI 变化',
   '资金费 (bps)', '基差 (bps)', '散户多空比', '大户持仓比', '多头强平 (USD)', '空头强平 (USD)', '买卖比', 'OBI',
 ];
+
+const DEFAULT_TAG_LABELS: Record<string, string> = {
+  leveraged_long_build: '杠杆新仓推升',
+  active_chase_buy: '主动追买',
+  short_squeeze: '空头回补逼空',
+  hybrid_buy_squeeze: '追买 + 逼空混合',
+  spot_or_external_led: '现货/外部主导',
+  thin_book_spike: '薄盘口冲高',
+  long_profit_take: '多头止盈退场',
+  distribution_absorption: '挂单吸收派发',
+  short_capitulation: '空头投降爆仓顶',
+  long_crowding_exhaustion: '多头拥挤衰竭',
+  abrupt_dump: '急跌砸盘见顶',
+  voluntary_unwind: '主动减仓回落',
+  long_liq_cascade: '多头强平冲击',
+  short_attack: '新空单砸盘',
+  squeeze_bounce_bleed: '逼空反抽后阴跌',
+  retail_contrarian: '账户多数逆势',
+  retail_fomo_chase: '散户追涨接盘',
+  whale_retail_diverge: '大户与账户分化',
+  broad_consensus_long: '全市场一致偏多',
+  data_insufficient: '数据不足',
+};
+
+function tagText(tag: string, labels?: Record<string, string>): string {
+  return labels?.[tag] ?? DEFAULT_TAG_LABELS[tag] ?? tag;
+}
+
+export function DeepReportView({
+  report,
+  cycleId,
+  onFeedbackSuccess,
+}: {
+  report: DeepReport;
+  cycleId: string;
+  onFeedbackSuccess: () => void;
+}) {
+  const [fbOpen, setFbOpen] = useState(false);
+  const [fbNote, setFbNote] = useState('');
+  const [fbSentId, setFbSentId] = useState<string | null>(null);
+  const submitReportFeedback = useMutation({
+    mutationFn: (note: string) =>
+      m2Http.post(
+        `/library/cycles/${encodeURIComponent(cycleId)}/report-feedback`,
+        note.trim() ? { note: note.trim() } : {},
+      ),
+    onSuccess: () => {
+      setFbOpen(false);
+      setFbNote('');
+      setFbSentId(cycleId);
+      onFeedbackSuccess();
+    },
+  });
+  const feedbackPending = Boolean(
+    report.feedback_pending ||
+      (report.user_feedback && !report.user_feedback.resolved_at) ||
+      fbSentId === cycleId,
+  );
+  const labels = report.tag_labels;
+
+  return (
+    <div className="cycle-deep-report">
+      <div className="cycle-deep-report-meta">
+        <span>时间均为北京时间 · 持仓按币数（oi_coin）计</span>
+        {report.mode === 'light' && (
+          <span className="cycle-type-tag">轻量模式（无爆仓/盘口）</span>
+        )}
+        {feedbackPending ? (
+          <span className="cycle-flagged-badge">已反馈，等待重写</span>
+        ) : (
+          <button
+            className="sg-button cycle-flag-btn"
+            type="button"
+            onClick={() => setFbOpen(open => !open)}
+          >
+            报告有问题
+          </button>
+        )}
+      </div>
+
+      {fbSentId === cycleId && (
+        <p className="cycle-feedback-toast" role="status">已记下，会按你的说明重写报告</p>
+      )}
+
+      {fbOpen && !feedbackPending && (
+        <form
+          className="sg-panel cycle-feedback-box"
+          onSubmit={event => {
+            event.preventDefault();
+            submitReportFeedback.mutate(fbNote);
+          }}
+        >
+          <label htmlFor="report-feedback-note">报告哪里写错了（可选，最多 300 字）</label>
+          <textarea
+            id="report-feedback-note"
+            rows={2}
+            maxLength={300}
+            value={fbNote}
+            placeholder="例如：第 4 段忽略了大户转空，或把 0.005% 费率说成了最低档"
+            onChange={event => setFbNote(event.target.value.slice(0, 300))}
+          />
+          <div className="cycle-feedback-actions">
+            <span className="cycle-feedback-count">{fbNote.length}/300</span>
+            <button
+              className="sg-button"
+              type="button"
+              disabled={submitReportFeedback.isPending}
+              onClick={() => setFbOpen(false)}
+            >
+              取消
+            </button>
+            <button
+              className="sg-button cycle-flag-btn"
+              type="submit"
+              disabled={submitReportFeedback.isPending}
+            >
+              {submitReportFeedback.isPending ? '提交中…' : '确认提交'}
+            </button>
+          </div>
+          {submitReportFeedback.isError && <p role="alert">提交失败，请重试。</p>}
+        </form>
+      )}
+
+      {report.status === 'flagged' && (
+        <div className="cycle-report-warning" role="alert">
+          <strong>自动复核告警：</strong>
+          <span>该报告未通过自动复核，部分解读可能与数据包存在偏差，请结合原始数据核对。</span>
+          {report.audit_faults.length > 0 && (
+            <ul>
+              {report.audit_faults.slice(0, 5).map((flt, idx) => (
+                <li key={`${flt.category}-${idx}`}>
+                  {flt.location ? `${flt.location}：` : ''}
+                  {flt.detail}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {report.data_gaps_note && (
+        <p className="cycle-tracking" role="note">数据缺口：{report.data_gaps_note}</p>
+      )}
+
+      <div className="cycle-report-block">
+        <h3>一句话</h3>
+        <p className="cycle-report-oneliner">{report.one_liner}</p>
+      </div>
+
+      <div className="cycle-report-block">
+        <h3>逐段走势（时间连续，不跳段）</h3>
+        <div className="lib-table cycle-report-table" tabIndex={0}>
+          <table aria-label="逐段走势">
+            <thead>
+              <tr>
+                <th>阶段</th>
+                <th>时间</th>
+                <th>价格</th>
+                <th>持仓（币）</th>
+                <th>谁在买、谁在卖</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.phases.map(ph => (
+                <tr key={ph.id}>
+                  <th scope="row">{ph.id} {ph.title}</th>
+                  <td className="is-nowrap">{ph.start_bj}–{ph.end_bj}</td>
+                  <td className="is-nowrap">{ph.price_summary ?? '—'}</td>
+                  <td className="is-nowrap">{ph.oi_coin_summary ?? '—'}</td>
+                  <td className="cycle-report-narrative">
+                    <div>{ph.narrative}</div>
+                    {(ph.who_buys || ph.who_sells) && (
+                      <div className="cycle-report-who">
+                        {ph.who_buys && <span>买方：{ph.who_buys}</span>}
+                        {ph.who_sells && <span>卖方：{ph.who_sells}</span>}
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {report.anomalies.length > 0 && (
+        <div className="cycle-report-block">
+          <h3>
+            特征库反常对比
+            {report.reviewed_cohort_count ? `（${report.reviewed_cohort_count} 个已审核周期）` : ''}
+          </h3>
+          <ul className="cycle-report-list">
+            {report.anomalies.map((item, idx) => (
+              <li key={`${item.metric}-${idx}`}>
+                <strong>{item.metric}：</strong>
+                {item.summary}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="cycle-report-block">
+        <h3>原因标签</h3>
+        <dl className="cycle-report-tags">
+          <div>
+            <dt>上涨</dt>
+            <dd>
+              {report.tags.rise_driver.length > 0
+                ? report.tags.rise_driver.map(t => (
+                    <span key={t} className="cycle-type-tag">{tagText(t, labels)}</span>
+                  ))
+                : '—'}
+            </dd>
+          </div>
+          <div>
+            <dt>见顶</dt>
+            <dd>
+              {report.tags.top_signal.length > 0
+                ? report.tags.top_signal.map(t => (
+                    <span key={t} className="cycle-type-tag">{tagText(t, labels)}</span>
+                  ))
+                : '—'}
+            </dd>
+          </div>
+          <div>
+            <dt>下跌</dt>
+            <dd>
+              {report.tags.fall_driver.length > 0
+                ? report.tags.fall_driver.map(t => (
+                    <span key={t} className="cycle-type-tag">{tagText(t, labels)}</span>
+                  ))
+                : '—'}
+            </dd>
+          </div>
+          <div>
+            <dt>人群</dt>
+            <dd>
+              {report.tags.crowd_pattern ? (
+                <span className="cycle-type-tag">
+                  {tagText(report.tags.crowd_pattern, labels)}
+                </span>
+              ) : '—'}
+            </dd>
+          </div>
+        </dl>
+      </div>
+
+      {report.hypotheses.length > 0 && (
+        <div className="cycle-report-block">
+          <h3>推测（数据证明不了）</h3>
+          <ul className="cycle-report-list">
+            {report.hypotheses.map((item, idx) => (
+              <li key={idx}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {report.watch.length > 0 && (
+        <div className="cycle-report-block">
+          <h3>现在的状态和要盯的</h3>
+          <ul className="cycle-report-list">
+            {report.watch.map((item, idx) => (
+              <li key={idx}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function CycleProfile({ cycle }: { cycle: CycleDetail }) {
   return <section className="sg-panel cycle-panel">
@@ -255,15 +528,30 @@ export default function DirectionalCycleDetail() {
         <CycleBarsChart cycle={cycle} />
         <CycleProfile cycle={cycle} />
         <section className="sg-panel cycle-panel cycle-story">
-          <header><h2>AI 分析</h2><button className="sg-button" type="button" disabled={busy || regenerate.isPending}
-            onClick={() => regenerate.mutate()}>{cycle.analysis_status === 'failed' ? '重试' : '重新生成'}</button></header>
-          {regenerate.isError && <p role="alert">暂时无法提交，请重试。</p>}
-          {busy && <p role="status">生成中</p>}
-          {cycle.analysis_status === 'failed' && <p role="alert">{cycle.analysis_error || '生成失败，请重试。'}</p>}
-          {cycle.analysis_text ? <StoryParagraphs story={cycle.analysis_text} /> : cycle.legacy_analysis ?
-            <><h3>旧版分析</h3><p>{cycle.legacy_analysis.summary}</p>
-              {Object.entries(cycle.legacy_analysis.phases ?? {}).map(([phase, story]) => <p key={phase}>{story}</p>)}</>
-            : !busy && cycle.analysis_status !== 'failed' && <p>生成中</p>}
+          <header>
+            <h2>AI 分析</h2>
+            {!cycle.deep_report && (
+              <button className="sg-button" type="button" disabled={busy || regenerate.isPending}
+                onClick={() => regenerate.mutate()}>{cycle.analysis_status === 'failed' ? '重试' : '重新生成'}</button>
+            )}
+          </header>
+          {cycle.deep_report ? (
+            <DeepReportView
+              report={cycle.deep_report}
+              cycleId={String(cycle.id)}
+              onFeedbackSuccess={() => client.invalidateQueries({ queryKey: key })}
+            />
+          ) : (
+            <>
+              {regenerate.isError && <p role="alert">暂时无法提交，请重试。</p>}
+              {busy && <p role="status">生成中</p>}
+              {cycle.analysis_status === 'failed' && <p role="alert">{cycle.analysis_error || '生成失败，请重试。'}</p>}
+              {cycle.analysis_text ? <StoryParagraphs story={cycle.analysis_text} /> : cycle.legacy_analysis ?
+                <><h3>旧版分析</h3><p>{cycle.legacy_analysis.summary}</p>
+                  {Object.entries(cycle.legacy_analysis.phases ?? {}).map(([phase, story]) => <p key={phase}>{story}</p>)}</>
+                : !busy && cycle.analysis_status !== 'failed' && <p>生成中</p>}
+            </>
+          )}
         </section>
       </>}
   </div>;
