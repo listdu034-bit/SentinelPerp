@@ -1289,7 +1289,11 @@ WITH eligible AS (
             )
       )
       AND (r.claimed_until IS NULL OR r.claimed_until <= $1::timestamptz)
-      AND (r.next_at IS NULL OR r.next_at <= $1::timestamptz)
+      AND (
+          r.next_at IS NULL
+          OR r.next_at <= $1::timestamptz
+          OR r.last_cycle_status = 'open'
+      )
       AND (
           -- Targeted cycle_ids explicitly requested (complete + reviewed only)
           (

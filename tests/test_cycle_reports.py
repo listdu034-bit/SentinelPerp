@@ -1507,15 +1507,16 @@ async def test_db_complete_only_open_excluded_stale_open_reset_and_cap(rep_db):
         """
         INSERT INTO bn.library_cycle_reports (
             cycle_id, version, status, mode, pack, audit,
-            rewrite_count, attempts, last_cycle_status, updated_at
+            rewrite_count, attempts, last_cycle_status, next_at, updated_at
         ) VALUES (
             $1, 1, 'passed', 'light', $2::jsonb, $3::jsonb,
-            1, 2, 'open', $4
+            1, 2, 'open', $4, $5
         )
         """,
         c_was_open["id"],
         json.dumps(stale_open_pack),
         json.dumps(stale_audit),
+        now + 48 * HOUR,
         now - 2 * HOUR,
     )
 
