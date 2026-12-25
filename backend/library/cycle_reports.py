@@ -1,0 +1,1737 @@
+"""Deep per-cycle report pipeline: Claude writer, code lint, independent auditor, CLI.
+
+Flow (Binance only):
+  detector -> Claude cycle review (keep/adjust) -> cycle_reports:
+    1. Build deterministic data pack (cycle_report_pack.py, oi_coin only).
+    2. Host Claude writer (opus) outputs structured JSON -> code lint -> markdown.
+    3. Independent host Claude auditor (sonnet, read-only) checks claims vs pack.
+    4. Fail (lint or auditor) -> max ONE rewrite with faults -> fail again -> 'flagged'.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import math
+import os
+import re
+import sys
+from collections.abc import Mapping, Sequence
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import asyncpg
+
+from backend.binance.features import LIVE_HOURLY_START
+from backend.config.settings import get_settings
+from backend.library.cycle_feedback import (
+    sanitize_user_note,
+    wrap_user_note,
+)
+from backend.library.cycle_report_pack import (
+    build_cycle_report_pack,
+    format_pack_for_prompt,
+)
+
+# Next reserved advisory lock after cycle_review.LOCK=420231.
+LOCK = 420232
+REPORT_PROMPT_VERSION = "cycle-report-v1"
+DEFAULT_WRITER_MODEL = "claude-opus-5-5"
+DEFAULT_AUDITOR_MODEL = "claude-sonnet-5-5"
+CLAIM_LEASE_DURATION = timedelta(minutes=30)
+DAILY_BACKLOG_CAP = 20
+MAX_REPORT_ATTEMPTS = 3
+OPEN_REFRESH_INTERVAL = timedelta(hours=24)
+OPEN_NEW_HIGH_RATIO = 1.15
+OPEN_DROP_FROM_PEAK_RATIO = 0.75
+
+RISE_DRIVER_TAGS: frozenset[str] = frozenset(
+    {
+        "leveraged_long_build",
+        "active_chase_buy",
+        "short_squeeze",
+        "hybrid_buy_squeeze",
+        "spot_or_external_led",
+        "thin_book_spike",
+    }
+)
+TOP_SIGNAL_TAGS: frozenset[str] = frozenset(
+    {
+        "long_profit_take",
+        "distribution_absorption",
+        "short_capitulation",
+        "long_crowding_exhaustion",
+        "abrupt_dump",
+    }
+)
+FALL_DRIVER_TAGS: frozenset[str] = frozenset(
+    {
+        "voluntary_unwind",
+        "long_liq_cascade",
+        "short_attack",
+        "squeeze_bounce_bleed",
+    }
+)
+CROWD_PATTERN_TAGS: frozenset[str] = frozenset(
+    {
+        "retail_contrarian",
+        "retail_fomo_chase",
+        "whale_retail_diverge",
+        "broad_consensus_long",
+        "data_insufficient",
+    }
+)
+DATA_QUALITY_FLAGS: frozenset[str] = frozenset(
+    {"full_1m", "no_liq", "no_book", "no_tacc", "hourly_only"}
+)
+
+TAG_LABELS_ZH: dict[str, str] = {
+    "leveraged_long_build": "杠杆新仓推升",
+    "active_chase_buy": "主动追买",
+    "short_squeeze": "空头回补逼空",
+    "hybrid_buy_squeeze": "追买 + 逼空混合",
+    "spot_or_external_led": "现货/外部主导",
+    "thin_book_spike": "薄盘口冲高",
+    "long_profit_take": "多头止盈退场",
+    "distribution_absorption": "挂单吸收派发",
+    "short_capitulation": "空头投降爆仓顶",
+    "long_crowding_exhaustion": "多头拥挤衰竭",
+    "abrupt_dump": "急跌砸盘见顶",
+    "voluntary_unwind": "主动减仓回落",
+    "long_liq_cascade": "多头强平冲击",
+    "short_attack": "新空单砸盘",
+    "squeeze_bounce_bleed": "逼空反抽后阴跌",
+    "retail_contrarian": "账户多数逆势",
+    "retail_fomo_chase": "散户追涨接盘",
+    "whale_retail_diverge": "大户与账户分化",
+    "broad_consensus_long": "全市场一致偏多",
+    "data_insufficient": "数据不足",
+}
+
+REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": [
+        "one_liner",
+        "phases",
+        "anomalies",
+        "tags",
+        "hypotheses",
+        "watch",
+        "data_gaps_note",
+    ],
+    "properties": {
+        "one_liner": {"type": "string"},
+        "phases": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": [
+                    "id",
+                    "start_bj",
+                    "end_bj",
+                    "title",
+                    "narrative",
+                    "who_buys",
+                    "who_sells",
+                    "evidence",
+                ],
+                "properties": {
+                    "id": {"type": "string"},
+                    "start_bj": {"type": "string"},
+                    "end_bj": {"type": "string"},
+                    "title": {"type": "string"},
+                    "narrative": {"type": "string"},
+                    "who_buys": {"type": "string"},
+                    "who_sells": {"type": "string"},
+                    "evidence": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["ref", "value"],
+                            "properties": {
+                                "ref": {"type": "string"},
+                                "value": {"type": "string"},
+                            },
+                        },
+                    },
+                },
+            },
+        },
+        "anomalies": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["metric", "summary"],
+                "properties": {
+                    "metric": {"type": "string"},
+                    "summary": {"type": "string"},
+                },
+            },
+        },
+        "tags": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": [
+                "rise_driver",
+                "top_signal",
+                "fall_driver",
+                "crowd_pattern",
+            ],
+            "properties": {
+                "rise_driver": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": sorted(RISE_DRIVER_TAGS)},
+                },
+                "top_signal": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": sorted(TOP_SIGNAL_TAGS)},
+                },
+                "fall_driver": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": sorted(FALL_DRIVER_TAGS)},
+                },
+                "crowd_pattern": {
+                    "type": "string",
+                    "enum": sorted(CROWD_PATTERN_TAGS),
+                },
+            },
+        },
+        "hypotheses": {"type": "array", "items": {"type": "string"}},
+        "watch": {"type": "array", "items": {"type": "string"}},
+        "data_gaps_note": {"type": "string"},
+    },
+}
+
+REPORT_AUDITOR_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["verdict", "faults", "summary"],
+    "properties": {
+        "verdict": {"type": "string", "enum": ["pass", "fail"]},
+        "faults": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["category", "location", "detail"],
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "enum": [
+                            "oi_usd_trap",
+                            "oi_drop_overclaim",
+                            "ratio_leverage_trap",
+                            "liq_overclaim",
+                            "funding_floor_trap",
+                            "missing_major_event",
+                            "forward_prediction",
+                            "number_mismatch",
+                            "user_feedback_unaddressed",
+                            "other",
+                        ],
+                    },
+                    "location": {"type": "string"},
+                    "detail": {"type": "string"},
+                },
+            },
+        },
+        "summary": {"type": "string"},
+    },
+}
+
+WRITER_SYSTEM_PROMPT = (
+    "你是加密货币永续合约深度行情研究员，负责根据程序算好的数据包写一份"
+    "「谁在买、谁在卖、谁被清」的简体中文周期报告（大白话，说人话，不写空话套话）。\n\n"
+    "必须严格遵守以下硬规则（违反任一条都会被自动驳回）：\n"
+    "1. 只引用数据包里明确给出的数字，"
+    "绝不自己心算加总多行数据或编造未在数据包中的数字。"
+    "一句话总结和现状必须引用数据包「跨阶段汇总」与「最新状态」里的现成数值。\n"
+    "2. phases 数组必须与数据包「逐段汇总」的阶段完全一一对应"
+    "（相同的 id、start_bj、end_bj），"
+    "不得合并、拆分、跳段或修改时间。所有时间均为北京时间。\n"
+    "3. 持仓量一律用币的个数（oi_coin），绝不用美元金额（oi_usd）解释开平仓。\n"
+    "4. 持仓量下降（oi_coin 减少）同时平掉一份多单和一份空单，不能单凭持仓下降就断定"
+    "「多头平仓」或「大户出货」，"
+    "必须结合主动净买（delta）、基差（basis）和大户持仓比（tpos）说明。\n"
+    "5. account_ls < 1 且 top_position_ls > 1 仅说明平均每户多单量大于空单量，"
+    "绝不能说「大户用杠杆做多」或「高杠杆」；account_ls 是全部账户，不限于散户。\n"
+    "6. 爆仓数据来自交易所限频推送，仅代表下限，"
+    "绝不能由爆仓/OI 比例断定「没有强平冲击」。"
+    "同时区分纯逼空（oi_coin 降或平 + 空爆高）"
+    "与追买+逼空混合（oi_coin 升 + delta 为正 + 空爆高）。\n"
+    "7. 0.005%/4h（=0.01%/8h）资金费率是币安中性默认值（溢价消失），"
+    "绝不能称为「最低档」「地板」或「底线」（费率可以转负）。\n"
+    "8. 绝不做未来方向预测（如「后面还会被逼空」「必然继续涨/跌」），绝不给交易建议。\n"
+    "9. anomalies 只从数据包「特征库对比」里的分位数与计数提炼；"
+    "tags 必须严格使用给定枚举值（每项 1–2 个，仍在上涨时 fall_driver 可为空数组）。\n"
+    "10. 数据证明不了的推论（如现货推动、挂单是谁的、消息面）"
+    "一律放进 hypotheses 并明确标注推测。\n"
+    "11. 必须如实在 data_gaps_note 中披露数据包给出的数据缺口；"
+    "light 模式（无爆仓/盘口数据）不得提及或编造爆仓金额和盘口深度。\n"
+    "12. 若附带「用户反馈」或「上次复核错误清单」，必须逐条落实修改。\n\n"
+    "只返回符合 JSON Schema 的 JSON 对象。"
+)
+
+AUDITOR_SYSTEM_PROMPT = (
+    "你是独立的加密货币周期报告复核审计员（只读审计，不得重写报告）。\n"
+    "你会收到同一周期的原始数据包和待审报告 JSON，请严格对照数据包核查：\n"
+    "1. 五大解读陷阱：\n"
+    "   - oi_usd_trap：把美元持仓波动当成净开平仓，或忽略 oi_coin 实际变化。\n"
+    "   - oi_drop_overclaim：仅凭 oi_coin 下降就断定"
+    "「全是多头平仓/大户出货」，未结合 delta/basis/tpos。\n"
+    "   - ratio_leverage_trap：把 account_ls < 1 & tpos > 1 说成「高杠杆做多」，"
+    "或忽视 tpos 实际走势（如 <1 净空）。\n"
+    "   - liq_overclaim：把上涨中 sliq > lliq 直接当纯逼空而不看 oi_coin 是否上升，"
+    "或用爆仓/OI 否认强平冲击。\n"
+    "   - funding_floor_trap：把 0.005%/4h 写成「最低档/地板」，或把费率时序说反。\n"
+    "2. missing_major_event：是否遗漏了数据包「关键单小时事件」中的"
+    "重大爆仓小时或单小时 oi_coin 变动 >10%。\n"
+    "3. forward_prediction：是否包含对未来的预测（如「后面还会被逼空」）"
+    "或交易建议，或现状与最新数据不符。\n"
+    "4. number_mismatch：是否有数字与数据包矛盾、混用不同阶段窗口、或边界不连续。\n"
+    "5. user_feedback_unaddressed：若存在用户反馈，"
+    "报告是否切实回应了用户指出的问题。\n\n"
+    "没有实质性错误则 verdict='pass'（faults 为空数组）；"
+    "存在任一实质性错误则 verdict='fail' 并在 faults 逐条列出位置和具体问题。\n"
+    "只返回符合 JSON Schema 的 JSON 对象。"
+)
+
+_FORBIDDEN_PHRASES: tuple[tuple[str, str], ...] = (
+    ("最低档", "funding_floor_trap"),
+    ("资金费地板", "funding_floor_trap"),
+    ("费率底线", "funding_floor_trap"),
+    ("后面还会被逼空", "forward_prediction"),
+    ("接下来一定会", "forward_prediction"),
+    ("必然继续", "forward_prediction"),
+    ("建议做多", "forward_prediction"),
+    ("建议做空", "forward_prediction"),
+    ("可以抄底", "forward_prediction"),
+    ("可以做空", "forward_prediction"),
+    ("逢高做空", "forward_prediction"),
+    ("逢低做多", "forward_prediction"),
+    ("用杠杆做多", "ratio_leverage_trap"),
+    ("高杠杆做多", "ratio_leverage_trap"),
+)
+
+_TIMESTAMP_RE = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?\b"
+    r"|\b\d{2}-\d{2}\s+\d{2}:\d{2}\b"
+    r"|\b\d{2}-\d{2}\b"
+    r"|\b\d{1,2}:\d{2}\b"
+)
+_STRUCTURAL_RE = re.compile(
+    r"\bP\d+\b"
+    r"|第\s*\d+\s*(?:段|个|小时|天|次)"
+    r"|\b(?:10\s*bps?|4h|8h|12h|24h|48h|72h)\b"
+    r"|(?:7|14|30)\s*[日天]"
+    r"|1\s*分钟"
+    r"|0\.005%|0\.01%"
+    r"|(?<=[比于到至为<>=])\s*1(?:\.0)?"
+    r"(?=\s*(?:以下|以上|附近|下方|上方|左右|。|，|；|）|\)|$))",
+    re.IGNORECASE,
+)
+_NUMBER_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_])([+-]?\d+(?:\.\d+)?)"
+    r"\s*(%|万|亿|k|K|m|M|x|倍|bp|bps)?(?![A-Za-z0-9_])"
+)
+_LIGHT_LIQ_BOOK_NUM_RE = re.compile(
+    r"(?:爆仓|强平|盘口(?:买方|卖方)?(?:\s*10\s*bps?)?\s*深度)[^，。；;\n]{0,12}\d"
+)
+
+
+def _as_utc(ts: datetime | str) -> datetime:
+    if isinstance(ts, str):
+        ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    if ts.tzinfo is None or ts.utcoffset() is None:
+        return ts.replace(tzinfo=timezone.utc)
+    return ts.astimezone(timezone.utc)
+
+
+def _is_pool(db: Any) -> bool:
+    return hasattr(db, "acquire") and callable(db.acquire)
+
+
+@asynccontextmanager
+async def _acquire(db: Any):
+    if _is_pool(db):
+        async with db.acquire() as conn:
+            yield conn
+    else:
+        yield db
+
+
+def _decode_json(val: Any) -> Any:
+    if isinstance(val, str):
+        try:
+            return json.loads(val)
+        except json.JSONDecodeError:
+            return None
+    return val
+
+
+def _collect_pack_numbers(pack: Mapping[str, Any]) -> list[float]:
+    """Collect all numeric values (and standard unit conversions) from pack."""
+    nums: set[float] = set()
+
+    def _add(v: float) -> None:
+        if not math.isfinite(v):
+            return
+        av = abs(v)
+        nums.add(v)
+        nums.add(av)
+
+    def _walk(obj: Any, key: str = "") -> None:
+        if isinstance(obj, bool) or obj is None:
+            return
+        if isinstance(obj, (int, float)):
+            val = float(obj)
+            if not math.isfinite(val):
+                return
+            _add(val)
+            # Allow k <-> 万 (e.g. 1313k USD == 131.3 万 USD) and M <-> 亿 / 万
+            if key.endswith("_k") or key in ("lliq_k", "sliq_k", "bid10_k", "ask10_k"):
+                _add(val / 10.0)  # k USD -> 万 USD
+                _add(val * 1000.0)  # k USD -> USD
+                _add(val / 1000.0)  # k USD -> M USD
+            if key.endswith("_m") or key in ("vol_m", "delta_m"):
+                _add(val * 100.0)  # M -> 万
+                _add(val / 100.0)  # M -> 亿
+                _add(val * 1000.0)  # M -> k
+            # Allow ratio <-> percentage (e.g. 0.27 <-> 27%, 1.58 <-> 58%)
+            if key in ("value", "median") or "ratio" in key:
+                _add(val * 100.0)
+                if val > 0:
+                    _add((val - 1.0) * 100.0)
+            # Allow percentile <-> top-X% (e.g. 95.8% <-> top 4.2% / 5%)
+            if key == "percentile":
+                _add(100.0 - val)
+            return
+        if isinstance(obj, Mapping):
+            for k, v in obj.items():
+                if k in ("facts", "start_utc", "end_utc"):
+                    continue
+                _walk(v, str(k))
+            return
+        if isinstance(obj, (list, tuple)):
+            for item in obj:
+                _walk(item, key)
+
+    _walk(pack)
+    return sorted(nums)
+
+
+def _number_matches_pack(
+    value: float,
+    raw_num_str: str,
+    unit: str,
+    pack_nums: Sequence[float],
+) -> bool:
+    """Return True if a number cited in text matches a pack value within rounding."""
+    if "." in raw_num_str:
+        decimals = len(raw_num_str.split(".", 1)[1])
+    else:
+        decimals = 0
+    abs_tol = 0.55 * (10.0 ** (-decimals))
+    candidates = [value, abs(value)]
+    # Handle explicit unit suffixes (e.g. 131万 == 1310k, 1.3M == 1300k)
+    u = (unit or "").lower()
+    if u == "万":
+        candidates.extend([value * 10.0, value * 10000.0, value / 100.0])
+    elif u == "k":
+        candidates.extend([value / 10.0, value * 1000.0, value / 1000.0])
+    elif u == "m":
+        candidates.extend([value * 1000.0, value * 1e6])
+
+    for cand in candidates:
+        tol = max(abs_tol, abs(cand) * 0.015)
+        for p in pack_nums:
+            if abs(p - cand) <= tol:
+                return True
+    return False
+
+
+def _extract_unmatched_numbers(
+    text: str, pack_nums: Sequence[float]
+) -> list[str]:
+    cleaned = _TIMESTAMP_RE.sub(" ", text)
+    cleaned = _STRUCTURAL_RE.sub(" ", cleaned)
+    bad: list[str] = []
+    for match in _NUMBER_TOKEN_RE.finditer(cleaned):
+        num_str = match.group(1)
+        unit = match.group(2) or ""
+        try:
+            val = float(num_str)
+        except ValueError:
+            continue
+        if not _number_matches_pack(val, num_str, unit, pack_nums):
+            bad.append(f"{num_str}{unit}")
+    return bad
+
+
+def lint_report(
+    pack: Mapping[str, Any],
+    report: Any,
+) -> list[dict[str, str]]:
+    """Deterministic free code-lint checks before independent Claude audit."""
+    faults: list[dict[str, str]] = []
+    if not isinstance(report, Mapping):
+        return [
+            {
+                "category": "other",
+                "location": "report",
+                "detail": "报告输出不是 JSON 对象",
+            }
+        ]
+
+    # 1) Required top-level fields
+    required = (
+        "one_liner",
+        "phases",
+        "anomalies",
+        "tags",
+        "hypotheses",
+        "watch",
+        "data_gaps_note",
+    )
+    for field in required:
+        if field not in report:
+            faults.append(
+                {
+                    "category": "other",
+                    "location": field,
+                    "detail": f"缺少必填字段 {field}",
+                }
+            )
+    if faults:
+        return faults
+
+    if not isinstance(report["one_liner"], str) or not report["one_liner"].strip():
+        faults.append(
+            {
+                "category": "other",
+                "location": "one_liner",
+                "detail": "one_liner 不能为空",
+            }
+        )
+
+    # 2) Contiguous phases identical to pack phases (ids + exact Beijing time ranges)
+    pack_phases = list(pack.get("phases") or [])
+    rep_phases = report.get("phases")
+    if not isinstance(rep_phases, list) or len(rep_phases) != len(pack_phases):
+        rep_cnt = len(rep_phases) if isinstance(rep_phases, list) else 0
+        faults.append(
+            {
+                "category": "number_mismatch",
+                "location": "phases",
+                "detail": (
+                    f"阶段数量不一致：数据包有 {len(pack_phases)} 段，"
+                    f"报告有 {rep_cnt} 段"
+                ),
+            }
+        )
+    else:
+        for p_pack, p_rep in zip(pack_phases, rep_phases, strict=True):
+            if not isinstance(p_rep, Mapping):
+                faults.append(
+                    {
+                        "category": "other",
+                        "location": str(p_pack["id"]),
+                        "detail": "阶段项不是对象",
+                    }
+                )
+                continue
+            if (
+                p_rep.get("id") != p_pack["id"]
+                or p_rep.get("start_bj") != p_pack["start_bj"]
+                or p_rep.get("end_bj") != p_pack["end_bj"]
+            ):
+                faults.append(
+                    {
+                        "category": "number_mismatch",
+                        "location": str(p_pack["id"]),
+                        "detail": (
+                            f"阶段边界不匹配：应为 {p_pack['id']} "
+                            f"{p_pack['start_bj']}→{p_pack['end_bj']}，"
+                            f"实际为 {p_rep.get('id')} "
+                            f"{p_rep.get('start_bj')}→{p_rep.get('end_bj')}"
+                        ),
+                    }
+                )
+
+    # 3) Fixed tag vocabulary validation
+    tags = report.get("tags")
+    if not isinstance(tags, Mapping):
+        faults.append(
+            {"category": "other", "location": "tags", "detail": "tags 必须是对象"}
+        )
+    else:
+        for field, allowed in (
+            ("rise_driver", RISE_DRIVER_TAGS),
+            ("top_signal", TOP_SIGNAL_TAGS),
+            ("fall_driver", FALL_DRIVER_TAGS),
+        ):
+            vals = tags.get(field)
+            if not isinstance(vals, list):
+                faults.append(
+                    {
+                        "category": "other",
+                        "location": f"tags.{field}",
+                        "detail": f"{field} 必须是数组",
+                    }
+                )
+                continue
+            if len(vals) > 2:
+                faults.append(
+                    {
+                        "category": "other",
+                        "location": f"tags.{field}",
+                        "detail": f"{field} 最多选 2 个标签（实际 {len(vals)} 个）",
+                    }
+                )
+            for t in vals:
+                if t not in allowed:
+                    faults.append(
+                        {
+                            "category": "other",
+                            "location": f"tags.{field}",
+                            "detail": f"无效标签 {t!r}",
+                        }
+                    )
+        cp = tags.get("crowd_pattern")
+        if cp not in CROWD_PATTERN_TAGS:
+            faults.append(
+                {
+                    "category": "other",
+                    "location": "tags.crowd_pattern",
+                    "detail": f"无效 crowd_pattern 标签 {cp!r}",
+                }
+            )
+
+    # 4) Data quality disclosure check
+    dq = set(pack.get("data_quality") or ())
+    gaps_note = str(report.get("data_gaps_note") or "")
+    if "no_liq" in dq and "爆仓" not in gaps_note:
+        faults.append(
+            {
+                "category": "other",
+                "location": "data_gaps_note",
+                "detail": "数据包标记 no_liq，但 data_gaps_note 未披露爆仓数据缺失",
+            }
+        )
+    if "no_book" in dq and "盘口" not in gaps_note:
+        faults.append(
+            {
+                "category": "other",
+                "location": "data_gaps_note",
+                "detail": (
+                    "数据包标记 no_book，但 data_gaps_note 未披露盘口深度缺失"
+                ),
+            }
+        )
+    if (
+        "no_tacc" in dq
+        and "大户账户" not in gaps_note
+        and "top_account" not in gaps_note
+    ):
+        faults.append(
+            {
+                "category": "other",
+                "location": "data_gaps_note",
+                "detail": (
+                    "数据包标记 no_tacc，但 data_gaps_note 未披露大户账户多空比缺失"
+                ),
+            }
+        )
+    if "hourly_only" in dq and "小时" not in gaps_note:
+        faults.append(
+            {
+                "category": "other",
+                "location": "data_gaps_note",
+                "detail": (
+                    "数据包标记 hourly_only，但 data_gaps_note 未披露仅小时线数据"
+                ),
+            }
+        )
+
+    # 5) Collect all prose texts & verify forbidden phrases + numbers vs pack
+    text_entries: list[tuple[str, str]] = [("one_liner", str(report["one_liner"]))]
+    if isinstance(rep_phases, list):
+        for p_rep in rep_phases:
+            if not isinstance(p_rep, Mapping):
+                continue
+            pid = str(p_rep.get("id") or "?")
+            for k in ("title", "narrative", "who_buys", "who_sells"):
+                if p_rep.get(k):
+                    text_entries.append((f"{pid}.{k}", str(p_rep[k])))
+            for idx, ev in enumerate(p_rep.get("evidence") or ()):
+                if isinstance(ev, Mapping) and ev.get("value"):
+                    text_entries.append((f"{pid}.evidence[{idx}]", str(ev["value"])))
+    for idx, anom in enumerate(report.get("anomalies") or ()):
+        if isinstance(anom, Mapping) and anom.get("summary"):
+            text_entries.append((f"anomalies[{idx}]", str(anom["summary"])))
+    for idx, w in enumerate(report.get("watch") or ()):
+        if w:
+            text_entries.append((f"watch[{idx}]", str(w)))
+    for idx, h in enumerate(report.get("hypotheses") or ()):
+        if h:
+            text_entries.append((f"hypotheses[{idx}]", str(h)))
+
+    pack_nums = _collect_pack_numbers(pack)
+    is_light = pack.get("mode") == "light"
+
+    for loc, txt in text_entries:
+        for phrase, cat in _FORBIDDEN_PHRASES:
+            if phrase in txt:
+                faults.append(
+                    {
+                        "category": cat,
+                        "location": loc,
+                        "detail": f"包含禁用表述「{phrase}」",
+                    }
+                )
+        if (
+            is_light
+            and not loc.startswith("hypotheses")
+            and _LIGHT_LIQ_BOOK_NUM_RE.search(txt)
+        ):
+            faults.append(
+                {
+                    "category": "liq_overclaim",
+                    "location": loc,
+                    "detail": "light 模式无爆仓/盘口数据，不得引用爆仓或盘口数值",
+                }
+            )
+        if not loc.startswith("hypotheses"):
+            unmatched = _extract_unmatched_numbers(txt, pack_nums)
+            if unmatched:
+                faults.append(
+                    {
+                        "category": "number_mismatch",
+                        "location": loc,
+                        "detail": (
+                            "以下数字未在数据包中找到对应值："
+                            + ", ".join(unmatched[:6])
+                        ),
+                    }
+                )
+
+    return faults
+
+
+def _format_phase_price_cell(phase_pack: Mapping[str, Any]) -> str:
+    px = phase_pack["price"]
+    base = f"{px['start']}→{px['end']}（{px['chg_pct']:+.1f}%）"
+    return f"{base}，高 {px['high']} / 低 {px['low']}"
+
+
+def _format_phase_oi_cell(phase_pack: Mapping[str, Any]) -> str:
+    oi = phase_pack["oi_coin"]
+    unit = oi.get("unit") or ""
+    if oi.get("start") is None or oi.get("end") is None:
+        return "无"
+    chg = f"，{oi['chg_pct']:+.1f}%" if oi.get("chg_pct") is not None else ""
+    return f"{oi['start']}→{oi['end']}{unit}{chg}"
+
+
+def render_report_markdown(
+    pack: Mapping[str, Any],
+    report: Mapping[str, Any],
+    *,
+    audit_status: str | None = None,
+    audit_faults: Sequence[Mapping[str, Any]] = (),
+) -> str:
+    """Render structured report JSON + pack summaries into clean Markdown."""
+    status_zh = "进行中" if pack.get("status") == "open" else "已结束"
+    mode_tag = " · 轻量模式" if pack.get("mode") == "light" else ""
+    lines: list[str] = [
+        f"# {pack['coin']} 周期深度报告 · 周期 {pack['cycle_id']}"
+        f" · {status_zh}{mode_tag}",
+        "时间均为北京时间。数字全部由程序从币安 1 分钟特征算出；"
+        "持仓量一律按「币的个数」（oi_coin = oi_usd ÷ 价格）计，不用美元金额。",
+        f"数据缺口：{report.get('data_gaps_note') or '无'}",
+    ]
+    if audit_status == "flagged":
+        lines.append(
+            "\n> [!WARNING] 该报告未通过自动复核，"
+            "以下内容仅供参考，请结合原始数据核对。"
+        )
+        for flt in audit_faults[:5]:
+            lines.append(
+                f"> - [{flt.get('category', 'other')}] {flt.get('location', '')}："
+                f"{flt.get('detail', '')}"
+            )
+
+    lines.extend(["", "## 一句话", str(report.get("one_liner") or "").strip()])
+
+    pack_by_id = {p["id"]: p for p in pack.get("phases") or ()}
+    lines.extend(
+        [
+            "",
+            "## 逐段走势（时间连续，不跳段）",
+            "| 阶段 | 时间 | 价格 | 持仓（币） | 谁在买、谁在卖 |",
+            "|---|---|---|---|---|",
+        ]
+    )
+    for ph in report.get("phases") or ():
+        pid = ph.get("id")
+        p_pack = pack_by_id.get(pid)
+        px_cell = _format_phase_price_cell(p_pack) if p_pack else "—"
+        oi_cell = _format_phase_oi_cell(p_pack) if p_pack else "—"
+        time_cell = f"{ph.get('start_bj', '')}–{ph.get('end_bj', '')}"
+        title_cell = f"{pid} {ph.get('title', '')}".strip()
+        body_parts = [str(ph.get("narrative") or "").strip()]
+        who_b = str(ph.get("who_buys") or "").strip()
+        who_s = str(ph.get("who_sells") or "").strip()
+        if who_b:
+            body_parts.append(f"买方：{who_b}")
+        if who_s:
+            body_parts.append(f"卖方：{who_s}")
+        body_cell = " ".join(part for part in body_parts if part).replace("|", "｜")
+        lines.append(
+            f"| {title_cell} | {time_cell} | {px_cell} | {oi_cell} | {body_cell} |"
+        )
+
+    reviewed_n = (pack.get("library_comparison") or {}).get("reviewed_count", 0)
+    lines.extend(["", f"## 和特征库 {reviewed_n} 个已审核周期比，哪里反常"])
+    anomalies = report.get("anomalies") or []
+    if anomalies:
+        for item in anomalies:
+            lines.append(f"- **{item.get('metric', '')}**：{item.get('summary', '')}")
+    else:
+        lines.append("- 各项主要指标均处于特征库常见区间，无明显极端偏离。")
+
+    tags = report.get("tags") or {}
+    lines.extend(["", "## 原因标签"])
+    for key, label in (
+        ("rise_driver", "上涨"),
+        ("top_signal", "见顶"),
+        ("fall_driver", "下跌"),
+    ):
+        vals = tags.get(key) or []
+        zh = "、".join(TAG_LABELS_ZH.get(v, v) for v in vals) if vals else "—"
+        lines.append(f"- {label}：{zh}")
+    cp = tags.get("crowd_pattern")
+    lines.append(f"- 人群：{TAG_LABELS_ZH.get(cp, cp or '—')}")
+
+    hyps = report.get("hypotheses") or []
+    if hyps:
+        lines.extend(["", "## 推测（数据证明不了）"])
+        for h in hyps:
+            lines.append(f"- {h}")
+
+    watch = report.get("watch") or []
+    if watch or pack.get("status") == "open":
+        lines.extend(["", "## 现在的状态和要盯的"])
+        for w in watch:
+            lines.append(f"- {w}")
+
+    return "\n".join(lines) + "\n"
+
+
+def build_writer_prompt(
+    pack: Mapping[str, Any],
+    *,
+    prior_faults: Sequence[Mapping[str, Any]] = (),
+    user_feedback_note: str | None = None,
+) -> str:
+    """Build user prompt for Claude report writer (initial, rewrite, or feedback)."""
+    sections = [format_pack_for_prompt(pack)]
+    if user_feedback_note:
+        wrapped = wrap_user_note(user_feedback_note)
+        sections.append(
+            "## 用户反馈（权威纠偏，必须逐条落实）\n"
+            "用户标记本报告有问题，请在保持所有数字严格来自数据包的前提下"
+            "落实用户意见：\n"
+            + (wrapped or sanitize_user_note(user_feedback_note))
+        )
+    if prior_faults:
+        fault_lines = [
+            "## 上次复核发现的问题（这是最后一次重写机会，必须逐条修正）"
+        ]
+        for flt in prior_faults:
+            fault_lines.append(
+                f"- [{flt.get('category', 'other')}] {flt.get('location', '')}："
+                f"{flt.get('detail', '')}"
+            )
+        sections.append("\n".join(fault_lines))
+    return "\n\n".join(sections)
+
+
+def build_auditor_prompt(
+    pack: Mapping[str, Any],
+    report: Mapping[str, Any],
+    *,
+    user_feedback_note: str | None = None,
+) -> str:
+    """Build read-only user prompt for independent Claude auditor."""
+    sections = [
+        format_pack_for_prompt(pack),
+        "## 待审报告 JSON\n```json\n"
+        + json.dumps(report, ensure_ascii=False, indent=2)
+        + "\n```",
+    ]
+    if user_feedback_note:
+        note_text = wrap_user_note(user_feedback_note) or sanitize_user_note(
+            user_feedback_note
+        )
+        sections.append("## 用户反馈（核查报告是否已落实）\n" + note_text)
+    return "\n\n".join(sections)
+
+
+def build_api_report_payload(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """Shape stored library_cycle_reports row for GET /library/cycles/{id}."""
+    if row is None:
+        return None
+    status = str(row.get("status") or "")
+    report = _decode_json(row.get("report"))
+    user_fb = _decode_json(row.get("user_feedback"))
+    feedback_pending = isinstance(user_fb, Mapping) and (
+        user_fb.get("resolved_at") is None
+    )
+    if status not in ("passed", "flagged") and not (
+        feedback_pending and isinstance(report, Mapping)
+    ):
+        return None
+    pack = _decode_json(row.get("pack")) or {}
+    report = report or {}
+    audit = _decode_json(row.get("audit")) or {}
+    pack_by_id = {p["id"]: p for p in pack.get("phases") or ()}
+
+    phases_out: list[dict[str, Any]] = []
+    for ph in report.get("phases") or ():
+        pid = ph.get("id")
+        p_pack = pack_by_id.get(pid)
+        phases_out.append(
+            {
+                "id": pid,
+                "start_bj": ph.get("start_bj"),
+                "end_bj": ph.get("end_bj"),
+                "hours": p_pack.get("hours") if p_pack else None,
+                "title": ph.get("title"),
+                "price_summary": _format_phase_price_cell(p_pack) if p_pack else None,
+                "oi_coin_summary": _format_phase_oi_cell(p_pack) if p_pack else None,
+                "narrative": ph.get("narrative"),
+                "who_buys": ph.get("who_buys"),
+                "who_sells": ph.get("who_sells"),
+                "evidence": ph.get("evidence") or [],
+            }
+        )
+
+    tags_raw = report.get("tags") or {}
+    updated_at = row.get("updated_at")
+    display_status = (
+        status
+        if status in ("passed", "flagged")
+        else ("flagged" if audit.get("verdict") == "fail" else "passed")
+    )
+    return {
+        "version": int(row.get("version") or 1),
+        "status": display_status,
+        "feedback_pending": feedback_pending,
+        "mode": str(row.get("mode") or pack.get("mode") or "full"),
+        "updated_at": (
+            updated_at.astimezone(timezone.utc).isoformat()
+            if isinstance(updated_at, datetime)
+            else updated_at
+        ),
+        "writer_model": row.get("writer_model"),
+        "auditor_model": row.get("auditor_model"),
+        "data_quality": pack.get("data_quality") or [],
+        "data_gaps": pack.get("data_gaps") or {},
+        "reviewed_cohort_count": (pack.get("library_comparison") or {}).get(
+            "reviewed_count"
+        ),
+        "one_liner": report.get("one_liner") or "",
+        "phases": phases_out,
+        "anomalies": report.get("anomalies") or [],
+        "tags": {
+            "rise_driver": list(tags_raw.get("rise_driver") or ()),
+            "top_signal": list(tags_raw.get("top_signal") or ()),
+            "fall_driver": list(tags_raw.get("fall_driver") or ()),
+            "crowd_pattern": tags_raw.get("crowd_pattern"),
+        },
+        "tag_labels": TAG_LABELS_ZH,
+        "hypotheses": list(report.get("hypotheses") or ()),
+        "watch": list(report.get("watch") or ()),
+        "data_gaps_note": report.get("data_gaps_note") or "",
+        "audit_faults": list(audit.get("faults") or ()),
+        "audit_summary": audit.get("summary"),
+        "markdown": row.get("markdown") or "",
+        "user_feedback": user_fb if isinstance(user_fb, Mapping) else None,
+    }
+
+
+ELIGIBLE_AUDIT_SQL = """
+SELECT r.*, c.symbol, c.status AS cycle_status,
+       c.start_at, c.extreme_price, c.low_price
+FROM library_cycle_reports r
+JOIN library_cycles c ON c.id = r.cycle_id
+WHERE r.status = 'written'
+  AND (r.claimed_until IS NULL OR r.claimed_until <= $1::timestamptz)
+  AND ($2::bigint[] IS NULL OR r.cycle_id = ANY($2::bigint[]))
+ORDER BY
+    ((r.user_feedback IS NOT NULL AND (r.user_feedback->>'resolved_at') IS NULL)) DESC,
+    r.updated_at ASC,
+    r.id ASC
+LIMIT $3
+"""
+
+ELIGIBLE_WRITE_SQL = f"""
+WITH eligible AS (
+    SELECT
+        c.*,
+        r.id AS report_id,
+        r.version AS report_version,
+        r.status AS report_status,
+        r.rewrite_count,
+        r.attempts AS report_attempts,
+        r.audit AS report_audit,
+        r.user_feedback AS report_user_feedback,
+        r.updated_at AS report_updated_at,
+        r.last_cycle_extreme_price,
+        r.last_cycle_low_price,
+        (
+            r.user_feedback IS NOT NULL
+            AND (r.user_feedback->>'resolved_at') IS NULL
+        ) AS has_open_feedback,
+        (r.status = 'pending' AND coalesce(r.rewrite_count, 0) > 0) AS is_rewrite,
+        (c.start_at >= $4::timestamptz) AS is_live_era
+    FROM library_cycles c
+    LEFT JOIN library_cycle_reports r ON r.cycle_id = c.id
+    WHERE c.direction = 'up'
+      AND c.status IN ('complete', 'open')
+      AND coalesce(c.end_reason, '') <> 'unverified'
+      AND (
+          (
+              c.status = 'complete'
+              AND c.end_at IS NOT NULL
+              AND EXISTS (
+                  SELECT 1 FROM library_cycle_reviews rev
+                  WHERE rev.cycle_id = c.id
+                    AND rev.applied IS TRUE
+                    AND (
+                        rev.verdict IN ('keep', 'adjust')
+                        OR (
+                            rev.verdict = 'merge_next'
+                            AND (rev.new_bounds->>'end_at') IS NOT NULL
+                        )
+                    )
+              )
+          )
+          OR (
+              c.status = 'open'
+              AND c.end_at IS NULL
+              AND (c.prior_high_close IS NULL OR c.breakout_at IS NOT NULL)
+          )
+      )
+      AND (r.claimed_until IS NULL OR r.claimed_until <= $1::timestamptz)
+      AND (r.next_at IS NULL OR r.next_at <= $1::timestamptz)
+      AND (
+          -- Targeted cycle_ids explicitly requested
+          (
+              $2::bigint[] IS NOT NULL
+              AND c.id = ANY($2::bigint[])
+              AND (
+                  $6::boolean IS FALSE
+                  OR r.id IS NULL
+                  OR r.status = 'pending'
+              )
+          )
+          OR (
+              $2::bigint[] IS NULL
+              AND (
+                  -- Open user report-feedback or in-progress rewrite: always allowed
+                  (
+                      r.status = 'pending'
+                      AND (
+                          (
+                              r.user_feedback IS NOT NULL
+                              AND (r.user_feedback->>'resolved_at') IS NULL
+                          )
+                          OR coalesce(r.rewrite_count, 0) > 0
+                      )
+                  )
+                  -- New / refresh backlog only when report_backlog_enabled=True
+                  OR (
+                      $3::boolean IS TRUE
+                      AND (
+                          r.id IS NULL
+                          OR r.status = 'pending'
+                          OR (
+                              c.status = 'open'
+                              AND r.status IN ('passed', 'flagged')
+                              AND (
+                                  r.updated_at <= $1::timestamptz - interval '24 hours'
+                                  OR (
+                                      r.last_cycle_extreme_price IS NOT NULL
+                                      AND c.extreme_price
+                                          > r.last_cycle_extreme_price
+                                          * {OPEN_NEW_HIGH_RATIO}
+                                  )
+                                  OR (
+                                      c.low_price IS NOT NULL
+                                      AND c.extreme_price > 0
+                                      AND c.low_price
+                                          < c.extreme_price
+                                          * {OPEN_DROP_FROM_PEAK_RATIO}
+                                      AND (
+                                          r.last_cycle_low_price IS NULL
+                                          OR r.last_cycle_low_price
+                                              >= coalesce(
+                                                  r.last_cycle_extreme_price,
+                                                  c.extreme_price
+                                              ) * {OPEN_DROP_FROM_PEAK_RATIO}
+                                      )
+                                  )
+                              )
+                          )
+                      )
+                  )
+              )
+          )
+      )
+)
+SELECT *
+FROM eligible
+ORDER BY
+    has_open_feedback DESC,
+    is_rewrite DESC,
+    is_live_era DESC,
+    trigger_at DESC,
+    id DESC
+LIMIT $5
+"""
+
+RECENT_BACKLOG_COUNT_SQL = """
+SELECT count(*)
+FROM library_cycle_reports
+WHERE created_at >= $1::timestamptz - interval '24 hours'
+  AND (user_feedback IS NULL OR (user_feedback->>'resolved_at') IS NOT NULL)
+"""
+
+
+async def export_report_tasks(
+    db: Any,
+    limit: int,
+    *,
+    cycle_ids: Sequence[int] | None = None,
+    stage: str = "auto",
+    only_incomplete: bool = False,
+    backlog_enabled: bool | None = None,
+    now: datetime | None = None,
+    lease_duration: timedelta = CLAIM_LEASE_DURATION,
+) -> list[dict[str, Any]]:
+    """Claim up to N report write or audit tasks and emit JSONL-ready prompts."""
+    if limit <= 0:
+        return []
+    now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    lease_until = now_utc + lease_duration
+    target_ids = [int(cid) for cid in cycle_ids] if cycle_ids else None
+    allow_backlog = (
+        bool(backlog_enabled)
+        if backlog_enabled is not None
+        else bool(get_settings().report_backlog_enabled)
+    )
+    exported: list[dict[str, Any]] = []
+
+    async with _acquire(db) as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+
+            if stage in ("auto", "audit"):
+                audit_rows = await conn.fetch(
+                    ELIGIBLE_AUDIT_SQL, now_utc, target_ids, limit
+                )
+                for row in audit_rows:
+                    pack = _decode_json(row["pack"])
+                    report = _decode_json(row["report"])
+                    if not isinstance(pack, Mapping) or not isinstance(report, Mapping):
+                        continue
+                    await conn.execute(
+                        "UPDATE library_cycle_reports "
+                        "SET claimed_until = $2, updated_at = now() "
+                        "WHERE id = $1",
+                        row["id"],
+                        lease_until,
+                    )
+                    user_fb = _decode_json(row["user_feedback"])
+                    fb_note = (
+                        str(user_fb.get("note") or "")
+                        if isinstance(user_fb, Mapping)
+                        and user_fb.get("resolved_at") is None
+                        else None
+                    )
+                    exported.append(
+                        {
+                            "task_type": "report_audit",
+                            "model_role": "auditor",
+                            "cycle_id": int(row["cycle_id"]),
+                            "symbol": str(row["symbol"]),
+                            "system_prompt": AUDITOR_SYSTEM_PROMPT,
+                            "user_prompt": build_auditor_prompt(
+                                pack, report, user_feedback_note=fb_note
+                            ),
+                            "json_schema": REPORT_AUDITOR_JSON_SCHEMA,
+                            "prompt_version": REPORT_PROMPT_VERSION,
+                            "rewrite_count": int(row["rewrite_count"] or 0),
+                        }
+                    )
+                if stage == "audit" or exported:
+                    return exported
+
+            # Daily backlog cap applies to non-targeted automatic backlog only
+            eff_limit = limit
+            if target_ids is None and allow_backlog:
+                recent_24h = int(
+                    await conn.fetchval(RECENT_BACKLOG_COUNT_SQL, now_utc) or 0
+                )
+                remaining_quota = max(0, DAILY_BACKLOG_CAP - recent_24h)
+            else:
+                remaining_quota = limit
+
+            rows = await conn.fetch(
+                ELIGIBLE_WRITE_SQL,
+                now_utc,
+                target_ids,
+                allow_backlog,
+                LIVE_HOURLY_START,
+                eff_limit,
+                bool(only_incomplete),
+            )
+            backlog_used = 0
+            for row in rows:
+                is_priority = (
+                    target_ids is not None
+                    or bool(row["has_open_feedback"])
+                    or bool(row["is_rewrite"])
+                )
+                if not is_priority:
+                    if backlog_used >= remaining_quota:
+                        continue
+                    backlog_used += 1
+
+                cycle = dict(row)
+                pack = await build_cycle_report_pack(conn, cycle, now=now_utc)
+                prior_audit = _decode_json(row["report_audit"]) or {}
+                prior_faults = (
+                    list(prior_audit.get("faults") or ())
+                    if int(row["rewrite_count"] or 0) > 0
+                    else []
+                )
+                user_fb = _decode_json(row["report_user_feedback"])
+                fb_note = (
+                    str(user_fb.get("note") or "")
+                    if isinstance(user_fb, Mapping)
+                    and user_fb.get("resolved_at") is None
+                    else None
+                )
+                new_version = int(row["report_version"] or 1)
+                is_refresh = row["report_status"] in ("passed", "flagged")
+                if is_refresh:
+                    new_version += 1
+
+                await conn.execute(
+                    """
+                    INSERT INTO library_cycle_reports (
+                        cycle_id, version, status, mode, pack,
+                        prompt_version, rewrite_count, claimed_until,
+                        next_at, last_cycle_extreme_price, last_cycle_low_price,
+                        last_cycle_status, updated_at
+                    ) VALUES (
+                        $1, $2, 'running', $3, $4::jsonb,
+                        $5, 0, $6,
+                        $7, $8, $9,
+                        $10, $7
+                    )
+                    ON CONFLICT (cycle_id) DO UPDATE
+                    SET version = EXCLUDED.version,
+                        status = 'running',
+                        mode = EXCLUDED.mode,
+                        pack = EXCLUDED.pack,
+                        prompt_version = EXCLUDED.prompt_version,
+                        rewrite_count = CASE
+                            WHEN library_cycle_reports.status IN ('passed', 'flagged')
+                                THEN 0
+                            ELSE library_cycle_reports.rewrite_count
+                        END,
+                        claimed_until = EXCLUDED.claimed_until,
+                        last_cycle_extreme_price = EXCLUDED.last_cycle_extreme_price,
+                        last_cycle_low_price = EXCLUDED.last_cycle_low_price,
+                        last_cycle_status = EXCLUDED.last_cycle_status,
+                        updated_at = EXCLUDED.updated_at
+                    """,
+                    cycle["id"],
+                    new_version,
+                    pack["mode"],
+                    json.dumps(pack, allow_nan=False),
+                    REPORT_PROMPT_VERSION,
+                    lease_until,
+                    now_utc,
+                    float(cycle["extreme_price"])
+                    if cycle.get("extreme_price") is not None
+                    else None,
+                    float(cycle["low_price"])
+                    if cycle.get("low_price") is not None
+                    else None,
+                    str(cycle["status"]),
+                )
+                exported.append(
+                    {
+                        "task_type": "report_write",
+                        "model_role": "writer",
+                        "cycle_id": int(cycle["id"]),
+                        "symbol": str(cycle["symbol"]),
+                        "mode": pack["mode"],
+                        "system_prompt": WRITER_SYSTEM_PROMPT,
+                        "user_prompt": build_writer_prompt(
+                            pack,
+                            prior_faults=prior_faults,
+                            user_feedback_note=fb_note,
+                        ),
+                        "json_schema": REPORT_WRITER_JSON_SCHEMA,
+                        "prompt_version": REPORT_PROMPT_VERSION,
+                        "rewrite_count": (
+                            0 if is_refresh else int(row["rewrite_count"] or 0)
+                        ),
+                    }
+                )
+    return exported
+
+
+def _resolve_user_feedback_json(
+    raw_fb: Any,
+    now_utc: datetime,
+) -> str | None:
+    fb = _decode_json(raw_fb)
+    if not isinstance(fb, Mapping):
+        return None
+    updated = {**fb, "resolved_at": now_utc.isoformat()}
+    return json.dumps(updated, ensure_ascii=False, allow_nan=False)
+
+
+async def apply_report_responses(
+    db: Any,
+    items: Sequence[Mapping[str, Any]],
+    *,
+    now: datetime | None = None,
+    writer_model: str = DEFAULT_WRITER_MODEL,
+    auditor_model: str = DEFAULT_AUDITOR_MODEL,
+) -> dict[str, Any]:
+    """Apply writer or auditor JSONL responses with code lint and max-1 rewrite."""
+    now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    processed = 0
+    written = 0
+    passed = 0
+    flagged = 0
+    requeued_rewrite = 0
+    failed = 0
+    skipped = 0
+    details: list[dict[str, Any]] = []
+
+    for item in items:
+        processed += 1
+        cycle_id = int(item["cycle_id"])
+        task_type = str(item.get("task_type") or "report_write")
+        item_model = str(
+            item.get("model")
+            or (auditor_model if task_type == "report_audit" else writer_model)
+        )
+
+        async with _acquire(db) as conn:
+            async with conn.transaction():
+                await conn.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+                row = await conn.fetchrow(
+                    "SELECT * FROM library_cycle_reports "
+                    "WHERE cycle_id = $1 FOR UPDATE",
+                    cycle_id,
+                )
+                if row is None:
+                    skipped += 1
+                    details.append({"cycle_id": cycle_id, "action": "skipped"})
+                    continue
+
+                pack = _decode_json(row["pack"])
+                rewrite_count = int(row["rewrite_count"] or 0)
+                attempts = int(row["attempts"] or 0)
+
+                if item.get("error") and item.get("response") is None:
+                    err_msg = str(item["error"])[:300]
+                    next_attempts = attempts + 1
+                    new_status = (
+                        "failed"
+                        if next_attempts >= MAX_REPORT_ATTEMPTS
+                        else ("written" if task_type == "report_audit" else "pending")
+                    )
+                    backoff = timedelta(minutes=2**next_attempts)
+                    await conn.execute(
+                        "UPDATE library_cycle_reports "
+                        "SET status = $2, attempts = $3, claimed_until = NULL, "
+                        "    next_at = $4, audit = $5::jsonb, updated_at = $6 "
+                        "WHERE id = $1",
+                        row["id"],
+                        new_status,
+                        next_attempts,
+                        now_utc + backoff,
+                        json.dumps(
+                            {
+                                "stage": task_type,
+                                "error": err_msg,
+                                "faults": [],
+                            },
+                            ensure_ascii=False,
+                        ),
+                        now_utc,
+                    )
+                    if new_status == "failed":
+                        failed += 1
+                    details.append(
+                        {
+                            "cycle_id": cycle_id,
+                            "action": "error",
+                            "status": new_status,
+                            "error": err_msg,
+                        }
+                    )
+                    continue
+
+                resp = item.get("response")
+                if task_type == "report_write":
+                    lint_faults = lint_report(pack or {}, resp)
+                    if lint_faults:
+                        audit_obj = {
+                            "stage": "code_lint",
+                            "verdict": "fail",
+                            "faults": lint_faults,
+                            "summary": f"代码校验发现 {len(lint_faults)} 处问题",
+                        }
+                        if rewrite_count < 1:
+                            await conn.execute(
+                                "UPDATE library_cycle_reports "
+                                "SET status = 'pending', rewrite_count = 1, "
+                                "    claimed_until = NULL, next_at = $2, "
+                                "    audit = $3::jsonb, writer_model = $4, "
+                                "    updated_at = $2 "
+                                "WHERE id = $1",
+                                row["id"],
+                                now_utc,
+                                json.dumps(audit_obj, ensure_ascii=False),
+                                item_model,
+                            )
+                            requeued_rewrite += 1
+                            details.append(
+                                {
+                                    "cycle_id": cycle_id,
+                                    "action": "requeue_rewrite_lint",
+                                    "fault_count": len(lint_faults),
+                                }
+                            )
+                        else:
+                            md = (
+                                render_report_markdown(
+                                    pack,
+                                    resp,
+                                    audit_status="flagged",
+                                    audit_faults=lint_faults,
+                                )
+                                if isinstance(pack, Mapping)
+                                and isinstance(resp, Mapping)
+                                else ""
+                            )
+                            resolved_fb = _resolve_user_feedback_json(
+                                row["user_feedback"], now_utc
+                            )
+                            await conn.execute(
+                                "UPDATE library_cycle_reports "
+                                "SET status = 'flagged', report = $2::jsonb, "
+                                "    markdown = $3, audit = $4::jsonb, "
+                                "    writer_model = $5, claimed_until = NULL, "
+                                "    user_feedback = "
+                                "coalesce($6::jsonb, user_feedback), "
+                                "    updated_at = $7 "
+                                "WHERE id = $1",
+                                row["id"],
+                                json.dumps(resp, ensure_ascii=False),
+                                md,
+                                json.dumps(audit_obj, ensure_ascii=False),
+                                item_model,
+                                resolved_fb,
+                                now_utc,
+                            )
+                            flagged += 1
+                            details.append(
+                                {
+                                    "cycle_id": cycle_id,
+                                    "action": "flagged_lint",
+                                    "fault_count": len(lint_faults),
+                                }
+                            )
+                    else:
+                        md = render_report_markdown(pack, resp)
+                        await conn.execute(
+                            "UPDATE library_cycle_reports "
+                            "SET status = 'written', report = $2::jsonb, "
+                            "    markdown = $3, writer_model = $4, "
+                            "    claimed_until = NULL, attempts = 0, "
+                            "    updated_at = $5 "
+                            "WHERE id = $1",
+                            row["id"],
+                            json.dumps(resp, ensure_ascii=False),
+                            md,
+                            item_model,
+                            now_utc,
+                        )
+                        written += 1
+                        details.append(
+                            {"cycle_id": cycle_id, "action": "written"}
+                        )
+                elif task_type == "report_audit":
+                    if not isinstance(resp, Mapping) or resp.get("verdict") not in (
+                        "pass",
+                        "fail",
+                    ):
+                        skipped += 1
+                        details.append(
+                            {"cycle_id": cycle_id, "action": "invalid_audit_payload"}
+                        )
+                        continue
+                    verdict = str(resp["verdict"])
+                    faults = list(resp.get("faults") or ())
+                    audit_obj = {
+                        "stage": "claude_auditor",
+                        "verdict": verdict,
+                        "faults": faults,
+                        "summary": str(resp.get("summary") or ""),
+                    }
+                    if verdict == "pass":
+                        resolved_fb = _resolve_user_feedback_json(
+                            row["user_feedback"], now_utc
+                        )
+                        await conn.execute(
+                            "UPDATE library_cycle_reports "
+                            "SET status = 'passed', audit = $2::jsonb, "
+                            "    auditor_model = $3, claimed_until = NULL, "
+                            "    attempts = 0, "
+                            "    user_feedback = coalesce($4::jsonb, user_feedback), "
+                            "    updated_at = $5 "
+                            "WHERE id = $1",
+                            row["id"],
+                            json.dumps(audit_obj, ensure_ascii=False),
+                            item_model,
+                            resolved_fb,
+                            now_utc,
+                        )
+                        passed += 1
+                        details.append({"cycle_id": cycle_id, "action": "passed"})
+                    elif rewrite_count < 1:
+                        await conn.execute(
+                            "UPDATE library_cycle_reports "
+                            "SET status = 'pending', rewrite_count = 1, "
+                            "    audit = $2::jsonb, auditor_model = $3, "
+                            "    claimed_until = NULL, next_at = $4, "
+                            "    updated_at = $4 "
+                            "WHERE id = $1",
+                            row["id"],
+                            json.dumps(audit_obj, ensure_ascii=False),
+                            item_model,
+                            now_utc,
+                        )
+                        requeued_rewrite += 1
+                        details.append(
+                            {
+                                "cycle_id": cycle_id,
+                                "action": "requeue_rewrite_audit",
+                                "fault_count": len(faults),
+                            }
+                        )
+                    else:
+                        report_obj = _decode_json(row["report"]) or {}
+                        md = (
+                            render_report_markdown(
+                                pack,
+                                report_obj,
+                                audit_status="flagged",
+                                audit_faults=faults,
+                            )
+                            if isinstance(pack, Mapping)
+                            and isinstance(report_obj, Mapping)
+                            else (row["markdown"] or "")
+                        )
+                        resolved_fb = _resolve_user_feedback_json(
+                            row["user_feedback"], now_utc
+                        )
+                        await conn.execute(
+                            "UPDATE library_cycle_reports "
+                            "SET status = 'flagged', markdown = $2, "
+                            "    audit = $3::jsonb, auditor_model = $4, "
+                            "    claimed_until = NULL, "
+                            "    user_feedback = coalesce($5::jsonb, user_feedback), "
+                            "    updated_at = $6 "
+                            "WHERE id = $1",
+                            row["id"],
+                            md,
+                            json.dumps(audit_obj, ensure_ascii=False),
+                            item_model,
+                            resolved_fb,
+                            now_utc,
+                        )
+                        flagged += 1
+                        details.append(
+                            {
+                                "cycle_id": cycle_id,
+                                "action": "flagged_audit",
+                                "fault_count": len(faults),
+                            }
+                        )
+
+    return {
+        "processed": processed,
+        "written": written,
+        "passed": passed,
+        "flagged": flagged,
+        "requeued_rewrite": requeued_rewrite,
+        "failed": failed,
+        "skipped": skipped,
+        "details": details,
+    }
+
+
+async def submit_report_feedback(
+    db: Any,
+    cycle_id: int,
+    note: str | None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any] | None:
+    """Store user feedback on a deep report and requeue ONE binding rewrite."""
+    now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    clean_note = sanitize_user_note(note)
+    fb_payload = {
+        "note": clean_note or None,
+        "submitted_at": now_utc.isoformat(),
+        "resolved_at": None,
+    }
+    async with _acquire(db) as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+            row = await conn.fetchrow(
+                "SELECT id, cycle_id, status FROM library_cycle_reports "
+                "WHERE cycle_id = $1 FOR UPDATE",
+                cycle_id,
+            )
+            if row is None:
+                return None
+            await conn.execute(
+                "UPDATE library_cycle_reports "
+                "SET status = 'pending', rewrite_count = 0, attempts = 0, "
+                "    claimed_until = NULL, next_at = $2, "
+                "    user_feedback = $3::jsonb, updated_at = $2 "
+                "WHERE id = $1",
+                row["id"],
+                now_utc,
+                json.dumps(fb_payload, ensure_ascii=False),
+            )
+    return {
+        "cycle_id": int(cycle_id),
+        "status": "pending",
+        "user_feedback": fb_payload,
+    }
+
+
+def parse_cycle_ids(raw: str | None) -> list[int] | None:
+    if raw is None:
+        return None
+    ids: list[int] = []
+    seen: set[int] = set()
+    for part in raw.split(","):
+        s = part.strip()
+        if not s:
+            continue
+        cid = int(s)
+        if cid <= 0:
+            raise ValueError(f"cycle id must be positive: {cid}")
+        if cid not in seen:
+            seen.add(cid)
+            ids.append(cid)
+    if not ids:
+        raise ValueError("at least one cycle id is required")
+    return ids
+
+
+def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--report-export",
+        "--export",
+        dest="report_export",
+        type=int,
+        default=None,
+        metavar="N",
+        help="export up to N deep-report tasks (write or audit) as JSONL",
+    )
+    parser.add_argument(
+        "--stage",
+        choices=("auto", "write", "audit"),
+        default="auto",
+        help="report export stage (auto: audit written rows first, else write)",
+    )
+    parser.add_argument(
+        "--cycle-ids",
+        default=None,
+        metavar="IDS",
+        help="comma-separated cycle IDs for targeted export (bypasses cap)",
+    )
+    parser.add_argument(
+        "--pending-only",
+        action="store_true",
+        help="with --cycle-ids, skip cycles already in passed/flagged status",
+    )
+    parser.add_argument(
+        "--apply-responses",
+        action="store_true",
+        help="read JSONL writer/auditor responses from stdin, lint, and apply",
+    )
+    return parser.parse_args(argv)
+
+
+async def main(argv: Sequence[str] | None = None) -> int:
+    args = arguments(argv)
+    target_ids = parse_cycle_ids(args.cycle_ids)
+    pool = await asyncpg.create_pool(
+        os.environ["DATABASE_URL"],
+        min_size=1,
+        max_size=4,
+        server_settings={
+            "application_name": "cycle_reports_worker",
+            "search_path": "bn,public",
+        },
+    )
+    try:
+        if args.report_export is not None:
+            tasks = await export_report_tasks(
+                pool,
+                args.report_export,
+                cycle_ids=target_ids,
+                stage=args.stage,
+                only_incomplete=args.pending_only,
+            )
+            for task in tasks:
+                print(json.dumps(task, ensure_ascii=False))
+            return 0
+        if args.apply_responses:
+            items = [json.loads(line) for line in sys.stdin if line.strip()]
+            report = await apply_report_responses(pool, items)
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+            return 0
+    finally:
+        await pool.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))

@@ -13,6 +13,9 @@ Environment=PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/
 Environment=CLAUDE_BIN=/root/.local/bin/claude
 Environment=COMPOSE_FILE=/root/SentinelPerp/docker-compose.yml
 Environment=EXPORT_BATCH=3
+Environment=REPORT_BATCH=2
+Environment=REPORT_WRITER_MODEL=claude-opus-5-5
+Environment=REPORT_AUDITOR_MODEL=claude-sonnet-5-5
 Environment=PARALLEL=2
 Environment=CALL_TIMEOUT=600
 Environment=IDLE_SLEEP=600

@@ -21,6 +21,7 @@ from typing import Any
 
 EXIT_RATE_LIMITED = 75
 DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_AUDITOR_MODEL = "claude-sonnet-5-5"
 MODEL_LABEL_SUFFIX = " (claude-code)"
 DEFAULT_PARALLEL = 2
 MAX_PARALLEL = 4
@@ -58,6 +59,174 @@ VERDICT_JSON_SCHEMA: dict[str, Any] = {
         "top": {"type": "string"},
         "end": {"type": "string"},
         "reason": {"type": "string"},
+    },
+}
+
+REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": [
+        "one_liner",
+        "phases",
+        "anomalies",
+        "tags",
+        "hypotheses",
+        "watch",
+        "data_gaps_note",
+    ],
+    "properties": {
+        "one_liner": {"type": "string"},
+        "phases": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": [
+                    "id",
+                    "start_bj",
+                    "end_bj",
+                    "title",
+                    "narrative",
+                    "who_buys",
+                    "who_sells",
+                    "evidence",
+                ],
+                "properties": {
+                    "id": {"type": "string"},
+                    "start_bj": {"type": "string"},
+                    "end_bj": {"type": "string"},
+                    "title": {"type": "string"},
+                    "narrative": {"type": "string"},
+                    "who_buys": {"type": "string"},
+                    "who_sells": {"type": "string"},
+                    "evidence": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["ref", "value"],
+                            "properties": {
+                                "ref": {"type": "string"},
+                                "value": {"type": "string"},
+                            },
+                        },
+                    },
+                },
+            },
+        },
+        "anomalies": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["metric", "summary"],
+                "properties": {
+                    "metric": {"type": "string"},
+                    "summary": {"type": "string"},
+                },
+            },
+        },
+        "tags": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": [
+                "rise_driver",
+                "top_signal",
+                "fall_driver",
+                "crowd_pattern",
+            ],
+            "properties": {
+                "rise_driver": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "active_chase_buy",
+                            "hybrid_buy_squeeze",
+                            "leveraged_long_build",
+                            "short_squeeze",
+                            "spot_or_external_led",
+                            "thin_book_spike",
+                        ],
+                    },
+                },
+                "top_signal": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "abrupt_dump",
+                            "distribution_absorption",
+                            "long_crowding_exhaustion",
+                            "long_profit_take",
+                            "short_capitulation",
+                        ],
+                    },
+                },
+                "fall_driver": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "long_liq_cascade",
+                            "short_attack",
+                            "squeeze_bounce_bleed",
+                            "voluntary_unwind",
+                        ],
+                    },
+                },
+                "crowd_pattern": {
+                    "type": "string",
+                    "enum": [
+                        "broad_consensus_long",
+                        "data_insufficient",
+                        "retail_contrarian",
+                        "retail_fomo_chase",
+                        "whale_retail_diverge",
+                    ],
+                },
+            },
+        },
+        "hypotheses": {"type": "array", "items": {"type": "string"}},
+        "watch": {"type": "array", "items": {"type": "string"}},
+        "data_gaps_note": {"type": "string"},
+    },
+}
+
+REPORT_AUDITOR_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["verdict", "faults", "summary"],
+    "properties": {
+        "verdict": {"type": "string", "enum": ["pass", "fail"]},
+        "faults": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["category", "location", "detail"],
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "enum": [
+                            "oi_usd_trap",
+                            "oi_drop_overclaim",
+                            "ratio_leverage_trap",
+                            "liq_overclaim",
+                            "funding_floor_trap",
+                            "missing_major_event",
+                            "forward_prediction",
+                            "number_mismatch",
+                            "user_feedback_unaddressed",
+                            "other",
+                        ],
+                    },
+                    "location": {"type": "string"},
+                    "detail": {"type": "string"},
+                },
+            },
+        },
+        "summary": {"type": "string"},
     },
 }
 
@@ -209,15 +378,37 @@ def _subprocess_env() -> dict[str, str]:
     return env
 
 
+def _resolve_task_schema_and_keys(
+    item: dict[str, Any],
+) -> tuple[dict[str, Any], tuple[str, ...]]:
+    task_type = str(item.get("task_type") or "")
+    explicit = item.get("json_schema")
+    if task_type == "report_write":
+        return (
+            explicit if isinstance(explicit, dict) else REPORT_WRITER_JSON_SCHEMA,
+            ("one_liner", "phases"),
+        )
+    if task_type == "report_audit":
+        return (
+            explicit if isinstance(explicit, dict) else REPORT_AUDITOR_JSON_SCHEMA,
+            ("verdict", "faults"),
+        )
+    return (
+        explicit if isinstance(explicit, dict) else VERDICT_JSON_SCHEMA,
+        ("verdict", "error"),
+    )
+
+
 async def run_one(
     item: dict[str, Any],
     *,
     claude_bin: str,
     model: str,
+    auditor_model: str = DEFAULT_AUDITOR_MODEL,
     timeout: float,
     limit_hit: asyncio.Event,
 ) -> tuple[dict[str, Any] | None, bool]:
-    """Run one cycle prompt via `claude -p`.
+    """Run one cycle review or deep-report prompt via `claude -p`.
 
     Returns (output_jsonl_dict_or_None, hit_subscription_limit).
     """
@@ -226,16 +417,27 @@ async def run_one(
 
     cycle_id = int(item["cycle_id"])
     symbol = str(item.get("symbol") or "?")
+    task_type = item.get("task_type")
     attempt = item.get("attempt", 1)
-    stage = item.get("stage", "initial")
-    model_label = f"{model}{MODEL_LABEL_SUFFIX}"
+    stage = item.get("stage") or task_type or "initial"
+    chosen_model = (
+        auditor_model
+        if (item.get("model_role") == "auditor" or task_type == "report_audit")
+        else model
+    )
+    model_label = f"{chosen_model}{MODEL_LABEL_SUFFIX}"
+    schema, direct_keys = _resolve_task_schema_and_keys(item)
     cmd = build_claude_command(
         claude_bin=claude_bin,
-        model=model,
+        model=chosen_model,
         system_prompt=str(item["system_prompt"]),
+        json_schema=schema,
     )
 
-    _log(f"start cycle_id={cycle_id} symbol={symbol} attempt={attempt} stage={stage}")
+    _log(
+        f"start cycle_id={cycle_id} symbol={symbol} "
+        f"attempt={attempt} stage={stage} model={chosen_model}"
+    )
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -252,6 +454,7 @@ async def run_one(
             "cycle_id": cycle_id,
             "error": detail,
             "model": model_label,
+            **({"task_type": str(task_type)} if task_type else {}),
         }, False
 
     try:
@@ -267,25 +470,28 @@ async def run_one(
             "cycle_id": cycle_id,
             "error": f"TimeoutError: claude -p exceeded {timeout:.0f}s",
             "model": model_label,
+            **({"task_type": str(task_type)} if task_type else {}),
         }, False
 
     stdout_text = stdout_b.decode("utf-8", errors="replace")
     stderr_text = stderr_b.decode("utf-8", errors="replace")
 
-    verdict, err, envelope_is_error, is_json_envelope = extract_verdict_object(
-        stdout_text
+    verdict, err, envelope_is_error, is_json_envelope = extract_json_object(
+        stdout_text, direct_keys=direct_keys
     )
     prompt_version = item.get("prompt_version")
     if verdict is not None and proc.returncode == 0:
         _log(
-            f"done cycle_id={cycle_id} symbol={symbol} "
-            f"verdict={verdict.get('verdict')} error={verdict.get('error')}"
+            f"done cycle_id={cycle_id} symbol={symbol} stage={stage} "
+            f"verdict={verdict.get('verdict')}"
         )
         out_item: dict[str, Any] = {
             "cycle_id": cycle_id,
             "response": verdict,
             "model": model_label,
         }
+        if task_type:
+            out_item["task_type"] = str(task_type)
         if prompt_version:
             out_item["prompt_version"] = str(prompt_version)
         return out_item, False
@@ -317,6 +523,7 @@ async def run_one(
         "cycle_id": cycle_id,
         "error": f"claude_error(rc={proc.returncode}): {detail}"[:200],
         "model": model_label,
+        **({"task_type": str(task_type)} if task_type else {}),
         **({"prompt_version": str(prompt_version)} if prompt_version else {}),
     }, False
 
@@ -407,6 +614,7 @@ async def process_batch(
     *,
     claude_bin: str = "claude",
     model: str = DEFAULT_MODEL,
+    auditor_model: str = DEFAULT_AUDITOR_MODEL,
     parallel: int = DEFAULT_PARALLEL,
     timeout: float = DEFAULT_TIMEOUT,
 ) -> tuple[list[dict[str, Any]], bool]:
@@ -419,6 +627,7 @@ async def process_batch(
                 item,
                 claude_bin=claude_bin,
                 model=model,
+                auditor_model=auditor_model,
                 timeout=timeout,
                 limit_hit=limit_hit,
             )
@@ -454,7 +663,12 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--model",
         default=DEFAULT_MODEL,
-        help=f"Claude model name (default {DEFAULT_MODEL})",
+        help=f"Claude model name for review/writer (default {DEFAULT_MODEL})",
+    )
+    parser.add_argument(
+        "--auditor-model",
+        default=DEFAULT_AUDITOR_MODEL,
+        help=f"Claude model name for report auditor (default {DEFAULT_AUDITOR_MODEL})",
     )
     parser.add_argument(
         "--claude-bin",
@@ -500,6 +714,7 @@ def main(argv: list[str] | None = None) -> int:
             items,
             claude_bin=args.claude_bin,
             model=args.model,
+            auditor_model=args.auditor_model,
             parallel=args.parallel,
             timeout=args.timeout,
         )

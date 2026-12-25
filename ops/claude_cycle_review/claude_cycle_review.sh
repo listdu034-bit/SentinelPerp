@@ -6,6 +6,7 @@ set -euo pipefail
 
 COMPOSE_FILE="${COMPOSE_FILE:-/root/SentinelPerp/docker-compose.yml}"
 EXPORT_BATCH="${EXPORT_BATCH:-3}"
+REPORT_BATCH="${REPORT_BATCH:-2}"
 PARALLEL="${PARALLEL:-2}"
 CALL_TIMEOUT="${CALL_TIMEOUT:-600}"
 IDLE_SLEEP="${IDLE_SLEEP:-600}"
@@ -16,6 +17,8 @@ LOG_FILE="${LOG_FILE:-$LOG_DIR/claude_cycle_review.log}"
 HELPER="${HELPER:-/root/ops-tools/claude_cycle_review_helper.py}"
 export PATH="/root/.local/bin:${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 CLAUDE_MODEL="${CLAUDE_MODEL:-claude-opus-5-5}"
+REPORT_WRITER_MODEL="${REPORT_WRITER_MODEL:-claude-opus-5-5}"
+REPORT_AUDITOR_MODEL="${REPORT_AUDITOR_MODEL:-claude-sonnet-5-5}"
 CLAUDE_BIN="${CLAUDE_BIN:-/root/.local/bin/claude}"
 
 mkdir -p "$LOG_DIR"
@@ -24,6 +27,8 @@ STOP=0
 SLEEP_PID=""
 EXPORT_TMP=""
 RESP_TMP=""
+REPORT_EXP_TMP=""
+REPORT_RESP_TMP=""
 SYNTH_TMP=""
 CAND_TMP=""
 REPLAY1_TMP=""
@@ -36,7 +41,8 @@ log() {
 }
 
 cleanup() {
-  for f in "$EXPORT_TMP" "$RESP_TMP" "$SYNTH_TMP" "$CAND_TMP" \
+  for f in "$EXPORT_TMP" "$RESP_TMP" "$REPORT_EXP_TMP" "$REPORT_RESP_TMP" \
+           "$SYNTH_TMP" "$CAND_TMP" \
            "$REPLAY1_TMP" "$RESP1_TMP" "$REPLAY2_TMP" "$RESP2_TMP"; do
     [[ -n "$f" && -f "$f" ]] && rm -f "$f"
   done
@@ -60,6 +66,80 @@ sleep_interruptible() {
 
 trap cleanup EXIT
 trap on_signal SIGTERM SIGINT
+
+run_reports_step() {
+  # Process at most ONE report batch (up to REPORT_BATCH cycles: writer -> lint
+  # -> auditor -> optional 1 rewrite -> audit). Never starves cycle_review.
+  REPORT_EXP_TMP=$(mktemp /tmp/claude_report_export.XXXXXX.jsonl)
+  REPORT_RESP_TMP=$(mktemp /tmp/claude_report_resp.XXXXXX.jsonl)
+
+  local batch_ids=""
+  local step
+  for step in 1 2 3 4; do
+    : > "$REPORT_EXP_TMP"
+    : > "$REPORT_RESP_TMP"
+    local export_cmd=(
+      docker compose -f "$COMPOSE_FILE" exec -T api
+      python -m backend.library.cycle_reports --report-export "$REPORT_BATCH"
+    )
+    if [[ -n "$batch_ids" ]]; then
+      export_cmd+=(--cycle-ids "$batch_ids" --pending-only)
+    fi
+    if ! "${export_cmd[@]}" > "$REPORT_EXP_TMP" 2>> "$LOG_FILE"; then
+      log "report-export failed (step=$step)"
+      return 1
+    fi
+    if [[ ! -s "$REPORT_EXP_TMP" ]]; then
+      return 0
+    fi
+    if [[ -z "$batch_ids" ]]; then
+      batch_ids=$(python3 -c '
+import json, sys
+ids = []
+for line in open(sys.argv[1], encoding="utf-8"):
+    if line.strip():
+        cid = str(json.loads(line)["cycle_id"])
+        if cid not in ids:
+            ids.append(cid)
+print(",".join(ids))
+' "$REPORT_EXP_TMP" 2>/dev/null || true)
+    fi
+
+    local rcount
+    rcount=$(wc -l < "$REPORT_EXP_TMP")
+    log "report step=$step exported $rcount task(s) ids=$batch_ids"
+
+    local rc=0
+    set +e
+    python3 "$HELPER" \
+      --parallel "$PARALLEL" \
+      --timeout "$CALL_TIMEOUT" \
+      --model "$REPORT_WRITER_MODEL" \
+      --auditor-model "$REPORT_AUDITOR_MODEL" \
+      --claude-bin "$CLAUDE_BIN" \
+      < "$REPORT_EXP_TMP" > "$REPORT_RESP_TMP" 2>> "$LOG_FILE"
+    rc=$?
+    set -e
+
+    if [[ -s "$REPORT_RESP_TMP" ]]; then
+      if rep_out=$(docker compose -f "$COMPOSE_FILE" exec -T api \
+          python -m backend.library.cycle_reports --apply-responses \
+          < "$REPORT_RESP_TMP" 2>> "$LOG_FILE"); then
+        log "report step=$step applied: $(printf '%s' "$rep_out" | tr '\n' ' ' | tr -s ' ')"
+      else
+        log "report step=$step apply-responses failed"
+      fi
+    fi
+
+    if (( rc == 75 )); then
+      return 75
+    elif (( rc != 0 )); then
+      log "report step=$step helper failed rc=$rc"
+      return 1
+    fi
+  done
+  return 0
+}
 
 run_lessons_step() {
   SYNTH_TMP=$(mktemp /tmp/claude_lessons_synth.XXXXXX.json)
@@ -206,6 +286,16 @@ while (( STOP == 0 )); do
   fi
 
   if [[ ! -s "$EXPORT_TMP" ]]; then
+    set +e
+    run_reports_step
+    reports_rc=$?
+    set -e
+    if (( reports_rc == 75 )); then
+      cleanup
+      log "subscription usage/rate limit hit during reports; backing off ${LIMIT_SLEEP}s"
+      sleep_interruptible "$LIMIT_SLEEP"
+      continue
+    fi
     set +e
     run_lessons_step
     lessons_rc=$?
