@@ -45,7 +45,6 @@ REPORT_PROMPT_VERSION = "cycle-report-v2"
 DEFAULT_WRITER_MODEL = "claude-opus-5-5"
 DEFAULT_AUDITOR_MODEL = "claude-sonnet-5-5"
 CLAIM_LEASE_DURATION = timedelta(minutes=30)
-DAILY_BACKLOG_CAP = 20
 MAX_REPORT_ATTEMPTS = 3
 OPEN_REFRESH_INTERVAL = timedelta(hours=24)
 OPEN_NEW_HIGH_RATIO = 1.15
@@ -1388,6 +1387,7 @@ async def export_report_tasks(
     stage: str = "auto",
     only_incomplete: bool = False,
     backlog_enabled: bool | None = None,
+    daily_cap: int | None = None,
     now: datetime | None = None,
     lease_duration: timedelta = CLAIM_LEASE_DURATION,
 ) -> list[dict[str, Any]]:
@@ -1397,10 +1397,16 @@ async def export_report_tasks(
     now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
     lease_until = now_utc + lease_duration
     target_ids = [int(cid) for cid in cycle_ids] if cycle_ids else None
+    settings = get_settings()
     allow_backlog = (
         bool(backlog_enabled)
         if backlog_enabled is not None
-        else bool(get_settings().report_backlog_enabled)
+        else bool(settings.report_backlog_enabled)
+    )
+    cap = (
+        int(daily_cap)
+        if daily_cap is not None
+        else int(settings.report_backlog_daily_cap)
     )
     exported: list[dict[str, Any]] = []
 
@@ -1449,13 +1455,13 @@ async def export_report_tasks(
                 if stage == "audit" or exported:
                     return exported
 
-            # Daily backlog cap applies to non-targeted automatic backlog only
+            # Daily backlog cap applies to non-targeted automatic backlog when cap > 0
             eff_limit = limit
-            if target_ids is None and allow_backlog:
+            if target_ids is None and allow_backlog and cap > 0:
                 recent_24h = int(
                     await conn.fetchval(RECENT_BACKLOG_COUNT_SQL, now_utc) or 0
                 )
-                remaining_quota = max(0, DAILY_BACKLOG_CAP - recent_24h)
+                remaining_quota = max(0, cap - recent_24h)
             else:
                 remaining_quota = limit
 

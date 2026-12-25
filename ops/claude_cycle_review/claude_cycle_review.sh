@@ -24,6 +24,7 @@ CLAUDE_BIN="${CLAUDE_BIN:-/root/.local/bin/claude}"
 mkdir -p "$LOG_DIR"
 
 STOP=0
+REPORT_WORK_DONE=0
 SLEEP_PID=""
 EXPORT_TMP=""
 RESP_TMP=""
@@ -70,6 +71,7 @@ trap on_signal SIGTERM SIGINT
 run_reports_step() {
   # Process at most ONE report batch (up to REPORT_BATCH cycles: writer -> lint
   # -> auditor -> optional 1 rewrite -> audit). Never starves cycle_review.
+  REPORT_WORK_DONE=0
   REPORT_EXP_TMP=$(mktemp /tmp/claude_report_export.XXXXXX.jsonl)
   REPORT_RESP_TMP=$(mktemp /tmp/claude_report_resp.XXXXXX.jsonl)
 
@@ -92,6 +94,7 @@ run_reports_step() {
     if [[ ! -s "$REPORT_EXP_TMP" ]]; then
       return 0
     fi
+    REPORT_WORK_DONE=1
     if [[ -z "$batch_ids" ]]; then
       batch_ids=$(python3 -c '
 import json, sys
@@ -286,6 +289,7 @@ while (( STOP == 0 )); do
   fi
 
   if [[ ! -s "$EXPORT_TMP" ]]; then
+    REPORT_WORK_DONE=0
     set +e
     run_reports_step
     reports_rc=$?
@@ -304,6 +308,9 @@ while (( STOP == 0 )); do
     if (( lessons_rc == 75 )); then
       log "subscription usage/rate limit hit during lessons; backing off ${LIMIT_SLEEP}s"
       sleep_interruptible "$LIMIT_SLEEP"
+      continue
+    fi
+    if (( REPORT_WORK_DONE == 1 )); then
       continue
     fi
     log "no eligible cycles; sleeping ${IDLE_SLEEP}s"
