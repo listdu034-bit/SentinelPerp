@@ -1,0 +1,1 @@
+[["Index Scan using shadow_bars15_pkey on shadow_bars15  (cost=0.29..5.30 rows=1 width=40)"], ["  Index Cond: ((symbol = ANY ('{SFUL04C69F-USDT-SWAP,SGAP04C69F-USDT-SWAP,SEMP04C69F-USDT-SWAP}'::text[])) AND (tb = ('2026-12-23 11:45:00+00'::timestamp with time zone - '7 days'::interval)))"], ["  Filter: ((c IS NOT NULL) AND (c > '0'::double precision))"]]
