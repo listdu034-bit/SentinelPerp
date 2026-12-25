@@ -1433,14 +1433,14 @@ async def test_db_pack_1m_and_hourly_fallback_plus_happy_and_flagged_loops(rep_d
     assert fb_stored["resolved_at"] is not None
 
 
-async def test_db_backlog_priority_daily_cap_and_open_cycle_refresh(rep_db):
-    """Verify post-live priority, daily cap, open rebound gate, and refresh triggers."""
+async def test_db_complete_only_open_excluded_stale_open_reset_and_cap(rep_db):
+    """Complete-only eligibility, stale open-era row reset, API 404, and daily cap."""
     conn, symbols = rep_db
     s_live = f"RPLIVE-{uuid4().hex[:6]}-USDT-SWAP"
     s_pre = f"RPPRE-{uuid4().hex[:6]}-USDT-SWAP"
-    s_open_ok = f"RPOPOK-{uuid4().hex[:6]}-USDT-SWAP"
-    s_open_blk = f"RPOPBK-{uuid4().hex[:6]}-USDT-SWAP"
-    symbols.extend([s_live, s_pre, s_open_ok, s_open_blk])
+    s_open = f"RPOPEN-{uuid4().hex[:6]}-USDT-SWAP"
+    s_was_open = f"RPWOPN-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([s_live, s_pre, s_open, s_was_open])
 
     t_live = LIVE_HOURLY_START + 48 * HOUR
     t_pre = LIVE_HOURLY_START - 48 * HOUR
@@ -1449,16 +1449,17 @@ async def test_db_backlog_priority_daily_cap_and_open_cycle_refresh(rep_db):
     for sym, t0 in (
         (s_live, t_live),
         (s_pre, t_pre),
-        (s_open_ok, t_live),
-        (s_open_blk, t_live),
+        (s_open, t_live),
+        (s_was_open, t_live),
     ):
         await _write_hourly_rows(conn, sym, t0, range(-6, 16))
 
     c_live = await _insert_reviewed_cycle(conn, s_live, start_at=t_live)
     c_pre = await _insert_reviewed_cycle(conn, s_pre, start_at=t_pre)
+    c_was_open = await _insert_reviewed_cycle(conn, s_was_open, start_at=t_live)
 
-    # Open cycle passing rebound gate (prior_high_close IS NULL)
-    c_open_ok_id = await conn.fetchval(
+    # Open cycle (rebound-gate passing) MUST NOT be eligible for reports
+    c_open_id = await conn.fetchval(
         """
         INSERT INTO bn.library_cycles (
             symbol, direction, kind, status,
@@ -1472,119 +1473,120 @@ async def test_db_backlog_priority_daily_cap_and_open_cycle_refresh(rep_db):
             0.6, NULL, NULL, ARRAY['detector']
         ) RETURNING id
         """,
-        s_open_ok,
+        s_open,
         t_live,
         t_live + 2 * HOUR,
         t_live + 5 * HOUR,
     )
-    # Open cycle blocked by rebound gate (prior_high_close set, breakout_at NULL)
-    c_open_blk_id = await conn.fetchval(
+
+    # Seed an existing report row on the open cycle (status='written') to confirm
+    # neither audit export nor report-feedback accepts open cycles
+    await conn.execute(
         """
-        INSERT INTO bn.library_cycles (
-            symbol, direction, kind, status,
-            start_at, start_price, trigger_at,
-            extreme_at, extreme_price, evaluated_at,
-            move_pct, prior_high_close, breakout_at, sources
+        INSERT INTO bn.library_cycle_reports (
+            cycle_id, version, status, mode, pack, report,
+            last_cycle_status, updated_at
         ) VALUES (
-            $1, 'up', 'fast', 'open',
-            $2, 1.0, $3,
-            $4, 1.6, $4,
-            0.6, 2.5, NULL, ARRAY['detector']
-        ) RETURNING id
+            $1, 1, 'written', 'light', '{"phases":[]}'::jsonb,
+            '{"one_liner":"old"}'::jsonb, 'open', $2
+        )
         """,
-        s_open_blk,
-        t_live,
-        t_live + 2 * HOUR,
-        t_live + 5 * HOUR,
+        c_open_id,
+        now - HOUR,
     )
 
-    # With backlog_enabled=True, post-live cycles come BEFORE pre-live c_pre,
-    # and rebound-blocked open cycle is excluded.
-    exported = await export_report_tasks(conn, 10, backlog_enabled=True, now=now)
-    exported_ids = [t["cycle_id"] for t in exported]
-    assert c_open_blk_id not in exported_ids
-    assert c_open_ok_id in exported_ids
-    assert c_live["id"] in exported_ids
-    assert c_pre["id"] in exported_ids
-    assert exported_ids.index(c_live["id"]) < exported_ids.index(c_pre["id"])
-    assert exported_ids.index(c_open_ok_id) < exported_ids.index(c_pre["id"])
-
-    # Mark c_open_ok as passed at `now` with extreme_price=1.6
+    # Seed a stale open-era passed row on c_was_open (now complete + reviewed):
+    # row is kept in place (not deleted) and must count as missing for fresh write.
+    stale_open_pack = {"stale_open_marker": True, "phases": [{"id": "P1"}]}
+    stale_audit = {
+        "stage": "code_lint",
+        "verdict": "fail",
+        "faults": [{"category": "other", "location": "P1", "detail": "旧开仓故障"}],
+    }
     await conn.execute(
-        "UPDATE bn.library_cycle_reports "
-        "SET status = 'passed', claimed_until = NULL, updated_at = $2, "
-        "    last_cycle_extreme_price = 1.6, last_cycle_low_price = NULL "
-        "WHERE cycle_id = $1",
-        c_open_ok_id,
-        now,
-    )
-    await conn.execute(
-        "UPDATE bn.library_cycle_reports SET status = 'passed', claimed_until = NULL "
-        "WHERE cycle_id = ANY($1::bigint[])",
-        [c_live["id"], c_pre["id"]],
+        """
+        INSERT INTO bn.library_cycle_reports (
+            cycle_id, version, status, mode, pack, audit,
+            rewrite_count, attempts, last_cycle_status, updated_at
+        ) VALUES (
+            $1, 1, 'passed', 'light', $2::jsonb, $3::jsonb,
+            1, 2, 'open', $4
+        )
+        """,
+        c_was_open["id"],
+        json.dumps(stale_open_pack),
+        json.dumps(stale_audit),
+        now - 2 * HOUR,
     )
 
-    # Not yet 24h and no new high/drop -> no refresh
+    # 1) Open cycle refused by audit export, automatic backlog, AND targeted --cycle-ids
+    assert await export_report_tasks(conn, 10, stage="audit", now=now) == []
     assert (
-        await export_report_tasks(conn, 5, backlog_enabled=True, now=now + 6 * HOUR)
+        await export_report_tasks(
+            conn, 5, cycle_ids=[c_open_id], backlog_enabled=True, now=now
+        )
         == []
     )
 
-    # Trigger 1: new high > +15% (1.6 * 1.15 = 1.84 -> set 1.90)
-    await conn.execute(
-        "UPDATE bn.library_cycles SET extreme_price = 1.90 WHERE id = $1",
-        c_open_ok_id,
-    )
-    t_high = await export_report_tasks(
-        conn, 5, backlog_enabled=True, now=now + 6 * HOUR
-    )
-    assert [t["cycle_id"] for t in t_high] == [c_open_ok_id]
-    assert (
-        await conn.fetchval(
-            "SELECT version FROM bn.library_cycle_reports WHERE cycle_id = $1",
-            c_open_ok_id,
+    # API POST /report-feedback returns 404 for non-complete cycle even with report row
+    app_bn = FastAPI()
+    app_bn.state.settings = SimpleNamespace(venue="binance")
+    app_bn.include_router(library_cycles_router)
+    app_bn.dependency_overrides[get_db] = lambda: conn
+    app_bn.dependency_overrides[get_redis] = lambda: None
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_bn), base_url="http://test"
+    ) as cli:
+        fb_open = await cli.post(
+            f"/library/cycles/{c_open_id}/report-feedback",
+            json={"note": "不应允许给进行中周期反馈"},
         )
-        == 2
-    )
+        assert fb_open.status_code == 404
 
-    # Mark passed at 1.90, then Trigger 2: drop > 25% from peak (1.90*0.75=1.425)
-    await conn.execute(
-        "UPDATE bn.library_cycle_reports "
-        "SET status = 'passed', claimed_until = NULL, updated_at = $2, "
-        "    last_cycle_extreme_price = 1.90, last_cycle_low_price = NULL "
-        "WHERE cycle_id = $1",
-        c_open_ok_id,
-        now + 6 * HOUR,
-    )
-    await conn.execute(
-        "UPDATE bn.library_cycles SET low_price = 1.35 WHERE id = $1",
-        c_open_ok_id,
-    )
-    t_drop = await export_report_tasks(
-        conn, 5, backlog_enabled=True, now=now + 8 * HOUR
-    )
-    assert [t["cycle_id"] for t in t_drop] == [c_open_ok_id]
+    # 2) Automatic backlog exports complete reviewed cycles (post-live before pre-live)
+    #    including c_was_open (stale open row counts as missing), not c_open_id
+    exported = await export_report_tasks(conn, 10, backlog_enabled=True, now=now)
+    exported_ids = [t["cycle_id"] for t in exported]
+    assert c_open_id not in exported_ids
+    assert c_live["id"] in exported_ids
+    assert c_was_open["id"] in exported_ids
+    assert c_pre["id"] in exported_ids
+    assert exported_ids.index(c_live["id"]) < exported_ids.index(c_pre["id"])
 
-    # Daily backlog cap setting: default 0 = unlimited; cap > 0 still limits
+    # Verify c_was_open got a FRESH pack (not stale_open_pack), rewrite_count=0,
+    # attempts=0, last_cycle_status='complete', version=2, and no stale faults!
+    was_open_task = next(t for t in exported if t["cycle_id"] == c_was_open["id"])
+    assert was_open_task["rewrite_count"] == 0
+    assert "旧开仓故障" not in was_open_task["user_prompt"]
+    refreshed_row = await conn.fetchrow(
+        "SELECT version, rewrite_count, attempts, last_cycle_status, pack::text "
+        "FROM bn.library_cycle_reports WHERE cycle_id = $1",
+        c_was_open["id"],
+    )
+    assert refreshed_row["version"] == 2
+    assert refreshed_row["rewrite_count"] == 0
+    assert refreshed_row["attempts"] == 0
+    assert refreshed_row["last_cycle_status"] == "complete"
+    assert "stale_open_marker" not in refreshed_row["pack"]
+
+    # 3) Daily backlog cap setting: default 0 = unlimited; cap > 0 still limits
     assert Settings().report_backlog_daily_cap == 0
+    # Mark c_live passed (counts toward recent_24h) and reset c_pre to missing
     await conn.execute(
         "UPDATE bn.library_cycle_reports "
-        "SET status = 'passed', claimed_until = NULL, updated_at = $2, "
-        "    created_at = $2, last_cycle_low_price = 1.35 "
-        "WHERE cycle_id = $1",
-        c_open_ok_id,
-        now + 8 * HOUR,
+        "SET status = 'passed', claimed_until = NULL, created_at = $2 "
+        "WHERE cycle_id = ANY($1::bigint[])",
+        [c_live["id"], c_was_open["id"]],
+        now + 2 * HOUR,
     )
-    # Another report created recently pushes recent_24h >= 1
     await conn.execute(
-        "UPDATE bn.library_cycle_reports SET created_at = $2 WHERE cycle_id = $1",
-        c_live["id"],
-        now + 30 * HOUR,
+        "DELETE FROM bn.library_cycle_reports WHERE cycle_id = $1",
+        c_pre["id"],
     )
-    # cap=1 blocks automatic backlog refresh when recent_24h >= 1
+    # cap=1 blocks automatic backlog when recent_24h >= 1
     assert (
         await export_report_tasks(
-            conn, 5, backlog_enabled=True, daily_cap=1, now=now + 36 * HOUR
+            conn, 5, backlog_enabled=True, daily_cap=1, now=now + 4 * HOUR
         )
         == []
     )
@@ -1592,25 +1594,22 @@ async def test_db_backlog_priority_daily_cap_and_open_cycle_refresh(rep_db):
     bypass = await export_report_tasks(
         conn,
         5,
-        cycle_ids=[c_open_ok_id],
+        cycle_ids=[c_pre["id"]],
         backlog_enabled=True,
         daily_cap=1,
-        now=now + 36 * HOUR,
+        now=now + 4 * HOUR,
     )
-    assert [t["cycle_id"] for t in bypass] == [c_open_ok_id]
+    assert [t["cycle_id"] for t in bypass] == [c_pre["id"]]
 
-    # Reset back to passed (due for 24h refresh) and verify cap=0 is unlimited
+    # Reset c_pre to missing and verify cap=0 is unlimited
     await conn.execute(
-        "UPDATE bn.library_cycle_reports "
-        "SET status = 'passed', claimed_until = NULL, updated_at = $2 "
-        "WHERE cycle_id = $1",
-        c_open_ok_id,
-        now + 8 * HOUR,
+        "DELETE FROM bn.library_cycle_reports WHERE cycle_id = $1",
+        c_pre["id"],
     )
     unlimited = await export_report_tasks(
-        conn, 5, backlog_enabled=True, daily_cap=0, now=now + 36 * HOUR
+        conn, 5, backlog_enabled=True, daily_cap=0, now=now + 4 * HOUR
     )
-    assert [t["cycle_id"] for t in unlimited] == [c_open_ok_id]
+    assert [t["cycle_id"] for t in unlimited] == [c_pre["id"]]
 
 
 async def test_db_rewrite_reuses_stored_pack_and_feedback_rebuilds(rep_db):
@@ -1623,25 +1622,8 @@ async def test_db_rewrite_reuses_stored_pack_and_feedback_rebuilds(rep_db):
 
     await _write_1m_hours(conn, sym, t0, range(-4, 10), with_liq_book=False)
     await _write_hourly_rows(conn, sym, t0, range(-24, 10))
-    cyc_id = await conn.fetchval(
-        """
-        INSERT INTO bn.library_cycles (
-            symbol, direction, kind, status,
-            start_at, start_price, trigger_at,
-            extreme_at, extreme_price, evaluated_at,
-            move_pct, prior_high_close, breakout_at, sources
-        ) VALUES (
-            $1, 'up', 'fast', 'open',
-            $2, 1.0, $3,
-            $4, 1.6, $4,
-            0.6, NULL, NULL, ARRAY['detector']
-        ) RETURNING id
-        """,
-        sym,
-        t0,
-        t0 + 2 * HOUR,
-        t0 + 5 * HOUR,
-    )
+    cyc = await _insert_reviewed_cycle(conn, sym, start_at=t0)
+    cyc_id = cyc["id"]
 
     # Initial export builds pack through h9
     t1 = await export_report_tasks(

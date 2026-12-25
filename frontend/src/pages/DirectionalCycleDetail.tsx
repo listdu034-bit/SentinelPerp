@@ -527,32 +527,34 @@ export default function DirectionalCycleDetail() {
         </header>
         <CycleBarsChart cycle={cycle} />
         <CycleProfile cycle={cycle} />
-        <section className="sg-panel cycle-panel cycle-story">
-          <header>
-            <h2>AI 分析</h2>
-            {!cycle.deep_report && (
-              <button className="sg-button" type="button" disabled={busy || regenerate.isPending}
-                onClick={() => regenerate.mutate()}>{cycle.analysis_status === 'failed' ? '重试' : '重新生成'}</button>
+        {cycle.status === 'complete' && (
+          <section className="sg-panel cycle-panel cycle-story">
+            <header>
+              <h2>AI 分析</h2>
+              {!cycle.deep_report && (
+                <button className="sg-button" type="button" disabled={busy || regenerate.isPending}
+                  onClick={() => regenerate.mutate()}>{cycle.analysis_status === 'failed' ? '重试' : '重新生成'}</button>
+              )}
+            </header>
+            {cycle.deep_report ? (
+              <DeepReportView
+                report={cycle.deep_report}
+                cycleId={String(cycle.id)}
+                onFeedbackSuccess={() => client.invalidateQueries({ queryKey: key })}
+              />
+            ) : (
+              <>
+                {regenerate.isError && <p role="alert">暂时无法提交，请重试。</p>}
+                {busy && <p role="status">生成中</p>}
+                {cycle.analysis_status === 'failed' && <p role="alert">{cycle.analysis_error || '生成失败，请重试。'}</p>}
+                {cycle.analysis_text ? <StoryParagraphs story={cycle.analysis_text} /> : cycle.legacy_analysis ?
+                  <><h3>旧版分析</h3><p>{cycle.legacy_analysis.summary}</p>
+                    {Object.entries(cycle.legacy_analysis.phases ?? {}).map(([phase, story]) => <p key={phase}>{story}</p>)}</>
+                  : !busy && cycle.analysis_status !== 'failed' && <p>生成中</p>}
+              </>
             )}
-          </header>
-          {cycle.deep_report ? (
-            <DeepReportView
-              report={cycle.deep_report}
-              cycleId={String(cycle.id)}
-              onFeedbackSuccess={() => client.invalidateQueries({ queryKey: key })}
-            />
-          ) : (
-            <>
-              {regenerate.isError && <p role="alert">暂时无法提交，请重试。</p>}
-              {busy && <p role="status">生成中</p>}
-              {cycle.analysis_status === 'failed' && <p role="alert">{cycle.analysis_error || '生成失败，请重试。'}</p>}
-              {cycle.analysis_text ? <StoryParagraphs story={cycle.analysis_text} /> : cycle.legacy_analysis ?
-                <><h3>旧版分析</h3><p>{cycle.legacy_analysis.summary}</p>
-                  {Object.entries(cycle.legacy_analysis.phases ?? {}).map(([phase, story]) => <p key={phase}>{story}</p>)}</>
-                : !busy && cycle.analysis_status !== 'failed' && <p>生成中</p>}
-            </>
-          )}
-        </section>
+          </section>
+        )}
       </>}
   </div>;
 }

@@ -1019,4 +1019,20 @@ it('renders DeepReportView (passed & flagged) and submits report-feedback', asyn
   ).toBeTruthy();
   expect(screen.getByText(/持仓下降未结合 delta/)).toBeTruthy();
   expect(screen.getByText('已反馈，等待重写')).toBeTruthy();
+
+  // Open cycles render no report / AI 分析 section at all
+  cleanup();
+  client.clear();
+  mock.onGet('/library/cycles/1').reply(200, {
+    ...detail,
+    status: 'open',
+    venue: 'binance',
+    deep_report: sampleReport,
+    deep_report_status: 'passed',
+  });
+  mountDetail();
+  await screen.findByRole('heading', { name: 'BICO：涨 116% → 跌 60%，9 天' });
+  expect(screen.queryByRole('heading', { name: 'AI 分析' })).toBeNull();
+  expect(screen.queryByRole('table', { name: '逐段走势' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '报告有问题' })).toBeNull();
 });

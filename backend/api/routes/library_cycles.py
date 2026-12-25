@@ -659,7 +659,9 @@ async def cycle_detail(
             series_hi = max(series_hi, cycle["window_end"])
         deep_report = None
         deep_report_status = None
-        if await db.fetchval("SELECT to_regclass('library_cycle_reports') IS NOT NULL"):
+        if cycle.get("status") == "complete" and await db.fetchval(
+            "SELECT to_regclass('library_cycle_reports') IS NOT NULL"
+        ):
             rep_row = await db.fetchrow(
                 "SELECT * FROM library_cycle_reports WHERE cycle_id = $1",
                 cycle_id,
