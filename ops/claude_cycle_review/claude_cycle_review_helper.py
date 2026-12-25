@@ -217,6 +217,7 @@ REPORT_AUDITOR_JSON_SCHEMA: dict[str, Any] = {
                             "missing_major_event",
                             "forward_prediction",
                             "number_mismatch",
+                            "tags_mismatch",
                             "user_feedback_unaddressed",
                             "other",
                         ],

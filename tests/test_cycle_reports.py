@@ -32,14 +32,18 @@ from backend.library.cycle_report_pack import (
     format_pack_for_prompt,
 )
 from backend.library.cycle_reports import (
+    AUDITOR_SYSTEM_PROMPT,
     DAILY_BACKLOG_CAP,
     REPORT_AUDITOR_JSON_SCHEMA,
+    REPORT_PROMPT_VERSION,
     REPORT_WRITER_JSON_SCHEMA,
+    WRITER_SYSTEM_PROMPT,
     apply_report_responses,
     export_report_tasks,
     lint_report,
     parse_cycle_ids,
     render_report_markdown,
+    submit_report_feedback,
 )
 
 UTC = timezone.utc
@@ -143,10 +147,10 @@ def _valid_report_for_pack(pack: dict) -> dict:
 
     dq = set(pack.get("data_quality") or ())
     gap_bits = ["无现货和新闻数据"]
-    if "no_liq" in dq:
-        gap_bits.append("无爆仓数据")
-    if "no_book" in dq:
-        gap_bits.append("无盘口深度数据")
+    if "no_liq" in dq or any(x.startswith("no_liq_before:") for x in dq):
+        gap_bits.append("部分或全部时段无爆仓数据")
+    if "no_book" in dq or any(x.startswith("no_book_before:") for x in dq):
+        gap_bits.append("部分或全部时段无盘口深度数据")
     if "no_tacc" in dq:
         gap_bits.append("缺少大户账户多空比（top_account_ls）")
     if "hourly_only" in dq:
@@ -578,6 +582,345 @@ def test_parse_cycle_ids_and_helper_schema_parity(tmp_path):
     assert "REPORT_AUDITOR_MODEL=" in svc_txt
     assert "--report-export" in sh_txt
     assert "--pending-only" in sh_txt
+
+
+def test_per_phase_liq_book_availability_cross_live_and_per_phase_lint():
+    """Item 1: cross-12-21 cycle stays mode='full' with per-phase liq/book & lint."""
+    # Starts 6h before LIVE_HOURLY_START and runs 10h past it (SKYAI pattern)
+    t0 = LIVE_HOURLY_START - 6 * HOUR
+    rows: list[dict] = []
+    for h in range(-2, 16):
+        ts = t0 + h * HOUR
+        has_live = ts >= LIVE_HOURLY_START
+        px = 1.0 if h < 0 else (1.0 + 0.1 * h if h <= 6 else 1.6 - 0.04 * (h - 6))
+        rows.append(
+            _make_raw_row(
+                ts,
+                close=px,
+                volume_usd=2_000_000.0,
+                delta_usd=200_000.0 if h <= 6 else -150_000.0,
+                oi_coin=10_000_000.0 + h * 100_000.0,
+                long_liq_usd=10_000.0 if has_live else None,
+                short_liq_usd=40_000.0 if has_live else None,
+                liq_minutes=60 if has_live else 0,
+                bid_depth_10bps_usd=120_000.0 if has_live else None,
+                ask_depth_10bps_usd=130_000.0 if has_live else None,
+            )
+        )
+    cycle = {
+        "id": 561,
+        "symbol": "SKYAI-USDT-SWAP",
+        "status": "open",
+        "start_at": t0,
+        "start_price": 1.0,
+        "extreme_at": t0 + 6 * HOUR,
+        "extreme_price": 1.6,
+        "end_at": None,
+    }
+    pack = build_cycle_report_pack_from_rows(
+        cycle, rows, prior_7d_vols=[1_000_000.0], library_cohort=[], now=t0 + 16 * HOUR
+    )
+
+    assert pack["mode"] == "full"
+    dq = pack["data_quality"]
+    assert "no_liq" not in dq
+    assert "no_book" not in dq
+    assert any(x.startswith("no_liq_before:") for x in dq)
+    assert any(x.startswith("no_book_before:") for x in dq)
+
+    early_p = pack["phases"][0]
+    late_p = pack["phases"][-1]
+    assert early_p["short_liq_k"] is None
+    assert early_p["bid_depth_10bps_k"] is None
+    assert late_p["short_liq_k"] is not None and late_p["short_liq_k"] > 0
+    assert late_p["short_liq_vol_pct"] == pytest.approx(2.0, abs=0.05)
+    assert late_p["bid_depth_10bps_k"] == pytest.approx(120.0, abs=0.2)
+
+    valid = _valid_report_for_pack(pack)
+    assert lint_report(pack, valid) == []
+
+    # Citing liq/book numbers in early no-liq/no-book phase fails lint
+    bad_early_liq = json.loads(json.dumps(valid))
+    bad_early_liq["phases"][0]["narrative"] += f" 空爆 {late_p['short_liq_k']}k。"
+    assert any(
+        f["category"] == "liq_overclaim" and f["location"].startswith(early_p["id"])
+        for f in lint_report(pack, bad_early_liq)
+    )
+
+    bad_early_book = json.loads(json.dumps(valid))
+    bad_early_book["phases"][0]["narrative"] += " 盘口买方深度 120k。"
+    assert any(
+        f["category"] == "liq_overclaim" and f["location"].startswith(early_p["id"])
+        for f in lint_report(pack, bad_early_book)
+    )
+
+    # Citing exact liq/book numbers in the late covered phase passes lint
+    ok_late = json.loads(json.dumps(valid))
+    ok_late["phases"][-1]["narrative"] += (
+        f" 空爆 {late_p['short_liq_k']}k，盘口买方深度 120k。"
+    )
+    assert lint_report(pack, ok_late) == []
+
+
+def test_meta_talk_lint_and_v2_prompts_and_auditor_schema():
+    """Items 2 & 6 & 7: prompt v2, meta-talk lint in all fields, auditor rules."""
+    assert REPORT_PROMPT_VERSION == "cycle-report-v2"
+    aud_cats = REPORT_AUDITOR_JSON_SCHEMA["properties"]["faults"]["items"][
+        "properties"
+    ]["category"]["enum"]
+    assert "tags_mismatch" in aud_cats
+    assert "tags_mismatch" in AUDITOR_SYSTEM_PROMPT
+    assert "top_price" in AUDITOR_SYSTEM_PROMPT
+    assert "上次复核" in WRITER_SYSTEM_PROMPT
+
+    t0 = LIVE_HOURLY_START + 24 * HOUR
+    rows = [
+        _make_raw_row(t0 + h * HOUR, close=1.0 + 0.1 * max(0, h)) for h in range(-2, 6)
+    ]
+    cycle = {
+        "id": 77,
+        "symbol": "META-USDT-SWAP",
+        "status": "complete",
+        "start_at": t0,
+        "start_price": 1.0,
+        "extreme_at": t0 + 3 * HOUR,
+        "extreme_price": 1.3,
+        "end_at": t0 + 5 * HOUR,
+    }
+    pack = build_cycle_report_pack_from_rows(
+        cycle, rows, prior_7d_vols=[1_000_000.0], library_cohort=[], now=t0 + 6 * HOUR
+    )
+    valid = _valid_report_for_pack(pack)
+    assert lint_report(pack, valid) == []
+
+    for field_loc, needle, sentence in (
+        ("data_gaps_note", "上次复核", "上次复核指出缺少盘口数据。"),
+        ("one_liner", "上次审核", "根据上次审核修改后的结论。"),
+        ("hypotheses", "复核发现", "复核发现外部资金推动。"),
+    ):
+        bad = json.loads(json.dumps(valid))
+        if field_loc == "hypotheses":
+            bad["hypotheses"] = [sentence]
+        else:
+            bad[field_loc] = str(bad[field_loc]) + " " + sentence
+        faults = lint_report(pack, bad)
+        assert any(
+            needle in f["detail"] and f["location"].startswith(field_loc)
+            for f in faults
+        )
+
+
+def test_tag_code_lint_light_and_full_all_rules():
+    """Item 3: tag code lint (3a no-liq, 3b no-book, 3c delta/fr, 3d >=1% liq)."""
+    t0 = LIVE_HOURLY_START + 24 * HOUR
+    # Case A: light mode (no liq, no book), negative delta, funding <= 0.005%
+    rows_light = [
+        _make_raw_row(
+            t0 + h * HOUR,
+            close=1.0 if h < 0 else (1.5 if h == 2 else 1.1),
+            volume_usd=5_000_000.0,
+            delta_usd=-200_000.0,
+            funding_rate=0.00005 if h == 2 else -0.0002,
+            long_liq_usd=None,
+            short_liq_usd=None,
+            liq_minutes=0,
+            bid_depth_10bps_usd=None,
+            ask_depth_10bps_usd=None,
+        )
+        for h in range(-2, 6)
+    ]
+    cyc = {
+        "id": 477,
+        "symbol": "BANK-USDT-SWAP",
+        "status": "complete",
+        "start_at": t0,
+        "start_price": 1.0,
+        "extreme_at": t0 + 2 * HOUR,
+        "extreme_price": 1.5,
+        "end_at": t0 + 4 * HOUR,
+    }
+    pack_light = build_cycle_report_pack_from_rows(
+        cyc,
+        rows_light,
+        prior_7d_vols=[1_000_000.0],
+        library_cohort=[],
+        now=t0 + 6 * HOUR,
+    )
+    assert pack_light["mode"] == "light"
+    rep_light = _valid_report_for_pack(pack_light)
+    # Valid non-contradictory tags pass
+    rep_light["tags"] = {
+        "rise_driver": ["spot_or_external_led"],
+        "top_signal": ["abrupt_dump"],
+        "fall_driver": ["voluntary_unwind"],
+        "crowd_pattern": "broad_consensus_long",
+    }
+    assert lint_report(pack_light, rep_light) == []
+
+    # 3a + 3b + 3c violations in light mode
+    for field, bad_tags in (
+        ("rise_driver", ["short_squeeze", "hybrid_buy_squeeze"]),
+        ("rise_driver", ["thin_book_spike"]),
+        ("rise_driver", ["active_chase_buy"]),
+        ("top_signal", ["short_capitulation", "long_crowding_exhaustion"]),
+        ("fall_driver", ["long_liq_cascade", "squeeze_bounce_bleed"]),
+    ):
+        bad = json.loads(json.dumps(rep_light))
+        bad["tags"][field] = bad_tags
+        faults = lint_report(pack_light, bad)
+        tag_faults = [
+            f
+            for f in faults
+            if f["category"] == "tags_mismatch" and f["location"] == f"tags.{field}"
+        ]
+        assert len(tag_faults) == len(bad_tags)
+
+    # Case B (3d): full mode with tiny liq (<1% vol, 555 VELVET pattern) vs >=1%
+    rows_tiny = [
+        _make_raw_row(
+            t0 + h * HOUR,
+            close=1.0 if h < 0 else (1.5 if h == 2 else 1.1),
+            volume_usd=5_000_000.0,
+            delta_usd=400_000.0 if h <= 2 else -300_000.0,
+            funding_rate=0.0008,
+            short_liq_usd=10_000.0,  # 0.20% of 5M volume (< 1%)
+            long_liq_usd=12_000.0,  # 0.24% of 5M volume (< 1%)
+        )
+        for h in range(-2, 6)
+    ]
+    pack_tiny = build_cycle_report_pack_from_rows(
+        cyc,
+        rows_tiny,
+        prior_7d_vols=[1_000_000.0],
+        library_cohort=[],
+        now=t0 + 6 * HOUR,
+    )
+    tiny_s2t = pack_tiny["aggregates"]["start_to_top"]
+    assert tiny_s2t["short_liq_vol_pct"] == pytest.approx(0.2, abs=0.02)
+    rep_tiny = _valid_report_for_pack(pack_tiny)
+    rep_tiny["tags"] = {
+        "rise_driver": ["short_squeeze"],
+        "top_signal": ["short_capitulation"],
+        "fall_driver": ["long_liq_cascade"],
+        "crowd_pattern": "broad_consensus_long",
+    }
+    tiny_faults = [
+        f for f in lint_report(pack_tiny, rep_tiny) if f["category"] == "tags_mismatch"
+    ]
+    assert {f["location"] for f in tiny_faults} == {
+        "tags.rise_driver",
+        "tags.top_signal",
+        "tags.fall_driver",
+    }
+
+    # With liq >= 1% of volume (e.g. 80k / 5M = 1.6%), all 3 tags are allowed!
+    rows_big = [
+        _make_raw_row(
+            t0 + h * HOUR,
+            close=1.0 if h < 0 else (1.5 if h == 2 else 1.1),
+            volume_usd=5_000_000.0,
+            delta_usd=400_000.0 if h <= 2 else -300_000.0,
+            funding_rate=0.0008,
+            short_liq_usd=80_000.0,  # 1.6% of 5M volume (>= 1%)
+            long_liq_usd=90_000.0,  # 1.8% of 5M volume (>= 1%)
+        )
+        for h in range(-2, 6)
+    ]
+    pack_big = build_cycle_report_pack_from_rows(
+        cyc,
+        rows_big,
+        prior_7d_vols=[1_000_000.0],
+        library_cohort=[],
+        now=t0 + 6 * HOUR,
+    )
+    rep_big = _valid_report_for_pack(pack_big)
+    rep_big["tags"] = {
+        "rise_driver": ["short_squeeze"],
+        "top_signal": ["short_capitulation"],
+        "fall_driver": ["long_liq_cascade"],
+        "crowd_pattern": "broad_consensus_long",
+    }
+    assert lint_report(pack_big, rep_big) == []
+
+
+def test_pack_end_at_bounds_tie_ranking_plain_labels_and_high_gt_top():
+    """Items 4, 5a, 5b & 6: end_at bound, midpoint ties, plain labels, hi > top."""
+    t0 = LIVE_HOURLY_START + 24 * HOUR
+    # Cycle is h0..h4 with negative funding (-0.02%), plus a wick high 1.8 > top 1.5;
+    # post-end tail h5..h10 has funding +0.005% which MUST NOT leak into cycle metrics!
+    rows = [
+        _make_raw_row(
+            t0 + h * HOUR,
+            close=1.0 if h < 0 else (1.5 if h == 2 else 1.1),
+            high=1.8 if h == 3 else None,
+            funding_rate=-0.0002 if h <= 4 else 0.00005,
+            account_ls=1.0 if h < 0 else (0.2146 if h == 2 else 0.8),
+        )
+        for h in range(-2, 11)
+    ]
+    cyc = {
+        "id": 232,
+        "symbol": "RE-USDT-SWAP",
+        "status": "complete",
+        "start_at": t0,
+        "start_price": 1.0,
+        "extreme_at": t0 + 2 * HOUR,
+        "extreme_price": 1.5,
+        "end_at": t0 + 4 * HOUR,
+    }
+    # Cohort with 65 exact 0.005% ties, 113 higher, 14 lower (n=192)
+    cohort = [
+        *[
+            {
+                "id": i,
+                "oi_coin_pre": 10.0,
+                "peak_oi_coin": 15.0,
+                "acc_start": 1.0,
+                "min_acc": 0.72,
+                "min_tpos": 1.0,
+                "vol_7d_mean": 1.0,
+                "peak_vol": 4.0,
+                "max_fr_pct": 0.02,
+            }
+            for i in range(113)
+        ],
+        *[{"id": 200 + i, "max_fr_pct": 0.005} for i in range(65)],
+        *[{"id": 300 + i, "max_fr_pct": -0.01} for i in range(14)],
+    ]
+    pack = build_cycle_report_pack_from_rows(
+        cyc,
+        rows,
+        prior_7d_vols=[1_000_000.0],
+        library_cohort=cohort,
+        now=t0 + 12 * HOUR,
+    )
+
+    # 5a: Post-end +0.005% did NOT leak into cycle max_funding_pct (-0.02%)
+    assert pack["library_comparison"]["max_funding_pct"]["value"] == pytest.approx(
+        -0.02, abs=1e-4
+    )
+    # 6: Hourly high 1.8 > recorded top_price 1.5 is surfaced in window & prompt
+    assert pack["window"]["cycle_high_exceeds_top"] is True
+    assert pack["window"]["cycle_max_high"] == pytest.approx(1.8)
+    prompt_txt = format_pack_for_prompt(pack)
+    assert "高于记录的见顶价" in prompt_txt
+
+    # 4: Plain Chinese labels (not "最低账户多空比/起点 0.2146")
+    acc_lbl = pack["library_comparison"]["min_account_ls_vs_start"]["plain_label"]
+    assert "最低账户多空比只有起点的 21%" in acc_lbl
+    assert "最低账户多空比只有起点的 21%" in prompt_txt
+    assert "最低账户多空比/起点" not in prompt_txt
+
+    # 5b: Tie-safe midpoint rank: 0.004999999999 and 0.005 get identical rank!
+    from backend.library.cycle_report_pack import _rank_metric
+
+    cohort_fr = [r["max_fr_pct"] for r in cohort]
+    r_drift = _rank_metric(0.004999999999999, cohort_fr, higher_is_more_extreme=True)
+    r_exact = _rank_metric(0.005, cohort_fr, higher_is_more_extreme=True)
+    assert r_drift == r_exact
+    assert r_exact["more_extreme_count"] == 113
+    # midpoint = (14 + 0.5 * 65) / 192 * 100 = 24.21875 -> 24.2
+    assert r_exact["percentile"] == pytest.approx(24.2, abs=0.1)
 
 
 # ---------------------------------------------------------------------------
@@ -1261,3 +1604,112 @@ async def test_db_backlog_priority_daily_cap_and_open_cycle_refresh(rep_db):
         assert [t["cycle_id"] for t in bypass] == [c_open_ok_id]
     finally:
         cycle_reports.DAILY_BACKLOG_CAP = old_cap
+
+
+async def test_db_rewrite_reuses_stored_pack_and_feedback_rebuilds(rep_db):
+    """Item 2 & 3 DB: rewrite reuses stored pack; tag lint triggers 1 rewrite."""
+    conn, symbols = rep_db
+    sym = f"RPRW-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.append(sym)
+    t0 = LIVE_HOURLY_START + 24 * HOUR
+    now = t0 + 10 * HOUR
+
+    await _write_1m_hours(conn, sym, t0, range(-4, 10), with_liq_book=False)
+    await _write_hourly_rows(conn, sym, t0, range(-24, 10))
+    cyc_id = await conn.fetchval(
+        """
+        INSERT INTO bn.library_cycles (
+            symbol, direction, kind, status,
+            start_at, start_price, trigger_at,
+            extreme_at, extreme_price, evaluated_at,
+            move_pct, prior_high_close, breakout_at, sources
+        ) VALUES (
+            $1, 'up', 'fast', 'open',
+            $2, 1.0, $3,
+            $4, 1.6, $4,
+            0.6, NULL, NULL, ARRAY['detector']
+        ) RETURNING id
+        """,
+        sym,
+        t0,
+        t0 + 2 * HOUR,
+        t0 + 5 * HOUR,
+    )
+
+    # Initial export builds pack through h9
+    t1 = await export_report_tasks(
+        conn, 2, cycle_ids=[cyc_id], backlog_enabled=False, now=now
+    )
+    assert len(t1) == 1
+    orig_pack = json.loads(
+        await conn.fetchval(
+            "SELECT pack::text FROM bn.library_cycle_reports WHERE cycle_id = $1",
+            cyc_id,
+        )
+    )
+    assert orig_pack["mode"] == "light"
+
+    # Writer emits forbidden liq tag in light mode -> code lint triggers 1 rewrite
+    bad_rep = _valid_report_for_pack(orig_pack)
+    bad_rep["tags"]["rise_driver"] = ["short_squeeze"]
+    res_bad = await apply_report_responses(
+        conn,
+        [{"cycle_id": cyc_id, "task_type": "report_write", "response": bad_rep}],
+        now=now,
+    )
+    assert res_bad["requeued_rewrite"] == 1
+
+    # Add 4 brand-new live hours to DB AFTER initial export!
+    await _write_1m_hours(conn, sym, t0, range(10, 14), with_liq_book=True)
+    # Rewrite export MUST reuse orig_pack verbatim (NOT rebuild with new hours!)
+    t_rw = await export_report_tasks(conn, 2, backlog_enabled=False, now=now + 4 * HOUR)
+    assert [t["cycle_id"] for t in t_rw] == [cyc_id]
+    pack_during_rw = json.loads(
+        await conn.fetchval(
+            "SELECT pack::text FROM bn.library_cycle_reports WHERE cycle_id = $1",
+            cyc_id,
+        )
+    )
+    assert pack_during_rw == orig_pack
+
+    # Complete rewrite & pass audit, then submit user feedback -> fresh run rebuilds!
+    ok_rep = _valid_report_for_pack(orig_pack)
+    ok_rep["tags"] = {
+        "rise_driver": ["leveraged_long_build"],
+        "top_signal": ["abrupt_dump"],
+        "fall_driver": ["voluntary_unwind"],
+        "crowd_pattern": "broad_consensus_long",
+    }
+    assert (
+        await apply_report_responses(
+            conn,
+            [{"cycle_id": cyc_id, "task_type": "report_write", "response": ok_rep}],
+            now=now + 4 * HOUR,
+        )
+    )["written"] == 1
+    assert (
+        await apply_report_responses(
+            conn,
+            [
+                {
+                    "cycle_id": cyc_id,
+                    "task_type": "report_audit",
+                    "response": {"verdict": "pass", "faults": [], "summary": "ok"},
+                }
+            ],
+            now=now + 4 * HOUR,
+        )
+    )["passed"] == 1
+
+    fb_msg = "补充最新 4 小时走势"
+    await submit_report_feedback(conn, cyc_id, fb_msg, now=now + 5 * HOUR)
+    t_fb = await export_report_tasks(conn, 2, backlog_enabled=False, now=now + 5 * HOUR)
+    assert [t["cycle_id"] for t in t_fb] == [cyc_id]
+    rebuilt_pack = json.loads(
+        await conn.fetchval(
+            "SELECT pack::text FROM bn.library_cycle_reports WHERE cycle_id = $1",
+            cyc_id,
+        )
+    )
+    assert rebuilt_pack["window"]["hours"] > orig_pack["window"]["hours"]
+    assert rebuilt_pack["mode"] == "full"
