@@ -1,0 +1,1 @@
+[["Limit  (cost=2.38..2.38 rows=1 width=88)"], ["  ->  Sort  (cost=2.38..2.38 rows=1 width=88)"], ["        Sort Key: t, id"], ["        ->  Index Scan using idx_shadow_signal_events_pending_paired on shadow_signal_events  (cost=0.14..2.37 rows=1 width=88)"], ["              Filter: ((t + '00:02:00'::interval) <= '2026-12-26 12:00:00+00'::timestamp with time zone)"]]

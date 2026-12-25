@@ -1,0 +1,35 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_oi_ratios.sql:15: NOTICE:  relation "bn_open_interest" already exists, skipping
+CREATE TABLE
+       create_hypertable        
+--------------------------------
+ (26,public,bn_open_interest,f)
+(1 row)
+
+psql:/task-scripts/migrate_bn_oi_ratios.sql:22: NOTICE:  table "bn_open_interest" is already a hypertable, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_oi_ratios.sql:24: NOTICE:  relation "idx_bn_open_interest_symbol_time" already exists, skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_bn_oi_ratios.sql:29: NOTICE:  retention policy already exists for hypertable "bn_open_interest", skipping
+psql:/task-scripts/migrate_bn_oi_ratios.sql:55: NOTICE:  relation "bn_ratios_5m" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_oi_ratios.sql:62: NOTICE:  table "bn_ratios_5m" is already a hypertable, skipping
+     create_hypertable      
+----------------------------
+ (27,public,bn_ratios_5m,f)
+(1 row)
+
+CREATE INDEX
+psql:/task-scripts/migrate_bn_oi_ratios.sql:64: NOTICE:  relation "idx_bn_ratios_5m_symbol_metric_time" already exists, skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_bn_oi_ratios.sql:69: NOTICE:  retention policy already exists for hypertable "bn_ratios_5m", skipping
+COMMIT
