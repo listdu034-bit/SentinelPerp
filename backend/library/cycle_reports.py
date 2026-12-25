@@ -41,7 +41,7 @@ from backend.library.cycle_report_pack import (
 
 # Next reserved advisory lock after cycle_review.LOCK=420231.
 LOCK = 420232
-REPORT_PROMPT_VERSION = "cycle-report-v1"
+REPORT_PROMPT_VERSION = "cycle-report-v2"
 DEFAULT_WRITER_MODEL = "claude-opus-5-5"
 DEFAULT_AUDITOR_MODEL = "claude-sonnet-5-5"
 CLAIM_LEASE_DURATION = timedelta(minutes=30)
@@ -50,6 +50,8 @@ MAX_REPORT_ATTEMPTS = 3
 OPEN_REFRESH_INTERVAL = timedelta(hours=24)
 OPEN_NEW_HIGH_RATIO = 1.15
 OPEN_DROP_FROM_PEAK_RATIO = 0.75
+MIN_LIQ_VOL_SHARE_PCT = 1.0
+NEUTRAL_FUNDING_CLAMP_PCT = 0.005
 
 RISE_DRIVER_TAGS: frozenset[str] = frozenset(
     {
@@ -236,6 +238,7 @@ REPORT_AUDITOR_JSON_SCHEMA: dict[str, Any] = {
                             "missing_major_event",
                             "forward_prediction",
                             "number_mismatch",
+                            "tags_mismatch",
                             "user_feedback_unaddressed",
                             "other",
                         ],
@@ -262,48 +265,70 @@ WRITER_SYSTEM_PROMPT = (
     "3. 持仓量一律用币的个数（oi_coin），绝不用美元金额（oi_usd）解释开平仓。\n"
     "4. 持仓量下降（oi_coin 减少）同时平掉一份多单和一份空单，不能单凭持仓下降就断定"
     "「多头平仓」或「大户出货」，"
-    "必须结合主动净买（delta）、基差（basis）和大户持仓比（tpos）说明。\n"
+    "必须结合主动净买（delta）、基差（basis）和大户持仓比（tpos）说明。"
+    "同理：oi_coin 下降 + acc/tpos 上升不能证明新多头抄底（空头平仓同样抬高比值）；"
+    "oi_coin 下降 + delta < 0 不能说成空单主动买回平仓；"
+    "oi_coin 上升 + tpos 上升不能单独证明是大户新开多单。\n"
     "5. account_ls < 1 且 top_position_ls > 1 仅说明平均每户多单量大于空单量，"
     "绝不能说「大户用杠杆做多」或「高杠杆」；account_ls 是全部账户，不限于散户。\n"
     "6. 爆仓数据来自交易所限频推送，仅代表下限，"
     "绝不能由爆仓/OI 比例断定「没有强平冲击」。"
     "同时区分纯逼空（oi_coin 降或平 + 空爆高）"
-    "与追买+逼空混合（oi_coin 升 + delta 为正 + 空爆高）。\n"
+    "与追买+逼空混合（oi_coin 升 + delta 为正 + 空爆高）；"
+    "若爆仓占该段成交额不足 1% 且 oi_coin 上升，不得称为纯逼空或强平瀑布。\n"
     "7. 0.005%/4h（=0.01%/8h）资金费率是币安中性默认值（溢价消失），"
     "绝不能称为「最低档」「地板」或「底线」（费率可以转负）。\n"
     "8. 绝不做未来方向预测（如「后面还会被逼空」「必然继续涨/跌」），绝不给交易建议。\n"
-    "9. anomalies 只从数据包「特征库对比」里的分位数与计数提炼；"
-    "tags 必须严格使用给定枚举值（每项 1–2 个，仍在上涨时 fall_driver 可为空数组）。\n"
+    "9. anomalies 只从数据包「特征库对比」里的分位数与计数提炼（使用大白话）；"
+    "tags 必须严格匹配对应阶段的数据事实：无爆仓阶段禁选爆仓/逼空标签，"
+    "无盘口阶段禁选 thin_book_spike，上涨段 delta<=0 禁选 active_chase_buy，"
+    "周期最高费率<=0.005% 禁选 long_crowding_exhaustion，"
+    "short_squeeze/short_capitulation/long_liq_cascade 须对应爆仓占该段成交 >=1%。\n"
     "10. 数据证明不了的推论（如现货推动、挂单是谁的、消息面）"
-    "一律放进 hypotheses 并明确标注推测。\n"
+    "一律放进 hypotheses 并明确标注推测；若周期内某小时最高价高于记录的见顶价，"
+    "必须在正文里明确说明。\n"
     "11. 必须如实在 data_gaps_note 中披露数据包给出的数据缺口；"
-    "light 模式（无爆仓/盘口数据）不得提及或编造爆仓金额和盘口深度。\n"
-    "12. 若附带「用户反馈」或「上次复核错误清单」，必须逐条落实修改。\n\n"
+    "无爆仓或无盘口的阶段不得提及或编造对应数值。\n"
+    "12. 若附带修正清单或用户意见，必须逐条落实，但绝不能在报告任何字段"
+    "（含 data_gaps_note）提及「上次复核」「上次审核」「复核发现」或改稿过程。\n\n"
     "只返回符合 JSON Schema 的 JSON 对象。"
 )
 
 AUDITOR_SYSTEM_PROMPT = (
     "你是独立的加密货币周期报告复核审计员（只读审计，不得重写报告）。\n"
     "你会收到同一周期的原始数据包和待审报告 JSON，请严格对照数据包核查：\n"
-    "1. 五大解读陷阱：\n"
+    "1. 五大解读陷阱与常见过推：\n"
     "   - oi_usd_trap：把美元持仓波动当成净开平仓，或忽略 oi_coin 实际变化。\n"
-    "   - oi_drop_overclaim：仅凭 oi_coin 下降就断定"
-    "「全是多头平仓/大户出货」，未结合 delta/basis/tpos。\n"
+    "   - oi_drop_overclaim：仅凭 oi_coin 下降就断定「全是多头平仓/大户出货」；"
+    "或把 oi_coin 下降 + acc/tpos 上升当成新多头抄底证据（空头止盈平仓同样抬高比值）；"
+    "或把 oi_coin 下降 + delta < 0 说成空单主动买回平仓；"
+    "或把 oi_coin 上升 + tpos 上升当成大户新开多单的证明。\n"
     "   - ratio_leverage_trap：把 account_ls < 1 & tpos > 1 说成「高杠杆做多」，"
     "或忽视 tpos 实际走势（如 <1 净空）。\n"
     "   - liq_overclaim：把上涨中 sliq > lliq 直接当纯逼空而不看 oi_coin 是否上升，"
-    "或用爆仓/OI 否认强平冲击。\n"
+    "用爆仓/OI 否认强平冲击，或把极小爆仓（<1% 成交）配合 oi_coin 上升写成逼空/瀑布。\n"
     "   - funding_floor_trap：把 0.005%/4h 写成「最低档/地板」，或把费率时序说反。\n"
-    "2. missing_major_event：是否遗漏了数据包「关键单小时事件」中的"
-    "重大爆仓小时或单小时 oi_coin 变动 >10%。\n"
+    "2. missing_major_event：是否遗漏了「关键单小时事件」中的重大爆仓或单小时 "
+    "oi_coin 变动 >10%，或遗漏了周期内高于记录见顶价（top_price）的小时最高价。\n"
     "3. forward_prediction：是否包含对未来的预测（如「后面还会被逼空」）"
     "或交易建议，或现状与最新数据不符。\n"
     "4. number_mismatch：是否有数字与数据包矛盾、混用不同阶段窗口、或边界不连续。\n"
     "5. user_feedback_unaddressed：若存在用户反馈，"
-    "报告是否切实回应了用户指出的问题。\n\n"
+    "报告是否切实回应了用户指出的问题。\n"
+    "6. tags_mismatch：逐一核对 tags（rise_driver / top_signal / fall_driver / "
+    "crowd_pattern）与数据包及正文是否一致——无爆仓阶段不得选爆仓/逼空标签，"
+    "无盘口阶段不得选 thin_book_spike，delta<=0 不得选 active_chase_buy，"
+    "最高费率<=0.005% 不得选 long_crowding_exhaustion，"
+    "极小爆仓（<1% 成交）不得选 short_squeeze/short_capitulation/long_liq_cascade。\n\n"
     "没有实质性错误则 verdict='pass'（faults 为空数组）；"
     "存在任一实质性错误则 verdict='fail' 并在 faults 逐条列出位置和具体问题。\n"
     "只返回符合 JSON Schema 的 JSON 对象。"
+)
+
+_META_TALK_PHRASES: tuple[str, ...] = (
+    "上次复核",
+    "上次审核",
+    "复核发现",
 )
 
 _FORBIDDEN_PHRASES: tuple[tuple[str, str], ...] = (
@@ -344,9 +369,9 @@ _NUMBER_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9_])([+-]?\d+(?:\.\d+)?)"
     r"\s*(%|万|亿|k|K|m|M|x|倍|bp|bps)?(?![A-Za-z0-9_])"
 )
-_LIGHT_LIQ_BOOK_NUM_RE = re.compile(
-    r"(?:爆仓|空爆|多爆|强平|盘口(?:买方|卖方)?(?:\s*10\s*bps?)?\s*深度)"
-    r"[^，。；;\n]{0,12}\d"
+_LIQ_NUM_RE = re.compile(r"(?:爆仓|空爆|多爆|强平)[^，。；;\n]{0,12}\d")
+_BOOK_NUM_RE = re.compile(
+    r"盘口(?:买方|卖方)?(?:\s*10\s*bps?)?\s*深度[^，。；;\n]{0,12}\d"
 )
 
 
@@ -468,6 +493,226 @@ def _extract_unmatched_numbers(text: str, pack_nums: Sequence[float]) -> list[st
         if not _number_matches_pack(val, num_str, unit, pack_nums):
             bad.append(f"{num_str}{unit}")
     return bad
+
+
+def _phase_has_liq(phase: Mapping[str, Any]) -> bool:
+    return phase.get("short_liq_k") is not None or phase.get("long_liq_k") is not None
+
+
+def _phase_has_book(phase: Mapping[str, Any]) -> bool:
+    return (
+        phase.get("bid_depth_10bps_k") is not None
+        or phase.get("ask_depth_10bps_k") is not None
+    )
+
+
+def _lint_tags_against_pack(
+    pack: Mapping[str, Any],
+    tags: Mapping[str, Any],
+) -> list[dict[str, str]]:
+    """Deterministic tag sanity lint against pack availability and metrics."""
+    faults: list[dict[str, str]] = []
+    agg = pack.get("aggregates") or {}
+    s2t = agg.get("start_to_top") or {}
+    t2l = agg.get("top_to_latest") or {}
+    gaps = pack.get("data_gaps") or {}
+    lc = pack.get("library_comparison") or {}
+    win = pack.get("window") or {}
+    pack_phases = list(pack.get("phases") or ())
+
+    cycle_start_bj = str(win.get("cycle_start_bj") or "")
+    cycle_top_bj = str(win.get("cycle_top_bj") or "")
+    cycle_phases = [
+        p
+        for p in pack_phases
+        if not cycle_start_bj or str(p.get("end_bj") or "") >= cycle_start_bj
+    ] or pack_phases
+    rising_phases = [
+        p for p in cycle_phases if float((p.get("price") or {}).get("chg_pct") or 0) > 0
+    ]
+    top_phase = next(
+        (
+            p
+            for p in pack_phases
+            if cycle_top_bj
+            and str(p.get("start_bj") or "")
+            <= cycle_top_bj
+            <= str(p.get("end_bj") or "")
+        ),
+        None,
+    )
+
+    s2t_has_liq = (
+        bool(s2t["has_liq"])
+        if "has_liq" in s2t
+        else (s2t.get("short_liq_k") is not None)
+    )
+    s2t_has_book = (
+        bool(s2t["has_book"])
+        if "has_book" in s2t
+        else bool(gaps.get("has_book"))
+    )
+    t2l_has_liq = (
+        bool(t2l["has_liq"])
+        if "has_liq" in t2l
+        else (t2l.get("long_liq_k") is not None)
+    )
+
+    rising_liq_phases = [p for p in rising_phases if _phase_has_liq(p)]
+    rising_book_phases = [p for p in rising_phases if _phase_has_book(p)]
+    rise_has_liq = s2t_has_liq or bool(rising_liq_phases)
+    rise_has_book = s2t_has_book or bool(rising_book_phases)
+    top_has_liq = (
+        _phase_has_liq(top_phase) if top_phase is not None else False
+    ) or s2t_has_liq
+
+    rise_tags = tags.get("rise_driver") or []
+    top_tags = tags.get("top_signal") or []
+    fall_tags = tags.get("fall_driver") or []
+
+    # 3a & 3d: rise_driver liq/squeeze tags
+    for t in ("short_squeeze", "hybrid_buy_squeeze"):
+        if t not in rise_tags:
+            continue
+        if not rise_has_liq:
+            faults.append(
+                {
+                    "category": "tags_mismatch",
+                    "location": "tags.rise_driver",
+                    "detail": f"上涨段无爆仓数据，禁止选用 {t}",
+                }
+            )
+        elif t == "short_squeeze":
+            shares: list[float] = []
+            if s2t_has_liq and s2t.get("short_liq_vol_pct") is not None:
+                shares.append(float(s2t["short_liq_vol_pct"]))
+            elif not s2t_has_liq:
+                shares.extend(
+                    float(p["short_liq_vol_pct"])
+                    for p in rising_liq_phases
+                    if p.get("short_liq_vol_pct") is not None
+                )
+            best_share = max(shares) if shares else 0.0
+            if best_share < MIN_LIQ_VOL_SHARE_PCT:
+                faults.append(
+                    {
+                        "category": "tags_mismatch",
+                        "location": "tags.rise_driver",
+                        "detail": (
+                            f"上涨段空头爆仓占成交仅 {best_share:.2f}% "
+                            f"（< {MIN_LIQ_VOL_SHARE_PCT:.0f}%），禁止选用 {t}"
+                        ),
+                    }
+                )
+
+    # 3b: thin_book_spike requires book data
+    if "thin_book_spike" in rise_tags and not rise_has_book:
+        faults.append(
+            {
+                "category": "tags_mismatch",
+                "location": "tags.rise_driver",
+                "detail": "上涨段无盘口深度数据，禁止选用 thin_book_spike",
+            }
+        )
+
+    # 3c: active_chase_buy requires positive start_to_top delta
+    s2t_delta = s2t.get("delta_sum_m")
+    if (
+        "active_chase_buy" in rise_tags
+        and s2t_delta is not None
+        and float(s2t_delta) <= 0.0
+    ):
+        faults.append(
+            {
+                "category": "tags_mismatch",
+                "location": "tags.rise_driver",
+                "detail": (
+                    f"起涨→见顶主动净买 delta={s2t_delta}M <= 0，"
+                    "禁止选用 active_chase_buy"
+                ),
+            }
+        )
+
+    # 3a & 3d: top_signal short_capitulation
+    if "short_capitulation" in top_tags:
+        if not top_has_liq:
+            faults.append(
+                {
+                    "category": "tags_mismatch",
+                    "location": "tags.top_signal",
+                    "detail": "见顶段无爆仓数据，禁止选用 short_capitulation",
+                }
+            )
+        else:
+            top_shares: list[float] = []
+            if (
+                top_phase is not None
+                and top_phase.get("short_liq_vol_pct") is not None
+            ):
+                top_shares.append(float(top_phase["short_liq_vol_pct"]))
+            if s2t_has_liq and s2t.get("short_liq_vol_pct") is not None:
+                top_shares.append(float(s2t["short_liq_vol_pct"]))
+            best_top = max(top_shares) if top_shares else 0.0
+            if best_top < MIN_LIQ_VOL_SHARE_PCT:
+                faults.append(
+                    {
+                        "category": "tags_mismatch",
+                        "location": "tags.top_signal",
+                        "detail": (
+                            f"见顶段空头爆仓占成交仅 {best_top:.2f}% "
+                            f"（< {MIN_LIQ_VOL_SHARE_PCT:.0f}%），"
+                            "禁止选用 short_capitulation"
+                        ),
+                    }
+                )
+
+    # 3c: long_crowding_exhaustion requires max funding > 0.005% neutral clamp
+    if "long_crowding_exhaustion" in top_tags:
+        max_fr = (lc.get("max_funding_pct") or {}).get("value")
+        if max_fr is None or round(float(max_fr), 4) <= NEUTRAL_FUNDING_CLAMP_PCT:
+            faults.append(
+                {
+                    "category": "tags_mismatch",
+                    "location": "tags.top_signal",
+                    "detail": (
+                        f"周期最高资金费率 {max_fr}% 未超过 0.005% 中性值，"
+                        "禁止选用 long_crowding_exhaustion"
+                    ),
+                }
+            )
+
+    # 3a & 3d: fall_driver liq/squeeze tags
+    for t in ("long_liq_cascade", "squeeze_bounce_bleed"):
+        if t not in fall_tags:
+            continue
+        if not t2l_has_liq:
+            faults.append(
+                {
+                    "category": "tags_mismatch",
+                    "location": "tags.fall_driver",
+                    "detail": f"下跌段无爆仓数据，禁止选用 {t}",
+                }
+            )
+        elif t == "long_liq_cascade":
+            fall_share = (
+                float(t2l["long_liq_vol_pct"])
+                if t2l.get("long_liq_vol_pct") is not None
+                else 0.0
+            )
+            if fall_share < MIN_LIQ_VOL_SHARE_PCT:
+                faults.append(
+                    {
+                        "category": "tags_mismatch",
+                        "location": "tags.fall_driver",
+                        "detail": (
+                            f"下跌段多头爆仓占成交仅 {fall_share:.2f}% "
+                            f"（< {MIN_LIQ_VOL_SHARE_PCT:.0f}%），"
+                            "禁止选用 long_liq_cascade"
+                        ),
+                    }
+                )
+
+    return faults
 
 
 def lint_report(
@@ -608,24 +853,27 @@ def lint_report(
                     "detail": f"无效 crowd_pattern 标签 {cp!r}",
                 }
             )
+        faults.extend(_lint_tags_against_pack(pack, tags))
 
     # 4) Data quality disclosure check
     dq = set(pack.get("data_quality") or ())
     gaps_note = str(report.get("data_gaps_note") or "")
-    if "no_liq" in dq and "爆仓" not in gaps_note:
+    has_liq_gap = "no_liq" in dq or any(x.startswith("no_liq_before:") for x in dq)
+    has_book_gap = "no_book" in dq or any(x.startswith("no_book_before:") for x in dq)
+    if has_liq_gap and "爆仓" not in gaps_note:
         faults.append(
             {
                 "category": "other",
                 "location": "data_gaps_note",
-                "detail": "数据包标记 no_liq，但 data_gaps_note 未披露爆仓数据缺失",
+                "detail": "数据包标记爆仓缺失，但 data_gaps_note 未披露爆仓数据缺失",
             }
         )
-    if "no_book" in dq and "盘口" not in gaps_note:
+    if has_book_gap and "盘口" not in gaps_note:
         faults.append(
             {
                 "category": "other",
                 "location": "data_gaps_note",
-                "detail": "数据包标记 no_book，但 data_gaps_note 未披露盘口缺失",
+                "detail": "数据包标记盘口缺失，但 data_gaps_note 未披露盘口缺失",
             }
         )
     if (
@@ -649,7 +897,7 @@ def lint_report(
             }
         )
 
-    # 5) Collect all prose texts & verify forbidden phrases + numbers vs pack
+    # 5) Collect all prose texts & verify meta-talk, forbidden phrases, numbers
     text_entries: list[tuple[str, str]] = [("one_liner", str(report["one_liner"]))]
     if isinstance(rep_phases, list):
         for p_rep in rep_phases:
@@ -663,8 +911,11 @@ def lint_report(
                 if isinstance(ev, Mapping) and ev.get("value"):
                     text_entries.append((f"{pid}.evidence[{idx}]", str(ev["value"])))
     for idx, anom in enumerate(report.get("anomalies") or ()):
-        if isinstance(anom, Mapping) and anom.get("summary"):
-            text_entries.append((f"anomalies[{idx}]", str(anom["summary"])))
+        if isinstance(anom, Mapping):
+            if anom.get("metric"):
+                text_entries.append((f"anomalies[{idx}].metric", str(anom["metric"])))
+            if anom.get("summary"):
+                text_entries.append((f"anomalies[{idx}]", str(anom["summary"])))
     for idx, w in enumerate(report.get("watch") or ()):
         if w:
             text_entries.append((f"watch[{idx}]", str(w)))
@@ -672,8 +923,25 @@ def lint_report(
         if h:
             text_entries.append((f"hypotheses[{idx}]", str(h)))
 
+    # Meta-talk forbidden in EVERY report text field (including data_gaps_note)
+    all_meta_entries = [*text_entries, ("data_gaps_note", gaps_note)]
+    for loc, txt in all_meta_entries:
+        for meta_phrase in _META_TALK_PHRASES:
+            if meta_phrase in txt:
+                faults.append(
+                    {
+                        "category": "other",
+                        "location": loc,
+                        "detail": f"正文不得泄露审稿过程（包含「{meta_phrase}」）",
+                    }
+                )
+
     pack_nums = _collect_pack_numbers(pack)
+    pack_by_id = {str(p["id"]): p for p in pack_phases}
+    gaps = pack.get("data_gaps") or {}
     is_light = pack.get("mode") == "light"
+    cycle_has_liq = (not is_light) and bool(gaps.get("has_liq"))
+    cycle_has_book = (not is_light) and bool(gaps.get("has_book"))
 
     for loc, txt in text_entries:
         for phrase, cat in _FORBIDDEN_PHRASES:
@@ -685,31 +953,44 @@ def lint_report(
                         "detail": f"包含禁用表述「{phrase}」",
                     }
                 )
-        if (
-            is_light
-            and not loc.startswith("hypotheses")
-            and _LIGHT_LIQ_BOOK_NUM_RE.search(txt)
-        ):
-            faults.append(
-                {
-                    "category": "liq_overclaim",
-                    "location": loc,
-                    "detail": "light 模式无爆仓/盘口数据，不得引用爆仓或盘口数值",
-                }
-            )
         if not loc.startswith("hypotheses"):
-            unmatched = _extract_unmatched_numbers(txt, pack_nums)
-            if unmatched:
+            phase_id = loc.split(".", 1)[0]
+            p_pack = pack_by_id.get(phase_id)
+            loc_has_liq = (not is_light) and (
+                _phase_has_liq(p_pack) if p_pack is not None else cycle_has_liq
+            )
+            loc_has_book = (not is_light) and (
+                _phase_has_book(p_pack) if p_pack is not None else cycle_has_book
+            )
+            if not loc_has_liq and _LIQ_NUM_RE.search(txt):
                 faults.append(
                     {
-                        "category": "number_mismatch",
+                        "category": "liq_overclaim",
                         "location": loc,
-                        "detail": (
-                            "以下数字未在数据包中找到对应值："
-                            + ", ".join(unmatched[:6])
-                        ),
+                        "detail": "该阶段无爆仓数据，不得引用爆仓数值",
                     }
                 )
+            if not loc_has_book and _BOOK_NUM_RE.search(txt):
+                faults.append(
+                    {
+                        "category": "liq_overclaim",
+                        "location": loc,
+                        "detail": "该阶段无盘口深度数据，不得引用盘口深度数值",
+                    }
+                )
+            if not loc.endswith(".metric"):
+                unmatched = _extract_unmatched_numbers(txt, pack_nums)
+                if unmatched:
+                    faults.append(
+                        {
+                            "category": "number_mismatch",
+                            "location": loc,
+                            "detail": (
+                                "以下数字未在数据包中找到对应值："
+                                + ", ".join(unmatched[:6])
+                            ),
+                        }
+                    )
 
     return faults
 
@@ -976,6 +1257,7 @@ WITH eligible AS (
         r.id AS report_id,
         r.version AS report_version,
         r.status AS report_status,
+        r.pack AS report_pack,
         r.rewrite_count,
         r.attempts AS report_attempts,
         r.audit AS report_audit,
@@ -1204,7 +1486,16 @@ async def export_report_tasks(
                     backlog_used += 1
 
                 cycle = dict(row)
-                pack = await build_cycle_report_pack(conn, cycle, now=now_utc)
+                is_rewrite = bool(row["is_rewrite"])
+                stored_pack = _decode_json(row["report_pack"]) if is_rewrite else None
+                if (
+                    is_rewrite
+                    and isinstance(stored_pack, Mapping)
+                    and stored_pack.get("phases")
+                ):
+                    pack = dict(stored_pack)
+                else:
+                    pack = await build_cycle_report_pack(conn, cycle, now=now_utc)
                 prior_audit = _decode_json(row["report_audit"]) or {}
                 prior_faults = (
                     list(prior_audit.get("faults") or ())

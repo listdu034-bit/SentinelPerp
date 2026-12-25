@@ -16,7 +16,7 @@ from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from backend.binance.features import LIVE_HOURLY_START, is_pre_live_cycle
+from backend.binance.features import LIVE_HOURLY_START
 from backend.features.hourly import HOUR
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
@@ -27,7 +27,7 @@ OI_FLIP_MIN_PCT = 0.05
 BIG_HOUR_MOVE_PCT = 0.15
 MAJOR_OI_SWING_PCT = 10.0
 MAX_PHASES = 16
-PACK_VERSION = 1
+PACK_VERSION = 2
 
 PACK_FACTS: tuple[str, ...] = (
     "0.005%/4h (=0.01%/8h) 资金费率是币安中性默认值（溢价消失、合约价贴近现货），"
@@ -140,7 +140,7 @@ SELECT
         THEN oi_usd / close
         ELSE NULL
     END AS oi_coin,
-    funding_avg AS funding_rate,
+    coalesce(funding_last, funding_avg) AS funding_rate,
     NULL::int AS funding_interval_hours,
     account_ls_last AS account_ls,
     top_position_ls_last AS top_position_ls,
@@ -242,8 +242,9 @@ LEFT JOIN LATERAL (
         max(fh.volume_usd) FILTER (
             WHERE fh.volume_usd >= 0 AND fh.volume_usd < 'Infinity'
         ) AS peak_vol,
-        max(fh.funding_avg * 100.0) FILTER (
-            WHERE fh.funding_avg IS NOT NULL AND abs(fh.funding_avg) < 'Infinity'
+        max(coalesce(fh.funding_last, fh.funding_avg) * 100.0) FILTER (
+            WHERE coalesce(fh.funding_last, fh.funding_avg) IS NOT NULL
+              AND abs(coalesce(fh.funding_last, fh.funding_avg)) < 'Infinity'
         ) AS max_fr_pct
     FROM feature_hourly fh
     WHERE fh.symbol = r.symbol
@@ -765,12 +766,19 @@ def _summarize_phase(
     if include_liq_book:
         liq_rows = [r for r in seg if r["liq_minutes"] > 0]
         if liq_rows:
-            lliq_sum = sum(float(r["long_liq_usd"] or 0.0) for r in liq_rows) / 1e3
-            sliq_sum = sum(float(r["short_liq_usd"] or 0.0) for r in liq_rows) / 1e3
+            lliq_usd = sum(float(r["long_liq_usd"] or 0.0) for r in liq_rows)
+            sliq_usd = sum(float(r["short_liq_usd"] or 0.0) for r in liq_rows)
+            liq_vol_usd = sum(float(r["volume_usd"]) for r in liq_rows)
             max_s = max(liq_rows, key=lambda r: float(r["short_liq_usd"] or 0.0))
             max_l = max(liq_rows, key=lambda r: float(r["long_liq_usd"] or 0.0))
-            phase["long_liq_k"] = round(lliq_sum, 1)
-            phase["short_liq_k"] = round(sliq_sum, 1)
+            phase["long_liq_k"] = round(lliq_usd / 1e3, 1)
+            phase["short_liq_k"] = round(sliq_usd / 1e3, 1)
+            phase["long_liq_vol_pct"] = (
+                round(lliq_usd / liq_vol_usd * 100.0, 2) if liq_vol_usd > 0 else None
+            )
+            phase["short_liq_vol_pct"] = (
+                round(sliq_usd / liq_vol_usd * 100.0, 2) if liq_vol_usd > 0 else None
+            )
             phase["max_short_liq_k"] = round(
                 float(max_s["short_liq_usd"] or 0.0) / 1e3, 1
             )
@@ -782,6 +790,8 @@ def _summarize_phase(
         else:
             phase["long_liq_k"] = None
             phase["short_liq_k"] = None
+            phase["long_liq_vol_pct"] = None
+            phase["short_liq_vol_pct"] = None
             phase["max_short_liq_k"] = None
             phase["max_short_liq_at"] = None
             phase["max_long_liq_k"] = None
@@ -813,29 +823,69 @@ def _rank_metric(
     *,
     higher_is_more_extreme: bool,
 ) -> dict[str, Any]:
-    """Compute percentile rank & count of more-extreme cycles in cohort."""
-    valid = [float(v) for v in cohort_values if v is not None and math.isfinite(v)]
-    if value is None or not math.isfinite(value) or not valid:
+    """Compute tie-safe midpoint percentile rank & more-extreme count in cohort."""
+    valid_r = [
+        round(float(v), 4)
+        for v in cohort_values
+        if v is not None and math.isfinite(float(v))
+    ]
+    if value is None or not math.isfinite(value) or not valid_r:
         return {
             "value": _round_opt(value, 4),
-            "cohort_n": len(valid),
-            "median": _round_opt(median(valid) if valid else None, 4),
+            "cohort_n": len(valid_r),
+            "median": _round_opt(median(valid_r) if valid_r else None, 4),
             "more_extreme_count": None,
             "percentile": None,
         }
+    val_r = round(float(value), 4)
     if higher_is_more_extreme:
-        more_extreme = sum(1 for v in valid if v > value)
-        pct = sum(1 for v in valid if v <= value) / len(valid) * 100.0
+        more_extreme = sum(1 for v in valid_r if v > val_r)
+        less_extreme = sum(1 for v in valid_r if v < val_r)
     else:
-        more_extreme = sum(1 for v in valid if v < value)
-        pct = sum(1 for v in valid if v >= value) / len(valid) * 100.0
+        more_extreme = sum(1 for v in valid_r if v < val_r)
+        less_extreme = sum(1 for v in valid_r if v > val_r)
+    eq = sum(1 for v in valid_r if v == val_r)
+    pct = (less_extreme + 0.5 * eq) / len(valid_r) * 100.0
     return {
-        "value": round(value, 4),
-        "cohort_n": len(valid),
-        "median": round(median(valid), 4),
+        "value": val_r,
+        "cohort_n": len(valid_r),
+        "median": round(median(valid_r), 4),
         "more_extreme_count": more_extreme,
         "percentile": round(pct, 1),
     }
+
+
+def _plain_metric_label(metric_key: str, entry: Mapping[str, Any]) -> str:
+    """Format a plain Chinese label for ratio/level library-comparison metrics."""
+    val = entry.get("value")
+    med = entry.get("median")
+    if metric_key == "peak_oi_coin_vs_pre_start":
+        if val is None:
+            return "峰值持仓(币)相对起涨前倍数：无"
+        med_s = f"（库中位 {med:.2f} 倍）" if med is not None else ""
+        return f"峰值持仓(币)达到起涨前的 {val:.2f} 倍{med_s}"
+    if metric_key == "min_account_ls_vs_start":
+        if val is None:
+            return "最低账户多空比相对起点：无"
+        pct = round(val * 100.0)
+        med_s = f"（库中位 {round(med * 100.0)}%）" if med is not None else ""
+        return f"最低账户多空比只有起点的 {pct}%{med_s}"
+    if metric_key == "min_top_position_ls":
+        if val is None:
+            return "最低大户持仓比：无"
+        med_s = f"（库中位 {med:.3f}）" if med is not None else ""
+        return f"最低大户持仓比 {val:.3f}{med_s}"
+    if metric_key == "peak_volume_vs_prior_7d_mean":
+        if val is None:
+            return "峰值小时成交相对前7日均值：无"
+        med_s = f"（库中位 {med:.1f} 倍）" if med is not None else ""
+        return f"峰值小时成交达到前7日均值的 {val:.1f} 倍{med_s}"
+    if metric_key == "max_funding_pct":
+        if val is None:
+            return "周期最高资金费率：无"
+        med_s = f"（库中位 {med:.4f}%）" if med is not None else ""
+        return f"周期最高资金费率 {val:.4f}%{med_s}"
+    return metric_key
 
 
 def _compute_library_comparison(
@@ -869,34 +919,27 @@ def _compute_library_comparison(
         if fr_max is not None:
             max_fr_vals.append(fr_max)
 
-    return {
-        "reviewed_count": len(cohort_rows),
-        "peak_oi_coin_vs_pre_start": _rank_metric(
-            cycle_metrics.get("peak_oi_coin_vs_pre_start"),
-            oi_ratios,
-            higher_is_more_extreme=True,
-        ),
-        "min_account_ls_vs_start": _rank_metric(
-            cycle_metrics.get("min_account_ls_vs_start"),
-            acc_ratios,
-            higher_is_more_extreme=False,
-        ),
-        "min_top_position_ls": _rank_metric(
-            cycle_metrics.get("min_top_position_ls"),
-            min_tpos_vals,
-            higher_is_more_extreme=False,
-        ),
-        "peak_volume_vs_prior_7d_mean": _rank_metric(
-            cycle_metrics.get("peak_volume_vs_prior_7d_mean"),
-            vol_ratios,
-            higher_is_more_extreme=True,
-        ),
-        "max_funding_pct": _rank_metric(
-            cycle_metrics.get("max_funding_pct"),
-            max_fr_vals,
-            higher_is_more_extreme=True,
-        ),
-    }
+    specs = (
+        ("peak_oi_coin_vs_pre_start", oi_ratios, True),
+        ("min_account_ls_vs_start", acc_ratios, False),
+        ("min_top_position_ls", min_tpos_vals, False),
+        ("peak_volume_vs_prior_7d_mean", vol_ratios, True),
+        ("max_funding_pct", max_fr_vals, True),
+    )
+    out: dict[str, Any] = {"reviewed_count": len(cohort_rows)}
+    for key, cohort_vals, higher in specs:
+        entry = _rank_metric(
+            cycle_metrics.get(key),
+            cohort_vals,
+            higher_is_more_extreme=higher,
+        )
+        if key == "min_account_ls_vs_start" and entry["value"] is not None:
+            entry["pct_of_start"] = round(float(entry["value"]) * 100.0, 1)
+            if entry["median"] is not None:
+                entry["median_pct_of_start"] = round(float(entry["median"]) * 100.0, 1)
+        entry["plain_label"] = _plain_metric_label(key, entry)
+        out[key] = entry
+    return out
 
 
 def _collect_major_events(
@@ -973,28 +1016,47 @@ def build_cycle_report_pack_from_rows(
     top_at = _as_utc(cycle.get("top_at") or cycle["extreme_at"])
     end_at = _as_utc(cycle["end_at"]) if cycle.get("end_at") is not None else None
 
-    # Data quality flags (code-assigned, exact vocabulary)
+    # Data quality flags (code-assigned, per-hour liq/book availability)
     data_quality: list[str] = ["full_1m" if has_1m else "hourly_only"]
-    cycle_rows = [r for r in rows if r["hour"] >= start_at] or rows
+    cycle_rows = [
+        r
+        for r in rows
+        if r["hour"] >= start_at and (end_at is None or r["hour"] <= end_at)
+    ] or rows
     liq_present = [r for r in cycle_rows if r["liq_minutes"] > 0]
     book_present = [
         r
         for r in cycle_rows
         if r["bid_depth_10bps_usd"] is not None or r["ask_depth_10bps_usd"] is not None
     ]
-    liq_first_bj = liq_present[0]["bj"] if liq_present else None
-    book_first_bj = book_present[0]["bj"] if book_present else None
+    liq_window = [r for r in rows if r["liq_minutes"] > 0]
+    book_window = [
+        r
+        for r in rows
+        if r["bid_depth_10bps_usd"] is not None or r["ask_depth_10bps_usd"] is not None
+    ]
+    liq_first_bj = liq_window[0]["bj"] if liq_window else None
+    book_first_bj = book_window[0]["bj"] if book_window else None
+    liq_partial = bool(liq_present) and (
+        len(liq_present) < len(cycle_rows) or len(liq_window) < len(rows)
+    )
+    book_partial = bool(book_present) and (
+        len(book_present) < len(cycle_rows) or len(book_window) < len(rows)
+    )
 
-    if not liq_present or len(liq_present) < len(cycle_rows):
+    if not liq_present:
         data_quality.append("no_liq")
-    if not book_present or len(book_present) < len(cycle_rows):
+    elif liq_partial and liq_first_bj is not None:
+        data_quality.append(f"no_liq_before:{liq_first_bj}")
+    if not book_present:
         data_quality.append("no_book")
+    elif book_partial and book_first_bj is not None:
+        data_quality.append(f"no_book_before:{book_first_bj}")
     if not has_tacc:
         data_quality.append("no_tacc")
 
-    light_mode = is_pre_live_cycle(start_at, venue="binance") or (
-        not liq_present and not book_present
-    )
+    # Keep mode='light' only when the cycle has NO liq AND NO book at all
+    light_mode = not liq_present and not book_present
     mode = "light" if light_mode else "full"
     include_liq_book = mode == "full"
 
@@ -1094,6 +1156,12 @@ def build_cycle_report_pack_from_rows(
         else None
     )
 
+    top_liq_rows = [r for r in top_rows if r["liq_minutes"] > 0]
+    top_book_rows = [
+        r
+        for r in top_rows
+        if r["bid_depth_10bps_usd"] is not None or r["ask_depth_10bps_usd"] is not None
+    ]
     start_to_top: dict[str, Any] = {
         "start_bj": _fmt_bj(start_at),
         "top_bj": _fmt_bj(top_at),
@@ -1113,14 +1181,27 @@ def build_cycle_report_pack_from_rows(
         ),
         "vol_sum_m": round(sum(float(r["volume_usd"]) for r in top_rows) / 1e6, 2),
         "delta_sum_m": round(sum(float(r["delta_usd"]) for r in top_rows) / 1e6, 2),
+        "has_liq": bool(top_liq_rows),
+        "has_book": bool(top_book_rows),
     }
     if include_liq_book:
-        start_to_top["short_liq_k"] = round(
-            sum(float(r["short_liq_usd"] or 0.0) for r in top_rows) / 1e3, 1
-        )
-        start_to_top["long_liq_k"] = round(
-            sum(float(r["long_liq_usd"] or 0.0) for r in top_rows) / 1e3, 1
-        )
+        if top_liq_rows:
+            s2t_sliq = sum(float(r["short_liq_usd"] or 0.0) for r in top_liq_rows)
+            s2t_lliq = sum(float(r["long_liq_usd"] or 0.0) for r in top_liq_rows)
+            s2t_lvol = sum(float(r["volume_usd"]) for r in top_liq_rows)
+            start_to_top["short_liq_k"] = round(s2t_sliq / 1e3, 1)
+            start_to_top["long_liq_k"] = round(s2t_lliq / 1e3, 1)
+            start_to_top["short_liq_vol_pct"] = (
+                round(s2t_sliq / s2t_lvol * 100.0, 2) if s2t_lvol > 0 else None
+            )
+            start_to_top["long_liq_vol_pct"] = (
+                round(s2t_lliq / s2t_lvol * 100.0, 2) if s2t_lvol > 0 else None
+            )
+        else:
+            start_to_top["short_liq_k"] = None
+            start_to_top["long_liq_k"] = None
+            start_to_top["short_liq_vol_pct"] = None
+            start_to_top["long_liq_vol_pct"] = None
 
     post_top_oic_end = (
         next(
@@ -1135,6 +1216,12 @@ def build_cycle_report_pack_from_rows(
         else None
     )
     post_top_px_end = float(post_top_rows[-1]["close"]) if post_top_rows else None
+    post_liq_rows = [r for r in post_top_rows if r["liq_minutes"] > 0]
+    post_book_rows = [
+        r
+        for r in post_top_rows
+        if r["bid_depth_10bps_usd"] is not None or r["ask_depth_10bps_usd"] is not None
+    ]
     top_to_latest: dict[str, Any] = {
         "top_bj": _fmt_bj(top_at),
         "end_bj": _fmt_bj(post_top_rows[-1]["hour"], end_of_hour=True)
@@ -1164,14 +1251,27 @@ def build_cycle_report_pack_from_rows(
         "delta_sum_m": round(
             sum(float(r["delta_usd"]) for r in post_top_rows) / 1e6, 2
         ),
+        "has_liq": bool(post_liq_rows),
+        "has_book": bool(post_book_rows),
     }
     if include_liq_book:
-        top_to_latest["short_liq_k"] = round(
-            sum(float(r["short_liq_usd"] or 0.0) for r in post_top_rows) / 1e3, 1
-        )
-        top_to_latest["long_liq_k"] = round(
-            sum(float(r["long_liq_usd"] or 0.0) for r in post_top_rows) / 1e3, 1
-        )
+        if post_liq_rows:
+            t2l_sliq = sum(float(r["short_liq_usd"] or 0.0) for r in post_liq_rows)
+            t2l_lliq = sum(float(r["long_liq_usd"] or 0.0) for r in post_liq_rows)
+            t2l_lvol = sum(float(r["volume_usd"]) for r in post_liq_rows)
+            top_to_latest["short_liq_k"] = round(t2l_sliq / 1e3, 1)
+            top_to_latest["long_liq_k"] = round(t2l_lliq / 1e3, 1)
+            top_to_latest["short_liq_vol_pct"] = (
+                round(t2l_sliq / t2l_lvol * 100.0, 2) if t2l_lvol > 0 else None
+            )
+            top_to_latest["long_liq_vol_pct"] = (
+                round(t2l_lliq / t2l_lvol * 100.0, 2) if t2l_lvol > 0 else None
+            )
+        else:
+            top_to_latest["short_liq_k"] = None
+            top_to_latest["long_liq_k"] = None
+            top_to_latest["short_liq_vol_pct"] = None
+            top_to_latest["long_liq_vol_pct"] = None
 
     latest_oic = (
         float(latest_row["oi_coin"])
@@ -1276,6 +1376,12 @@ def build_cycle_report_pack_from_rows(
             )
         hourly_compact.append(item)
 
+    max_hi_row = max(cycle_rows, key=lambda r: float(r["high"])) if cycle_rows else None
+    cycle_max_high = (
+        round(float(max_hi_row["high"]), p_digits) if max_hi_row is not None else None
+    )
+    cycle_max_high_at = max_hi_row["bj"] if max_hi_row is not None else None
+
     return {
         "pack_version": PACK_VERSION,
         "cycle_id": int(cycle["id"]),
@@ -1296,16 +1402,25 @@ def build_cycle_report_pack_from_rows(
             "cycle_start_bj": _fmt_bj(start_at),
             "cycle_top_bj": _fmt_bj(top_at),
             "cycle_end_bj": _fmt_bj(end_at) if end_at is not None else None,
+            "cycle_max_high": cycle_max_high,
+            "cycle_max_high_at": cycle_max_high_at,
+            "cycle_high_exceeds_top": (
+                bool(
+                    cycle_max_high is not None
+                    and top_price > 0
+                    and cycle_max_high > top_price * 1.005
+                )
+            ),
         },
         "data_quality": data_quality,
         "data_gaps": {
             "has_1m": has_1m,
             "has_liq": bool(liq_present),
             "liq_first_at_bj": liq_first_bj,
-            "liq_partial": bool(liq_present) and len(liq_present) < len(cycle_rows),
+            "liq_partial": liq_partial,
             "has_book": bool(book_present),
             "book_first_at_bj": book_first_bj,
-            "book_partial": bool(book_present) and len(book_present) < len(cycle_rows),
+            "book_partial": book_partial,
             "has_top_account_ls": has_tacc,
             "pre_live_cutoff_utc": LIVE_HOURLY_START.isoformat(),
         },
@@ -1441,6 +1556,12 @@ def format_pack_for_prompt(pack: Mapping[str, Any]) -> str:
     if not gaps.get("has_top_account_ls"):
         gap_parts.append("无大户账户多空比（top_account_ls）")
     gap_parts.append("无现货数据和新闻")
+    if win.get("cycle_high_exceeds_top"):
+        lines.append(
+            f"注意：周期内最高小时插针价 {win['cycle_max_high']}"
+            f"（{win['cycle_max_high_at']}）高于记录的见顶价 "
+            f"{pack['aggregates']['start_to_top']['price_top']}，报告必须说明。"
+        )
     lines.append("数据缺口：" + "；".join(gap_parts))
 
     lines.append("\n## 硬事实（必须遵守）")
@@ -1466,32 +1587,46 @@ def format_pack_for_prompt(pack: Mapping[str, Any]) -> str:
     s2t_oi_t = _fmt_num(s2t["oi_coin_top"], unit)
     s2t_oi_chg = _fmt_num(s2t["oi_coin_chg_pct"], "%")
     s2t_oi_ratio = _fmt_num(s2t["oi_coin_peak_ratio"], "x")
+    s2t_liq_note = ""
+    if mode == "full":
+        if s2t.get("short_liq_k") is not None:
+            s_pct = _fmt_num(s2t.get("short_liq_vol_pct"), "%")
+            l_pct = _fmt_num(s2t.get("long_liq_vol_pct"), "%")
+            s2t_liq_note = (
+                f"，空爆 {s2t['short_liq_k']}k（占成交 {s_pct}）"
+                f" / 多爆 {s2t['long_liq_k']}k（占成交 {l_pct}）"
+            )
+        else:
+            s2t_liq_note = "，本段无爆仓数据"
     lines.append(
         f"- 起涨→见顶（{s2t['start_bj']}→{s2t['top_bj']}）："
         f"价格 {s2t['price_start']}→{s2t['price_top']} ({s2t_px_chg})；"
         f"持仓(币) {s2t_oi_s}→{s2t_oi_t} ({s2t_oi_chg}，峰值倍数 {s2t_oi_ratio})；"
         f"成交 {s2t['vol_sum_m']}M，主动净买 {s2t['delta_sum_m']:+.2f}M"
-        + (
-            f"，空爆 {s2t['short_liq_k']}k / 多爆 {s2t['long_liq_k']}k"
-            if "short_liq_k" in s2t
-            else ""
-        )
+        + s2t_liq_note
     )
     t2l_px_e = _fmt_num(t2l["price_end"])
     t2l_px_chg = _fmt_num(t2l["price_chg_pct"], "%")
     t2l_oi_t = _fmt_num(t2l["oi_coin_top"], unit)
     t2l_oi_e = _fmt_num(t2l["oi_coin_end"], unit)
     t2l_oi_chg = _fmt_num(t2l["oi_coin_chg_pct"], "%")
+    t2l_liq_note = ""
+    if mode == "full":
+        if t2l.get("short_liq_k") is not None:
+            s_pct = _fmt_num(t2l.get("short_liq_vol_pct"), "%")
+            l_pct = _fmt_num(t2l.get("long_liq_vol_pct"), "%")
+            t2l_liq_note = (
+                f"，空爆 {t2l['short_liq_k']}k（占成交 {s_pct}）"
+                f" / 多爆 {t2l['long_liq_k']}k（占成交 {l_pct}）"
+            )
+        else:
+            t2l_liq_note = "，本段无爆仓数据"
     lines.append(
         f"- 见顶→最新/结束（{t2l['top_bj']}→{_fmt_num(t2l['end_bj'])}）："
         f"价格 {t2l['price_top']}→{t2l_px_e} ({t2l_px_chg})；"
         f"持仓(币) {t2l_oi_t}→{t2l_oi_e} ({t2l_oi_chg})；"
         f"成交 {t2l['vol_sum_m']}M，主动净买 {t2l['delta_sum_m']:+.2f}M"
-        + (
-            f"，空爆 {t2l['short_liq_k']}k / 多爆 {t2l['long_liq_k']}k"
-            if "short_liq_k" in t2l
-            else ""
-        )
+        + t2l_liq_note
     )
     cur_vs_s = _fmt_num(cur["vs_start_pct"], "%")
     cur_vs_t = _fmt_num(cur["vs_top_pct"], "%")
@@ -1532,15 +1667,20 @@ def format_pack_for_prompt(pack: Mapping[str, Any]) -> str:
             f"delta {ph['delta_m']:+.2f}M"
         )
         if mode == "full":
-            ms_k = _fmt_num(ph.get("max_short_liq_k"), "k")
-            ms_at = _fmt_num(ph.get("max_short_liq_at"))
-            ml_k = _fmt_num(ph.get("max_long_liq_k"), "k")
-            ml_at = _fmt_num(ph.get("max_long_liq_at"))
-            vol_line += (
-                f" lliq {_fmt_num(ph.get('long_liq_k'), 'k')} "
-                f"sliq {_fmt_num(ph.get('short_liq_k'), 'k')} "
-                f"(max s {ms_k}@{ms_at}, l {ml_k}@{ml_at})"
-            )
+            if ph.get("short_liq_k") is not None:
+                ms_k = _fmt_num(ph.get("max_short_liq_k"), "k")
+                ms_at = _fmt_num(ph.get("max_short_liq_at"))
+                ml_k = _fmt_num(ph.get("max_long_liq_k"), "k")
+                ml_at = _fmt_num(ph.get("max_long_liq_at"))
+                l_pct = _fmt_num(ph.get("long_liq_vol_pct"), "%")
+                s_pct = _fmt_num(ph.get("short_liq_vol_pct"), "%")
+                vol_line += (
+                    f" lliq {ph['long_liq_k']}k({l_pct}) "
+                    f"sliq {ph['short_liq_k']}k({s_pct}) "
+                    f"(max s {ms_k}@{ms_at}, l {ml_k}@{ml_at})"
+                )
+            else:
+                vol_line += " 无爆仓数据"
         lines.append(vol_line)
         acc_min_s = f"{_fmt_num(acc['min'])}@{_fmt_num(acc['min_at'])}"
         lines.append(
@@ -1557,29 +1697,34 @@ def format_pack_for_prompt(pack: Mapping[str, Any]) -> str:
             f"basis {_fmt_num(ph['basis_bps_min'])}..{_fmt_num(ph['basis_bps_max'])}bp"
         )
         if mode == "full":
-            extra += (
-                f" bid10 {_fmt_num(ph.get('bid_depth_10bps_k'), 'k')} "
-                f"ask10 {_fmt_num(ph.get('ask_depth_10bps_k'), 'k')}"
-            )
+            if (
+                ph.get("bid_depth_10bps_k") is not None
+                or ph.get("ask_depth_10bps_k") is not None
+            ):
+                extra += (
+                    f" bid10 {_fmt_num(ph.get('bid_depth_10bps_k'), 'k')} "
+                    f"ask10 {_fmt_num(ph.get('ask_depth_10bps_k'), 'k')}"
+                )
+            else:
+                extra += " 无盘口深度数据"
         lines.append(extra)
 
     lc = pack["library_comparison"]
     reviewed_n = lc["reviewed_count"]
     lines.append(f"\n## 特征库对比（{reviewed_n} 个已审核周期，币本位 oi_coin）")
-    for metric_key, label in (
-        ("peak_oi_coin_vs_pre_start", "峰值持仓(币)/起涨前"),
-        ("min_account_ls_vs_start", "最低账户多空比/起点"),
-        ("min_top_position_ls", "最低大户持仓比"),
-        ("peak_volume_vs_prior_7d_mean", "峰值小时成交/前7日均值"),
-        ("max_funding_pct", "最高资金费率(%)"),
+    for metric_key in (
+        "peak_oi_coin_vs_pre_start",
+        "min_account_ls_vs_start",
+        "min_top_position_ls",
+        "peak_volume_vs_prior_7d_mean",
+        "max_funding_pct",
     ):
         m = lc[metric_key]
+        label = m.get("plain_label") or _plain_metric_label(metric_key, m)
         more_s = _fmt_num(m["more_extreme_count"])
         pct_s = _fmt_num(m["percentile"], "%")
         lines.append(
-            f"- {label}：本周期 {_fmt_num(m['value'])}，"
-            f"库中位 {_fmt_num(m['median'])}（样本 {m['cohort_n']}，"
-            f"更极端 {more_s} 个，分位 {pct_s}）"
+            f"- {label}（样本 {m['cohort_n']}，更极端 {more_s} 个，分位 {pct_s}）"
         )
 
     me = pack["major_events"]
