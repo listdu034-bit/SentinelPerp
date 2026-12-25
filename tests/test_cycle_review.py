@@ -1419,9 +1419,40 @@ async def test_host_claude_helper_command_parsing_and_limit_detection(tmp_path):
     assert helper.is_subscription_limit("HTTP 429 Too many requests") is True
     assert helper.is_subscription_limit("status 429") is True
     assert helper.is_subscription_limit("rate limit exceeded") is True
+    exact_5h = "You've hit your 5-hour limit · resets 12pm (UTC)"
+    assert helper.is_subscription_limit(exact_5h) is True
+    assert helper.is_subscription_limit("You've hit your weekly limit") is True
+    assert helper.is_subscription_limit("plan limit · resets 3pm") is True
     # Bare "429" (e.g. token counts or session IDs) must NOT trigger limit detection!
     assert helper.is_subscription_limit('{"output_tokens": 429, "id": "429"}') is False
     assert helper.is_subscription_limit("normal syntax failure") is False
+
+    # Fake CLI returning the exact 5-hour limit message triggers exit-75 limit_hit
+    fake_5h = tmp_path / "fake_claude_5h.py"
+    fake_5h.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        "print(json.dumps({'is_error': True, 'result': "
+        "\"You've hit your 5-hour limit · resets 12pm (UTC)\"}))\n"
+        "sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    fake_5h.chmod(0o755)
+    outputs_5h, hit_5h = await helper.process_batch(
+        [
+            {
+                "cycle_id": 11,
+                "symbol": "LIM-USDT-SWAP",
+                "system_prompt": "s",
+                "user_prompt": "u",
+            }
+        ],
+        claude_bin=str(fake_5h),
+        parallel=1,
+        timeout=5.0,
+    )
+    assert hit_5h is True
+    assert outputs_5h == []
 
     # Missing binary -> caught as per-item OSError/FileNotFoundError (no crash/strand)
     outputs_missing, hit_missing = await helper.process_batch(

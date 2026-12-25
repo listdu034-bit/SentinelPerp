@@ -402,6 +402,54 @@ SET claimed_until = NULL,
 """
 
 DELETE_CLAIM_SQL = "DELETE FROM library_cycle_review_claims WHERE cycle_id = $1"
+RELEASE_CLAIM_SQL = (
+    "UPDATE library_cycle_review_claims "
+    "SET claimed_until = NULL, updated_at = now() "
+    "WHERE cycle_id = $1"
+)
+
+_SUBSCRIPTION_LIMIT_PATTERNS: tuple[str, ...] = (
+    "usage limit",
+    "rate limit",
+    "hit your limit",
+    "5-hour limit",
+    "weekly limit",
+    "out of extra usage",
+    "quota exceeded",
+    "too many requests",
+    "overloaded",
+    "http 429",
+    "status 429",
+    "error 429",
+    "code 429",
+)
+_SUBSCRIPTION_LIMIT_REGEXES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"hit your\b.{0,40}\blimit", re.IGNORECASE),
+)
+_TEMPFAIL_ERROR_KINDS: frozenset[str] = frozenset(
+    {"rate_limit", "limit", "tempfail", "subscription_limit"}
+)
+
+
+def is_limit_error_text(text: str) -> bool:
+    """Return True if an error string describes a Claude usage/rate limit."""
+    low = text.lower()
+    if any(pat in low for pat in _SUBSCRIPTION_LIMIT_PATTERNS):
+        return True
+    if "resets " in low and "limit" in low:
+        return True
+    return any(rx.search(text) is not None for rx in _SUBSCRIPTION_LIMIT_REGEXES)
+
+
+def is_tempfail_response(item: Mapping[str, Any]) -> bool:
+    """Return True if a worker response item represents a limit/tempfail."""
+    if bool(item.get("rate_limited")) or bool(item.get("tempfail")):
+        return True
+    kind = str(item.get("error_kind") or "").strip().lower()
+    if kind in _TEMPFAIL_ERROR_KINDS:
+        return True
+    err = item.get("error")
+    return isinstance(err, str) and is_limit_error_text(err)
 
 BARS_SQL = """
 SELECT hour, open, high, low, close, volume_usd
@@ -3069,6 +3117,7 @@ async def apply_exported_responses(
     processed = 0
     applied = 0
     requeued = 0
+    tempfail = 0
     skipped = 0
     verdicts: dict[str, int] = {}
     details: list[dict[str, Any]] = []
@@ -3149,6 +3198,21 @@ async def apply_exported_responses(
         stage = str(claim["stage"]) if claim is not None else "initial"
         calls: list[dict[str, Any]] = list(state.get("calls") or [])
         attempt_num = prev_attempts + 1
+
+        if item.get("response") is None and is_tempfail_response(item):
+            err = str(item.get("error") or "rate_limited")[:200]
+            async with _acquire(db) as conn:
+                await conn.execute(RELEASE_CLAIM_SQL, cycle_id)
+            tempfail += 1
+            details.append(
+                {
+                    "cycle_id": cycle_id,
+                    "symbol": cycle["symbol"],
+                    "action": "tempfail",
+                    "error": err,
+                }
+            )
+            continue
 
         if item.get("error") and item.get("response") is None:
             err = str(item["error"])[:200]
@@ -3342,6 +3406,7 @@ async def apply_exported_responses(
         "processed": processed,
         "applied": applied,
         "requeued": requeued,
+        "tempfail": tempfail,
         "skipped": skipped,
         "verdicts": verdicts,
         "details": details,

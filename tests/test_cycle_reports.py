@@ -1703,3 +1703,116 @@ async def test_db_rewrite_reuses_stored_pack_and_feedback_rebuilds(rep_db):
     )
     assert rebuilt_pack["window"]["hours"] > orig_pack["window"]["hours"]
     assert rebuilt_pack["mode"] == "full"
+
+
+async def test_db_limit_tempfail_never_burns_attempts_in_reports_and_reviews(rep_db):
+    """Limit/tempfail responses leave rows pending with attempts unchanged."""
+    from backend.library import cycle_review
+
+    conn, symbols = rep_db
+    sym = f"RPLIM-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.append(sym)
+    t0 = LIVE_HOURLY_START + 24 * HOUR
+    now = t0 + 240 * HOUR
+
+    await _write_1m_hours(conn, sym, t0, range(-4, 16))
+    await _write_hourly_rows(conn, sym, t0, range(-24, 16))
+    cyc = await _insert_reviewed_cycle(conn, sym, start_at=t0)
+    cyc_id = cyc["id"]
+
+    # 1) cycle_reports: seed attempts=2 (one away from MAX_REPORT_ATTEMPTS=3)
+    exported = await export_report_tasks(
+        conn, 2, cycle_ids=[cyc_id], backlog_enabled=False, now=now
+    )
+    assert [t["cycle_id"] for t in exported] == [cyc_id]
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports SET attempts = 2 WHERE cycle_id = $1",
+        cyc_id,
+    )
+
+    exact_msg = "claude_error(rc=1): You've hit your 5-hour limit · resets 12pm (UTC)"
+    res_lim = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": cyc_id,
+                "task_type": "report_write",
+                "error": exact_msg,
+            }
+        ],
+        now=now,
+    )
+    assert res_lim["tempfail"] == 1
+    assert res_lim["failed"] == 0
+    row1 = await conn.fetchrow(
+        "SELECT status, attempts, claimed_until FROM bn.library_cycle_reports "
+        "WHERE cycle_id = $1",
+        cyc_id,
+    )
+    assert row1["status"] == "pending"
+    assert row1["attempts"] == 2
+    assert row1["claimed_until"] is None
+
+    # Explicit tempfail/rate_limited flag on audit stage restores 'written' untouched
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports SET status = 'written', "
+        "claimed_until = $2, attempts = 2 WHERE cycle_id = $1",
+        cyc_id,
+        now + timedelta(minutes=15),
+    )
+    res_aud_lim = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": cyc_id,
+                "task_type": "report_audit",
+                "rate_limited": True,
+                "error": "rate_limited",
+            }
+        ],
+        now=now,
+    )
+    assert res_aud_lim["tempfail"] == 1
+    assert res_aud_lim["failed"] == 0
+    row2 = await conn.fetchrow(
+        "SELECT status, attempts, claimed_until FROM bn.library_cycle_reports "
+        "WHERE cycle_id = $1",
+        cyc_id,
+    )
+    assert row2["status"] == "written"
+    assert row2["attempts"] == 2
+    assert row2["claimed_until"] is None
+
+    # 2) cycle_review: tempfail/limit leaves claim attempts unchanged & writes 0 errors
+    c_rev = await _insert_reviewed_cycle(
+        conn, sym, start_at=t0 + 48 * HOUR, reviewed=False
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_review_claims "
+        "(cycle_id, claimed_until, attempts, stage, state) "
+        "VALUES ($1, $2, 1, 'initial', '{}'::jsonb)",
+        c_rev["id"],
+        now + timedelta(minutes=15),
+    )
+    rev_res = await cycle_review.apply_exported_responses(
+        conn,
+        [{"cycle_id": c_rev["id"], "error": exact_msg}],
+        now=now,
+    )
+    assert rev_res["tempfail"] == 1
+    assert rev_res["applied"] == 0
+    assert rev_res["verdicts"] == {}
+    cl = await conn.fetchrow(
+        "SELECT attempts, claimed_until FROM bn.library_cycle_review_claims "
+        "WHERE cycle_id = $1",
+        c_rev["id"],
+    )
+    assert cl["attempts"] == 1
+    assert cl["claimed_until"] is None
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_reviews WHERE cycle_id = $1",
+            c_rev["id"],
+        )
+        == 0
+    )
