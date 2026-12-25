@@ -1,0 +1,17 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_live_risk_settings.sql:8: NOTICE:  column "long_leverage" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_risk_settings.sql:8: NOTICE:  column "short_leverage" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_risk_settings.sql:8: NOTICE:  column "cooldown_hours" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+UPDATE 1
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+COMMIT

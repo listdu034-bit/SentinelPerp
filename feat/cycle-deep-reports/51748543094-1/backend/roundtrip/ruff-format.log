@@ -1,0 +1,80 @@
+unformatted: File would be reformatted
+    --> backend/library/cycle_report_pack.py:699:33
+     |
+698  |             "unit": oi_unit,
+     -             "start": _round_opt(
+     -                 prev_oic / oi_div if prev_oic is not None else None, 2
+     -             ),
+699  +             "start": _round_opt(prev_oic / oi_div if prev_oic is not None else None, 2),
+700  |             "end": _round_opt(end_oic / oi_div if end_oic is not None else None, 2),
+--------------------------------------------------------------------------------
+1128 |         else None
+     -     )
+     -     post_top_px_end = (
+     -         float(post_top_rows[-1]["close"]) if post_top_rows else None
+1129 |     )
+1130 +     post_top_px_end = float(post_top_rows[-1]["close"]) if post_top_rows else None
+1131 |     top_to_latest: dict[str, Any] = {
+--------------------------------------------------------------------------------
+1502 |     lines.append(
+     -         "\n## 逐段汇总（时间严格连续，写报告必须逐段一一对应，"
+     -         "不得合并、拆分或跳段）"
+1503 +         "\n## 逐段汇总（时间严格连续，写报告必须逐段一一对应，不得合并、拆分或跳段）"
+1504 |     )
+--------------------------------------------------------------------------------
+1562 |     lines.append(
+     -         f"\n## 特征库对比（共 {lc['reviewed_count']} 个已审核周期，"
+     -         "均用币本位 oi_coin）"
+1563 +         f"\n## 特征库对比（共 {lc['reviewed_count']} 个已审核周期，均用币本位 oi_coin）"
+1564 |     )
+     |
+
+unformatted: File would be reformatted
+    --> backend/library/cycle_reports.py:459:32
+     |
+458  |
+     - def _extract_unmatched_numbers(
+     -     text: str, pack_nums: Sequence[float]
+     - ) -> list[str]:
+459  + def _extract_unmatched_numbers(text: str, pack_nums: Sequence[float]) -> list[str]:
+460  |     cleaned = _TIMESTAMP_RE.sub(" ", text)
+--------------------------------------------------------------------------------
+629  |                 "location": "data_gaps_note",
+     -                 "detail": (
+     -                     "数据包标记 no_book，但 data_gaps_note 未披露盘口深度缺失"
+     -                 ),
+630  +                 "detail": ("数据包标记 no_book，但 data_gaps_note 未披露盘口深度缺失"),
+631  |             }
+--------------------------------------------------------------------------------
+845  |             "用户标记本报告有问题，请在保持所有数字严格来自数据包的前提下"
+     -             "落实用户意见：\n"
+     -             + (wrapped or sanitize_user_note(user_feedback_note))
+846  +             "落实用户意见：\n" + (wrapped or sanitize_user_note(user_feedback_note))
+847  |         )
+848  |     if prior_faults:
+     -         fault_lines = [
+     -             "## 上次复核发现的问题（这是最后一次重写机会，必须逐条修正）"
+     -         ]
+849  +         fault_lines = ["## 上次复核发现的问题（这是最后一次重写机会，必须逐条修正）"]
+850  |         for flt in prior_faults:
+--------------------------------------------------------------------------------
+1482 |                         written += 1
+     -                         details.append(
+     -                             {"cycle_id": cycle_id, "action": "written"}
+     -                         )
+1483 +                         details.append({"cycle_id": cycle_id, "action": "written"})
+1484 |                 elif task_type == "report_audit":
+     |
+
+unformatted: File would be reformatted
+    --> tests/test_cycle_reports.py:1184:35
+     |
+1183 |     assert (
+     -         await export_report_tasks(
+     -             conn, 5, backlog_enabled=True, now=now + 6 * HOUR
+     -         )
+1184 +         await export_report_tasks(conn, 5, backlog_enabled=True, now=now + 6 * HOUR)
+1185 |         == []
+     |
+
+3 files would be reformatted, 338 files already formatted

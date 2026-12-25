@@ -1,0 +1,733 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="5" skipped="0" tests="574" time="197.127" timestamp="2026-12-25T07:37:48.724339+00:00" hostname="runnervmdxvd2"><testcase classname="tests.test_api_logging" name="test_api_startup_logs_integrity_info_access_and_errors" time="4.037" /><testcase classname="tests.test_auth_startup" name="test_production_startup_initializes_auth_and_login" time="0.378" /><testcase classname="tests.test_backfill_basis_obi_integration" name="test_basis_batch_parity_dry_run_guards_and_idempotence" time="0.257" /><testcase classname="tests.test_backfill_basis_obi_integration" name="test_obi_matches_live_selection_and_leaves_earlier_rows_unassessed" time="0.155" /><testcase classname="tests.test_backfill_basis_obi_integration" name="test_concurrent_live_winner_is_never_overwritten" time="0.185" /><testcase classname="tests.test_backfill_basis_obi_integration" name="test_held_lock_retries_three_times_then_rolls_back_whole_batch" time="8.165" /><testcase classname="tests.test_backfill_basis_obi_integration" name="test_later_obi_dry_run_reports_populated_rows_identical" time="0.172" /><testcase classname="tests.test_backfill_feature_hourly" name="test_ci_does_not_execute_the_feature_hourly_backfill" time="0.000" /><testcase classname="tests.test_backfill_feature_hourly" name="test_window_stops_at_the_current_hour_and_chunks_by_utc_day" time="0.000" /><testcase classname="tests.test_backfill_feature_hourly" name="test_arguments_default_to_dry_run_and_reject_partial_hours" time="0.002" /><testcase classname="tests.test_backfill_feature_hourly" name="test_dry_run_writes_nothing_and_apply_is_idempotent" time="0.001" /><testcase classname="tests.test_backfill_feature_hourly" name="test_start_and_end_limit_the_chunks" time="0.001" /><testcase classname="tests.test_basis_migration" name="test_basis_ddl_online_compressed_metadata_rollback_and_old_api" time="2.728" /><testcase classname="tests.test_bn_features_loader" name="test_okx_default_calculate_features_bit_identical_and_ls_max_age" time="0.001" /><testcase classname="tests.test_bn_features_loader" name="test_ratio_tier_since_grace_window_and_null_fallback" time="0.001" /><testcase classname="tests.test_bn_features_loader" name="test_load_minute_selects_and_returns_tier_since" time="0.001" /><testcase classname="tests.test_bn_features_loader" name="test_compute_and_store_minute_explicit_final_flag" time="0.001" /><testcase classname="tests.test_bn_features_loader" name="test_top_account_ls_not_collected_preserves_flags_coverage_quality" time="0.000" /><testcase classname="tests.test_bn_features_loader" name="test_liquidation_side_convention_sell_is_long_buy_is_short" time="0.001" /><testcase classname="tests.test_bn_features_loader" name="test_extra_columns_and_upsert_sql_exclude_okx_columns" time="0.000" /><testcase classname="tests.test_bn_features_loader" name="test_floor_minute_and_ceil_minute" time="0.000" /><testcase classname="tests.test_bn_features_loader" name="test_verify_bn_schema_success_and_failure" time="0.001" /><testcase classname="tests.test_bn_features_loader" name="test_load_minute_validation_and_upsert_empty" time="0.001" /><testcase classname="tests.test_bn_features_proof" name="test_module_has_no_okx_compare_or_binance_collector_imports" time="0.003" /><testcase classname="tests.test_bn_features_proof" name="test_compare_feature_rows_identical_and_revision_count_ignored" time="0.000" /><testcase classname="tests.test_bn_features_proof" name="test_compare_feature_rows_float_tolerance_and_zero_boundary" time="0.000" /><testcase classname="tests.test_bn_features_proof" name="test_compare_feature_rows_detects_none_and_extra_column_diffs[price_close-None-100.0]" time="0.000" /><testcase classname="tests.test_bn_features_proof" name="test_compare_feature_rows_detects_none_and_extra_column_diffs[price_close-100.0-None]" time="0.000" /><testcase classname="tests.test_bn_features_proof" name="test_compare_feature_rows_detects_none_and_extra_column_diffs[trade_status-VALID-MISSING]" time="0.000" /><testcase classname="tests.test_bn_features_proof" name="test_compare_feature_rows_detects_none_and_extra_column_diffs[data_source-live-backfill]" time="0.000" /><testcase classname="tests.test_bn_features_proof" name="test_compare_feature_rows_detects_none_and_extra_column_diffs[data_source-None-live]" time="0.000" /><testcase classname="tests.test_bn_features_proof" name="test_compare_feature_rows_detects_none_and_extra_column_diffs[funding_interval_hours-8-4]" time="0.000" /><testcase classname="tests.test_bn_features_proof" name="test_compare_feature_rows_detects_none_and_extra_column_diffs[funding_interval_hours-None-8]" time="0.000" /><testcase classname="tests.test_bn_features_proof" name="test_audit_floor_handles_fresh_deploy_and_retention_truncation" time="0.000" /><testcase classname="tests.test_bn_features_proof" name="test_audit_final_minutes_empty_and_nonpositive_n" time="0.000" /><testcase classname="tests.test_bn_features_proof" name="test_audit_final_minutes_exact_match_seeded_readonly" time="0.001" /><testcase classname="tests.test_bn_features_proof" name="test_audit_final_minutes_counts_column_and_missing_symbol_diffs" time="0.001" /><testcase classname="tests.test_bn_features_proof" name="test_audit_final_minutes_applies_retention_floor_when_truncated" time="0.001" /><testcase classname="tests.test_bn_features_proof" name="test_audit_final_minutes_tier_since_rule_zero_differences" time="0.001" /><testcase classname="tests.test_bn_history_proof" name="test_ast_import_and_source_hygiene" time="0.003" /><testcase classname="tests.test_bn_history_proof" name="test_coverage_report_per_month_and_missing_files" time="0.001" /><testcase classname="tests.test_bn_history_proof" name="test_coverage_report_empty_window_and_progress_only_month" time="0.001" /><testcase classname="tests.test_bn_history_proof" name="test_spot_audit_archive_nonpositive_and_empty_table" time="0.000" /><testcase classname="tests.test_bn_history_proof" name="test_spot_audit_archive_seeded_deterministic_exact_and_readonly" time="0.001" /><testcase classname="tests.test_bn_history_proof" name="test_spot_audit_archive_fewer_minutes_than_n_and_mismatches" time="0.001" /><testcase classname="tests.test_bn_history_proof" name="test_compare_overlap_rows_exact_match_and_distributions" time="0.001" /><testcase classname="tests.test_bn_history_proof" name="test_compare_overlap_rows_mismatches_zero_strictness_and_non_valid" time="0.000" /><testcase classname="tests.test_bn_history_runner" name="test_no_binance_image_only_imports_and_no_okx_sql" time="0.302" /><testcase classname="tests.test_bn_history_runner" name="test_iter_days_newest_first_ordering" time="0.000" /><testcase classname="tests.test_bn_history_runner" name="test_cli_parser_flags" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_check_operational_guards_disk_and_slow_streak" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_archive_hourly_upsert_sql_derived_single_pass_null_liq_no_okx" time="0.000" /><testcase classname="tests.test_bn_history_runner" name="test_upsert_archive_day_hours_bounds_and_lock" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_copy_archive_rows_sql_guards" time="0.000" /><testcase classname="tests.test_bn_history_runner" name="test_copy_archive_rows_uses_temp_table_and_live_minute_start" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_dry_run_plans_newest_first_without_writing" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_compression_pause_resume_guaranteed_on_exception" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_compression_helpers_and_no_compress_on_live_day" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_run_history_stops_on_two_slow_ticks_and_resumes_compression" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_run_history_synthetic_zips_no_network_and_cleanup" time="0.005" /><testcase classname="tests.test_bn_history_runner" name="test_run_history_skips_pre_onboard_and_handles_coin_error" time="0.002" /><testcase classname="tests.test_bn_history_runner" name="test_run_history_december_rest_funding_transition_fail_fast_and_proof" time="0.017" /><testcase classname="tests.test_bn_history_runner" name="test_import_history_modules_with_cryptofeed_blocked" time="0.804" /><testcase classname="tests.test_bn_history_runner" name="test_resume_compression_job_retries_three_times_and_logs_error" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_run_cli_uses_360s_command_timeout_for_minutes_phase" time="0.002" /><testcase classname="tests.test_bn_history_runner" name="test_funding_phase_checkpoint_403_stop_resume_and_append" time="0.012" /><testcase classname="tests.test_bn_history_runner" name="test_funding_phase_cli_returns_exit_code_3_on_rate_limit[403]" time="0.002" /><testcase classname="tests.test_bn_history_runner" name="test_funding_phase_cli_returns_exit_code_3_on_rate_limit[418]" time="0.002" /><testcase classname="tests.test_bn_history_runner" name="test_funding_phase_cli_returns_exit_code_3_on_rate_limit[429]" time="0.002" /><testcase classname="tests.test_bn_history_runner" name="test_funding_phase_stops_on_high_redis_weight_or_missing_status" time="0.002" /><testcase classname="tests.test_bn_history_runner" name="test_load_funding_rest_file_refusal_cases_and_live_cap" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_pool_creation_failure_still_resumes_compression_job" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_cleanup_step_failures_isolated_and_resume_runs_first" time="0.004" /><testcase classname="tests.test_bn_history_runner" name="test_cancel_during_run_resumes_job_cancels_queued_and_leaves_resumable" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_sigterm_subprocess_exits_143_and_resumes_compression" time="0.327" /><testcase classname="tests.test_bn_history_runner" name="test_run_cli_sigint_exits_130_and_cancels_once" time="0.053" /><testcase classname="tests.test_bn_history_runner" name="test_spawn_worker_matches_in_process_and_sets_blas_and_nice" time="0.378" /><testcase classname="tests.test_bn_history_runner" name="test_incremental_funding_early_stop_preserves_complete_cache_and_resumes" time="0.005" /><testcase classname="tests.test_bn_history_runner" name="test_chunk_lock_retry_once_and_exhausted_delays[compress-LockNotAvailableError]" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_chunk_lock_retry_once_and_exhausted_delays[compress-QueryCanceledError]" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_chunk_lock_retry_once_and_exhausted_delays[compress-DeadlockDetectedError]" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_chunk_lock_retry_once_and_exhausted_delays[decompress-LockNotAvailableError]" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_chunk_lock_retry_once_and_exhausted_delays[decompress-QueryCanceledError]" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_chunk_lock_retry_once_and_exhausted_delays[decompress-DeadlockDetectedError]" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_run_history_compress_always_locked_logs_continues_and_reports" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_run_history_decompress_locked_skips_day_keeps_pending_and_continues" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_chunk_retry_pause_reacts_to_cancel_and_resumes_job" time="0.001" /><testcase classname="tests.test_bn_history_runner" name="test_leftover_uncompressed_days_compressed_at_end_and_next_run_never_live" time="0.002" /><testcase classname="tests.test_bn_history_sources" name="test_constants_and_import_isolation" time="0.209" /><testcase classname="tests.test_bn_history_sources" name="test_archive_url_all_six_datasets" time="0.000" /><testcase classname="tests.test_bn_history_sources" name="test_downloader_checksum_crc_retry_404_cap_concurrency_cleanup" time="0.003" /><testcase classname="tests.test_bn_history_sources" name="test_downloader_enforces_max_concurrency" time="0.043" /><testcase classname="tests.test_bn_history_sources" name="test_parsers_valid_header_headerless_and_validation" time="0.002" /><testcase classname="tests.test_bn_history_sources" name="test_funding_interval_causal_and_reference_estimates" time="0.005" /><testcase classname="tests.test_bn_history_sources" name="test_build_archive_day_rows_lookback_causality_and_not_collected" time="0.003" /><testcase classname="tests.test_bn_history_sources" name="test_build_archive_day_rows_midday_gap_and_onboard_at" time="0.001" /><testcase classname="tests.test_bn_history_sources" name="test_build_archive_day_rows_collection_modes_candles_only_and_incomplete_day" time="0.035" /><testcase classname="tests.test_bn_history_sources" name="test_archive_url_unicode_chinese_symbols_and_ascii_local_paths" time="0.002" /><testcase classname="tests.test_bn_history_sources" name="test_fetch_rest_funding_settlements_pagination_merge_and_interval_transition" time="0.005" /><testcase classname="tests.test_bn_history_sources" name="test_windowed_parse_full_month_bit_identical_and_speed" time="1.217" /><testcase classname="tests.test_bn_integrity" name="test_constants_and_redis_key" time="0.000" /><testcase classname="tests.test_bn_integrity" name="test_format_failure_sorts_deduplicates_and_caps_symbols_and_minutes" time="0.000" /><testcase classname="tests.test_bn_integrity" name="test_format_source_gaps_sorts_deduplicates_and_caps_examples" time="0.000" /><testcase classname="tests.test_bn_integrity" name="test_integrity_run_schema_source_gaps_and_backward_compatibility" time="0.000" /><testcase classname="tests.test_bn_integrity" name="test_missing_ratio_source_gaps_recorded_logged_and_backward_compatible" time="0.001" /><testcase classname="tests.test_bn_integrity" name="test_ci_backend_sh_runs_integrity_tests_in_backend_not_binance" time="0.000" /><testcase classname="tests.test_bn_integrity" name="test_timeout_recorded_as_timeout_error_and_skips_remaining" time="0.052" /><testcase classname="tests.test_bn_integrity" name="test_exception_recorded_without_crashing_other_checks" time="0.002" /><testcase classname="tests.test_bn_integrity" name="test_run_and_record_persists_redis_lpush_ltrim_and_validates_schema" time="0.011" /><testcase classname="tests.test_bn_integrity" name="test_tier_change_ls_status_tolerance_rules" time="0.003" /><testcase classname="tests.test_bn_integrity" name="test_recompute_metadata_asof_funding_tier_and_collection_mode" time="0.003" /><testcase classname="tests.test_bn_integrity" name="test_recompute_yields_event_loop_every_25_coins" time="0.002" /><testcase classname="tests.test_bn_integrity" name="test_recompute_logs_and_records_minute_and_rows_proof" time="0.001" /><testcase classname="tests.test_bn_integrity" name="test_scope_ignores_recently_active_and_clamps_to_live_start" time="0.000" /><testcase classname="tests.test_bn_integrity" name="test_candles_only_checked_for_candles_only_and_excluded_from_book_oi_ratio" time="0.001" /><testcase classname="tests.test_bn_integrity" name="test_db_integration_all_eight_checks_clean_and_violating[missing_candles]" time="0.290" /><testcase classname="tests.test_bn_integrity" name="test_db_integration_all_eight_checks_clean_and_violating[missing_features]" time="0.232" /><testcase classname="tests.test_bn_integrity" name="test_db_integration_all_eight_checks_clean_and_violating[bad_ohlc]" time="0.160" /><testcase classname="tests.test_bn_integrity" name="test_db_integration_all_eight_checks_clean_and_violating[late_final]" time="0.182" /><testcase classname="tests.test_bn_integrity" name="test_db_integration_all_eight_checks_clean_and_violating[missing_book]" time="0.216" /><testcase classname="tests.test_bn_integrity" name="test_db_integration_all_eight_checks_clean_and_violating[missing_oi]" time="0.282" /><testcase classname="tests.test_bn_integrity" name="test_db_integration_all_eight_checks_clean_and_violating[missing_ratio]" time="0.184" /><testcase classname="tests.test_bn_integrity" name="test_db_integration_all_eight_checks_clean_and_violating[recompute]" time="0.146" /><testcase classname="tests.test_bn_integrity" name="test_db_integration_recompute_tier_change_tolerance" time="0.214" /><testcase classname="tests.test_bn_integrity" name="test_db_integration_missing_ratio_source_gaps_vs_violations" time="0.393" /><testcase classname="tests.test_bn_integrity" name="test_db_integration_recompute_funding_interval_changed_at" time="0.150" /><testcase classname="tests.test_bn_switch_schema_integration" name="test_venue_guard_constants_disjoint_and_complete" time="0.000" /><testcase classname="tests.test_bn_switch_schema_integration" name="test_venue_guard_unit_checks" time="0.001" /><testcase classname="tests.test_bn_switch_schema_integration" name="test_build_candles_query_okx_vs_binance_bounds" time="0.000" /><testcase classname="tests.test_bn_switch_schema_integration" name="test_bn_switch_migration_guard_parity_fks_sequences_and_rollback" time="0.092"><failure message="RuntimeError: VENUE=binance schema verification failed: unlisted public relations (not in bn or public allowlist): library_cycle_reports">@REQUIRES_DB
+    async def test_bn_switch_migration_guard_parity_fks_sequences_and_rollback():
+        dsn = os.environ["TEST_DATABASE_URL"]
+        mig = (SCRIPTS / "migrate_bn_switch.sql").read_text()
+        rb = (SCRIPTS / "rollback_bn_switch.sql").read_text()
+        conn = await asyncpg.connect(dsn)
+        try:
+            # 1. Idempotent migrate
+            await conn.execute(mig)
+            await conn.execute(mig)
+    
+            # 2. Startup guard fails on public search_path and passes on bn,public
+            await conn.execute("SET search_path TO public")
+            with pytest.raises(RuntimeError, match="search_path"):
+                await verify_binance_venue_schema(conn)
+    
+            await conn.execute("SET search_path TO bn, public")
+&gt;           await verify_binance_venue_schema(conn)
+
+tests/test_bn_switch_schema_integration.py:269: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+backend/storage/venue_guard.py:221: in verify_binance_venue_schema
+    await _check_connection(target)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+conn = &lt;asyncpg.connection.Connection object at 0x7f3c95c01550&gt;
+
+    async def _check_connection(conn: Any) -&gt; None:
+        overlap = set(BN_REQUIRED_RELATIONS) &amp; PUBLIC_ALLOWED_TABLES
+        if overlap:
+            raise RuntimeError(
+                f"Venue schema config overlap between bn and public allowlist: "
+                f"{sorted(overlap)}"
+            )
+    
+        schemas = list(await conn.fetchval("SELECT current_schemas(false)") or ())
+        if not schemas or schemas[0] != "bn":
+            raise RuntimeError(
+                "VENUE=binance requires search_path starting with 'bn' "
+                f"(got current_schemas(false)={schemas!r})"
+            )
+    
+        resolved_rows = await conn.fetch(_RESOLVE_SQL, list(BN_REQUIRED_RELATIONS))
+        missing: list[str] = []
+        misrouted: list[str] = []
+        for row in resolved_rows:
+            name = str(row["name"])
+            schema = row["resolved_schema"]
+            if schema is None:
+                missing.append(name)
+            elif schema != "bn":
+                misrouted.append(f"{name}-&gt;{schema}")
+    
+        cagg_count = int(await conn.fetchval(_CAGG_CHECK_SQL) or 0)
+    
+        pub_rows = await conn.fetch(_PUBLIC_EXISTS_SQL, sorted(PUBLIC_ALLOWED_TABLES))
+        missing_public = [str(r["name"]) for r in pub_rows if not r["present"]]
+    
+        pub_rel_rows = await conn.fetch(_PUBLIC_RELATIONS_SQL)
+        accounted_public = (
+            set(BN_REQUIRED_RELATIONS) | PUBLIC_ALLOWED_TABLES | PUBLIC_UNUSED_ROLLUPS
+        )
+        unlisted_public = sorted(
+            str(r["name"]) for r in pub_rel_rows if str(r["name"]) not in accounted_public
+        )
+    
+        problems: list[str] = []
+        if missing:
+            problems.append(f"missing in bn: {', '.join(sorted(missing))}")
+        if misrouted:
+            problems.append(
+                f"resolved outside bn (public fallback): {', '.join(sorted(misrouted))}"
+            )
+        if cagg_count != 1:
+            problems.append(
+                "bn.market_features_status_1h is not registered as a TimescaleDB "
+                f"continuous aggregate (found {cagg_count})"
+            )
+        if missing_public:
+            problems.append(
+                f"missing public allowlisted tables: {', '.join(missing_public)}"
+            )
+        if unlisted_public:
+            problems.append(
+                f"unlisted public relations (not in bn or public allowlist): "
+                f"{', '.join(unlisted_public)}"
+            )
+        if problems:
+&gt;           raise RuntimeError(
+                "VENUE=binance schema verification failed: " + "; ".join(problems)
+            )
+E           RuntimeError: VENUE=binance schema verification failed: unlisted public relations (not in bn or public allowlist): library_cycle_reports
+
+backend/storage/venue_guard.py:209: RuntimeError</failure></testcase><testcase classname="tests.test_bn_switch_schema_integration" name="test_bn_switch_views_data_and_chunk_exclusion" time="0.371" /><testcase classname="tests.test_bn_symbols_integration" name="test_bn_symbols_migration_roundtrip" time="0.068" /><testcase classname="tests.test_bn_symbols_integration" name="test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail" time="28.306" /><testcase classname="tests.test_bn_symbols_integration" name="test_discovery_transaction_rollback_on_error" time="4.322" /><testcase classname="tests.test_bn_symbols_integration" name="test_cli_dry_run_writes_nothing_and_apply_writes" time="6.532" /><testcase classname="tests.test_bn_symbols_integration" name="test_funding_interval_changed_at_migration_and_discovery_rules" time="11.008" /><testcase classname="tests.test_book_band_depth" name="test_hand_calculated_inclusive_edges" time="0.000" /><testcase classname="tests.test_book_band_depth" name="test_exhausted_zero_uncovered_and_historical_null" time="0.000" /><testcase classname="tests.test_book_band_depth" name="test_invalid_books_are_missing[row0]" time="0.000" /><testcase classname="tests.test_book_band_depth" name="test_invalid_books_are_missing[row1]" time="0.000" /><testcase classname="tests.test_book_band_depth" name="test_invalid_books_are_missing[row2]" time="0.000" /><testcase classname="tests.test_book_band_depth" name="test_invalid_books_are_missing[row3]" time="0.000" /><testcase classname="tests.test_book_band_depth" name="test_invalid_books_are_missing[row4]" time="0.000" /><testcase classname="tests.test_book_band_depth" name="test_adaptive_next_minute_and_return_without_uncovered_probe" time="0.071" /><testcase classname="tests.test_book_band_depth" name="test_full_pacer_early_schedule_and_preclose_guard" time="0.003" /><testcase classname="tests.test_book_band_depth" name="test_postclose_rejected_both_endpoints[False]" time="0.002" /><testcase classname="tests.test_book_band_depth" name="test_postclose_rejected_both_endpoints[True]" time="0.002" /><testcase classname="tests.test_book_band_depth" name="test_depth20_full_disabled_is_original_request_path" time="0.005" /><testcase classname="tests.test_book_band_depth" name="test_bands_use_entire_response_while_raw_stays_top20" time="0.002" /><testcase classname="tests.test_book_band_depth" name="test_invalid_bands_preserve_raw_row_and_existing_features[row0-level_count]" time="0.022" /><testcase classname="tests.test_book_band_depth" name="test_invalid_bands_preserve_raw_row_and_existing_features[row1-nonfinite]" time="0.002" /><testcase classname="tests.test_book_band_depth" name="test_invalid_bands_preserve_raw_row_and_existing_features[row2-nonpositive]" time="0.002" /><testcase classname="tests.test_book_band_depth" name="test_invalid_bands_preserve_raw_row_and_existing_features[row3-unordered]" time="0.001" /><testcase classname="tests.test_book_band_depth" name="test_invalid_bands_preserve_raw_row_and_existing_features[row4-malformed]" time="0.001" /><testcase classname="tests.test_book_band_depth" name="test_covered_bps_round_down_four_places" time="0.000" /><testcase classname="tests.test_book_band_depth" name="test_model_rejection_never_reaches_calculator[row0-False]" time="0.071" /><testcase classname="tests.test_book_band_depth" name="test_model_rejection_never_reaches_calculator[row0-True]" time="0.002" /><testcase classname="tests.test_book_band_depth" name="test_model_rejection_never_reaches_calculator[row1-False]" time="0.071" /><testcase classname="tests.test_book_band_depth" name="test_model_rejection_never_reaches_calculator[row1-True]" time="0.002" /><testcase classname="tests.test_book_band_depth" name="test_model_rejection_never_reaches_calculator[row2-False]" time="0.071" /><testcase classname="tests.test_book_band_depth" name="test_model_rejection_never_reaches_calculator[row2-True]" time="0.003" /><testcase classname="tests.test_book_diagnostics" name="test_loop_lag_idle_then_block_and_status_interval" time="0.793" /><testcase classname="tests.test_book_diagnostics" name="test_dispatch_headers_full_multichunk_body_by_endpoint[False]" time="0.247" /><testcase classname="tests.test_book_diagnostics" name="test_dispatch_headers_full_multichunk_body_by_endpoint[True]" time="0.246" /><testcase classname="tests.test_book_diagnostics" name="test_body_stalled_after_first_chunk_ends_at_original_deadline" time="5.125" /><testcase classname="tests.test_book_diagnostics" name="test_dispatch_delay_includes_scheduled_task_block" time="0.033" /><testcase classname="tests.test_book_diagnostics" name="test_write_observation_waits_behind_slots_and_excludes_redis" time="0.054" /><testcase classname="tests.test_book_diagnostics" name="test_thousand_sweeps_do_not_accumulate_diagnostic_state" time="0.306" /><testcase classname="tests.test_book_diagnostics" name="test_late_write_summary_keeps_its_sweep_and_stays_bounded" time="0.001" /><testcase classname="tests.test_book_diagnostics" name="test_threshold_counts_and_process_cpu_interval" time="0.000" /><testcase classname="tests.test_book_hedge_busy" name="test_busy_loop_enabled_matches_disabled_without_dispatcher_handoff" time="75.389" /><testcase classname="tests.test_book_sweep_log_noise" name="test_only_pending_writes_emit_no_incomplete_warning_or_info" time="0.070" /><testcase classname="tests.test_book_sweep_log_noise" name="test_real_loss_and_pending_write_still_warn_with_original_fields" time="0.002" /><testcase classname="tests.test_case_anchors" name="test_case_anchors_migration_mirror_and_rollback" time="0.000" /><testcase classname="tests.test_case_anchors" name="test_long_anchors_checkpoints_near_high_and_top_exclusion" time="0.001" /><testcase classname="tests.test_case_anchors" name="test_short_anchors_drop95_once_per_ref_high_and_false_tops_kept" time="0.001" /><testcase classname="tests.test_case_anchors" name="test_causality_mutating_future_bars_changes_nothing" time="0.001" /><testcase classname="tests.test_case_anchors" name="test_hourly_backfill_labels_long_x2_and_short_e1a" time="0.006" /><testcase classname="tests.test_case_anchors" name="test_score_query_maturity_exclusions_pool_percentiles_and_fire_rule" time="0.001" /><testcase classname="tests.test_case_anchors" name="test_slots_t4_both_priority_disagree_not_blocked_long_hint_and_no_case_only" time="0.001" /><testcase classname="tests.test_case_anchors" name="test_backfill_dry_run_and_idempotent_apply" time="0.028" /><testcase classname="tests.test_case_anchors" name="test_case_signals_summary_splits_basis" time="0.000" /><testcase classname="tests.test_case_anchors" name="test_case_anchors_migration_roundtrip_pg" time="0.048" /><testcase classname="tests.test_case_anchors" name="test_negative_cache_skips_requery_within_same_hour_and_expires_next_hour" time="0.001" /><testcase classname="tests.test_case_anchors" name="test_backfill_apply_parses_json_string_features_from_asyncpg" time="0.001" /><testcase classname="tests.test_case_anchors" name="test_label_anchor_1m_live_passes_entry_price_time_bounds" time="0.000" /><testcase classname="tests.test_collector_main" name="test_main_selects_configured_event_loop[asyncio-run_kwargs0-backend.collector.main]" time="0.003" /><testcase classname="tests.test_collector_main" name="test_main_selects_configured_event_loop[asyncio-run_kwargs0-backend.collector.trades]" time="0.002" /><testcase classname="tests.test_collector_main" name="test_main_selects_configured_event_loop[uvloop-run_kwargs1-backend.collector.main]" time="0.003" /><testcase classname="tests.test_collector_main" name="test_main_selects_configured_event_loop[uvloop-run_kwargs1-backend.collector.trades]" time="0.003" /><testcase classname="tests.test_cross_section_integration" name="test_random_sql_groups_match_rolling_and_full_finality" time="4.550" /><testcase classname="tests.test_cycle_bars" name="test_window_short_cycle_pads_both_sides" time="0.000" /><testcase classname="tests.test_cycle_bars" name="test_window_clamps_at_data_start_and_shifts_overflow_right" time="0.000" /><testcase classname="tests.test_cycle_bars" name="test_window_clamps_at_now_floored_and_shifts_overflow_left" time="0.000" /><testcase classname="tests.test_cycle_bars" name="test_window_new_coin_under_30_days_returns_available_span" time="0.000" /><testcase classname="tests.test_cycle_bars" name="test_window_long_cycle_over_30_days_shows_full_span" time="0.000" /><testcase classname="tests.test_cycle_bars" name="test_window_open_cycle_uses_now_and_pads_left" time="0.000" /><testcase classname="tests.test_cycle_bars" name="test_window_without_data_start_returns_zero_days" time="0.000" /><testcase classname="tests.test_cycle_bars" name="test_1m_rounding_helpers" time="0.000" /><testcase classname="tests.test_cycle_bars" name="test_read_cycle_bars_per_tf_statement_timeout[1m-SET LOCAL statement_timeout = '20s']" time="0.001" /><testcase classname="tests.test_cycle_bars" name="test_read_cycle_bars_per_tf_statement_timeout[15m-SET LOCAL statement_timeout = '10s']" time="0.001" /><testcase classname="tests.test_cycle_bars" name="test_read_cycle_bars_per_tf_statement_timeout[1h-SET LOCAL statement_timeout = '10s']" time="0.001" /><testcase classname="tests.test_cycle_bars" name="test_read_cycle_bars_per_tf_statement_timeout[1d-SET LOCAL statement_timeout = '10s']" time="0.001" /><testcase classname="tests.test_cycle_bars" name="test_frontend_nginx_enables_gzip_and_keeps_ws_proxy" time="0.000" /><testcase classname="tests.test_cycle_bars" name="test_cycle_bars_aggregation_status_filtering_and_index_plan" time="0.079" /><testcase classname="tests.test_cycle_bars" name="test_cycle_bars_http_route_status_codes_and_open_cycle" time="0.064" /><testcase classname="tests.test_cycle_library" name="test_cycle_end_rule[tail0-complete-30-31-31]" time="0.001" /><testcase classname="tests.test_cycle_library" name="test_cycle_end_rule[tail1-complete-30-31-31]" time="0.000" /><testcase classname="tests.test_cycle_library" name="test_cycle_end_rule[tail2-open-30-102-None]" time="0.000" /><testcase classname="tests.test_cycle_library" name="test_cycle_end_rule[tail3-open-102-103-None]" time="0.000" /><testcase classname="tests.test_cycle_library" name="test_cycle_end_rule[tail4-abandoned-30-31-750]" time="0.000" /><testcase classname="tests.test_cycle_library" name="test_cycle_end_rule[tail5-abandoned-30-31-750]" time="0.000" /><testcase classname="tests.test_cycle_library" name="test_down_launch_is_ignored" time="0.000" /><testcase classname="tests.test_cycle_library" name="test_resume_keeps_post_top_trough" time="0.000" /><testcase classname="tests.test_cycle_library" name="test_phase_bounds" time="0.000" /><testcase classname="tests.test_cycle_library" name="test_open_profile_ends_at_evaluated_hour_even_without_a_post_top_low" time="0.000" /><testcase classname="tests.test_cycle_library" name="test_pump_window_covers_zero_length_rise" time="0.000" /><testcase classname="tests.test_cycle_library" name="test_pump_window_when_start_equals_top" time="0.000" /><testcase classname="tests.test_cycle_library" name="test_cycle_pump_refresh_write_batch_locks" time="0.001" /><testcase classname="tests.test_cycle_library" name="test_cycle_minute_column_parity" time="0.158" /><testcase classname="tests.test_cycle_library" name="test_stats_route_sets_readonly_timeout" time="0.007" /><testcase classname="tests.test_cycle_library" name="test_cycle_stats_and_type_filter" time="0.172" /><testcase classname="tests.test_cycle_library" name="test_reconcile_dry_run_documents_and_analysis_queue" time="0.299" /><testcase classname="tests.test_cycle_library" name="test_analysis_tick_drains_sequentially_until_time_budget" time="0.238" /><testcase classname="tests.test_cycle_library" name="test_hourly_completion_enqueues_once" time="0.204" /><testcase classname="tests.test_cycle_library" name="test_backfill_resumes_after_failed_batch" time="0.231" /><testcase classname="tests.test_cycle_library" name="test_percentile_ranks_use_midpoints_for_ties" time="0.000" /><testcase classname="tests.test_cycle_library" name="test_features_reads_pump_instead_of_rise" time="0.000" /><testcase classname="tests.test_cycle_library" name="test_nearest_filters_overlap_and_missing_features_and_breaks_ties_by_id" time="0.000" /><testcase classname="tests.test_cycle_library" name="test_open_cycle_matching_job_at_ci_scale" time="9.474" /><testcase classname="tests.test_cycle_library" name="test_pump_window_for_zero_and_short_rise_cycles" time="0.250" /><testcase classname="tests.test_cycle_library" name="test_cycle_pump_refresh_dry_run_apply_and_resume" time="0.249" /><testcase classname="tests.test_cycle_library" name="test_pump_start_equals_top_and_mixed_minute_hourly_oi" time="0.174" /><testcase classname="tests.test_cycle_reports" name="test_pack_contiguous_phases_oi_coin_math_and_oi_flip_split" time="0.001"><failure message="KeyError: 'extreme_price'">def test_pack_contiguous_phases_oi_coin_math_and_oi_flip_split():
+        """Verify 100% hour coverage, oi_coin (not oi_usd), and SKYAI 9a/9b flip split."""
+        t0 = LIVE_HOURLY_START + 24 * HOUR
+        # Build 26 hours: pre(4h) -&gt; rise(6h) -&gt; dump with OI flip(12h) -&gt; tail(4h)
+        rows: list[dict] = []
+        # Pre-start h-4..h-1: flat price 1.0, oi_coin 100M
+        for h in range(-4, 0):
+            rows.append(
+                _make_raw_row(
+                    t0 + h * HOUR,
+                    close=1.0,
+                    volume_usd=2_000_000.0,
+                    delta_usd=0.0,
+                    oi_coin=100_000_000.0,
+                    long_liq_usd=1_000.0,
+                    short_liq_usd=1_000.0,
+                )
+            )
+        # Rise h0..h5: price 1.0 -&gt; 2.0 (doubles!), oi_usd rises 100M -&gt; 160M (+60% USD),
+        # BUT oi_coin DROPS 100M -&gt; 80M (-20% in coin terms!).
+        for idx in range(6):
+            px = 1.0 + (idx + 1) * (1.0 / 6.0)
+            oic = 100_000_000.0 - (idx + 1) * (20_000_000.0 / 6.0)
+            rows.append(
+                _make_raw_row(
+                    t0 + idx * HOUR,
+                    close=px,
+                    high=px * 1.01,
+                    low=px * 0.99,
+                    volume_usd=10_000_000.0,
+                    delta_usd=2_000_000.0,
+                    oi_coin=oic,
+                    short_liq_usd=50_000.0,
+                    long_liq_usd=5_000.0,
+                    account_ls=1.20 - idx * 0.08,
+                    top_position_ls=1.10 + idx * 0.03,
+                )
+            )
+        # Fall h6..h17 (12h smooth drop 2.0 -&gt; 1.1):
+        # First 6h (h6..h11): oi_coin drops 80M -&gt; 56M (-30%, unwind)
+        # Next 6h (h12..h17): oi_coin rises 56M -&gt; 78M (+39%, new shorts enter)
+        for idx in range(12):
+            h = 6 + idx
+            px = 2.0 - (idx + 1) * (0.9 / 12.0)
+            if idx &lt; 6:
+                oic = 80_000_000.0 - (idx + 1) * 4_000_000.0
+                delta = -1_500_000.0
+            else:
+                oic = 56_000_000.0 + (idx - 5) * 3_666_667.0
+                delta = -2_500_000.0
+            rows.append(
+                _make_raw_row(
+                    t0 + h * HOUR,
+                    close=px,
+                    volume_usd=8_000_000.0,
+                    delta_usd=delta,
+                    oi_coin=oic,
+                    long_liq_usd=40_000.0,
+                    short_liq_usd=2_000.0,
+                )
+            )
+        # Tail h18..h21: flat 1.1
+        for h in range(18, 22):
+            rows.append(
+                _make_raw_row(
+                    t0 + h * HOUR,
+                    close=1.1,
+                    volume_usd=3_000_000.0,
+                    delta_usd=100_000.0,
+                    oi_coin=78_000_000.0,
+                )
+            )
+    
+        cycle = {
+            "id": 561,
+            "symbol": "SKYAI-USDT-SWAP",
+            "status": "complete",
+            "start_at": t0,
+            "extreme_at": t0 + 5 * HOUR,
+            "end_at": t0 + 17 * HOUR,
+        }
+        cohort = [
+            {
+                "id": 1,
+                "oi_coin_pre": 50_000_000.0,
+                "peak_oi_coin": 75_000_000.0,
+                "acc_start": 1.3,
+                "min_acc": 0.9,
+                "min_tpos": 0.95,
+                "vol_7d_mean": 1_000_000.0,
+                "peak_vol": 6_000_000.0,
+                "max_fr_pct": 0.02,
+            },
+            {
+                "id": 2,
+                "oi_coin_pre": 50_000_000.0,
+                "peak_oi_coin": 120_000_000.0,
+                "acc_start": 1.3,
+                "min_acc": 0.7,
+                "min_tpos": 0.85,
+                "vol_7d_mean": 1_000_000.0,
+                "peak_vol": 15_000_000.0,
+                "max_fr_pct": 0.05,
+            },
+        ]
+    
+&gt;       pack = build_cycle_report_pack_from_rows(
+            cycle,
+            rows,
+            prior_7d_vols=[1_500_000.0, 2_000_000.0, 2_500_000.0],
+            library_cohort=cohort,
+            has_1m=True,
+            funding_interval_hours=4,
+            now=t0 + 22 * HOUR,
+        )
+
+tests/test_cycle_reports.py:293: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cycle = {'id': 561, 'symbol': 'SKYAI-USDT-SWAP', 'status': 'complete', 'start_at': datetime.datetime(2026, 12, 22, 9, 0, tzinfo=datetime.timezone.utc), ...}
+raw_hourly_rows = [{'hour': datetime.datetime(2026, 12, 22, 5, 0, tzinfo=datetime.timezone.utc), 'open': 1.0, 'high': 1.0, 'low': 1.0, ....o=datetime.timezone.utc), 'open': 1.3333333333333333, 'high': 1.3466666666666667, 'low': 1.3199999999999998, ...}, ...]
+prior_7d_vols = [1500000.0, 2000000.0, 2500000.0]
+library_cohort = [{'id': 1, 'oi_coin_pre': 50000000.0, 'peak_oi_coin': 75000000.0, 'acc_start': 1.3, ...}, {'id': 2, 'oi_coin_pre': 50000000.0, 'peak_oi_coin': 120000000.0, 'acc_start': 1.3, ...}]
+has_1m = True, funding_interval_hours = 4
+now = datetime.datetime(2026, 12, 23, 7, 0, tzinfo=datetime.timezone.utc)
+
+    def build_cycle_report_pack_from_rows(
+        cycle: Mapping[str, Any],
+        raw_hourly_rows: Sequence[Mapping[str, Any]],
+        *,
+        prior_7d_vols: Sequence[float] = (),
+        library_cohort: Sequence[Mapping[str, Any]] = (),
+        has_1m: bool = True,
+        funding_interval_hours: int | None = None,
+        now: datetime | None = None,
+    ) -&gt; dict[str, Any]:
+        """Build complete deterministic report data pack from normalized hourly rows."""
+        as_of = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+        rows, has_tacc = _normalize_hourly_rows(raw_hourly_rows)
+        start_at = _as_utc(cycle["start_at"])
+        top_at = _as_utc(cycle.get("top_at") or cycle["extreme_at"])
+        end_at = _as_utc(cycle["end_at"]) if cycle.get("end_at") is not None else None
+    
+        # Data quality flags (code-assigned, exact vocabulary)
+        data_quality: list[str] = ["full_1m" if has_1m else "hourly_only"]
+        cycle_rows = [r for r in rows if r["hour"] &gt;= start_at] or rows
+        liq_present = [r for r in cycle_rows if r["liq_minutes"] &gt; 0]
+        book_present = [
+            r
+            for r in cycle_rows
+            if r["bid_depth_10bps_usd"] is not None or r["ask_depth_10bps_usd"] is not None
+        ]
+        liq_first_bj = liq_present[0]["bj"] if liq_present else None
+        book_first_bj = book_present[0]["bj"] if book_present else None
+    
+        if not liq_present or len(liq_present) &lt; len(cycle_rows):
+            data_quality.append("no_liq")
+        if not book_present or len(book_present) &lt; len(cycle_rows):
+            data_quality.append("no_book")
+        if not has_tacc:
+            data_quality.append("no_tacc")
+    
+        light_mode = is_pre_live_cycle(start_at, venue="binance") or (
+            not liq_present and not book_present
+        )
+        mode = "light" if light_mode else "full"
+        include_liq_book = mode == "full"
+    
+        # Resolve funding interval once at header
+        interval_h = funding_interval_hours
+        if interval_h is None:
+            for r in reversed(rows):
+                if r["funding_interval_hours"]:
+                    interval_h = int(r["funding_interval_hours"])
+                    break
+        if interval_h is None:
+            interval_h = 8
+    
+        oic_all = [float(r["oi_coin"]) for r in rows if r["oi_coin"] is not None]
+        oi_unit, oi_div = _choose_oi_unit(oic_all)
+        ref_price = float(cycle.get("start_price") or (rows[0]["close"] if rows else 1.0))
+        p_digits = _price_digits(ref_price)
+    
+        spans = split_contiguous_phases(rows, cycle)
+        phases = [
+            _summarize_phase(
+                f"P{idx}",
+                rows,
+                a,
+                b,
+                oi_unit=oi_unit,
+                oi_div=oi_div,
+                price_digits=p_digits,
+                include_liq_book=include_liq_book,
+                has_tacc=has_tacc,
+            )
+            for idx, (a, b) in enumerate(spans, start=1)
+        ]
+    
+        # Cross-phase aggregates (Advisor Review 2: one-liner &amp; current state cite these!)
+        pre_rows = [r for r in rows if r["hour"] &lt; start_at]
+        pre_ref = pre_rows[-1] if pre_rows else (rows[0] if rows else None)
+        start_row = next((r for r in rows if r["hour"] &gt;= start_at), pre_ref)
+        top_rows = [r for r in rows if start_at &lt;= r["hour"] &lt;= top_at]
+        post_top_rows = [
+            r
+            for r in rows
+            if r["hour"] &gt; top_at and (end_at is None or r["hour"] &lt;= end_at)
+        ]
+        latest_row = rows[-1] if rows else None
+    
+        vol_7d_vals = [float(v) for v in prior_7d_vols if v is not None and v &gt;= 0]
+        vol_7d_mean_m = (sum(vol_7d_vals) / len(vol_7d_vals) / 1e6) if vol_7d_vals else None
+        vol_7d_med_m = (median(vol_7d_vals) / 1e6) if vol_7d_vals else None
+        pre_48_vols = [float(r["volume_usd"]) for r in pre_rows]
+        pre_48_med_m = (median(pre_48_vols) / 1e6) if pre_48_vols else None
+    
+        oi_pre = float(pre_ref["oi_coin"]) if pre_ref and pre_ref["oi_coin"] else None
+        px_pre = float(pre_ref["close"]) if pre_ref else None
+        acc_pre = (
+            float(pre_ref["account_ls"])
+            if pre_ref and pre_ref["account_ls"] is not None
+            else (
+                float(start_row["account_ls"])
+                if start_row and start_row["account_ls"] is not None
+                else None
+            )
+        )
+        tpos_pre = (
+            float(pre_ref["top_position_ls"])
+            if pre_ref and pre_ref["top_position_ls"] is not None
+            else None
+        )
+    
+&gt;       top_price = float(cycle.get("top_price") or cycle["extreme_price"])
+                                                    ^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'extreme_price'
+
+backend/library/cycle_report_pack.py:1069: KeyError</failure></testcase><testcase classname="tests.test_cycle_reports" name="test_pack_light_mode_pre_live_and_hourly_only_flags" time="0.001"><failure message="KeyError: 'extreme_price'">def test_pack_light_mode_pre_live_and_hourly_only_flags():
+        """Pre-2026-12-21 / missing liq+book sets mode='light' and omits liq/book fields."""
+        t0 = LIVE_HOURLY_START - 72 * HOUR
+        rows = [
+            _make_raw_row(
+                t0 + h * HOUR,
+                close=10.0 + (h if h &lt;= 4 else max(0, 8 - h)),
+                oi_coin=500_000.0 + h * 10_000.0,
+                long_liq_usd=None,
+                short_liq_usd=None,
+                liq_minutes=0,
+                bid_depth_10bps_usd=None,
+                ask_depth_10bps_usd=None,
+                avg_trade_size_usd=None,
+            )
+            for h in range(-2, 10)
+        ]
+        cycle = {
+            "id": 99,
+            "symbol": "OLD-USDT-SWAP",
+            "status": "complete",
+            "start_at": t0,
+            "extreme_at": t0 + 4 * HOUR,
+            "end_at": t0 + 8 * HOUR,
+        }
+&gt;       pack = build_cycle_report_pack_from_rows(
+            cycle,
+            rows,
+            prior_7d_vols=[1_000_000.0],
+            library_cohort=[],
+            has_1m=False,
+            funding_interval_hours=8,
+            now=t0 + 10 * HOUR,
+        )
+
+tests/test_cycle_reports.py:379: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cycle = {'id': 99, 'symbol': 'OLD-USDT-SWAP', 'status': 'complete', 'start_at': datetime.datetime(2026, 12, 18, 9, 0, tzinfo=datetime.timezone.utc), ...}
+raw_hourly_rows = [{'hour': datetime.datetime(2026, 12, 18, 7, 0, tzinfo=datetime.timezone.utc), 'open': 8.0, 'high': 8.0, 'low': 8.0, ....tetime.datetime(2026, 12, 18, 12, 0, tzinfo=datetime.timezone.utc), 'open': 13.0, 'high': 13.0, 'low': 13.0, ...}, ...]
+prior_7d_vols = [1000000.0], library_cohort = [], has_1m = False
+funding_interval_hours = 8
+now = datetime.datetime(2026, 12, 18, 19, 0, tzinfo=datetime.timezone.utc)
+
+    def build_cycle_report_pack_from_rows(
+        cycle: Mapping[str, Any],
+        raw_hourly_rows: Sequence[Mapping[str, Any]],
+        *,
+        prior_7d_vols: Sequence[float] = (),
+        library_cohort: Sequence[Mapping[str, Any]] = (),
+        has_1m: bool = True,
+        funding_interval_hours: int | None = None,
+        now: datetime | None = None,
+    ) -&gt; dict[str, Any]:
+        """Build complete deterministic report data pack from normalized hourly rows."""
+        as_of = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+        rows, has_tacc = _normalize_hourly_rows(raw_hourly_rows)
+        start_at = _as_utc(cycle["start_at"])
+        top_at = _as_utc(cycle.get("top_at") or cycle["extreme_at"])
+        end_at = _as_utc(cycle["end_at"]) if cycle.get("end_at") is not None else None
+    
+        # Data quality flags (code-assigned, exact vocabulary)
+        data_quality: list[str] = ["full_1m" if has_1m else "hourly_only"]
+        cycle_rows = [r for r in rows if r["hour"] &gt;= start_at] or rows
+        liq_present = [r for r in cycle_rows if r["liq_minutes"] &gt; 0]
+        book_present = [
+            r
+            for r in cycle_rows
+            if r["bid_depth_10bps_usd"] is not None or r["ask_depth_10bps_usd"] is not None
+        ]
+        liq_first_bj = liq_present[0]["bj"] if liq_present else None
+        book_first_bj = book_present[0]["bj"] if book_present else None
+    
+        if not liq_present or len(liq_present) &lt; len(cycle_rows):
+            data_quality.append("no_liq")
+        if not book_present or len(book_present) &lt; len(cycle_rows):
+            data_quality.append("no_book")
+        if not has_tacc:
+            data_quality.append("no_tacc")
+    
+        light_mode = is_pre_live_cycle(start_at, venue="binance") or (
+            not liq_present and not book_present
+        )
+        mode = "light" if light_mode else "full"
+        include_liq_book = mode == "full"
+    
+        # Resolve funding interval once at header
+        interval_h = funding_interval_hours
+        if interval_h is None:
+            for r in reversed(rows):
+                if r["funding_interval_hours"]:
+                    interval_h = int(r["funding_interval_hours"])
+                    break
+        if interval_h is None:
+            interval_h = 8
+    
+        oic_all = [float(r["oi_coin"]) for r in rows if r["oi_coin"] is not None]
+        oi_unit, oi_div = _choose_oi_unit(oic_all)
+        ref_price = float(cycle.get("start_price") or (rows[0]["close"] if rows else 1.0))
+        p_digits = _price_digits(ref_price)
+    
+        spans = split_contiguous_phases(rows, cycle)
+        phases = [
+            _summarize_phase(
+                f"P{idx}",
+                rows,
+                a,
+                b,
+                oi_unit=oi_unit,
+                oi_div=oi_div,
+                price_digits=p_digits,
+                include_liq_book=include_liq_book,
+                has_tacc=has_tacc,
+            )
+            for idx, (a, b) in enumerate(spans, start=1)
+        ]
+    
+        # Cross-phase aggregates (Advisor Review 2: one-liner &amp; current state cite these!)
+        pre_rows = [r for r in rows if r["hour"] &lt; start_at]
+        pre_ref = pre_rows[-1] if pre_rows else (rows[0] if rows else None)
+        start_row = next((r for r in rows if r["hour"] &gt;= start_at), pre_ref)
+        top_rows = [r for r in rows if start_at &lt;= r["hour"] &lt;= top_at]
+        post_top_rows = [
+            r
+            for r in rows
+            if r["hour"] &gt; top_at and (end_at is None or r["hour"] &lt;= end_at)
+        ]
+        latest_row = rows[-1] if rows else None
+    
+        vol_7d_vals = [float(v) for v in prior_7d_vols if v is not None and v &gt;= 0]
+        vol_7d_mean_m = (sum(vol_7d_vals) / len(vol_7d_vals) / 1e6) if vol_7d_vals else None
+        vol_7d_med_m = (median(vol_7d_vals) / 1e6) if vol_7d_vals else None
+        pre_48_vols = [float(r["volume_usd"]) for r in pre_rows]
+        pre_48_med_m = (median(pre_48_vols) / 1e6) if pre_48_vols else None
+    
+        oi_pre = float(pre_ref["oi_coin"]) if pre_ref and pre_ref["oi_coin"] else None
+        px_pre = float(pre_ref["close"]) if pre_ref else None
+        acc_pre = (
+            float(pre_ref["account_ls"])
+            if pre_ref and pre_ref["account_ls"] is not None
+            else (
+                float(start_row["account_ls"])
+                if start_row and start_row["account_ls"] is not None
+                else None
+            )
+        )
+        tpos_pre = (
+            float(pre_ref["top_position_ls"])
+            if pre_ref and pre_ref["top_position_ls"] is not None
+            else None
+        )
+    
+&gt;       top_price = float(cycle.get("top_price") or cycle["extreme_price"])
+                                                    ^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'extreme_price'
+
+backend/library/cycle_report_pack.py:1069: KeyError</failure></testcase><testcase classname="tests.test_cycle_reports" name="test_lint_report_valid_and_all_failure_modes" time="0.001"><failure message="KeyError: 'extreme_price'">def test_lint_report_valid_and_all_failure_modes():
+        """lint_report passes valid pack-grounded reports and catches every fault class."""
+        t0 = LIVE_HOURLY_START + 24 * HOUR
+        rows = [
+            _make_raw_row(
+                t0 + h * HOUR,
+                close=1.0 if h &lt; 0 else (1.5 if h == 2 else 1.2),
+                volume_usd=5_000_000.0,
+                delta_usd=500_000.0,
+                oi_coin=20_000_000.0,
+                short_liq_usd=120_000.0,
+                long_liq_usd=30_000.0,
+            )
+            for h in range(-2, 6)
+        ]
+        cycle = {
+            "id": 10,
+            "symbol": "ALPHA-USDT-SWAP",
+            "status": "complete",
+            "start_at": t0,
+            "extreme_at": t0 + 2 * HOUR,
+            "end_at": t0 + 4 * HOUR,
+        }
+&gt;       pack = build_cycle_report_pack_from_rows(
+            cycle, rows, prior_7d_vols=[1_000_000.0], library_cohort=[], now=t0 + 6 * HOUR
+        )
+
+tests/test_cycle_reports.py:429: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cycle = {'id': 10, 'symbol': 'ALPHA-USDT-SWAP', 'status': 'complete', 'start_at': datetime.datetime(2026, 12, 22, 9, 0, tzinfo=datetime.timezone.utc), ...}
+raw_hourly_rows = [{'hour': datetime.datetime(2026, 12, 22, 7, 0, tzinfo=datetime.timezone.utc), 'open': 1.0, 'high': 1.0, 'low': 1.0, .... datetime.datetime(2026, 12, 22, 12, 0, tzinfo=datetime.timezone.utc), 'open': 1.2, 'high': 1.2, 'low': 1.2, ...}, ...]
+prior_7d_vols = [1000000.0], library_cohort = [], has_1m = True
+funding_interval_hours = None
+now = datetime.datetime(2026, 12, 22, 15, 0, tzinfo=datetime.timezone.utc)
+
+    def build_cycle_report_pack_from_rows(
+        cycle: Mapping[str, Any],
+        raw_hourly_rows: Sequence[Mapping[str, Any]],
+        *,
+        prior_7d_vols: Sequence[float] = (),
+        library_cohort: Sequence[Mapping[str, Any]] = (),
+        has_1m: bool = True,
+        funding_interval_hours: int | None = None,
+        now: datetime | None = None,
+    ) -&gt; dict[str, Any]:
+        """Build complete deterministic report data pack from normalized hourly rows."""
+        as_of = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+        rows, has_tacc = _normalize_hourly_rows(raw_hourly_rows)
+        start_at = _as_utc(cycle["start_at"])
+        top_at = _as_utc(cycle.get("top_at") or cycle["extreme_at"])
+        end_at = _as_utc(cycle["end_at"]) if cycle.get("end_at") is not None else None
+    
+        # Data quality flags (code-assigned, exact vocabulary)
+        data_quality: list[str] = ["full_1m" if has_1m else "hourly_only"]
+        cycle_rows = [r for r in rows if r["hour"] &gt;= start_at] or rows
+        liq_present = [r for r in cycle_rows if r["liq_minutes"] &gt; 0]
+        book_present = [
+            r
+            for r in cycle_rows
+            if r["bid_depth_10bps_usd"] is not None or r["ask_depth_10bps_usd"] is not None
+        ]
+        liq_first_bj = liq_present[0]["bj"] if liq_present else None
+        book_first_bj = book_present[0]["bj"] if book_present else None
+    
+        if not liq_present or len(liq_present) &lt; len(cycle_rows):
+            data_quality.append("no_liq")
+        if not book_present or len(book_present) &lt; len(cycle_rows):
+            data_quality.append("no_book")
+        if not has_tacc:
+            data_quality.append("no_tacc")
+    
+        light_mode = is_pre_live_cycle(start_at, venue="binance") or (
+            not liq_present and not book_present
+        )
+        mode = "light" if light_mode else "full"
+        include_liq_book = mode == "full"
+    
+        # Resolve funding interval once at header
+        interval_h = funding_interval_hours
+        if interval_h is None:
+            for r in reversed(rows):
+                if r["funding_interval_hours"]:
+                    interval_h = int(r["funding_interval_hours"])
+                    break
+        if interval_h is None:
+            interval_h = 8
+    
+        oic_all = [float(r["oi_coin"]) for r in rows if r["oi_coin"] is not None]
+        oi_unit, oi_div = _choose_oi_unit(oic_all)
+        ref_price = float(cycle.get("start_price") or (rows[0]["close"] if rows else 1.0))
+        p_digits = _price_digits(ref_price)
+    
+        spans = split_contiguous_phases(rows, cycle)
+        phases = [
+            _summarize_phase(
+                f"P{idx}",
+                rows,
+                a,
+                b,
+                oi_unit=oi_unit,
+                oi_div=oi_div,
+                price_digits=p_digits,
+                include_liq_book=include_liq_book,
+                has_tacc=has_tacc,
+            )
+            for idx, (a, b) in enumerate(spans, start=1)
+        ]
+    
+        # Cross-phase aggregates (Advisor Review 2: one-liner &amp; current state cite these!)
+        pre_rows = [r for r in rows if r["hour"] &lt; start_at]
+        pre_ref = pre_rows[-1] if pre_rows else (rows[0] if rows else None)
+        start_row = next((r for r in rows if r["hour"] &gt;= start_at), pre_ref)
+        top_rows = [r for r in rows if start_at &lt;= r["hour"] &lt;= top_at]
+        post_top_rows = [
+            r
+            for r in rows
+            if r["hour"] &gt; top_at and (end_at is None or r["hour"] &lt;= end_at)
+        ]
+        latest_row = rows[-1] if rows else None
+    
+        vol_7d_vals = [float(v) for v in prior_7d_vols if v is not None and v &gt;= 0]
+        vol_7d_mean_m = (sum(vol_7d_vals) / len(vol_7d_vals) / 1e6) if vol_7d_vals else None
+        vol_7d_med_m = (median(vol_7d_vals) / 1e6) if vol_7d_vals else None
+        pre_48_vols = [float(r["volume_usd"]) for r in pre_rows]
+        pre_48_med_m = (median(pre_48_vols) / 1e6) if pre_48_vols else None
+    
+        oi_pre = float(pre_ref["oi_coin"]) if pre_ref and pre_ref["oi_coin"] else None
+        px_pre = float(pre_ref["close"]) if pre_ref else None
+        acc_pre = (
+            float(pre_ref["account_ls"])
+            if pre_ref and pre_ref["account_ls"] is not None
+            else (
+                float(start_row["account_ls"])
+                if start_row and start_row["account_ls"] is not None
+                else None
+            )
+        )
+        tpos_pre = (
+            float(pre_ref["top_position_ls"])
+            if pre_ref and pre_ref["top_position_ls"] is not None
+            else None
+        )
+    
+&gt;       top_price = float(cycle.get("top_price") or cycle["extreme_price"])
+                                                    ^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'extreme_price'
+
+backend/library/cycle_report_pack.py:1069: KeyError</failure></testcase><testcase classname="tests.test_cycle_reports" name="test_parse_cycle_ids_and_helper_schema_parity" time="0.004"><failure message="TypeError: run_one() got an unexpected keyword argument 'sem'">tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_parse_cycle_ids_and_helpe0')
+
+    def test_parse_cycle_ids_and_helper_schema_parity(tmp_path):
+        """Verify CLI cycle-id parser, helper JSON schema parity, and model routing."""
+        assert parse_cycle_ids("561, 418, 561") == [561, 418]
+        assert parse_cycle_ids(None) is None
+        with pytest.raises(ValueError):
+            parse_cycle_ids("0")
+    
+        helper = _load_helper_module()
+        assert helper.REPORT_WRITER_JSON_SCHEMA == REPORT_WRITER_JSON_SCHEMA
+        assert helper.REPORT_AUDITOR_JSON_SCHEMA == REPORT_AUDITOR_JSON_SCHEMA
+        assert helper.DEFAULT_AUDITOR_MODEL == "claude-sonnet-5-5"
+    
+        # Fake claude CLI records --model and --json-schema per task_type
+        fake_cli = tmp_path / "fake_claude.py"
+        fake_cli.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "args = sys.argv[1:]\n"
+            "model = args[args.index('--model') + 1]\n"
+            "schema = json.loads(args[args.index('--json-schema') + 1])\n"
+            "req_fields = schema.get('required', [])\n"
+            "out = {'seen_model': model, 'required': req_fields}\n"
+            "print(json.dumps({'structured_output': out}))\n",
+            encoding="utf-8",
+        )
+        fake_cli.chmod(0o755)
+    
+        async def _run_both():
+            sem = asyncio.Semaphore(2)
+            ev = asyncio.Event()
+            w_res = await helper.run_one(
+                {
+                    "task_type": "report_write",
+                    "cycle_id": 561,
+                    "system_prompt": "sys",
+                    "user_prompt": "usr",
+                },
+                claude_bin=str(fake_cli),
+                model="claude-opus-5-5",
+                auditor_model="claude-sonnet-5-5",
+                timeout=10.0,
+                sem=sem,
+                rate_limited=ev,
+            )
+            a_res = await helper.run_one(
+                {
+                    "task_type": "report_audit",
+                    "cycle_id": 561,
+                    "system_prompt": "sys",
+                    "user_prompt": "usr",
+                },
+                claude_bin=str(fake_cli),
+                model="claude-opus-5-5",
+                auditor_model="claude-sonnet-5-5",
+                timeout=10.0,
+                sem=sem,
+                rate_limited=ev,
+            )
+            return w_res, a_res
+    
+&gt;       w_res, a_res = asyncio.run(_run_both())
+                       ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_cycle_reports.py:561: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    async def _run_both():
+        sem = asyncio.Semaphore(2)
+        ev = asyncio.Event()
+&gt;       w_res = await helper.run_one(
+            {
+                "task_type": "report_write",
+                "cycle_id": 561,
+                "system_prompt": "sys",
+                "user_prompt": "usr",
+            },
+            claude_bin=str(fake_cli),
+            model="claude-opus-5-5",
+            auditor_model="claude-sonnet-5-5",
+            timeout=10.0,
+            sem=sem,
+            rate_limited=ev,
+        )
+E       TypeError: run_one() got an unexpected keyword argument 'sem'
+
+tests/test_cycle_reports.py:531: TypeError</failure></testcase><testcase classname="tests.test_cycle_reports" name="test_db_pack_1m_and_hourly_fallback_plus_happy_and_flagged_loops" time="0.213" /><testcase classname="tests.test_cycle_reports" name="test_db_backlog_priority_daily_cap_and_open_cycle_refresh" time="0.128" /><testcase classname="tests.test_demo_trading" name="test_tick_rounding_is_outward[long-expected0]" time="0.001" /><testcase classname="tests.test_demo_trading" name="test_tick_rounding_is_outward[short-expected1]" time="0.000" /><testcase classname="tests.test_demo_trading" name="test_contract_size_rounds_down_and_enforces_minimum" time="0.000" /><testcase classname="tests.test_demo_trading" name="test_prefer_linked_algo_over_price_and_time_match" time="0.000" /><testcase classname="tests.test_demo_trading" name="test_close_with_failed_trigger_lookup_is_retried_by_backfill" time="0.004" /><testcase classname="tests.test_demo_trading" name="test_algo_falls_back_when_history_and_entry_ids_differ[tp]" time="0.000" /><testcase classname="tests.test_demo_trading" name="test_algo_falls_back_when_history_and_entry_ids_differ[sl]" time="0.000" /><testcase classname="tests.test_demo_trading" name="test_auto_trader_reconciles_ambiguous_placement_without_retry" time="0.002" /><testcase classname="tests.test_drop_feature_aggregates" name="test_rollback_contains_the_three_complete_legacy_aggregate_definitions" time="0.000" /><testcase classname="tests.test_drop_feature_aggregates" name="test_drop_is_narrow_and_ci_discovers_its_matching_rollback" time="0.000" /><testcase classname="tests.test_drop_feature_aggregates" name="test_pause_wait_remove_and_drop_are_six_ordered_independent_transactions" time="0.000" /><testcase classname="tests.test_drop_feature_aggregates_integration" name="test_drop_roundtrip_preserves_other_aggregates_and_matches_fresh_schema" time="4.630" /><testcase classname="tests.test_fall_labels" name="test_classify_f1_waterfall_and_coin_oi_metrics" time="0.000" /><testcase classname="tests.test_fall_labels" name="test_classify_f2_stairstep_by_duration_and_by_nonsqueeze_bounce" time="0.000" /><testcase classname="tests.test_fall_labels" name="test_classify_f3_squeeze_bounce_and_precedence_over_f1_f2" time="0.000" /><testcase classname="tests.test_fall_labels" name="test_classify_f4_sideways_and_f5_other" time="0.000" /><testcase classname="tests.test_fall_labels" name="test_bounce_window_strictly_trough_to_peak_excludes_subsequent_drop" time="0.000" /><testcase classname="tests.test_fall_labels" name="test_dynamic_price_only_fallback_skips_f3" time="0.000" /><testcase classname="tests.test_fall_labels" name="test_skip_when_low_at_missing_or_not_after_extreme_at" time="0.000" /><testcase classname="tests.test_fall_labels" name="test_select_cycle_s_t_deterministic_priority_and_tiebreakers" time="0.000" /><testcase classname="tests.test_fall_labels" name="test_compute_and_store_fall_label_sets_timeout_and_skips_when_already_set" time="0.001" /><testcase classname="tests.test_fall_labels" name="test_migration_mirrored_verbatim_in_init_db" time="0.000" /><testcase classname="tests.test_fall_labels" name="test_finish_snapshot_backfill_and_api_stf_integration" time="0.202" /><testcase classname="tests.test_feed_episodes_integration" name="test_insert_feed_episode_round_trips_and_repeats_are_noops" time="0.053" /><testcase classname="tests.test_funding_percentile_7d" name="test_exact_mid_rank[ties]" time="0.021" /><testcase classname="tests.test_funding_percentile_7d" name="test_exact_mid_rank[equal]" time="0.016" /><testcase classname="tests.test_funding_percentile_7d" name="test_exact_mid_rank[max]" time="0.016" /><testcase classname="tests.test_funding_percentile_7d" name="test_exact_mid_rank[min]" time="0.016" /><testcase classname="tests.test_funding_percentile_7d" name="test_exact_mid_rank[exact_double]" time="0.017" /><testcase classname="tests.test_funding_percentile_7d" name="test_exact_window_boundary_and_no_lookahead" time="0.071" /><testcase classname="tests.test_funding_percentile_7d" name="test_sample_threshold[9071-INSUFFICIENT_HISTORY]" time="0.016" /><testcase classname="tests.test_funding_percentile_7d" name="test_sample_threshold[9072-VALID]" time="0.016" /><testcase classname="tests.test_funding_percentile_7d" name="test_current_endpoint_precedes_insufficient_history[ABSENT-ENDPOINT_MISSING]" time="0.008" /><testcase classname="tests.test_funding_percentile_7d" name="test_current_endpoint_precedes_insufficient_history[STALE-ENDPOINT_STALE]" time="0.008" /><testcase classname="tests.test_funding_percentile_7d" name="test_current_endpoint_precedes_insufficient_history[None-ENDPOINT_INVALID]" time="0.008" /><testcase classname="tests.test_funding_percentile_7d" name="test_current_endpoint_precedes_insufficient_history[MISSING-ENDPOINT_INVALID]" time="0.008" /><testcase classname="tests.test_funding_percentile_7d" name="test_current_endpoint_precedes_insufficient_history[INVALID-ENDPOINT_INVALID]" time="0.007" /><testcase classname="tests.test_funding_percentile_7d" name="test_current_endpoint_precedes_insufficient_history[NAN-ENDPOINT_INVALID]" time="0.007" /><testcase classname="tests.test_funding_percentile_7d" name="test_current_endpoint_precedes_insufficient_history[INF-ENDPOINT_INVALID]" time="0.008" /><testcase classname="tests.test_funding_percentile_7d" name="test_current_endpoint_precedes_insufficient_history[NULL_RATE-ENDPOINT_INVALID]" time="0.007" /><testcase classname="tests.test_funding_percentile_7d" name="test_stale_null_invalid_nonfinite_and_absent_rows_never_count" time="0.081" /><testcase classname="tests.test_funding_percentile_7d" name="test_finality_tracks_present_provisional_even_when_not_a_sample" time="0.043" /><testcase classname="tests.test_funding_percentile_7d" name="test_old_absent_settled_recent_absent_not_settled_and_none_unchanged" time="0.055" /><testcase classname="tests.test_funding_percentile_7d" name="test_window_independence_and_source_row_validation" time="0.080" /><testcase classname="tests.test_funding_percentile_7d" name="test_randomized_sliding_matches_brute_force_with_ties_gaps_and_statuses" time="0.203" /><testcase classname="tests.test_funding_percentile_7d" name="test_funding_openapi_enum_adds_only_not_collected" time="0.004" /><testcase classname="tests.test_hardening" name="test_docs_disabled_by_default" time="0.146" /><testcase classname="tests.test_hardening" name="test_sync_budget_bounds[0]" time="0.003" /><testcase classname="tests.test_hardening" name="test_sync_budget_bounds[0.9]" time="0.002" /><testcase classname="tests.test_hardening" name="test_sync_budget_bounds[61]" time="0.002" /><testcase classname="tests.test_hardening" name="test_settings_slow_upstream_within_budget[openai]" time="0.003" /><testcase classname="tests.test_hardening" name="test_settings_slow_upstream_within_budget[claude]" time="0.003" /><testcase classname="tests.test_hardening" name="test_settings_total_deadline_errors" time="0.023" /><testcase classname="tests.test_hardening" name="test_nginx_overwrites_forwarded_client_ip[~ ^/(auth|users)/]" time="0.000" /><testcase classname="tests.test_hardening" name="test_nginx_overwrites_forwarded_client_ip[/api/]" time="0.000" /><testcase classname="tests.test_hardening" name="test_nginx_overwrites_forwarded_client_ip[/ws/]" time="0.000" /><testcase classname="tests.test_hardening" name="test_api_trusts_forwarded_ips_only_with_loopback_port_binding" time="0.000" /><testcase classname="tests.test_hardening" name="test_compose_service_resource_limits[timescaledb-DB_MEM_LIMIT-2500m]" time="0.001" /><testcase classname="tests.test_hardening" name="test_compose_service_resource_limits[redis-REDIS_MEM_LIMIT-1g]" time="0.001" /><testcase classname="tests.test_hardening" name="test_compose_service_resource_limits[backend-COLLECTOR_MEM_LIMIT-1500m]" time="0.000" /><testcase classname="tests.test_hardening" name="test_compose_service_resource_limits[api-API_MEM_LIMIT-1536m]" time="0.000" /><testcase classname="tests.test_hardening" name="test_compose_service_resource_limits[frontend-FRONTEND_MEM_LIMIT-128m]" time="0.001" /><testcase classname="tests.test_integration" name="test_database_retention_durable_dedup_and_latest" time="0.118" /><testcase classname="tests.test_integration" name="test_real_redis_trade_stream_is_complete_ordered_and_latest_coalesced" time="0.211" /><testcase classname="tests.test_integrity_integration" name="test_each_integrity_check_good_and_bad[duplicate_liquidations]" time="0.198" /><testcase classname="tests.test_integrity_integration" name="test_each_integrity_check_good_and_bad[missing_candles]" time="0.193" /><testcase classname="tests.test_integrity_integration" name="test_each_integrity_check_good_and_bad[bad_ohlc]" time="0.192" /><testcase classname="tests.test_integrity_integration" name="test_each_integrity_check_good_and_bad[trade_volume_over]" time="0.201" /><testcase classname="tests.test_integrity_integration" name="test_each_integrity_check_good_and_bad[trade_gap_unrepaired]" time="0.195" /><testcase classname="tests.test_integrity_integration" name="test_each_integrity_check_good_and_bad[missing_features]" time="0.189" /><testcase classname="tests.test_integrity_integration" name="test_each_integrity_check_good_and_bad[oldest_invalidation]" time="0.182" /><testcase classname="tests.test_integrity_integration" name="test_each_integrity_check_good_and_bad[outside_crypto_scope]" time="0.189" /><testcase classname="tests.test_integrity_integration" name="test_stale_liquidation_minute_is_an_old_invalidation" time="0.189" /><testcase classname="tests.test_integrity_integration" name="test_skipped_feature_ticks_are_healed_oldest_first" time="0.274" /><testcase classname="tests.test_integrity_integration" name="test_startup_heals_old_candle_and_deadline_preserves_work" time="0.451" /><testcase classname="tests.test_integrity_integration" name="test_delisted_crypto_is_not_a_scope_violation" time="0.187" /><testcase classname="tests.test_integrity_integration" name="test_scope_count_is_per_table_symbol_pair_and_scope_symbols_are_exempt" time="0.190" /><testcase classname="tests.test_integrity_integration" name="test_trade_gap_uses_only_the_configured_half_open_aged_band[15]" time="0.198" /><testcase classname="tests.test_integrity_integration" name="test_trade_gap_uses_only_the_configured_half_open_aged_band[30]" time="0.218" /><testcase classname="tests.test_integrity_integration" name="test_trade_gap_uses_only_the_configured_half_open_aged_band[240]" time="0.200" /><testcase classname="tests.test_key_settings" name="test_encrypted_roundtrip[openai]" time="0.003" /><testcase classname="tests.test_key_settings" name="test_encrypted_roundtrip[claude]" time="0.002" /><testcase classname="tests.test_key_settings" name="test_encrypted_roundtrip[deepseek]" time="0.002" /><testcase classname="tests.test_key_settings" name="test_migration_and_delete" time="0.005" /><testcase classname="tests.test_key_settings" name="test_invalid_url[ftp://example.com]" time="0.000" /><testcase classname="tests.test_key_settings" name="test_invalid_url[https://user:pass@example.com]" time="0.000" /><testcase classname="tests.test_key_settings" name="test_invalid_url[https://example.com?key=secret]" time="0.000" /><testcase classname="tests.test_key_settings" name="test_invalid_url[https://example.com#frag]" time="0.000" /><testcase classname="tests.test_key_settings" name="test_invalid_url[https://example.com:bad]" time="0.000" /><testcase classname="tests.test_key_settings" name="test_invalid_url[https://bad host.example]" time="0.000" /><testcase classname="tests.test_key_settings" name="test_invalid_key[]" time="0.000" /><testcase classname="tests.test_key_settings" name="test_invalid_key[short]" time="0.000" /><testcase classname="tests.test_key_settings" name="test_invalid_key[sk-secret\nkey]" time="0.000" /><testcase classname="tests.test_key_settings" name="test_invalid_key[sk secret-key]" time="0.000" /><testcase classname="tests.test_key_settings" name="test_invalid_key[sk-\u5bc6\u94a5-12345678]" time="0.000" /><testcase classname="tests.test_key_settings" name="test_save_status_switch_delete" time="0.014" /><testcase classname="tests.test_key_settings" name="test_models_api_and_fallback" time="0.009" /><testcase classname="tests.test_key_settings" name="test_connection[openai-/v1/chat/completions-authorization]" time="0.007" /><testcase classname="tests.test_key_settings" name="test_connection[claude-/v1/messages-x-api-key]" time="0.006" /><testcase classname="tests.test_key_settings" name="test_connection[deepseek-/v1/chat/completions-authorization]" time="0.006" /><testcase classname="tests.test_key_settings" name="test_requires_authentication" time="0.005" /><testcase classname="tests.test_key_settings" name="test_production_environment_key_migration[openai-key.enc]" time="0.004" /><testcase classname="tests.test_key_settings" name="test_production_environment_key_migration[openai_key.enc]" time="0.003" /><testcase classname="tests.test_key_settings" name="test_legacy_empty_key_stays_disabled_after_restart" time="0.005" /><testcase classname="tests.test_key_settings" name="test_failed_legacy_migration_preserves_file" time="0.003" /><testcase classname="tests.test_key_settings" name="test_legacy_loader_accepts_both_new_protocols" time="0.005" /><testcase classname="tests.test_key_settings" name="test_deepseek_models_api_and_provider_specific_fallbacks" time="0.010" /><testcase classname="tests.test_liquidation_replay" name="test_liquidation_replay_seconds_defaults_to_ten_minutes" time="0.004" /><testcase classname="tests.test_liquidation_replay" name="test_old_ws_liquidation_is_stored_and_not_quality_checked" time="0.014" /><testcase classname="tests.test_liquidation_replay" name="test_high_water_allows_same_timestamp_and_flags_beyond_tolerance" time="0.014" /><testcase classname="tests.test_liquidation_replay" name="test_rest_backfill_does_not_move_the_ws_high_water" time="0.014" /><testcase classname="tests.test_liquidation_replay" name="test_replay_counter_rolls_last_minute_into_pipeline_status" time="0.014" /><testcase classname="tests.test_liquidation_replay" name="test_feed_connections_pass_through_pipeline_status" time="0.000" /><testcase classname="tests.test_liquidation_replay" name="test_high_water_is_pruned_when_a_symbol_leaves" time="0.005" /><testcase classname="tests.test_live_auto" name="test_live_lock_constant_and_okx_adapter_write_allowlist" time="0.001" /><testcase classname="tests.test_live_auto" name="test_contract_size_notional_cap_and_min_size" time="0.000" /><testcase classname="tests.test_live_auto" name="test_live_disarmed_no_okx_calls_and_disarmed_active_reconciles" time="0.003" /><testcase classname="tests.test_live_auto" name="test_live_key_check_failure_rejects_bad_config[bad_cfg0]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_key_check_failure_rejects_bad_config[bad_cfg1]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_key_check_failure_rejects_bad_config[bad_cfg2]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_key_check_failure_rejects_bad_config[bad_cfg3]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_daily_stop_counts_auto_unrealized_and_fails_closed" time="0.002" /><testcase classname="tests.test_live_auto" name="test_live_consecutive_errors_disarm_and_success_resets" time="0.002" /><testcase classname="tests.test_live_auto" name="test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm" time="0.081" /><testcase classname="tests.test_live_auto" name="test_live_auto_migration_verbatim_in_init_db" time="0.000" /><testcase classname="tests.test_live_auto" name="test_live_auto_migration_roundtrip_and_check_constraint" time="0.051" /><testcase classname="tests.test_live_auto" name="test_live_auto_sizing_and_set_leverage_1x_to_20x[10000.0-10000.0-1-expected_size0]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_sizing_and_set_leverage_1x_to_20x[10000.0-10000.0-2-expected_size1]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_sizing_and_set_leverage_1x_to_20x[10000.0-10000.0-3-expected_size2]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_sizing_and_set_leverage_1x_to_20x[10000.0-10000.0-20-expected_size3]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_sizing_and_set_leverage_1x_to_20x[1000.0-1000.0-1-expected_size4]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_sizing_and_set_leverage_1x_to_20x[1000.0-1000.0-5-expected_size5]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_sizing_and_set_leverage_1x_to_20x[120.0-120.0-1-expected_size6]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_sizing_and_set_leverage_1x_to_20x[120.0-120.0-5-expected_size7]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_sizing_and_set_leverage_1x_to_20x[92.0-92.0-1-expected_size8]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_sizing_and_set_leverage_1x_to_20x[92.0-92.0-5-expected_size9]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_insufficient_margin_skips_before_exchange_write" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_invalid_leverage_refused[0]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_invalid_leverage_refused[21]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_invalid_leverage_refused[-1]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_invalid_leverage_refused[1.5]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_invalid_leverage_refused[2]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_invalid_leverage_refused[True]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_invalid_leverage_refused[False]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_invalid_leverage_refused[None]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_okx_client_set_leverage_sends_requested_lever" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_leverage_migration_verbatim_in_init_db" time="0.000" /><testcase classname="tests.test_live_auto" name="test_live_auto_leverage_migration_roundtrip_and_check_constraint" time="0.042" /><testcase classname="tests.test_live_auto" name="test_executor_equal_split_uncapped_ignores_pct_and_handles_fifth_slot[1000.0-1000.0-pct0-1-expected_size0]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_executor_equal_split_uncapped_ignores_pct_and_handles_fifth_slot[120.0-120.0-pct1-1-expected_size1]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_executor_equal_split_uncapped_ignores_pct_and_handles_fifth_slot[92.0-92.0-pct2-1-expected_size2]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_executor_equal_split_uncapped_ignores_pct_and_handles_fifth_slot[92.0-92.0-pct3-1-expected_size3]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_executor_equal_split_uncapped_ignores_pct_and_handles_fifth_slot[92.0-18.0-pct4-20-expected_size4]" time="0.001" /><testcase classname="tests.test_live_auto" name="test_executor_equal_split_fails_closed_when_total_eq_non_positive" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_per_contract_leverage_clamp_no_error_no_disarm" time="0.001" /><testcase classname="tests.test_live_auto" name="test_live_auto_20x_migration_verbatim_in_init_db_and_ci_order" time="0.000" /><testcase classname="tests.test_live_auto" name="test_live_auto_20x_migration_roundtrip_and_check_constraints" time="0.048" /><testcase classname="tests.test_live_auto" name="test_live_invariants_cl_ord_id_byte_identity" time="0.000" /><testcase classname="tests.test_live_auto" name="test_live_auto_performance_aggregate_and_cache" time="0.012" /><testcase classname="tests.test_live_auto" name="test_live_auto_performance_zero_closed_and_total_pct_guard" time="0.022" /><testcase classname="tests.test_live_risk_settings" name="test_live_risk_settings_migration_verbatim_in_init_db_and_ci" time="0.000" /><testcase classname="tests.test_live_risk_settings" name="test_live_risk_settings_migration_roundtrip_and_check_constraints" time="0.065" /><testcase classname="tests.test_live_risk_settings" name="test_executor_side_leverage_inst_clamp_and_equal_split_by_setting" time="0.001" /><testcase classname="tests.test_live_risk_settings" name="test_executor_uses_configured_daily_loss_pct_and_cooldown_hours" time="0.002" /><testcase classname="tests.test_live_risk_settings" name="test_api_risk_param_clamps_and_confirm_only_on_risk_increases_while_armed" time="0.045" /><testcase classname="tests.test_long_short_features" name="test_freshness_boundaries_and_independent_metrics[600-VALID-all_accounts-account_ls]" time="0.001" /><testcase classname="tests.test_long_short_features" name="test_freshness_boundaries_and_independent_metrics[600-VALID-top_accounts-top_account_ls]" time="0.001" /><testcase classname="tests.test_long_short_features" name="test_freshness_boundaries_and_independent_metrics[600-VALID-top_positions-top_position_ls]" time="0.000" /><testcase classname="tests.test_long_short_features" name="test_freshness_boundaries_and_independent_metrics[601-STALE-all_accounts-account_ls]" time="0.000" /><testcase classname="tests.test_long_short_features" name="test_freshness_boundaries_and_independent_metrics[601-STALE-top_accounts-top_account_ls]" time="0.000" /><testcase classname="tests.test_long_short_features" name="test_freshness_boundaries_and_independent_metrics[601-STALE-top_positions-top_position_ls]" time="0.000" /><testcase classname="tests.test_long_short_features" name="test_missing_and_old_schema_api_defaults" time="0.000" /><testcase classname="tests.test_long_short_features" name="test_position_ratio_is_not_collected_in_candles_only_mode" time="0.000" /><testcase classname="tests.test_long_short_features" name="test_delayed_observation_invalidation_range_and_normal_noop" time="0.000" /><testcase classname="tests.test_long_short_features" name="test_delayed_observations_coalesce_and_normal_batch_has_no_statement" time="0.001" /><testcase classname="tests.test_mark_index_candles" name="test_confirmed_only_no_lookahead_and_ohlc_validation" time="0.002" /><testcase classname="tests.test_mark_index_candles" name="test_backpressure_pauses_http_and_live_blocks_repair" time="0.022" /><testcase classname="tests.test_mark_index_candles" name="test_per_endpoint_real_http_pacing_and_no_catchup" time="0.104" /><testcase classname="tests.test_mark_index_candles" name="test_rate_limit_stops_all_future_requests" time="0.002" /><testcase classname="tests.test_mark_index_candles" name="test_repair_paging_endpoint_choice_and_empty_floor" time="0.003" /><testcase classname="tests.test_mark_index_candles" name="test_failed_http_does_not_exhaust_empty_floor" time="0.001" /><testcase classname="tests.test_mark_index_candles" name="test_generic_invalidation_ignores_mark_index_candles" time="0.001" /><testcase classname="tests.test_mark_index_candles" name="test_history_pacing_both_endpoints" time="1.007" /><testcase classname="tests.test_mark_index_candles" name="test_clean_full_pass_slow_walk_and_recent_gap_resumes" time="0.005" /><testcase classname="tests.test_mark_index_candles" name="test_gap_in_full_pass_prevents_slow_walk" time="0.001" /><testcase classname="tests.test_mark_index_candles" name="test_history_repair_runs_during_live_but_recent_waits" time="0.022" /><testcase classname="tests.test_mark_index_candles" name="test_history_still_waits_for_write_pressure" time="0.012" /><testcase classname="tests.test_mark_index_candles" name="test_history_lane_is_not_queued_behind_recent_lane" time="0.001" /><testcase classname="tests.test_mark_index_candles_integration" name="test_online_migration_revision_and_no_invalidation" time="0.098" /><testcase classname="tests.test_mark_index_candles_integration" name="test_gap_query_listing_floor_and_empty_exclusion" time="0.039" /><testcase classname="tests.test_mark_index_candles_integration" name="test_count_first_gaps_equal_old_query_across_boundaries" time="0.063" /><testcase classname="tests.test_oi_acceleration_24h_integration" name="test_random_double_oi_matches_sql_ln_with_absolute_1e_9_tolerance" time="0.339" /><testcase classname="tests.test_pipeline_bn_ratio_source_gap" name="test_source_gap_sql_has_bounded_predicates_and_deduplication" time="0.000" /><testcase classname="tests.test_pipeline_bn_ratio_source_gap" name="test_fast_path_skips_source_gap_query_when_no_stale" time="0.002" /><testcase classname="tests.test_pipeline_bn_ratio_source_gap" name="test_okx_never_runs_source_gap_query_even_with_stale" time="0.002" /><testcase classname="tests.test_pipeline_bn_ratio_source_gap" name="test_binance_source_gap_moves_stale_preserves_totals_and_updates_minutes" time="0.002" /><testcase classname="tests.test_pipeline_bn_ratio_source_gap" name="test_binance_source_gap_failure_falls_back_and_sets_degraded[error0]" time="0.002" /><testcase classname="tests.test_pipeline_bn_ratio_source_gap" name="test_binance_source_gap_failure_falls_back_and_sets_degraded[error1]" time="0.002" /><testcase classname="tests.test_pipeline_bn_ratio_source_gap" name="test_apply_binance_ratio_source_gaps_clamps_concurrent_overcount" time="0.000" /><testcase classname="tests.test_pipeline_bn_ratio_source_gap" name="test_db_integration_binance_ratio_source_gap_classification" time="0.169" /><testcase classname="tests.test_pipeline_bn_ratio_source_gap" name="test_db_integration_source_gap_query_explain_prunes_old_chunks" time="0.359" /><testcase classname="tests.test_quality_overview" name="test_integrity_tick_records_every_run_and_trims_to_96[pass]" time="0.003" /><testcase classname="tests.test_quality_overview" name="test_integrity_tick_records_every_run_and_trims_to_96[fail]" time="0.002" /><testcase classname="tests.test_quality_overview" name="test_integrity_tick_records_every_run_and_trims_to_96[error]" time="0.002" /><testcase classname="tests.test_quality_overview" name="test_redis_failure_never_breaks_completed_integrity_job[lpush]" time="0.002" /><testcase classname="tests.test_quality_overview" name="test_redis_failure_never_breaks_completed_integrity_job[ltrim]" time="0.003" /><testcase classname="tests.test_quality_overview" name="test_queue_timeout_records_unknown_queue_instead_of_zero" time="0.002" /><testcase classname="tests.test_quality_overview" name="test_overview_silence_late_split_union_suppression_and_hour_cache" time="0.002" /><testcase classname="tests.test_quality_overview" name="test_history_failure_is_unknown_while_live_queue_and_events_survive" time="0.002" /><testcase classname="tests.test_quality_overview" name="test_hour_timeout_keeps_finished_cache_and_other_parts" time="0.002" /><testcase classname="tests.test_quality_overview" name="test_queue_and_whole_budget_timeout_return_null_parts" time="0.014" /><testcase classname="tests.test_quality_overview" name="test_overview_reads_recorded_history_newest_first" time="0.003" /><testcase classname="tests.test_quality_overview" name="test_degraded_overview_is_not_cached_and_next_request_recovers[history]" time="0.003" /><testcase classname="tests.test_quality_overview" name="test_degraded_overview_is_not_cached_and_next_request_recovers[queue]" time="0.003" /><testcase classname="tests.test_quality_overview" name="test_degraded_overview_is_not_cached_and_next_request_recovers[events]" time="0.003" /><testcase classname="tests.test_recent_invalidation_lane" name="test_inclusive_split_assigns_boundary_only_to_recent[first0-last0-None-recent0]" time="0.000" /><testcase classname="tests.test_recent_invalidation_lane" name="test_inclusive_split_assigns_boundary_only_to_recent[first1-last1-history1-None]" time="0.000" /><testcase classname="tests.test_recent_invalidation_lane" name="test_inclusive_split_assigns_boundary_only_to_recent[first2-last2-history2-recent2]" time="0.000" /><testcase classname="tests.test_recent_invalidation_lane" name="test_invalidate_splits_one_bulk_upsert_per_table_and_keeps_intersection" time="0.006" /><testcase classname="tests.test_recent_invalidation_lane" name="test_acknowledgement_is_whitelisted_and_lane_specific[feature_invalidations]" time="0.001" /><testcase classname="tests.test_recent_invalidation_lane" name="test_acknowledgement_is_whitelisted_and_lane_specific[feature_invalidations_recent]" time="0.001" /><testcase classname="tests.test_recent_invalidation_lane" name="test_recent_lane_wins_over_startup_and_history_with_a_tight_cap" time="0.004" /><testcase classname="tests.test_recent_invalidation_lane" name="test_both_lanes_ack_their_own_tables_and_failed_work_is_not_acked" time="0.008" /><testcase classname="tests.test_recent_invalidation_lane" name="test_queue_readers_include_both_lanes_and_decode_recent_json" time="0.001" /><testcase classname="tests.test_recent_invalidation_lane" name="test_old_integrity_run_without_recent_queue_still_validates" time="0.000" /><testcase classname="tests.test_recent_invalidation_lane" name="test_minute_read_feature_has_no_other_feature_row_dependency" time="0.001" /><testcase classname="tests.test_reference_symbols_api" name="test_mode_put_get_idempotence_effective_minute_and_auth" time="0.154" /><testcase classname="tests.test_reference_symbols_api" name="test_put_candles_only_shows_the_mode_after_it_is_effective" time="0.154" /><testcase classname="tests.test_review1_units" name="test_collection_floor_caches_missing_and_known_and_observes_first_trade" time="0.001" /><testcase classname="tests.test_review1_units" name="test_missing_candle_exhausts_three_separate_sweeps" time="0.003" /><testcase classname="tests.test_review1_units" name="test_transient_empty_history_floor_expires_and_listing_time_wins" time="0.003" /><testcase classname="tests.test_review1_units" name="test_candle_retry_memory_bound_is_one_byte_per_symbol_minute" time="0.004" /><testcase classname="tests.test_review1_units" name="test_liquidation_path_does_not_depend_on_okx_host" time="0.001" /><testcase classname="tests.test_rolling_features" name="test_exact_boundary_oldest_endpoint_and_no_lookahead" time="0.001" /><testcase classname="tests.test_rolling_features" name="test_incomplete_trade_group[MISSING]" time="0.000" /><testcase classname="tests.test_rolling_features" name="test_incomplete_trade_group[PARTIAL]" time="0.000" /><testcase classname="tests.test_rolling_features" name="test_incomplete_trade_group[INVALID]" time="0.000" /><testcase classname="tests.test_rolling_features" name="test_incomplete_trade_group[None]" time="0.000" /><testcase classname="tests.test_rolling_features" name="test_incomplete_trade_group[ABSENT]" time="0.000" /><testcase classname="tests.test_rolling_features" name="test_zero_missing_short_history_and_null_values" time="0.001" /><testcase classname="tests.test_rolling_features" name="test_endpoint_status_precedence[price_change_pct]" time="0.001" /><testcase classname="tests.test_rolling_features" name="test_endpoint_status_precedence[oi_change_pct]" time="0.002" /><testcase classname="tests.test_rolling_features" name="test_endpoint_status_precedence[bid_depth_10bps_change_pct]" time="0.003" /><testcase classname="tests.test_rolling_features" name="test_endpoint_status_precedence[ask_depth_10bps_change_pct]" time="0.002" /><testcase classname="tests.test_rolling_features" name="test_depth_uses_book_status_not_top10_or_band_status" time="0.000" /><testcase classname="tests.test_rolling_features" name="test_valid_book_with_uncovered_null_depth_has_invalid_endpoint[0-bid]" time="0.000" /><testcase classname="tests.test_rolling_features" name="test_valid_book_with_uncovered_null_depth_has_invalid_endpoint[0-ask]" time="0.000" /><testcase classname="tests.test_rolling_features" name="test_valid_book_with_uncovered_null_depth_has_invalid_endpoint[-1-bid]" time="0.000" /><testcase classname="tests.test_rolling_features" name="test_valid_book_with_uncovered_null_depth_has_invalid_endpoint[-1-ask]" time="0.000" /><testcase classname="tests.test_rolling_features" name="test_provisional_window_or_endpoint[-15]" time="0.001" /><testcase classname="tests.test_rolling_features" name="test_provisional_window_or_endpoint[-10]" time="0.001" /><testcase classname="tests.test_rolling_features" name="test_provisional_window_or_endpoint[0]" time="0.001" /><testcase classname="tests.test_rolling_features" name="test_precision_order_independence_and_requested_windows" time="0.059" /><testcase classname="tests.test_rolling_features" name="test_input_validation_and_closed_response_contract" time="0.001" /><testcase classname="tests.test_rolling_features" name="test_old_absent_minute_settles_without_changing_incomplete_values" time="0.033" /><testcase classname="tests.test_rolling_features" name="test_absent_minute_close_boundary[-61-True]" time="0.061" /><testcase classname="tests.test_rolling_features" name="test_absent_minute_close_boundary[-60-False]" time="0.059" /><testcase classname="tests.test_rolling_features" name="test_absent_minute_close_boundary[-10-False]" time="0.057" /><testcase classname="tests.test_rolling_features" name="test_absent_endpoints_old_and_recent" time="0.001" /><testcase classname="tests.test_rolling_features" name="test_subset_ignores_outside_hole_and_future_range_stays_unsettled" time="0.001" /><testcase classname="tests.test_rolling_features" name="test_now_is_aware_deterministic_and_not_rounded" time="0.001" /><testcase classname="tests.test_rolling_features" name="test_present_provisional_never_settles_with_age[-4320]" time="0.034" /><testcase classname="tests.test_rolling_features" name="test_present_provisional_never_settles_with_age[-4000]" time="0.033" /><testcase classname="tests.test_rolling_features" name="test_present_provisional_never_settles_with_age[0]" time="0.031" /><testcase classname="tests.test_rolling_features" name="test_not_collected_liquidation_window_is_absent_by_design" time="0.001" /><testcase classname="tests.test_rolling_features" name="test_not_collected_endpoint_outranks_missing_and_invalid" time="0.000" /><testcase classname="tests.test_rolling_features" name="test_funding_percentile_not_collected_is_not_a_sample" time="0.008" /><testcase classname="tests.test_source_status_integration" name="test_source_status_upgrade_main_shape_with_writes_and_lock_timeout" time="2.591" /><testcase classname="tests.test_source_status_integration" name="test_late_trade_and_repaired_late_candles_revise_source_status" time="0.114" /><testcase classname="tests.test_source_status_integration" name="test_rollback_preserves_aggregates_and_real_legacy_select_star_model" time="0.453" /><testcase classname="tests.test_st_labels" name="test_classify_st_all_rise_types_and_precedence" time="0.002" /><testcase classname="tests.test_st_labels" name="test_classify_st_top_types_precedence_and_decision_24_fixes" time="0.002" /><testcase classname="tests.test_st_labels" name="test_classify_st_insufficient_and_excluded_majors" time="0.001" /><testcase classname="tests.test_st_labels" name="test_zero_live_leakage_and_unified_registry_names" time="0.001" /><testcase classname="tests.test_st_labels" name="test_migration_mirrored_verbatim_rollback_and_sql_casts" time="0.000" /><testcase classname="tests.test_st_labels" name="test_compute_and_store_st_labels_sets_timeout_and_custom_plan" time="0.001" /><testcase classname="tests.test_st_labels" name="test_rules_route_order_and_redis_60s_cache" time="0.007" /><testcase classname="tests.test_st_labels" name="test_finish_snapshot_backfill_rules_api_filters_and_rollback" time="0.252" /><testcase classname="tests.test_trade_batch_ingest" name="test_dedup_classification_eviction_and_commit_attribution" time="0.001" /><testcase classname="tests.test_trade_batch_ingest" name="test_commit_rejects_out_of_order_admissions" time="0.000" /><testcase classname="tests.test_trade_batch_ingest" name="test_forget_does_not_restore_pruned_state_on_commit" time="0.000" /><testcase classname="tests.test_trade_batch_ingest" name="test_seed_outcomes[success]" time="0.001" /><testcase classname="tests.test_trade_batch_ingest" name="test_seed_outcomes[error]" time="0.001" /><testcase classname="tests.test_trade_batch_ingest" name="test_seed_outcomes[timeout]" time="0.032" /><testcase classname="tests.test_trade_batch_ingest" name="test_batch_failure_surfaces_and_never_publishes_failed_writes[writer]" time="0.006" /><testcase classname="tests.test_trade_batch_ingest" name="test_batch_failure_surfaces_and_never_publishes_failed_writes[post_commit]" time="0.004" /><testcase classname="tests.test_trade_batch_ingest" name="test_full_queue_wait_raises_when_writer_dies" time="0.004" /><testcase classname="tests.test_trade_batch_ingest" name="test_feed_cancellation_finishes_a_blocked_admission_in_order" time="0.004" /><testcase classname="tests.test_trade_batch_ingest" name="test_backpressure_counts_writer_and_post_commit_rows_through_close" time="0.004" /><testcase classname="tests.test_trade_batch_ingest" name="test_writer_flushes_trickle_at_first_row_deadline_and_ready_rows_at_size[legacy]" time="0.254" /><testcase classname="tests.test_trade_batch_ingest" name="test_writer_flushes_trickle_at_first_row_deadline_and_ready_rows_at_size[batch]" time="0.255" /><testcase classname="tests.test_trade_batch_ingest" name="test_reference_index_matches_historical_scan" time="0.000" /><testcase classname="tests.test_trade_batch_ingest" name="test_trade_insert_parameters_match_generic_serialization" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_retention_bound[0]" time="0.003" /><testcase classname="tests.test_trade_reach" name="test_retention_bound[-1]" time="0.003" /><testcase classname="tests.test_trade_reach" name="test_retention_bound[168]" time="0.003" /><testcase classname="tests.test_trade_reach" name="test_retention_bound[169]" time="0.003" /><testcase classname="tests.test_trade_reach" name="test_retention_bound[inf]" time="0.003" /><testcase classname="tests.test_trade_reach" name="test_retention_bound[nan]" time="0.003" /><testcase classname="tests.test_trade_reach" name="test_defaults" time="0.005" /><testcase classname="tests.test_trade_reach" name="test_lookback_pruning_and_walk" time="0.006" /><testcase classname="tests.test_trade_reach" name="test_sweep_continuation[budget-True]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_sweep_continuation[pending-True]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_sweep_continuation[empty-False]" time="0.006" /><testcase classname="tests.test_trade_reach" name="test_sweep_continuation[excluded-False]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_loop_sleep[True-10]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_loop_sleep[False-300]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_page_limit_excluded_once" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_large_minute_millisecond_ties" time="0.117" /><testcase classname="tests.test_trade_reach" name="test_actual_page_cap" time="0.024" /><testcase classname="tests.test_trade_reach" name="test_bad_execution_fails_before_any_transaction[px-0]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_bad_execution_fails_before_any_transaction[px--1]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_bad_execution_fails_before_any_transaction[sz-0]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_bad_execution_fails_before_any_transaction[sz--1]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_bad_execution_fails_before_any_transaction[side-unknown]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_bad_execution_fails_before_any_transaction[tradeId-]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_bad_execution_fails_before_any_transaction[px-NaN]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_bad_execution_fails_before_any_transaction[px-sNaN]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_bad_execution_fails_before_any_transaction[px-Infinity]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_bad_execution_fails_before_any_transaction[px--Infinity]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_bad_execution_fails_before_any_transaction[sz-NaN]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_bad_execution_fails_before_any_transaction[sz-sNaN]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_bad_execution_fails_before_any_transaction[sz-Infinity]" time="0.004" /><testcase classname="tests.test_trade_reach" name="test_bad_execution_fails_before_any_transaction[sz--Infinity]" time="0.004" /><testcase classname="tests.test_trade_stranded" name="test_ten_minute_overflow_only_rechecks_those_minutes" time="0.005" /><testcase classname="tests.test_trade_stranded" name="test_single_retry_then_success_only_rechecks_small_range" time="0.006" /><testcase classname="tests.test_trade_stranded" name="test_third_recent_failure_excluded_without_repeated_rechecks" time="0.005" /><testcase classname="tests.test_trade_stranded" name="test_aging_1438_repaired_before_startup_and_escape_stops_at_floor" time="0.006" /><testcase classname="tests.test_trade_stranded" name="test_long_escape_queries_bounded_and_stop_at_lookback" time="0.007" /><testcase classname="tests.test_trade_stranded" name="test_entire_escape_older_than_lower_bound_clears_without_query" time="0.005" /><testcase classname="tests.test_trade_stranded" name="test_recent_query_error_preserves_marker_until_next_sweep" time="0.006" /><testcase classname="tests.test_trade_stranded" name="test_escaped_retry_keeps_range_until_third_failure_excluded" time="0.006" /><testcase classname="tests.test_trade_stranded" name="test_new_escape_merges_with_mid_walk_range_recent_stays_first" time="0.006" /><testcase classname="tests.test_trade_stranded" name="test_exact_budget_only_checks_one_minute_and_does_not_continue" time="0.006" /><testcase classname="tests.test_trade_stranded" name="test_empty_exception_message_logs_type" time="0.004" /></testsuite></testsuites>
