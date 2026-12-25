@@ -1,0 +1,20 @@
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/migrate_pick_slots.sql:7: NOTICE:  column "jev_enabled" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:7: NOTICE:  column "jev_max_positions" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/migrate_pick_slots.sql:18: NOTICE:  column "source" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:18: NOTICE:  column "decision_id" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:18: NOTICE:  column "exit_signal" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:18: NOTICE:  column "exit_signal_at" of relation "trade_bot_trades" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/migrate_pick_slots.sql:36: NOTICE:  relation "idx_trade_bot_trades_jev_cooldown" already exists, skipping
+CREATE INDEX
+COMMIT
