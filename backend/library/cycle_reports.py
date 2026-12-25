@@ -6,6 +6,10 @@ Flow (Binance only):
     2. Host Claude writer (opus) outputs structured JSON -> code lint -> markdown.
     3. Independent host Claude auditor (sonnet, read-only) checks claims vs pack.
     4. Fail (lint or auditor) -> max ONE rewrite with faults -> fail again -> 'flagged'.
+
+Targeted CLI example (inside api container, bypassing report_backlog_enabled):
+  python -m backend.library.cycle_reports --report-export 2 --cycle-ids 561,562
+  python -m backend.library.cycle_reports --apply-responses < responses.jsonl
 """
 
 from __future__ import annotations
