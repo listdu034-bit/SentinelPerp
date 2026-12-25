@@ -1,0 +1,45 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Aggregate",
+      "Strategy": "Sorted",
+      "Partial Mode": "Simple",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 0.14,
+      "Total Cost": 2.42,
+      "Plan Rows": 1,
+      "Plan Width": 264,
+      "Group Key": ["(time_bucket('00:05:00'::interval, _hyper_23_13_chunk.\"time\"))", "'BINANCE'::text", "_hyper_23_13_chunk.symbol"],
+      "Plans": [
+        {
+          "Node Type": "Result",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 0.14,
+          "Total Cost": 2.38,
+          "Plan Rows": 1,
+          "Plan Width": 240,
+          "Plans": [
+            {
+              "Node Type": "Index Scan",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Scan Direction": "Forward",
+              "Index Name": "_hyper_23_13_chunk_idx_bn_kline_1m_symbol_time",
+              "Relation Name": "_hyper_23_13_chunk",
+              "Alias": "_hyper_23_13_chunk",
+              "Startup Cost": 0.14,
+              "Total Cost": 2.37,
+              "Plan Rows": 1,
+              "Plan Width": 200,
+              "Index Cond": "((symbol = 'EXPLAINCHK-USDT-SWAP'::text) AND (\"time\" >= '2026-12-23 10:00:00+00'::timestamp with time zone) AND (\"time\" < '2026-12-23 11:00:00+00'::timestamp with time zone))"
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

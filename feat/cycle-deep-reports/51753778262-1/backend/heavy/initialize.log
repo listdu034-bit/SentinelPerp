@@ -1,0 +1,2999 @@
+CREATE DATABASE
+NOTICE:  extension "timescaledb" already exists, skipping
+CREATE EXTENSION
+ stop_background_workers 
+-------------------------
+ t
+(1 row)
+
+psql:/task-scripts/init_db.sql:3: NOTICE:  extension "timescaledb" already exists, skipping
+CREATE EXTENSION
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+  create_hypertable  
+---------------------
+ (1,public,trades,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1000
+(1 row)
+
+  create_hypertable   
+----------------------
+ (2,public,candles,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1001
+(1 row)
+
+     create_hypertable      
+----------------------------
+ (3,public,funding_rates,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1002
+(1 row)
+
+     create_hypertable      
+----------------------------
+ (4,public,open_interest,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1003
+(1 row)
+
+CREATE INDEX
+     create_hypertable     
+---------------------------
+ (5,public,liquidations,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1004
+(1 row)
+
+        create_hypertable         
+----------------------------------
+ (6,public,orderbook_snapshots,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1005
+(1 row)
+
+     create_hypertable     
+---------------------------
+ (7,public,quality_logs,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1006
+(1 row)
+
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1007
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1008
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1009
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1010
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1011
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1012
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1013
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1014
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1015
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1016
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1017
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1018
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1019
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1020
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1021
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1022
+(1 row)
+
+CREATE INDEX
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+        create_hypertable        
+---------------------------------
+ (16,public,mark_index_prices,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1023
+(1 row)
+
+CREATE TABLE
+          create_hypertable           
+--------------------------------------
+ (17,public,trade_repaired_minutes,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1024
+(1 row)
+
+CREATE TABLE
+        create_hypertable        
+---------------------------------
+ (18,public,trade_notional_1m,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1025
+(1 row)
+
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+INSERT 0 1
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:307: NOTICE:  relation "market_features_1m" does not exist, skipping
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+        create_hypertable        
+---------------------------------
+ (19,public,long_short_ratios,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1026
+(1 row)
+
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:340: NOTICE:  relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+        create_hypertable         
+----------------------------------
+ (20,public,mark_index_candles,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1027
+(1 row)
+
+CREATE TABLE
+             create_hypertable             
+-------------------------------------------
+ (21,public,mark_index_candle_revisions,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1028
+(1 row)
+
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:378: NOTICE:  relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:409: NOTICE:  relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+COMMIT
+CREATE TABLE
+DO
+BEGIN
+SET
+CREATE TABLE
+      create_hypertable      
+-----------------------------
+ (22,public,feed_episodes,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1029
+(1 row)
+
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+ALTER TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:640: NOTICE:  relation "library_case_minutes" does not exist, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+DO
+COMMIT
+BEGIN
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:785: NOTICE:  constraint "cycle_watch_squeeze_kind_check" of relation "cycle_watch_squeeze" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:793: NOTICE:  constraint "cycle_watch_squeeze_cycle_id_kind_on_at_key" of relation "cycle_watch_squeeze" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+DROP INDEX
+CREATE INDEX
+DROP INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:816: NOTICE:  constraint "cycle_watch_squeeze_squeeze_type_check" of relation "cycle_watch_squeeze" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:875: NOTICE:  constraint "trade_bot_settings_jev_max_positions_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:886: NOTICE:  constraint "trade_bot_trades_source_check" of relation "trade_bot_trades" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:924: NOTICE:  constraint "cycle_type_events_short_exit_reason_check" of relation "cycle_type_events" does not exist, skipping
+psql:/task-scripts/init_db.sql:924: NOTICE:  constraint "cycle_type_events_short_e1b_reason_check" of relation "cycle_type_events" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+UPDATE 0
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:963: NOTICE:  constraint "library_cycles_fall_type_check" of relation "library_cycles" does not exist, skipping
+psql:/task-scripts/init_db.sql:963: NOTICE:  constraint "library_cycles_fall_type_basis_check" of relation "library_cycles" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:997: NOTICE:  constraint "library_cycles_rise_type_check" of relation "library_cycles" does not exist, skipping
+psql:/task-scripts/init_db.sql:997: NOTICE:  constraint "library_cycles_top_type_check" of relation "library_cycles" does not exist, skipping
+psql:/task-scripts/init_db.sql:997: NOTICE:  constraint "library_cycles_st_type_basis_check" of relation "library_cycles" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1118: NOTICE:  constraint "trade_bot_settings_order_source_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+DROP INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1150: NOTICE:  constraint "trade_bot_settings_max_notional_usdt_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+INSERT 0 1
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1177: NOTICE:  constraint "trade_bot_settings_auto_leverage_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+UPDATE 1
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+UPDATE 1
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+UPDATE 1
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1247: NOTICE:  constraint "trade_bot_settings_long_leverage_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1253: NOTICE:  constraint "trade_bot_settings_short_leverage_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1265: NOTICE:  constraint "trade_bot_settings_cooldown_hours_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+     create_hypertable     
+---------------------------
+ (23,public,bn_kline_1m,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1030
+(1 row)
+
+CREATE TABLE
+    create_hypertable     
+--------------------------
+ (24,public,bn_mark_1m,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1031
+(1 row)
+
+CREATE TABLE
+       create_hypertable       
+-------------------------------
+ (25,public,bn_liquidations,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1032
+(1 row)
+
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+       create_hypertable        
+--------------------------------
+ (26,public,bn_open_interest,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1033
+(1 row)
+
+CREATE TABLE
+     create_hypertable      
+----------------------------
+ (27,public,bn_ratios_5m,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1034
+(1 row)
+
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+    create_hypertable     
+--------------------------
+ (28,public,bn_book_1m,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1035
+(1 row)
+
+COMMIT
+BEGIN
+SET
+CREATE INDEX
+DO
+COMMIT
+DO
+BEGIN
+CREATE EXTENSION
+CREATE TABLE
+        create_hypertable         
+----------------------------------
+ (29,public,market_features_1m,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1036
+(1 row)
+
+COMMIT
+psql:/task-scripts/migrate_mark_index_prices.sql:12: NOTICE:  relation "mark_index_prices" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_mark_index_prices.sql:14: NOTICE:  table "mark_index_prices" is already a hypertable, skipping
+        create_hypertable        
+---------------------------------
+ (16,public,mark_index_prices,f)
+(1 row)
+
+psql:/task-scripts/migrate_mark_index_prices.sql:16: NOTICE:  relation "idx_mark_index_prices_symbol_time" already exists, skipping
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_mark_index_prices.sql:17: NOTICE:  retention policy already exists for hypertable "mark_index_prices", skipping
+psql:/task-scripts/migrate_trade_repair.sql:7: NOTICE:  relation "trade_repaired_minutes" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_trade_repair.sql:9: NOTICE:  table "trade_repaired_minutes" is already a hypertable, skipping
+          create_hypertable           
+--------------------------------------
+ (17,public,trade_repaired_minutes,f)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_trade_repair.sql:11: NOTICE:  retention policy already exists for hypertable "trade_repaired_minutes", skipping
+BEGIN
+LOCK TABLE
+DO
+psql:/task-scripts/migrate_liquidations_unique.sql:18: NOTICE:  relation "idx_liquidations_observation_unique" already exists, skipping
+CREATE INDEX
+COMMIT
+psql:/task-scripts/migrate_feature_invalidations.sql:9: NOTICE:  relation "feature_invalidations" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_invalidation_pending_since.sql:4: NOTICE:  column "pending_since" of relation "feature_invalidations" already exists, skipping
+ALTER TABLE
+BEGIN
+SET
+psql:/task-scripts/migrate_book_close.sql:5: NOTICE:  column "book_timestamp" of relation "orderbook_snapshots" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "trade_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "book_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "oi_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "funding_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "liq_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "oi_time" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "funding_time" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "book_time" of relation "market_features_1m" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_long_short.sql:12: NOTICE:  relation "long_short_ratios" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_long_short.sql:13: NOTICE:  table "long_short_ratios" is already a hypertable, skipping
+        create_hypertable        
+---------------------------------
+ (19,public,long_short_ratios,f)
+(1 row)
+
+psql:/task-scripts/migrate_long_short.sql:14: NOTICE:  relation "idx_long_short_latest" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_long_short.sql:15: NOTICE:  retention policy already exists for hypertable "long_short_ratios", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_long_short_features.sql:10: NOTICE:  column "account_ls_ratio" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_long_short_features.sql:10: NOTICE:  column "top_account_ls_ratio" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_long_short_features.sql:10: NOTICE:  column "account_ls_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_long_short_features.sql:10: NOTICE:  column "top_account_ls_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_long_short_features.sql:10: NOTICE:  column "account_ls_time" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_long_short_features.sql:10: NOTICE:  column "top_account_ls_time" of relation "market_features_1m" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_mark_index_candles.sql:15: NOTICE:  relation "mark_index_candles" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_mark_index_candles.sql:16: NOTICE:  table "mark_index_candles" is already a hypertable, skipping
+        create_hypertable         
+----------------------------------
+ (20,public,mark_index_candles,f)
+(1 row)
+
+psql:/task-scripts/migrate_mark_index_candles.sql:17: NOTICE:  relation "idx_mark_index_candles_latest" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_mark_index_candles.sql:18: NOTICE:  retention policy already exists for hypertable "mark_index_candles", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+CREATE TABLE
+psql:/task-scripts/migrate_mark_index_candles.sql:25: NOTICE:  relation "mark_index_candle_revisions" already exists, skipping
+psql:/task-scripts/migrate_mark_index_candles.sql:26: NOTICE:  table "mark_index_candle_revisions" is already a hypertable, skipping
+             create_hypertable             
+-------------------------------------------
+ (21,public,mark_index_candle_revisions,f)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+COMMIT
+psql:/task-scripts/migrate_mark_index_candles.sql:27: NOTICE:  retention policy already exists for hypertable "mark_index_candle_revisions", skipping
+BEGIN
+SET
+psql:/task-scripts/migrate_basis_feature.sql:8: NOTICE:  column "mark_close" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_basis_feature.sql:8: NOTICE:  column "index_close" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_basis_feature.sql:8: NOTICE:  column "basis_mark_index_bps" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_basis_feature.sql:8: NOTICE:  column "basis_status" of relation "market_features_1m" already exists, skipping
+ALTER TABLE
+psql:/task-scripts/migrate_basis_feature.sql:16: NOTICE:  relation "basis_feature_invalidations" already exists, skipping
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "mid" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "bid_qty_px_5bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "bid_qty_px_10bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "bid_qty_px_25bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "ask_qty_px_5bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "ask_qty_px_10bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "ask_qty_px_25bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "bid_covered_bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "ask_covered_bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "bid_exhausted" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "ask_exhausted" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "depth_source" of relation "orderbook_snapshots" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_obi_10bps_feature.sql:8: NOTICE:  column "bid_depth_10bps_usd" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_obi_10bps_feature.sql:8: NOTICE:  column "ask_depth_10bps_usd" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_obi_10bps_feature.sql:8: NOTICE:  column "obi_10bps" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_obi_10bps_feature.sql:8: NOTICE:  column "obi_10bps_status" of relation "market_features_1m" already exists, skipping
+ALTER TABLE
+COMMIT
+psql:/task-scripts/migrate_cvd_rollup.sql:8: NOTICE:  relation "trade_notional_1m" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_cvd_rollup.sql:11: NOTICE:  table "trade_notional_1m" is already a hypertable, skipping
+        create_hypertable        
+---------------------------------
+ (18,public,trade_notional_1m,f)
+(1 row)
+
+psql:/task-scripts/migrate_cvd_rollup.sql:12: NOTICE:  retention policy already exists for hypertable "trade_notional_1m", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+CREATE TABLE
+psql:/task-scripts/migrate_cvd_rollup.sql:16: NOTICE:  relation "cvd_rollup_ready" already exists, skipping
+psql:/task-scripts/migrate_cvd_rollup.sql:21: NOTICE:  relation "cvd_backfill_days" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_cvd_rollup.sql:28: NOTICE:  relation "cvd_backfill_progress" already exists, skipping
+CREATE TABLE
+BEGIN
+SET
+psql:/task-scripts/migrate_retire_oi_direction.sql:5: NOTICE:  column "oi_direction" of relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+CREATE FUNCTION
+CREATE TABLE
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+CREATE EXTENSION
+CREATE TABLE
+ALTER TABLE
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_feed_episodes.sql:20: NOTICE:  relation "feed_episodes" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_feed_episodes.sql:22: NOTICE:  table "feed_episodes" is already a hypertable, skipping
+      create_hypertable      
+-----------------------------
+ (22,public,feed_episodes,f)
+(1 row)
+
+CREATE INDEX
+psql:/task-scripts/migrate_feed_episodes.sql:24: NOTICE:  relation "idx_feed_episodes_process_started" already exists, skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_feed_episodes.sql:26: NOTICE:  retention policy already exists for hypertable "feed_episodes", skipping
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_liquidation_row_queue.sql:11: NOTICE:  relation "liquidation_feature_invalidations" already exists, skipping
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_feature_hourly.sql:34: NOTICE:  relation "feature_hourly" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_feature_hourly.sql:36: NOTICE:  relation "idx_feature_hourly_symbol_hour" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_trade_bot.sql:17: NOTICE:  relation "trade_bot_settings" already exists, skipping
+CREATE TABLE
+CREATE TABLE
+psql:/task-scripts/migrate_trade_bot.sql:50: NOTICE:  relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_trade_bot.sql:53: NOTICE:  relation "idx_trade_bot_trades_active" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "trigger_kind" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "trigger_px" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "funding_usdt" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "trigger_checked_at" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "real_kind" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "real_px" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "real_at" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "real_ret" of relation "trade_bot_trades" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+UPDATE 0
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_manual_trade.sql:15: NOTICE:  relation "manual_trade_settings" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_manual_trade.sql:18: NOTICE:  column "stop_generation" of relation "manual_trade_settings" already exists, skipping
+ALTER TABLE
+psql:/task-scripts/migrate_manual_trade.sql:40: NOTICE:  relation "manual_trade_actions" already exists, skipping
+psql:/task-scripts/migrate_manual_trade.sql:43: NOTICE:  relation "idx_manual_trade_actions_audit" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_manual_trade.sql:45: NOTICE:  relation "idx_manual_trade_actions_sent" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/migrate_top_position_ratio.sql:12: NOTICE:  column "top_position_ls_ratio" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_top_position_ratio.sql:12: NOTICE:  column "top_position_ls_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_top_position_ratio.sql:12: NOTICE:  column "top_position_ls_time" of relation "market_features_1m" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_no_daily.sql:4: NOTICE:  column "top_position_ls_last" of relation "feature_hourly" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_case_minutes_top_position.sql:7: NOTICE:  column "top_position_ls_ratio" of relation "library_case_minutes" already exists, skipping
+psql:/task-scripts/migrate_case_minutes_top_position.sql:7: NOTICE:  column "top_position_ls_status" of relation "library_case_minutes" already exists, skipping
+psql:/task-scripts/migrate_case_minutes_top_position.sql:7: NOTICE:  column "top_position_ls_time" of relation "library_case_minutes" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+psql:/task-scripts/migrate_cycle_library.sql:28: NOTICE:  relation "library_cycles" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_library.sql:31: NOTICE:  relation "library_cycles_one_open" already exists, skipping
+psql:/task-scripts/migrate_cycle_library.sql:33: NOTICE:  relation "library_cycles_detector_trigger" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_library.sql:35: NOTICE:  relation "library_cycles_recent" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_library.sql:42: NOTICE:  relation "library_cycle_legacy_cases" already exists, skipping
+CREATE TABLE
+DO
+COMMIT
+BEGIN
+psql:/task-scripts/migrate_complete_cycles.sql:6: NOTICE:  constraint "library_cycles_completion_check" of relation "library_cycles" does not exist, skipping
+ALTER TABLE
+UPDATE 0
+ALTER TABLE
+CREATE INDEX
+CREATE TABLE
+COMMIT
+BEGIN
+CREATE TABLE
+COMMIT
+BEGIN
+psql:/task-scripts/migrate_cycle_watch.sql:17: NOTICE:  relation "cycle_watch_squeeze" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_watch.sql:20: NOTICE:  relation "idx_cycle_watch_squeeze_active" already exists, skipping
+psql:/task-scripts/migrate_cycle_watch.sql:22: NOTICE:  relation "idx_cycle_watch_squeeze_symbol_active" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_watch.sql:63: NOTICE:  relation "cycle_watch_rocket" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_watch.sql:66: NOTICE:  relation "idx_cycle_watch_rocket_anchor" already exists, skipping
+psql:/task-scripts/migrate_cycle_watch.sql:68: NOTICE:  relation "idx_cycle_watch_rocket_pending" already exists, skipping
+CREATE INDEX
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_watch.sql:70: NOTICE:  relation "idx_cycle_watch_rocket_filled" already exists, skipping
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_cycle_watch_kind.sql:6: NOTICE:  column "kind" of relation "cycle_watch_squeeze" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/migrate_cycle_watch_kind.sql:14: NOTICE:  constraint "cycle_watch_squeeze_cycle_id_on_at_key" of relation "cycle_watch_squeeze" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+DROP INDEX
+CREATE INDEX
+DROP INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_squeeze_types.sql:7: NOTICE:  column "squeeze_type" of relation "cycle_watch_squeeze" already exists, skipping
+psql:/task-scripts/migrate_squeeze_types.sql:7: NOTICE:  column "metrics" of relation "cycle_watch_squeeze" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_cycle_type_events.sql:31: NOTICE:  relation "cycle_type_events" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_cycle_type_events.sql:35: NOTICE:  relation "idx_cycle_type_events_rise_uniq" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_type_events.sql:38: NOTICE:  relation "idx_cycle_type_events_active" already exists, skipping
+CREATE INDEX
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_type_events.sql:41: NOTICE:  relation "idx_cycle_type_events_unfilled" already exists, skipping
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_filled_at" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_exit_at" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_exit_reason" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_gross" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_carry" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_net" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_censored" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: ALTER TABLE
+NOTICE:  column "short_alt_net" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_e1b_net" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_e1b_reason" of relation "cycle_type_events" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/migrate_paper_short.sql:36: NOTICE:  relation "idx_cycle_type_events_short_unfilled" already exists, skipping
+CREATE INDEX
+UPDATE 0
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_pick_slots.sql:7: NOTICE:  column "jev_enabled" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:7: NOTICE:  column "jev_max_positions" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/migrate_pick_slots.sql:18: NOTICE:  column "source" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:18: NOTICE:  column "decision_id" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:18: NOTICE:  column "exit_signal" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:18: NOTICE:  column "exit_signal_at" of relation "trade_bot_trades" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/migrate_pick_slots.sql:36: NOTICE:  relation "idx_trade_bot_trades_jev_cooldown" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_jev_v3.sql:6: NOTICE:  column "order_source" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+DROP INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_fall_labels.sql:8: NOTICE:  column "fall_type" of relation "library_cycles" already exists, skipping
+psql:/task-scripts/migrate_fall_labels.sql:8: NOTICE:  column "fall_type_basis" of relation "library_cycles" already exists, skipping
+psql:/task-scripts/migrate_fall_labels.sql:8: NOTICE:  column "fall_metrics" of relation "library_cycles" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/migrate_fall_labels.sql:30: NOTICE:  relation "idx_library_cycles_fall_type" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_st_labels.sql:8: NOTICE:  column "rise_type" of relation "library_cycles" already exists, skipping
+psql:/task-scripts/migrate_st_labels.sql:8: NOTICE:  column "top_type" of relation "library_cycles" already exists, skipping
+psql:/task-scripts/migrate_st_labels.sql:8: NOTICE:  column "st_type_basis" of relation "library_cycles" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_st_labels.sql:39: NOTICE:  relation "idx_library_cycles_rise_type" already exists, skipping
+psql:/task-scripts/migrate_st_labels.sql:45: NOTICE:  relation "idx_library_cycles_top_type" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_case_anchors.sql:28: NOTICE:  relation "case_anchors" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_case_anchors.sql:32: NOTICE:  relation "idx_case_anchors_long_uniq" already exists, skipping
+CREATE INDEX
+CREATE INDEX
+psql:/task-scripts/migrate_case_anchors.sql:36: NOTICE:  relation "idx_case_anchors_short_uniq" already exists, skipping
+psql:/task-scripts/migrate_case_anchors.sql:40: NOTICE:  relation "idx_case_anchors_side_matured" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_case_anchors.sql:44: NOTICE:  relation "idx_case_anchors_unlabeled" already exists, skipping
+CREATE INDEX
+CREATE INDEX
+psql:/task-scripts/migrate_case_anchors.sql:47: NOTICE:  relation "idx_case_anchors_cycle_id" already exists, skipping
+psql:/task-scripts/migrate_case_anchors.sql:68: NOTICE:  relation "case_signals" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_case_anchors.sql:71: NOTICE:  relation "idx_case_signals_side_scored" already exists, skipping
+psql:/task-scripts/migrate_case_anchors.sql:75: NOTICE:  relation "idx_case_signals_cycle_id" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "allow_long" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "allow_short" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "max_notional_usdt" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "consecutive_errors" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "armed_at" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "disarmed_at" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "disarm_reason" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+INSERT 0 0
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_live_auto_leverage.sql:6: NOTICE:  column "auto_leverage" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+UPDATE 1
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+UPDATE 1
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_live_risk_settings.sql:8: NOTICE:  column "long_leverage" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_risk_settings.sql:8: NOTICE:  column "short_leverage" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_risk_settings.sql:8: NOTICE:  column "cooldown_hours" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+UPDATE 1
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_live_book_gate.sql:7: NOTICE:  column "entry_spread_bps" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_live_book_gate.sql:7: NOTICE:  column "entry_impact_bps" of relation "trade_bot_trades" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_symbols.sql:30: NOTICE:  relation "bn_symbols" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_bn_symbols.sql:33: NOTICE:  relation "idx_bn_symbols_status_tier" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_symbols.sql:37: NOTICE:  relation "idx_bn_symbols_okx_symbol" already exists, skipping
+psql:/task-scripts/migrate_bn_symbols.sql:46: NOTICE:  relation "bn_symbol_tier_changes" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_symbols.sql:49: NOTICE:  relation "idx_bn_symbol_tier_changes_changed_at" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_streams.sql:47: NOTICE:  relation "bn_kline_1m" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_streams.sql:54: NOTICE:  table "bn_kline_1m" is already a hypertable, skipping
+     create_hypertable     
+---------------------------
+ (23,public,bn_kline_1m,f)
+(1 row)
+
+CREATE INDEX
+psql:/task-scripts/migrate_bn_streams.sql:56: NOTICE:  relation "idx_bn_kline_1m_symbol_time" already exists, skipping
+psql:/task-scripts/migrate_bn_streams.sql:61: NOTICE:  retention policy already exists for hypertable "bn_kline_1m", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:83: NOTICE:  relation "bn_mark_1m" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_streams.sql:90: NOTICE:  table "bn_mark_1m" is already a hypertable, skipping
+    create_hypertable     
+--------------------------
+ (24,public,bn_mark_1m,f)
+(1 row)
+
+CREATE INDEX
+psql:/task-scripts/migrate_bn_streams.sql:92: NOTICE:  relation "idx_bn_mark_1m_symbol_time" already exists, skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:97: NOTICE:  retention policy already exists for hypertable "bn_mark_1m", skipping
+psql:/task-scripts/migrate_bn_streams.sql:111: NOTICE:  relation "bn_liquidations" already exists, skipping
+CREATE TABLE
+       create_hypertable       
+-------------------------------
+ (25,public,bn_liquidations,f)
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:118: NOTICE:  table "bn_liquidations" is already a hypertable, skipping
+psql:/task-scripts/migrate_bn_streams.sql:120: NOTICE:  relation "idx_bn_liquidations_symbol_time" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_streams.sql:125: NOTICE:  retention policy already exists for hypertable "bn_liquidations", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:144: NOTICE:  relation "bn_funding" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_streams.sql:147: NOTICE:  relation "idx_bn_funding_symbol_time" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_streams.sql:153: NOTICE:  relation "bn_collector_state" already exists, skipping
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_oi_ratios.sql:15: NOTICE:  relation "bn_open_interest" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_oi_ratios.sql:22: NOTICE:  table "bn_open_interest" is already a hypertable, skipping
+       create_hypertable        
+--------------------------------
+ (26,public,bn_open_interest,f)
+(1 row)
+
+CREATE INDEX
+psql:/task-scripts/migrate_bn_oi_ratios.sql:24: NOTICE:  relation "idx_bn_open_interest_symbol_time" already exists, skipping
+psql:/task-scripts/migrate_bn_oi_ratios.sql:29: NOTICE:  retention policy already exists for hypertable "bn_open_interest", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_bn_oi_ratios.sql:55: NOTICE:  relation "bn_ratios_5m" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_oi_ratios.sql:62: NOTICE:  table "bn_ratios_5m" is already a hypertable, skipping
+     create_hypertable      
+----------------------------
+ (27,public,bn_ratios_5m,f)
+(1 row)
+
+psql:/task-scripts/migrate_bn_oi_ratios.sql:64: NOTICE:  relation "idx_bn_ratios_5m_symbol_metric_time" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_oi_ratios.sql:69: NOTICE:  retention policy already exists for hypertable "bn_ratios_5m", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_book.sql:77: NOTICE:  relation "bn_book_1m" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_book.sql:84: NOTICE:  table "bn_book_1m" is already a hypertable, skipping
+    create_hypertable     
+--------------------------
+ (28,public,bn_book_1m,f)
+(1 row)
+
+psql:/task-scripts/migrate_bn_book.sql:86: NOTICE:  relation "idx_bn_book_1m_symbol_time" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_book.sql:91: NOTICE:  retention policy already exists for hypertable "bn_book_1m", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+COMMIT
+BEGIN
+SET
+CREATE SCHEMA
+CREATE TABLE
+ALTER TABLE
+      create_hypertable       
+------------------------------
+ (30,bn,market_features_1m,t)
+(1 row)
+
+ALTER TABLE
+ add_compression_policy 
+------------------------
+                   1037
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1038
+(1 row)
+
+CREATE TABLE
+psql:/task-scripts/migrate_bn_features.sql:52: NOTICE:  relation "idx_bn_kline_1m_rest_receipt" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_switch.sql:8: NOTICE:  schema "bn" already exists, skipping
+CREATE SCHEMA
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+DO
+DO
+DO
+DO
+DO
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+   create_hypertable    
+------------------------
+ (32,bn,quality_logs,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1039
+(1 row)
+
+CREATE TABLE
+    create_hypertable    
+-------------------------
+ (33,bn,feed_episodes,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1040
+(1 row)
+
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+           create_hypertable           
+---------------------------------------
+ (34,bn,mark_index_candle_revisions,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1041
+(1 row)
+
+CREATE TABLE
+        create_hypertable         
+----------------------------------
+ (35,bn,trade_repaired_minutes,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1042
+(1 row)
+
+CREATE TABLE
+      create_hypertable      
+-----------------------------
+ (36,bn,trade_notional_1m,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1043
+(1 row)
+
+DO
+DO
+COMMIT
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1044
+(1 row)
+
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+COMMIT
+psql:/task-scripts/migrate_cvd_invalidation.sql:10: NOTICE:  relation "feature_cvd_invalidations" already exists, skipping
+CREATE TABLE
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+DO
+COMMIT
+BEGIN
+SET
+SET
+CREATE FUNCTION
+ retire_feature_refresh_policy 
+-------------------------------
+ 
+(1 row)
+
+COMMIT
+BEGIN
+SET
+SET
+ retire_feature_refresh_policy 
+-------------------------------
+ 
+(1 row)
+
+COMMIT
+BEGIN
+SET
+SET
+ retire_feature_refresh_policy 
+-------------------------------
+ 
+(1 row)
+
+DROP FUNCTION
+COMMIT
+BEGIN
+SET
+DROP MATERIALIZED VIEW
+psql:/task-scripts/migrate_drop_feature_aggregates.sql:150: NOTICE:  materialized view "market_features_5m" does not exist, skipping
+psql:/task-scripts/migrate_drop_feature_aggregates.sql:150: NOTICE:  materialized view "market_features_1h" does not exist, skipping
+psql:/task-scripts/migrate_drop_feature_aggregates.sql:150: NOTICE:  materialized view "market_features_1d" does not exist, skipping
+COMMIT
+psql:/task-scripts/migrate_feature_invalidation_recent.sql:3: NOTICE:  relation "feature_invalidations_recent" already exists, skipping
+CREATE TABLE
+BEGIN
+ remove_retention_policy 
+-------------------------
+ 
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1045
+(1 row)
+
+COMMIT
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1046
+(1 row)
+
+NOTICE:  extension "timescaledb" already exists, skipping
+CREATE EXTENSION
+ stop_background_workers 
+-------------------------
+ t
+(1 row)
+
+psql:/task-scripts/init_db.sql:3: NOTICE:  extension "timescaledb" already exists, skipping
+CREATE EXTENSION
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+  create_hypertable  
+---------------------
+ (1,public,trades,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1000
+(1 row)
+
+  create_hypertable   
+----------------------
+ (2,public,candles,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1001
+(1 row)
+
+     create_hypertable      
+----------------------------
+ (3,public,funding_rates,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1002
+(1 row)
+
+     create_hypertable      
+----------------------------
+ (4,public,open_interest,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1003
+(1 row)
+
+CREATE INDEX
+     create_hypertable     
+---------------------------
+ (5,public,liquidations,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1004
+(1 row)
+
+        create_hypertable         
+----------------------------------
+ (6,public,orderbook_snapshots,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1005
+(1 row)
+
+     create_hypertable     
+---------------------------
+ (7,public,quality_logs,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1006
+(1 row)
+
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1007
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1008
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1009
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1010
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1011
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1012
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1013
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1014
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1015
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1016
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1017
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1018
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1019
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1020
+(1 row)
+
+CREATE INDEX
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1021
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1022
+(1 row)
+
+CREATE INDEX
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+        create_hypertable        
+---------------------------------
+ (16,public,mark_index_prices,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1023
+(1 row)
+
+CREATE TABLE
+          create_hypertable           
+--------------------------------------
+ (17,public,trade_repaired_minutes,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1024
+(1 row)
+
+CREATE TABLE
+        create_hypertable        
+---------------------------------
+ (18,public,trade_notional_1m,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1025
+(1 row)
+
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+INSERT 0 1
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:307: NOTICE:  relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+        create_hypertable        
+---------------------------------
+ (19,public,long_short_ratios,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1026
+(1 row)
+
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:340: NOTICE:  relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+        create_hypertable         
+----------------------------------
+ (20,public,mark_index_candles,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1027
+(1 row)
+
+CREATE TABLE
+             create_hypertable             
+-------------------------------------------
+ (21,public,mark_index_candle_revisions,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1028
+(1 row)
+
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:378: NOTICE:  relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:409: NOTICE:  relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+COMMIT
+CREATE TABLE
+DO
+BEGIN
+SET
+CREATE TABLE
+      create_hypertable      
+-----------------------------
+ (22,public,feed_episodes,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1029
+(1 row)
+
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+ALTER TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/init_db.sql:640: NOTICE:  relation "library_case_minutes" does not exist, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+DO
+COMMIT
+BEGIN
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:785: NOTICE:  constraint "cycle_watch_squeeze_kind_check" of relation "cycle_watch_squeeze" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:793: NOTICE:  constraint "cycle_watch_squeeze_cycle_id_kind_on_at_key" of relation "cycle_watch_squeeze" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+DROP INDEX
+CREATE INDEX
+DROP INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:816: NOTICE:  constraint "cycle_watch_squeeze_squeeze_type_check" of relation "cycle_watch_squeeze" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:875: NOTICE:  constraint "trade_bot_settings_jev_max_positions_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:886: NOTICE:  constraint "trade_bot_trades_source_check" of relation "trade_bot_trades" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:924: NOTICE:  constraint "cycle_type_events_short_exit_reason_check" of relation "cycle_type_events" does not exist, skipping
+psql:/task-scripts/init_db.sql:924: NOTICE:  constraint "cycle_type_events_short_e1b_reason_check" of relation "cycle_type_events" does not exist, skipping
+ALTER TABLE
+CREATE INDEX
+UPDATE 0
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:963: NOTICE:  constraint "library_cycles_fall_type_check" of relation "library_cycles" does not exist, skipping
+psql:/task-scripts/init_db.sql:963: NOTICE:  constraint "library_cycles_fall_type_basis_check" of relation "library_cycles" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:997: NOTICE:  constraint "library_cycles_rise_type_check" of relation "library_cycles" does not exist, skipping
+psql:/task-scripts/init_db.sql:997: NOTICE:  constraint "library_cycles_top_type_check" of relation "library_cycles" does not exist, skipping
+psql:/task-scripts/init_db.sql:997: NOTICE:  constraint "library_cycles_st_type_basis_check" of relation "library_cycles" does not exist, skipping
+ALTER TABLE
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1118: NOTICE:  constraint "trade_bot_settings_order_source_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+DROP INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1150: NOTICE:  constraint "trade_bot_settings_max_notional_usdt_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+INSERT 0 1
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1177: NOTICE:  constraint "trade_bot_settings_auto_leverage_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+UPDATE 1
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+UPDATE 1
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+UPDATE 1
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1247: NOTICE:  constraint "trade_bot_settings_long_leverage_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1253: NOTICE:  constraint "trade_bot_settings_short_leverage_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/init_db.sql:1265: NOTICE:  constraint "trade_bot_settings_cooldown_hours_check" of relation "trade_bot_settings" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+     create_hypertable     
+---------------------------
+ (23,public,bn_kline_1m,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1030
+(1 row)
+
+CREATE TABLE
+    create_hypertable     
+--------------------------
+ (24,public,bn_mark_1m,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1031
+(1 row)
+
+CREATE TABLE
+       create_hypertable       
+-------------------------------
+ (25,public,bn_liquidations,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1032
+(1 row)
+
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+       create_hypertable        
+--------------------------------
+ (26,public,bn_open_interest,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1033
+(1 row)
+
+CREATE TABLE
+     create_hypertable      
+----------------------------
+ (27,public,bn_ratios_5m,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1034
+(1 row)
+
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+    create_hypertable     
+--------------------------
+ (28,public,bn_book_1m,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1035
+(1 row)
+
+COMMIT
+BEGIN
+SET
+CREATE INDEX
+DO
+COMMIT
+DO
+BEGIN
+CREATE EXTENSION
+CREATE TABLE
+        create_hypertable         
+----------------------------------
+ (29,public,market_features_1m,t)
+(1 row)
+
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                 1036
+(1 row)
+
+COMMIT
+psql:/task-scripts/migrate_mark_index_prices.sql:12: NOTICE:  relation "mark_index_prices" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_mark_index_prices.sql:14: NOTICE:  table "mark_index_prices" is already a hypertable, skipping
+        create_hypertable        
+---------------------------------
+ (16,public,mark_index_prices,f)
+(1 row)
+
+psql:/task-scripts/migrate_mark_index_prices.sql:16: NOTICE:  relation "idx_mark_index_prices_symbol_time" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_mark_index_prices.sql:17: NOTICE:  retention policy already exists for hypertable "mark_index_prices", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_trade_repair.sql:7: NOTICE:  relation "trade_repaired_minutes" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_trade_repair.sql:9: NOTICE:  table "trade_repaired_minutes" is already a hypertable, skipping
+          create_hypertable           
+--------------------------------------
+ (17,public,trade_repaired_minutes,f)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_trade_repair.sql:11: NOTICE:  retention policy already exists for hypertable "trade_repaired_minutes", skipping
+BEGIN
+LOCK TABLE
+DO
+CREATE INDEX
+psql:/task-scripts/migrate_liquidations_unique.sql:18: NOTICE:  relation "idx_liquidations_observation_unique" already exists, skipping
+COMMIT
+psql:/task-scripts/migrate_feature_invalidations.sql:9: NOTICE:  relation "feature_invalidations" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_invalidation_pending_since.sql:4: NOTICE:  column "pending_since" of relation "feature_invalidations" already exists, skipping
+ALTER TABLE
+BEGIN
+SET
+psql:/task-scripts/migrate_book_close.sql:5: NOTICE:  column "book_timestamp" of relation "orderbook_snapshots" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "trade_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "book_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "oi_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "funding_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "liq_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "oi_time" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "funding_time" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_source_status.sql:12: NOTICE:  column "book_time" of relation "market_features_1m" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_long_short.sql:12: NOTICE:  relation "long_short_ratios" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_long_short.sql:13: NOTICE:  table "long_short_ratios" is already a hypertable, skipping
+        create_hypertable        
+---------------------------------
+ (19,public,long_short_ratios,f)
+(1 row)
+
+psql:/task-scripts/migrate_long_short.sql:14: NOTICE:  relation "idx_long_short_latest" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_long_short.sql:15: NOTICE:  retention policy already exists for hypertable "long_short_ratios", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_long_short_features.sql:10: NOTICE:  column "account_ls_ratio" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_long_short_features.sql:10: NOTICE:  column "top_account_ls_ratio" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_long_short_features.sql:10: NOTICE:  column "account_ls_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_long_short_features.sql:10: NOTICE:  column "top_account_ls_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_long_short_features.sql:10: NOTICE:  column "account_ls_time" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_long_short_features.sql:10: NOTICE:  column "top_account_ls_time" of relation "market_features_1m" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_mark_index_candles.sql:15: NOTICE:  relation "mark_index_candles" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_mark_index_candles.sql:16: NOTICE:  table "mark_index_candles" is already a hypertable, skipping
+        create_hypertable         
+----------------------------------
+ (20,public,mark_index_candles,f)
+(1 row)
+
+psql:/task-scripts/migrate_mark_index_candles.sql:17: NOTICE:  relation "idx_mark_index_candles_latest" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_mark_index_candles.sql:18: NOTICE:  retention policy already exists for hypertable "mark_index_candles", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_mark_index_candles.sql:25: NOTICE:  relation "mark_index_candle_revisions" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_mark_index_candles.sql:26: NOTICE:  table "mark_index_candle_revisions" is already a hypertable, skipping
+             create_hypertable             
+-------------------------------------------
+ (21,public,mark_index_candle_revisions,f)
+(1 row)
+
+psql:/task-scripts/migrate_mark_index_candles.sql:27: NOTICE:  retention policy already exists for hypertable "mark_index_candle_revisions", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_basis_feature.sql:8: NOTICE:  column "mark_close" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_basis_feature.sql:8: NOTICE:  column "index_close" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_basis_feature.sql:8: NOTICE:  column "basis_mark_index_bps" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_basis_feature.sql:8: NOTICE:  column "basis_status" of relation "market_features_1m" already exists, skipping
+ALTER TABLE
+psql:/task-scripts/migrate_basis_feature.sql:16: NOTICE:  relation "basis_feature_invalidations" already exists, skipping
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "mid" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "bid_qty_px_5bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "bid_qty_px_10bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "bid_qty_px_25bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "ask_qty_px_5bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "ask_qty_px_10bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "ask_qty_px_25bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "bid_covered_bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "ask_covered_bps" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "bid_exhausted" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "ask_exhausted" of relation "orderbook_snapshots" already exists, skipping
+psql:/task-scripts/migrate_book_band_depth.sql:15: NOTICE:  column "depth_source" of relation "orderbook_snapshots" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_obi_10bps_feature.sql:8: NOTICE:  column "bid_depth_10bps_usd" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_obi_10bps_feature.sql:8: NOTICE:  column "ask_depth_10bps_usd" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_obi_10bps_feature.sql:8: NOTICE:  column "obi_10bps" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_obi_10bps_feature.sql:8: NOTICE:  column "obi_10bps_status" of relation "market_features_1m" already exists, skipping
+ALTER TABLE
+COMMIT
+psql:/task-scripts/migrate_cvd_rollup.sql:8: NOTICE:  relation "trade_notional_1m" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_cvd_rollup.sql:11: NOTICE:  table "trade_notional_1m" is already a hypertable, skipping
+        create_hypertable        
+---------------------------------
+ (18,public,trade_notional_1m,f)
+(1 row)
+
+psql:/task-scripts/migrate_cvd_rollup.sql:12: NOTICE:  retention policy already exists for hypertable "trade_notional_1m", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+CREATE TABLE
+psql:/task-scripts/migrate_cvd_rollup.sql:16: NOTICE:  relation "cvd_rollup_ready" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_cvd_rollup.sql:21: NOTICE:  relation "cvd_backfill_days" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_cvd_rollup.sql:28: NOTICE:  relation "cvd_backfill_progress" already exists, skipping
+BEGIN
+SET
+psql:/task-scripts/migrate_retire_oi_direction.sql:5: NOTICE:  column "oi_direction" of relation "market_features_1m" does not exist, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+CREATE FUNCTION
+CREATE TABLE
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+CREATE EXTENSION
+CREATE TABLE
+ALTER TABLE
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_feed_episodes.sql:20: NOTICE:  relation "feed_episodes" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_feed_episodes.sql:22: NOTICE:  table "feed_episodes" is already a hypertable, skipping
+      create_hypertable      
+-----------------------------
+ (22,public,feed_episodes,f)
+(1 row)
+
+psql:/task-scripts/migrate_feed_episodes.sql:24: NOTICE:  relation "idx_feed_episodes_process_started" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_feed_episodes.sql:26: NOTICE:  retention policy already exists for hypertable "feed_episodes", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+COMMIT
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_liquidation_row_queue.sql:11: NOTICE:  relation "liquidation_feature_invalidations" already exists, skipping
+CREATE TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_feature_hourly.sql:34: NOTICE:  relation "feature_hourly" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_feature_hourly.sql:36: NOTICE:  relation "idx_feature_hourly_symbol_hour" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_trade_bot.sql:17: NOTICE:  relation "trade_bot_settings" already exists, skipping
+CREATE TABLE
+CREATE TABLE
+psql:/task-scripts/migrate_trade_bot.sql:50: NOTICE:  relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_trade_bot.sql:53: NOTICE:  relation "idx_trade_bot_trades_active" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "trigger_kind" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "trigger_px" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "funding_usdt" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "trigger_checked_at" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "real_kind" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "real_px" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "real_at" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_demo_real_compare.sql:12: NOTICE:  column "real_ret" of relation "trade_bot_trades" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+UPDATE 0
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_manual_trade.sql:15: NOTICE:  relation "manual_trade_settings" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_manual_trade.sql:18: NOTICE:  column "stop_generation" of relation "manual_trade_settings" already exists, skipping
+ALTER TABLE
+CREATE TABLE
+psql:/task-scripts/migrate_manual_trade.sql:40: NOTICE:  relation "manual_trade_actions" already exists, skipping
+psql:/task-scripts/migrate_manual_trade.sql:43: NOTICE:  relation "idx_manual_trade_actions_audit" already exists, skipping
+CREATE INDEX
+CREATE INDEX
+psql:/task-scripts/migrate_manual_trade.sql:45: NOTICE:  relation "idx_manual_trade_actions_sent" already exists, skipping
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+psql:/task-scripts/migrate_top_position_ratio.sql:12: NOTICE:  column "top_position_ls_ratio" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_top_position_ratio.sql:12: NOTICE:  column "top_position_ls_status" of relation "market_features_1m" already exists, skipping
+psql:/task-scripts/migrate_top_position_ratio.sql:12: NOTICE:  column "top_position_ls_time" of relation "market_features_1m" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_no_daily.sql:4: NOTICE:  column "top_position_ls_last" of relation "feature_hourly" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_case_minutes_top_position.sql:7: NOTICE:  column "top_position_ls_ratio" of relation "library_case_minutes" already exists, skipping
+psql:/task-scripts/migrate_case_minutes_top_position.sql:7: NOTICE:  column "top_position_ls_status" of relation "library_case_minutes" already exists, skipping
+psql:/task-scripts/migrate_case_minutes_top_position.sql:7: NOTICE:  column "top_position_ls_time" of relation "library_case_minutes" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+psql:/task-scripts/migrate_cycle_library.sql:28: NOTICE:  relation "library_cycles" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_cycle_library.sql:31: NOTICE:  relation "library_cycles_one_open" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_library.sql:33: NOTICE:  relation "library_cycles_detector_trigger" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_library.sql:35: NOTICE:  relation "library_cycles_recent" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_library.sql:42: NOTICE:  relation "library_cycle_legacy_cases" already exists, skipping
+CREATE TABLE
+DO
+COMMIT
+BEGIN
+psql:/task-scripts/migrate_complete_cycles.sql:6: NOTICE:  constraint "library_cycles_completion_check" of relation "library_cycles" does not exist, skipping
+ALTER TABLE
+UPDATE 0
+ALTER TABLE
+CREATE INDEX
+CREATE TABLE
+COMMIT
+BEGIN
+CREATE TABLE
+COMMIT
+BEGIN
+psql:/task-scripts/migrate_cycle_watch.sql:17: NOTICE:  relation "cycle_watch_squeeze" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_cycle_watch.sql:20: NOTICE:  relation "idx_cycle_watch_squeeze_active" already exists, skipping
+CREATE INDEX
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_watch.sql:22: NOTICE:  relation "idx_cycle_watch_squeeze_symbol_active" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_cycle_watch.sql:63: NOTICE:  relation "cycle_watch_rocket" already exists, skipping
+psql:/task-scripts/migrate_cycle_watch.sql:66: NOTICE:  relation "idx_cycle_watch_rocket_anchor" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_watch.sql:68: NOTICE:  relation "idx_cycle_watch_rocket_pending" already exists, skipping
+CREATE INDEX
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_watch.sql:70: NOTICE:  relation "idx_cycle_watch_rocket_filled" already exists, skipping
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_cycle_watch_kind.sql:6: NOTICE:  column "kind" of relation "cycle_watch_squeeze" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:ALTER TABLE
+/task-scripts/migrate_cycle_watch_kind.sql:14: NOTICE:  constraint "cycle_watch_squeeze_cycle_id_on_at_key" of relation "cycle_watch_squeeze" does not exist, skipping
+ALTER TABLE
+ALTER TABLE
+DROP INDEX
+CREATE INDEX
+DROP INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_squeeze_types.sql:7: NOTICE:  column "squeeze_type" of relation "cycle_watch_squeeze" already exists, skipping
+psql:/task-scripts/migrate_squeeze_types.sql:7: NOTICE:  column "metrics" of relation "cycle_watch_squeeze" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_cycle_type_events.sql:31: NOTICE:  relation "cycle_type_events" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_cycle_type_events.sql:35: NOTICE:  relation "idx_cycle_type_events_rise_uniq" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_type_events.sql:38: NOTICE:  relation "idx_cycle_type_events_active" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_cycle_type_events.sql:41: NOTICE:  relation "idx_cycle_type_events_unfilled" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_filled_at" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_exit_at" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_exit_reason" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_gross" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_carry" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_net" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_censored" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_alt_net" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_e1b_net" of relation "cycle_type_events" already exists, skipping
+psql:/task-scripts/migrate_paper_short.sql:15: NOTICE:  column "short_e1b_reason" of relation "cycle_type_events" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/migrate_paper_short.sql:36: NOTICE:  relation "idx_cycle_type_events_short_unfilled" already exists, skipping
+CREATE INDEX
+UPDATE 0
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_pick_slots.sql:7: NOTICE:  column "jev_enabled" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:7: NOTICE:  column "jev_max_positions" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/task-scripts/migrate_pick_slots.sql:18: NOTICE:  column "source" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:18: NOTICE:  column "decision_id" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:18: NOTICE:  column "exit_signal" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_pick_slots.sql:18: NOTICE:  column "exit_signal_at" of relation "trade_bot_trades" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_pick_slots.sql:36: NOTICE:  relation "idx_trade_bot_trades_jev_cooldown" already exists, skipping
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_jev_v3.sql:6: NOTICE:  column "order_source" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+DROP INDEX
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_fall_labels.sql:8: NOTICE:  column "fall_type" of relation "library_cycles" already exists, skipping
+psql:/task-scripts/migrate_fall_labels.sql:8: NOTICE:  column "fall_type_basis" of relation "library_cycles" already exists, skipping
+psql:/task-scripts/migrate_fall_labels.sql:8: NOTICE:  column "fall_metrics" of relation "library_cycles" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_fall_labels.sql:30: NOTICE:  relation "idx_library_cycles_fall_type" already exists, skipping
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_st_labels.sql:8: NOTICE:  column "rise_type" of relation "library_cycles" already exists, skipping
+psql:/task-scripts/migrate_st_labels.sql:8: NOTICE:  column "top_type" of relation "library_cycles" already exists, skipping
+psql:/task-scripts/migrate_st_labels.sql:8: NOTICE:  column "st_type_basis" of relation "library_cycles" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_st_labels.sql:39: NOTICE:  relation "idx_library_cycles_rise_type" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_st_labels.sql:45: NOTICE:  relation "idx_library_cycles_top_type" already exists, skipping
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_case_anchors.sql:28: NOTICE:  relation "case_anchors" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_case_anchors.sql:32: NOTICE:  relation "idx_case_anchors_long_uniq" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_case_anchors.sql:36: NOTICE:  relation "idx_case_anchors_short_uniq" already exists, skipping
+psql:/task-scripts/migrate_case_anchors.sql:40: NOTICE:  relation "idx_case_anchors_side_matured" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_case_anchors.sql:44: NOTICE:  relation "idx_case_anchors_unlabeled" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_case_anchors.sql:47: NOTICE:  relation "idx_case_anchors_cycle_id" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_case_anchors.sql:68: NOTICE:  relation "case_signals" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_case_anchors.sql:71: NOTICE:  relation "idx_case_signals_side_scored" already exists, skipping
+psql:/task-scripts/migrate_case_anchors.sql:75: NOTICE:  relation "idx_case_signals_cycle_id" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "allow_long" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "allow_short" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "max_notional_usdt" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "consecutive_errors" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "armed_at" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "disarmed_at" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_auto.sql:12: NOTICE:  column "disarm_reason" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+INSERT 0 0
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_live_auto_leverage.sql:6: NOTICE:  column "auto_leverage" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+UPDATE 1
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+UPDATE 1
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_live_risk_settings.sql:8: NOTICE:  column "long_leverage" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_risk_settings.sql:8: NOTICE:  column "short_leverage" of relation "trade_bot_settings" already exists, skipping
+psql:/task-scripts/migrate_live_risk_settings.sql:8: NOTICE:  column "cooldown_hours" of relation "trade_bot_settings" already exists, skipping
+ALTER TABLE
+UPDATE 1
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_live_book_gate.sql:7: NOTICE:  column "entry_spread_bps" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_live_book_gate.sql:7: NOTICE:  column "entry_impact_bps" of relation "trade_bot_trades" already exists, skipping
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_symbols.sql:30: NOTICE:  relation "bn_symbols" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_symbols.sql:33: NOTICE:  relation "idx_bn_symbols_status_tier" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_symbols.sql:37: NOTICE:  relation "idx_bn_symbols_okx_symbol" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_symbols.sql:46: NOTICE:  relation "bn_symbol_tier_changes" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_symbols.sql:49: NOTICE:  relation "idx_bn_symbol_tier_changes_changed_at" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_streams.sql:47: NOTICE:  relation "bn_kline_1m" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_streams.sql:54: NOTICE:  table "bn_kline_1m" is already a hypertable, skipping
+     create_hypertable     
+---------------------------
+ (23,public,bn_kline_1m,f)
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:56: NOTICE:  relation "idx_bn_kline_1m_symbol_time" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_streams.sql:61: NOTICE:  retention policy already exists for hypertable "bn_kline_1m", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:83: NOTICE:  relation "bn_mark_1m" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_streams.sql:90: NOTICE:  table "bn_mark_1m" is already a hypertable, skipping
+    create_hypertable     
+--------------------------
+ (24,public,bn_mark_1m,f)
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:92: NOTICE:  relation "idx_bn_mark_1m_symbol_time" already exists, skipping
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:97: NOTICE:  retention policy already exists for hypertable "bn_mark_1m", skipping
+psql:/task-scripts/migrate_bn_streams.sql:111: NOTICE:  relation "bn_liquidations" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_streams.sql:118: NOTICE:  table "bn_liquidations" is already a hypertable, skipping
+       create_hypertable       
+-------------------------------
+ (25,public,bn_liquidations,f)
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:120: NOTICE:  relation "idx_bn_liquidations_symbol_time" already exists, skipping
+CREATE INDEX
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_bn_streams.sql:125: NOTICE:  retention policy already exists for hypertable "bn_liquidations", skipping
+psql:CREATE TABLE
+/task-scripts/migrate_bn_streams.sql:144: NOTICE:  relation "bn_funding" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_streams.sql:147: NOTICE:  relation "idx_bn_funding_symbol_time" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_streams.sql:153: NOTICE:  relation "bn_collector_state" already exists, skipping
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_oi_ratios.sql:15: NOTICE:  relation "bn_open_interest" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_oi_ratios.sql:22: NOTICE:  table "bn_open_interest" is already a hypertable, skipping
+       create_hypertable        
+--------------------------------
+ (26,public,bn_open_interest,f)
+(1 row)
+
+psql:/task-scripts/migrate_bn_oi_ratios.sql:24: NOTICE:  relation "idx_bn_open_interest_symbol_time" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_oi_ratios.sql:29: NOTICE:  retention policy already exists for hypertable "bn_open_interest", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+psql:/task-scripts/migrate_bn_oi_ratios.sql:55: NOTICE:  relation "bn_ratios_5m" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_oi_ratios.sql:62: NOTICE:  table "bn_ratios_5m" is already a hypertable, skipping
+     create_hypertable      
+----------------------------
+ (27,public,bn_ratios_5m,f)
+(1 row)
+
+psql:/task-scripts/migrate_bn_oi_ratios.sql:64: NOTICE:  relation "idx_bn_ratios_5m_symbol_metric_time" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_oi_ratios.sql:69: NOTICE:  retention policy already exists for hypertable "bn_ratios_5m", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_book.sql:77: NOTICE:  relation "bn_book_1m" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_book.sql:84: NOTICE:  table "bn_book_1m" is already a hypertable, skipping
+    create_hypertable     
+--------------------------
+ (28,public,bn_book_1m,f)
+(1 row)
+
+psql:/task-scripts/migrate_bn_book.sql:86: NOTICE:  relation "idx_bn_book_1m_symbol_time" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_book.sql:91: NOTICE:  retention policy already exists for hypertable "bn_book_1m", skipping
+ add_retention_policy 
+----------------------
+                   -1
+(1 row)
+
+COMMIT
+BEGIN
+SET
+CREATE SCHEMA
+CREATE TABLE
+ALTER TABLE
+      create_hypertable       
+------------------------------
+ (30,bn,market_features_1m,t)
+(1 row)
+
+ALTER TABLE
+ add_compression_policy 
+------------------------
+                   1037
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1038
+(1 row)
+
+CREATE TABLE
+psql:/task-scripts/migrate_bn_features.sql:52: NOTICE:  relation "idx_bn_kline_1m_rest_receipt" already exists, skipping
+CREATE INDEX
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_switch.sql:8: NOTICE:  schema "bn" already exists, skipping
+CREATE SCHEMA
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE VIEW
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+DO
+DO
+DO
+DO
+DO
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+   create_hypertable    
+------------------------
+ (32,bn,quality_logs,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1039
+(1 row)
+
+CREATE TABLE
+    create_hypertable    
+-------------------------
+ (33,bn,feed_episodes,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1040
+(1 row)
+
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+           create_hypertable           
+---------------------------------------
+ (34,bn,mark_index_candle_revisions,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1041
+(1 row)
+
+CREATE TABLE
+        create_hypertable         
+----------------------------------
+ (35,bn,trade_repaired_minutes,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1042
+(1 row)
+
+CREATE TABLE
+      create_hypertable      
+-----------------------------
+ (36,bn,trade_notional_1m,t)
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1043
+(1 row)
+
+DO
+DO
+COMMIT
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1044
+(1 row)
+
+BEGIN
+SET
+CREATE TABLE
+CREATE INDEX
+ALTER TABLE
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+SET
+ALTER TABLE
+COMMIT
+psql:/task-scripts/migrate_cvd_invalidation.sql:10: NOTICE:  relation "feature_cvd_invalidations" already exists, skipping
+CREATE TABLE
+BEGIN
+SET
+DO
+COMMIT
+BEGIN
+DO
+COMMIT
+BEGIN
+SET
+SET
+CREATE FUNCTION
+ retire_feature_refresh_policy 
+-------------------------------
+ 
+(1 row)
+
+COMMIT
+BEGIN
+SET
+SET
+ retire_feature_refresh_policy 
+-------------------------------
+ 
+(1 row)
+
+COMMIT
+BEGIN
+SET
+SET
+ retire_feature_refresh_policy 
+-------------------------------
+ 
+(1 row)
+
+DROP FUNCTION
+COMMIT
+BEGIN
+SET
+psql:/task-scripts/migrate_drop_feature_aggregates.sql:150: NOTICE:  materialized view "market_features_5m" does not exist, skipping
+psql:/task-scripts/migrate_drop_feature_aggregates.sql:150: NOTICE:  materialized view "market_features_1h" does not exist, skipping
+psql:/task-scripts/migrate_drop_feature_aggregates.sql:150: NOTICE:  materialized view "market_features_1d" does not exist, skipping
+DROP MATERIALIZED VIEW
+COMMIT
+psql:/task-scripts/migrate_feature_invalidation_recent.sql:3: NOTICE:  relation "feature_invalidations_recent" already exists, skipping
+CREATE TABLE
+BEGIN
+ remove_retention_policy 
+-------------------------
+ 
+(1 row)
+
+ add_retention_policy 
+----------------------
+                 1045
+(1 row)
+
+COMMIT
+CREATE MATERIALIZED VIEW
+ add_continuous_aggregate_policy 
+---------------------------------
+                            1046
+(1 row)
+
+   extname   | extversion 
+-------------+------------
+ vector      | 0.8.0
+ timescaledb | 2.17.2
+(2 rows)
+
