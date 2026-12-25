@@ -2088,3 +2088,369 @@ async def test_targeted_redetect_symbols_supersedes_and_hides_from_readers(bn_db
     assert sky_old_1["id"] not in anchor_ids
     assert sky_old_2["id"] not in anchor_ids
     assert done_old["id"] not in anchor_ids
+
+
+def test_stored_detector_key_uses_earliest_applied_old_bounds_and_adjust_chain():
+    """Round 2 unit: raw detector identity recovers pre-adjust old_bounds."""
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    raw_bounds = {
+        "status": "complete",
+        "start_at": t0.isoformat(),
+        "extreme_at": (t0 + 12 * HOUR).isoformat(),
+        "end_at": (t0 + 24 * HOUR).isoformat(),
+    }
+    adj1_bounds = {
+        "status": "complete",
+        "start_at": (t0 - 6 * HOUR).isoformat(),
+        "extreme_at": (t0 + 12 * HOUR).isoformat(),
+        "end_at": (t0 + 30 * HOUR).isoformat(),
+    }
+    row = {
+        "id": 91,
+        "trigger_at": t0 + 4 * HOUR,
+        "start_at": t0 - 6 * HOUR,
+        "extreme_at": t0 + 12 * HOUR,
+        "end_at": t0 + 30 * HOUR,
+    }
+    # No applied reviews -> uses current stored bounds
+    assert cycles_backfill._stored_detector_key(row, []) == (
+        t0 + 4 * HOUR,
+        t0 - 6 * HOUR,
+        t0 + 12 * HOUR,
+        t0 + 30 * HOUR,
+    )
+    # Single applied adjust review -> uses its old_bounds
+    rev_single = {
+        "id": 10,
+        "verdict": "adjust",
+        "applied": True,
+        "old_bounds": raw_bounds,
+        "new_bounds": adj1_bounds,
+    }
+    assert cycles_backfill._stored_detector_key(row, [rev_single]) == (
+        t0 + 4 * HOUR,
+        t0,
+        t0 + 12 * HOUR,
+        t0 + 24 * HOUR,
+    )
+    # Two applied reviews -> uses EARLIEST applied review's old_bounds
+    rev_later = {
+        "id": 20,
+        "verdict": "adjust",
+        "applied": True,
+        "old_bounds": adj1_bounds,
+        "new_bounds": adj1_bounds,
+    }
+    assert cycles_backfill._stored_detector_key(row, [rev_later, rev_single]) == (
+        t0 + 4 * HOUR,
+        t0,
+        t0 + 12 * HOUR,
+        t0 + 24 * HOUR,
+    )
+    # Re-review chain (adjust applied=False -> reject applied=True) walks back to raw
+    rev_chain = [
+        {
+            "id": 10,
+            "verdict": "adjust",
+            "applied": False,
+            "old_bounds": raw_bounds,
+            "new_bounds": adj1_bounds,
+        },
+        {
+            "id": 20,
+            "verdict": "reject",
+            "applied": True,
+            "old_bounds": adj1_bounds,
+            "new_bounds": None,
+        },
+    ]
+    assert cycles_backfill._stored_detector_key(row, rev_chain) == (
+        t0 + 4 * HOUR,
+        t0,
+        t0 + 12 * HOUR,
+        t0 + 24 * HOUR,
+    )
+
+
+async def test_redetect_keeps_adjusted_and_rejected_unchanged_cycles(bn_db):
+    """Round 2 DB: adjusted/rejected rows with unchanged detector bounds are kept."""
+    import json
+
+    conn, _, bn_symbols = bn_db
+    adj_sym = f"ADJKEEP-{uuid4().hex[:6]}-USDT-SWAP"
+    rej_sym = f"REJKEEP-{uuid4().hex[:6]}-USDT-SWAP"
+    sky_sym = f"SKYCHG-{uuid4().hex[:6]}-USDT-SWAP"
+    bn_symbols.extend([adj_sym, rej_sym, sky_sym])
+
+    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    now = t0 + 260 * HOUR
+
+    adj_bars = _pump_bars(t0, base=1.0, tail_hours=60)
+    rej_bars = _pump_bars(t0, base=1.0, tail_hours=60)
+    sky_bars = _crash_rebound_series(
+        t0, below_hours=1, new_high=True, rebound_gap_hours=18
+    )
+    await _write_hourly(conn, "bn", adj_sym, adj_bars)
+    await _write_hourly(conn, "bn", rej_sym, rej_bars)
+    await _write_hourly(conn, "bn", sky_sym, sky_bars)
+    await conn.execute(
+        """
+        INSERT INTO bn.market_features_1m
+            (symbol, time, price_close, is_final, quality, coverage,
+             age_seconds, source_flags)
+        VALUES ($1, $2, 1.0, TRUE, 1, 1, 0, 0)
+        ON CONFLICT (symbol, time) DO NOTHING
+        """,
+        sky_sym,
+        t0 + 30 * HOUR,
+    )
+    await conn.execute("SET search_path TO bn, public")
+
+    # 1) Adjusted cycle whose raw detector cycle is UNCHANGED:
+    #    store adjusted bounds on library_cycles, raw bounds in applied old_bounds
+    [adj_det] = list(
+        detect(
+            adj_sym,
+            adj_bars,
+            use_base_trigger=False,
+            rt_tail=ROUND_TRIP_TAIL,
+            split_on_new_high=True,
+        )
+    )
+    adj_saved = await cycles_mod.save(conn, adj_det, venue="binance")
+    adj_raw_old = {
+        "status": "complete",
+        "start_at": adj_det.start_at.isoformat(),
+        "start_price": adj_det.start_price,
+        "extreme_at": adj_det.extreme_at.isoformat(),
+        "extreme_price": adj_det.extreme_price,
+        "end_at": adj_det.end_at.isoformat(),
+    }
+    moved_start = adj_det.start_at - 4 * HOUR
+    moved_end = adj_det.end_at + 6 * HOUR
+    await conn.execute(
+        "UPDATE bn.library_cycles SET start_at = $2, end_at = $3, low_at = $3 "
+        "WHERE id = $1",
+        adj_saved["id"],
+        moved_start,
+        moved_end,
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, old_bounds, new_bounds, "
+        "model, prompt_version, applied) "
+        "VALUES ($1, $2, $3, 'adjust', 'start', $4::jsonb, $5::jsonb, "
+        "'claude-opus-5-5', 'cycle-review-v6', TRUE)",
+        adj_saved["id"],
+        adj_sym,
+        adj_det.trigger_at,
+        json.dumps(adj_raw_old),
+        json.dumps(
+            {
+                **adj_raw_old,
+                "start_at": moved_start.isoformat(),
+                "end_at": moved_end.isoformat(),
+            }
+        ),
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_feedback "
+        "(cycle_id, symbol, trigger_at, source, label, note, resolved_at) "
+        "VALUES ($1, $2, $3, 'user', 'wrong', '起点再往前一点', $4)",
+        adj_saved["id"],
+        adj_sym,
+        adj_det.trigger_at,
+        now,
+    )
+
+    # 2) Rejected cycle (previously adjusted then rejected) whose raw detector cycle
+    #    is UNCHANGED -> must stay rejected and keep its id & reviews!
+    [rej_det] = list(
+        detect(
+            rej_sym,
+            rej_bars,
+            use_base_trigger=False,
+            rt_tail=ROUND_TRIP_TAIL,
+            split_on_new_high=True,
+        )
+    )
+    rej_saved = await cycles_mod.save(conn, rej_det, venue="binance")
+    rej_raw_old = {
+        "status": "complete",
+        "start_at": rej_det.start_at.isoformat(),
+        "extreme_at": rej_det.extreme_at.isoformat(),
+        "end_at": rej_det.end_at.isoformat(),
+    }
+    rej_adj_bounds = {
+        "status": "complete",
+        "start_at": (rej_det.start_at - 2 * HOUR).isoformat(),
+        "extreme_at": rej_det.extreme_at.isoformat(),
+        "end_at": rej_det.end_at.isoformat(),
+    }
+    await conn.execute(
+        "UPDATE bn.library_cycles SET status = 'rejected', start_at = $2 WHERE id = $1",
+        rej_saved["id"],
+        rej_det.start_at - 2 * HOUR,
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, old_bounds, new_bounds, "
+        "model, prompt_version, applied) "
+        "VALUES ($1, $2, $3, 'adjust', 'start', $4::jsonb, $5::jsonb, "
+        "'claude-opus-5-5', 'cycle-review-v5', FALSE)",
+        rej_saved["id"],
+        rej_sym,
+        rej_det.trigger_at,
+        json.dumps(rej_raw_old),
+        json.dumps(rej_adj_bounds),
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, old_bounds, "
+        "model, prompt_version, applied) "
+        "VALUES ($1, $2, $3, 'reject', 'bounce', $4::jsonb, "
+        "'claude-opus-5-5', 'cycle-review-v6', TRUE)",
+        rej_saved["id"],
+        rej_sym,
+        rej_det.trigger_at,
+        json.dumps(rej_adj_bounds),
+    )
+
+    # 3) SKYAI-like brief crash (previously adjusted) whose raw detector cycle CHANGED
+    #    -> old 2 rows MUST still be superseded and replaced by 1 open row!
+    sky_old_1 = await conn.fetchrow(
+        """
+        INSERT INTO bn.library_cycles (
+            symbol, direction, kind, status,
+            start_at, start_price, trigger_at,
+            extreme_at, extreme_price, low_at, low_price,
+            end_at, end_reason, evaluated_at,
+            move_pct, fall_pct, hours_up, hours_down, sources
+        ) VALUES (
+            $1, 'up', 'fast', 'complete',
+            $2, 0.048, $3, $4, 0.1216, $5, 0.042,
+            $5, 'round_trip', $6,
+            1.533, 65.46, 30, 5, ARRAY['detector']
+        ) RETURNING *
+        """,
+        sky_sym,
+        t0 - 2 * HOUR,
+        t0 + 25 * HOUR,
+        t0 + 30 * HOUR,
+        t0 + 35 * HOUR,
+        t0 + 54 * HOUR,
+    )
+    sky_old_2 = await conn.fetchrow(
+        """
+        INSERT INTO bn.library_cycles (
+            symbol, direction, kind, status,
+            start_at, start_price, trigger_at,
+            extreme_at, extreme_price, evaluated_at,
+            move_pct, hours_up, sources
+        ) VALUES (
+            $1, 'up', 'fast', 'open',
+            $2, 0.042, $3, $3, 0.1414, $4,
+            2.366, 19, ARRAY['detector']
+        ) RETURNING *
+        """,
+        sky_sym,
+        t0 + 35 * HOUR,
+        t0 + 54 * HOUR,
+        t0 + 55 * HOUR,
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reviews "
+        "(cycle_id, symbol, trigger_at, verdict, error, old_bounds, "
+        "model, prompt_version, applied) "
+        "VALUES ($1, $2, $3, 'adjust', 'start', $4::jsonb, "
+        "'claude-opus-5-5', 'cycle-review-v6', TRUE)",
+        sky_old_1["id"],
+        sky_sym,
+        sky_old_1["trigger_at"],
+        json.dumps(
+            {
+                "status": "complete",
+                "start_at": t0.isoformat(),
+                "extreme_at": (t0 + 30 * HOUR).isoformat(),
+                "end_at": (t0 + 35 * HOUR).isoformat(),
+            }
+        ),
+    )
+
+    # Dry-run: keeps both adjusted and rejected rows; only SKYAI changes!
+    dry = await cycles_backfill.redetect_symbols(
+        conn, now, [adj_sym, rej_sym, sky_sym], apply=False, venue="binance"
+    )
+    assert dry["totals"] == {
+        "kept": 2,
+        "superseded": 2,
+        "inserted": 1,
+        "changed_symbols": 1,
+    }
+    by_sym = {entry["symbol"]: entry for entry in dry["per_symbol"]}
+    assert by_sym[adj_sym]["changed"] is False
+    assert by_sym[rej_sym]["changed"] is False
+    assert by_sym[sky_sym]["changed"] is True
+
+    # Apply: adjusted row keeps its id, adjusted bounds, review & feedback;
+    # rejected row stays rejected; SKYAI old rows superseded & replaced by 1 open.
+    applied = await cycles_backfill.redetect_symbols(
+        conn, now, [adj_sym, rej_sym, sky_sym], apply=True, venue="binance"
+    )
+    assert applied["totals"] == {
+        "kept": 2,
+        "superseded": 2,
+        "inserted": 1,
+        "changed_symbols": 1,
+    }
+
+    adj_after = await conn.fetchrow(
+        "SELECT id, status, start_at, end_at FROM bn.library_cycles WHERE id = $1",
+        adj_saved["id"],
+    )
+    assert adj_after["status"] == "complete"
+    assert adj_after["start_at"] == moved_start
+    assert adj_after["end_at"] == moved_end
+    assert (
+        await conn.fetchval(
+            "SELECT applied FROM bn.library_cycle_reviews WHERE cycle_id = $1",
+            adj_saved["id"],
+        )
+        is True
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_feedback WHERE cycle_id = $1",
+            adj_saved["id"],
+        )
+        == 1
+    )
+
+    rej_after = await conn.fetchrow(
+        "SELECT id, status FROM bn.library_cycles WHERE id = $1",
+        rej_saved["id"],
+    )
+    assert rej_after["status"] == "rejected"
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_reviews "
+            "WHERE cycle_id = $1 AND applied IS TRUE",
+            rej_saved["id"],
+        )
+        == 1
+    )
+
+    sky_sup = await conn.fetchval(
+        "SELECT count(*) FROM bn.library_cycles "
+        "WHERE id = ANY($1::bigint[]) AND status = 'superseded'",
+        [sky_old_1["id"], sky_old_2["id"]],
+    )
+    assert sky_sup == 2
+    sky_live = await conn.fetch(
+        "SELECT id, status, extreme_price FROM bn.library_cycles "
+        "WHERE symbol = $1 AND status <> 'superseded'",
+        sky_sym,
+    )
+    assert len(sky_live) == 1
+    assert sky_live[0]["status"] == "open"
+    assert sky_live[0]["extreme_price"] == pytest.approx(0.1414)
