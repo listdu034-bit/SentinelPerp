@@ -446,8 +446,7 @@ async def supersede_cycle(
 
     if await db.fetchval("SELECT to_regclass('cycle_watch_rocket') IS NOT NULL"):
         await db.execute(
-            "DELETE FROM cycle_watch_rocket "
-            "WHERE cycle_id = $1 AND status = 'pending'",
+            "DELETE FROM cycle_watch_rocket WHERE cycle_id = $1 AND status = 'pending'",
             cycle_id,
         )
 

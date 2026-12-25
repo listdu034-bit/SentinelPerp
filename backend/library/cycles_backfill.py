@@ -1102,9 +1102,7 @@ async def redetect_symbols(
 
                     if saved_rows:
                         updated_by_id = await _populate_rebound_gate(db, saved_rows)
-                        saved_rows = [
-                            updated_by_id.get(s["id"], s) for s in saved_rows
-                        ]
+                        saved_rows = [updated_by_id.get(s["id"], s) for s in saved_rows]
                         earliest = known_earliest.get(sym)
                         ref_windows = []
                         for saved in saved_rows:

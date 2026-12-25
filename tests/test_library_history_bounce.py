@@ -1819,8 +1819,9 @@ async def test_targeted_redetect_symbols_supersedes_and_hides_from_readers(bn_db
     )
     await conn.execute(
         "INSERT INTO bn.cycle_watch_squeeze "
-        "(cycle_id, kind, symbol, on_at, updated_at) "
-        "VALUES ($1, 'pump', $2, $3, $3)",
+        "(cycle_id, kind, symbol, on_at, funding_bps_on, funding_bps_last, "
+        "updated_at) "
+        "VALUES ($1, 'pump', $2, $3, -5.0, -5.0, $3)",
         sky_old_2["id"],
         skyai,
         t0 + 54 * HOUR,
@@ -1828,8 +1829,9 @@ async def test_targeted_redetect_symbols_supersedes_and_hides_from_readers(bn_db
     await conn.execute(
         "INSERT INTO bn.cycle_watch_rocket "
         "(cycle_id, symbol, anchor_at, start_at, start_price, running_high, "
-        "high_hour, rise_pct, hours_up, status, created_at) "
-        "VALUES ($1, $2, $3, $4, 0.042, 0.1414, $3, 236.6, 19, 'pending', $3)",
+        "high_hour, rise_pct, hours_up, base30, status, created_at) "
+        "VALUES ($1, $2, $3, $4, 0.042, 0.1414, $3, 236.6, 19, 0.045, "
+        "'pending', $3)",
         sky_old_2["id"],
         skyai,
         t0 + 54 * HOUR,
@@ -2016,8 +2018,7 @@ async def test_targeted_redetect_symbols_supersedes_and_hides_from_readers(bn_db
 
     # New SKYAI open cycle exists on the same trigger_at with no unique collision
     sky_new = await conn.fetchrow(
-        "SELECT * FROM bn.library_cycles "
-        "WHERE symbol = $1 AND status <> 'superseded'",
+        "SELECT * FROM bn.library_cycles WHERE symbol = $1 AND status <> 'superseded'",
         skyai,
     )
     assert sky_new["id"] not in (sky_old_1["id"], sky_old_2["id"])
@@ -2028,8 +2029,7 @@ async def test_targeted_redetect_symbols_supersedes_and_hides_from_readers(bn_db
     # New completed brief-crash cycle did NOT get old rejected review reapplied and
     # IS eligible for Claude review!
     done_new = await conn.fetchrow(
-        "SELECT * FROM bn.library_cycles "
-        "WHERE symbol = $1 AND status <> 'superseded'",
+        "SELECT * FROM bn.library_cycles WHERE symbol = $1 AND status <> 'superseded'",
         done_brief,
     )
     assert done_new["status"] == "complete"

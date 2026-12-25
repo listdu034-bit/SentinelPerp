@@ -4706,7 +4706,7 @@ async def test_merge_next_into_complete_cycle_max_extreme_and_undo(rev_db):
     conn, symbols, _ = rev_db
     sym = f"MNDONE-{uuid4().hex[:6]}-USDT-SWAP"
     symbols.append(sym)
-    t0 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    t0 = LIVE_HOURLY_START + 24 * HOUR
     now = t0 + 260 * HOUR
 
     bars = [_bar(t0, h, 100.0) for h in range(-168, 1)]

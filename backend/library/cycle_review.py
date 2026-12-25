@@ -2074,10 +2074,9 @@ async def _apply_merge_next(
                     references=False,
                 )
             await copy_reference_windows(conn, windows, columns)
-        open_profile = (
-            updated_dict["top_at"] >= through - 7 * DAY
-            and not is_rebound_gated_out(updated_dict, venue=venue)
-        )
+        open_profile = updated_dict[
+            "top_at"
+        ] >= through - 7 * DAY and not is_rebound_gated_out(updated_dict, venue=venue)
         await finish_snapshot(
             conn,
             updated_dict,
@@ -2767,11 +2766,10 @@ async def undo_review(
                             earliest = (
                                 await earliest_hours(conn, [restored_next["symbol"]])
                             ).get(restored_next["symbol"])
-                            open_profile = (
-                                restored_next["top_at"] >= through - 7 * DAY
-                                and not is_rebound_gated_out(
-                                    restored_next, venue=venue
-                                )
+                            open_profile = restored_next[
+                                "top_at"
+                            ] >= through - 7 * DAY and not is_rebound_gated_out(
+                                restored_next, venue=venue
                             )
                             await finish_snapshot(
                                 conn,
