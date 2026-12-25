@@ -1,0 +1,416 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/SentinelPerp/SentinelPerp
+configfile: pyproject.toml
+plugins: asyncio-1.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 98 items
+
+tests/test_bn_book.py ........                                           [  8%]
+tests/test_bn_book_integration.py ..                                     [ 10%]
+tests/test_bn_feeds.py .......                                           [ 17%]
+tests/test_bn_ingest.py ........................                         [ 41%]
+tests/test_bn_main.py .......                                            [ 48%]
+tests/test_bn_oi_ratios.py ...........                                   [ 60%]
+tests/test_bn_oi_ratios_integration.py ..                                [ 62%]
+tests/test_bn_refill.py ...............                                  [ 77%]
+tests/test_bn_streams_integration.py ..                                  [ 79%]
+tests/test_bn_switch_quotes.py ....                                      [ 83%]
+tests/test_bn_symbols.py ...........                                     [ 94%]
+tests/test_bn_symbols_integration.py .....                               [100%]
+
+=============================== warnings summary ===============================
+tests/test_bn_symbols.py::test_cli_dry_run_env_db_read_only_and_unreachable_or_missing_table
+tests/test_bn_symbols.py::test_cli_dry_run_env_db_read_only_and_unreachable_or_missing_table
+  /opt/hostedtoolcache/Python/3.13.18/x64/lib/python3.13/site-packages/aiohttp/connector.py:1002: DeprecationWarning: enable_cleanup_closed ignored because https://github.com/python/cpython/pull/118960 is fixed in Python version sys.version_info(major=3, minor=13, micro=18, releaselevel='final', serial=0)
+    super().__init__(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+==================================== PASSES ====================================
+_________ test_weight_max_date_header_inflight_and_ccxt_depth_by_limit _________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:21 [warning  ] binance_book_round_stopped_early left_out=2 reason=weight round_seconds=0.0 total=3 used_weight_1m=2197 written=1
+___________________ test_book_loop_cancelled_cleanly_by_stop ___________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:23 [warning  ] binance_refill_24h_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/main.py", line 672, in _refill_gap_loop
+    await self.refiller.scan_and_refill_24h()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/refill.py", line 403, in scan_and_refill_24h
+    filled += await self._fetch_range(
+              ^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<8 lines>...
+    )
+    ^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/refill.py", line 328, in _fetch_range
+    rows = await client.klines(
+                 ^^^^^^^^^^^^^
+AttributeError: 'types.SimpleNamespace' object has no attribute 'klines'
+2026-12-25 08:09:23 [warning  ] binance_funding_sync_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/main.py", line 681, in _funding_loop
+    await self.funding_collector.sync()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/refill.py", line 494, in sync
+    rows = await self.live_client.funding_rate(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'types.SimpleNamespace' object has no attribute 'funding_rate'
+2026-12-25 08:09:23 [info     ] binance_status                 connections=0/1 datasets={'kline_1m': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'missing': 0, 'refill_requests': 0, 'refill_rows': 0}, 'mark_1m': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'missing': 0}, 'liquidations': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0}, 'funding': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'refill_requests': 0}, 'open_interest': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'missing': 0, 'skipped': 0, 'age_p95': None}, 'ratios': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'requests': 0, 'failed': 0, 'skipped': 0, 'left_out': 0, 'missing_mark': 0}, 'book': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'missing': 0, 'skipped': 0, 'skipped_weight': 0, 'late': 0, 'invalid': 0, 'uncovered_10': 0, 'deep': 0, 'sec': 0.0, 'weight': 0}} last_error='funding: AttributeError' used_weight_1m=0
+2026-12-25 08:09:23 [info     ] binance_collector_stopped
+_____ test_book_round_prioritizes_deeper_then_missed_last_round_then_rest ______
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:23 [warning  ] binance_book_round_stopped_early left_out=2 reason=deadline round_seconds=15.0 total=4 used_weight_1m=50 written=2
+_________________ test_single_feed_handler_settings_and_status _________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:25 [info     ] binance_feeds_started          symbols=2
+__________ test_bad_callback_payload_does_not_stop_real_market_stream __________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:25 [info     ] binance_feeds_started          symbols=1
+2026-12-25 08:09:25 [warning  ] binance_feed_callback_failed   error='bad klines payload' error_type=ValueError group=klines
+2026-12-25 08:09:25 [warning  ] binance_feed_callback_failed   error='bad mark payload' error_type=ValueError group=mark
+2026-12-25 08:09:25 [warning  ] binance_feed_callback_failed   error='bad liquidations payload' error_type=ValueError group=liquidations
+_____ test_replace_universe_overlap_open_wait_failure_and_concurrent_stop ______
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:25 [info     ] binance_feeds_started          symbols=1
+2026-12-25 08:09:25 [info     ] binance_universe_replaced      symbols=2
+2026-12-25 08:09:25 [warning  ] binance_universe_replace_failed reason='RuntimeError: cannot start' symbols=3
+2026-12-25 08:09:25 [warning  ] binance_universe_replace_failed reason=timeout symbols=3
+2026-12-25 08:09:25 [info     ] binance_feeds_started          symbols=1
+____________________ test_liquidation_30min_silence_warning ____________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:26 [info     ] binance_feeds_started          symbols=1
+2026-12-25 08:09:26 [info     ] binance_universe_replaced      symbols=2
+_______ test_parse_kline_zero_volume_unclosed_unknown_and_taker_clamping _______
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:26 [warning  ] binance_kline_taker_clamped    field=taker_buy_volume minute=2026-12-21T05:00:00+00:00 symbol=BTC-USDT-SWAP taker=100.05 total=100.0
+2026-12-25 08:09:26 [warning  ] binance_kline_taker_clamped    field=taker_buy_quote_volume minute=2026-12-21T05:00:00+00:00 symbol=BTC-USDT-SWAP taker=10005.0 total=10000.0
+2026-12-25 08:09:26 [warning  ] binance_kline_taker_clamped    field=taker_buy_volume minute=2026-12-21T05:00:00+00:00 symbol=BTC-USDT-SWAP taker=5E-7 total=0
+2026-12-25 08:09:26 [warning  ] binance_kline_taker_exceeds_tolerance field=taker_buy_volume minute=2026-12-21T05:00:00+00:00 symbol=BTC-USDT-SWAP taker=101.0 total=100.0
+__________ test_writers_taskgroup_shared_close_conflicts_and_overflow __________
+------------------------------ Captured log call -------------------------------
+WARNING  cryptofeed.backends:backend.py:250 BnKlineWriter: queue full (max_depth=2, overflow=drop_new) - dropping data
+___ test_writer_retries_deadlock_serialization_and_tracks_permanent_failure ____
+------------------------------ Captured log call -------------------------------
+ERROR    cryptofeed.backends:backend.py:340 BnKlineWriter: write failed (DeadlockDetectedError: deadlock detected), retrying
+ERROR    cryptofeed.backends:backend.py:369 BnKlineWriter: recovered after 0 dropped batch(es)
+ERROR    cryptofeed.backends:backend.py:334 BnKlineWriter: permanently rejected batch of 1 (CheckViolationError: bn_kline_1m: violates check constraint - row symbol='BTC-USDT-SWAP' time=datetime.datetime(2026, 12, 21, 5, 0, tzinfo=datetime.timezone.utc))
+ERROR    cryptofeed.backends:backend.py:340 BnKlineWriter: write failed (PostgresConnectionError: db restarting), retrying
+__________________ test_binance_owner_reuses_collector_lease ___________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:26 [warning  ] binance_lease_acquire_failed   error_type=OSError
+_______ test_collector_daily_failure_status_dropped_failed_and_db_hiccup _______
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:26 [warning  ] binance_discovery_tick_failed  daily=False error_type=RuntimeError
+2026-12-25 08:09:26 [info     ] binance_status                 connections=0/1 datasets={'kline_1m': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'missing': 0, 'refill_requests': 0, 'refill_rows': 0}, 'mark_1m': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'missing': 0}, 'liquidations': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0}, 'funding': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'refill_requests': 0}, 'open_interest': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'missing': 0, 'skipped': 0, 'age_p95': None}, 'ratios': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'requests': 0, 'failed': 0, 'skipped': 0, 'left_out': 0, 'missing_mark': 0}, 'book': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'missing': 0, 'skipped': 0, 'skipped_weight': 0, 'late': 0, 'invalid': 0, 'uncovered_10': 0, 'deep': 0, 'sec': 0.0, 'weight': 0}} last_error='discovery: RuntimeError: transient 500' used_weight_1m=125
+2026-12-25 08:09:26 [warning  ] binance_discovery_tick_failed  daily=False error_type=OSError
+2026-12-25 08:09:26 [warning  ] binance_discovery_tick_failed  daily=True error_type=OSError
+________ test_collector_sigterm_startup_lease_loss_and_hourly_gap_scan _________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:26 [info     ] binance_lease_waiting          holder={'process': 'other', 'pid': 99999} key=collector:binance:owner
+2026-12-25 08:09:26 [info     ] binance_collector_stopped_before_lease
+2026-12-25 08:09:26 [info     ] binance_collector_stopped_during_startup
+2026-12-25 08:09:26 [info     ] binance_collector_stopped
+2026-12-25 08:09:26 [info     ] binance_collector_stopped
+2026-12-25 08:09:26 [info     ] binance_collector_stopped
+____________ test_feed_manager_stop_error_still_runs_finish_writers ____________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:26 [info     ] binance_collector_stopped_during_startup
+__ test_collection_modes_candles_only_switch_resume_klines_and_query_failure ___
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:26 [warning  ] binance_collection_modes_load_failed error='modes db unreachable' error_type=OSError
+_____________ test_ccxt_open_interest_no_retry_and_data_endpoints ______________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:27 [warning  ] binance_rest_rate_limited      endpoint=https://fapi.binance.com/fapi/v1/exchangeInfo retry_after=30.0 status=429 used_weight_1m=None
+_______ test_ratio_round_tier_split_cap_950_late_skip_and_db_first_limit _______
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:29 [warning  ] binance_ratio_round_skipped_late lateness_seconds=11.0 mark=2026-12-21T05:00:00+00:00
+______________ test_oi_and_ratio_loops_cancelled_cleanly_by_stop _______________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:29 [warning  ] binance_refill_24h_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/main.py", line 672, in _refill_gap_loop
+    await self.refiller.scan_and_refill_24h()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/refill.py", line 403, in scan_and_refill_24h
+    filled += await self._fetch_range(
+              ^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<8 lines>...
+    )
+    ^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/refill.py", line 328, in _fetch_range
+    rows = await client.klines(
+                 ^^^^^^^^^^^^^
+AttributeError: 'types.SimpleNamespace' object has no attribute 'klines'
+2026-12-25 08:09:29 [warning  ] binance_funding_sync_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/main.py", line 681, in _funding_loop
+    await self.funding_collector.sync()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/refill.py", line 494, in sync
+    rows = await self.live_client.funding_rate(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'types.SimpleNamespace' object has no attribute 'funding_rate'
+2026-12-25 08:09:29 [info     ] binance_status                 connections=0/1 datasets={'kline_1m': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'missing': 0, 'refill_requests': 0, 'refill_rows': 0}, 'mark_1m': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'missing': 0}, 'liquidations': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0}, 'funding': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'refill_requests': 0}, 'open_interest': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'missing': 0, 'skipped': 0, 'age_p95': None}, 'ratios': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'requests': 0, 'failed': 0, 'skipped': 0, 'left_out': 0, 'missing_mark': 0}, 'book': {'last_minute': None, 'dropped': 0, 'dropped_failed': 0, 'missing': 0, 'skipped': 0, 'skipped_weight': 0, 'late': 0, 'invalid': 0, 'uncovered_10': 0, 'deep': 0, 'sec': 0.0, 'weight': 0}} last_error='funding: AttributeError' used_weight_1m=0
+2026-12-25 08:09:29 [info     ] binance_collector_stopped
+_________ test_ratio_deadline_anchored_before_load_latest_and_rechecks _________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:29 [warning  ] binance_ratio_round_skipped_late lateness_seconds=15.0 mark=2026-12-21T05:00:00+00:00
+______ test_skipped_and_aborted_rounds_reset_counters_and_count_unpolled _______
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:29 [warning  ] binance_ratio_round_skipped_late lateness_seconds=15.0 mark=2026-12-21T05:00:00+00:00
+_______ test_scan_and_refill_24h_sleeps_on_rate_limited_and_shared_latch _______
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:34 [warning  ] binance_rest_rate_limited      endpoint=https://fapi.binance.com/fapi/v1/exchangeInfo retry_after=15.0 status=429 used_weight_1m=None
+2026-12-25 08:09:34 [warning  ] binance_rest_rate_limited      endpoint='https://fapi.binance.com/fapi/v1/klines?symbol=R1USDT&interval=1m&startTime=1797832500000&endTime=1797832799999&limit=5' retry_after=45.0 status=429 used_weight_1m=2401
+_____ test_settled_funding_waits_on_rate_limit_and_no_state_on_write_error _____
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:38 [warning  ] binance_rest_rate_limited      endpoint='https://fapi.binance.com/fapi/v1/fundingRate?startTime=1797753720000&limit=1000' retry_after=60.0 status=429 used_weight_1m=2401
+___ test_collector_sets_candle_closed_only_false_and_receives_running_klines ___
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:41 [info     ] binance_feeds_started          symbols=1
+_______ test_canonical_ids_ascii_chinese_unknown_stability_and_collision _______
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:41 [warning  ] binance_unreviewed_base_asset  base_asset=测试币 canonical_symbol=U6D4B8BD55E01-USDT-SWAP
+2026-12-25 08:09:41 [warning  ] binance_unreviewed_base_asset  base_asset=测试币 canonical_symbol=U6D4B8BD55E01-USDT-SWAP
+2026-12-25 08:09:41 [error    ] binance_symbol_id_collision    canonical_symbol=LONGXIA-USDT-SWAP existing_binance_symbol=LONGXIAUSDT refused_binance_symbol=龙虾USDT
+2026-12-25 08:09:41 [error    ] binance_symbol_id_collision    canonical_symbol=LONGXIA-USDT-SWAP existing_binance_symbol=OLDLONGXIAUSDT refused_binance_symbol=NEWLONGXIAUSDT
+_______ test_okx_match_multipliers_aliases_price_gate_and_exact_priority _______
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:41 [warning  ] binance_okx_price_mismatch     binance_symbol=BADPXUSDT diff_bps=310.0 mult=1 okx_symbol=BADPX-USDT-SWAP
+2026-12-25 08:09:41 [warning  ] binance_okx_duplicate_claim    dropped_binance_symbol=1000DOGEUSDT okx_symbol=DOGE-USDT-SWAP winner_binance_symbol=DOGEUSDT
+_____ test_okx_match_hysteresis_stored_vs_new_missing_price_and_no_replace _____
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:41 [warning  ] binance_okx_stored_price_mismatch binance_symbol=STORED11USDT diff_bps=1100.0 mult=1 okx_symbol=STORED11-USDT-SWAP
+2026-12-25 08:09:41 [warning  ] binance_okx_stored_not_live    binance_symbol=STOREDDEADUSDT okx_symbol=STOREDDEAD-USDT-SWAP
+2026-12-25 08:09:41 [warning  ] binance_okx_price_missing_kept_stored binance_symbol=STOREDNOPXUSDT mult=1 okx_symbol=STOREDNOPX-USDT-SWAP
+2026-12-25 08:09:41 [warning  ] binance_okx_price_missing_kept_stored binance_symbol=STOREDNOOKXUSDT mult=1 okx_symbol=STOREDNOOKX-USDT-SWAP
+2026-12-25 08:09:41 [warning  ] binance_okx_price_mismatch     binance_symbol=NEW5USDT diff_bps=500.0 mult=1 okx_symbol=NEW5-USDT-SWAP
+2026-12-25 08:09:41 [warning  ] binance_okx_claimed_by_stored  binance_symbol=SHIBUSDT okx_symbol=SHIB-USDT-SWAP
+_______ test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese _______
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:41 [warning  ] binance_rest_rate_limited      endpoint=https://fapi.binance.com/fapi/v1/exchangeInfo retry_after=30.0 status=429 used_weight_1m=2401
+2026-12-25 08:09:41 [warning  ] binance_rest_rate_limited      endpoint=https://fapi.binance.com/fapi/v1/fundingInfo retry_after=60.0 status=429 used_weight_1m=2401
+2026-12-25 08:09:41 [warning  ] binance_rest_rate_limited      endpoint=https://fapi.binance.com/fapi/v1/premiumIndex retry_after=120.0 status=418 used_weight_1m=2401
+2026-12-25 08:09:41 [warning  ] binance_rest_rate_limited      endpoint=https://fapi.binance.com/fapi/v1/premiumIndex retry_after=180.0 status=418 used_weight_1m=2401
+2026-12-25 08:09:41 [warning  ] binance_rest_rate_limited      endpoint=https://fapi.binance.com/fapi/v1/exchangeInfo retry_after=60.0 status=403 used_weight_1m=2401
+2026-12-25 08:09:41 [warning  ] binance_rest_rate_limited      endpoint=https://fapi.binance.com/fapi/v1/exchangeInfo retry_after=90.0 status=403 used_weight_1m=2401
+2026-12-25 08:09:41 [warning  ] binance_rest_rate_limited      endpoint=https://fapi.binance.com/fapi/v1/exchangeInfo retry_after=60.0 status=429 used_weight_1m=2401
+2026-12-25 08:09:41 [warning  ] binance_rest_rate_limited      endpoint=https://fapi.binance.com/fapi/v1/exchangeInfo retry_after=60.0 status=429 used_weight_1m=2401
+2026-12-25 08:09:41 [warning  ] binance_rest_rate_limited      endpoint=https://fapi.binance.com/fapi/v1/exchangeInfo retry_after=60.0 status=429 used_weight_1m=2401
+2026-12-25 08:09:41 [warning  ] binance_rest_rate_limited      endpoint=https://fapi.binance.com/fapi/v1/exchangeInfo retry_after=40.0 status=429 used_weight_1m=2402
+2026-12-25 08:09:42 [warning  ] binance_rest_rate_limited      endpoint=https://fapi.binance.com/fapi/v1/fundingInfo retry_after=45.0 status=429 used_weight_1m=2405
+____________ test_discovery_partial_response_guard_and_okx_failure _____________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:09:45 [error    ] binance_discovery_aborted_too_few active_count=299 min_active=300
+2026-12-25 08:09:47 [error    ] binance_discovery_aborted_drop active_count=319 max_drop_ratio=0.20 stored_active_count=400
+2026-12-25 08:09:53 [warning  ] binance_discovery_low_funding_info_coverage active_count=401 covered=50 new_unknown_funding=1
+2026-12-25 08:09:53 [info     ] binance_symbols_refreshed      active=401 added=1 collisions=0 demoted=0 dry_run=False excluded=0 fast=350 okx_available=False okx_matched=1 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=51 unchanged=0
+2026-12-25 08:09:55 [warning  ] binance_discovery_duplicate_exchange_symbol binance_symbol=C000USDT
+2026-12-25 08:09:55 [info     ] binance_symbols_refreshed      active=400 added=400 collisions=0 demoted=0 dry_run=False excluded=0 fast=350 okx_available=False okx_matched=0 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=50 unchanged=0
+2026-12-25 08:09:57 [error    ] binance_discovery_aborted_short_ticker_24h active_count=400 covered=359
+2026-12-25 08:10:02 [warning  ] binance_discovery_okx_failed   error='OKX 503 unavailable' error_type=RuntimeError
+2026-12-25 08:10:02 [info     ] binance_symbols_refreshed      active=400 added=0 collisions=0 demoted=0 dry_run=True excluded=0 fast=350 okx_available=False okx_matched=1 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=50 unchanged=0
+2026-12-25 08:10:04 [warning  ] binance_discovery_okx_empty    instruments=0 tickers=1
+2026-12-25 08:10:04 [info     ] binance_symbols_refreshed      active=400 added=0 collisions=0 demoted=0 dry_run=True excluded=0 fast=350 okx_available=False okx_matched=1 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=50 unchanged=0
+2026-12-25 08:10:06 [warning  ] binance_discovery_okx_empty    instruments=1 tickers=0
+2026-12-25 08:10:06 [info     ] binance_symbols_refreshed      active=400 added=0 collisions=0 demoted=0 dry_run=True excluded=0 fast=350 okx_available=False okx_matched=1 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=50 unchanged=0
+2026-12-25 08:10:08 [warning  ] binance_discovery_okx_too_few  eligible_okx=99 min_okx=100
+2026-12-25 08:10:08 [info     ] binance_symbols_refreshed      active=400 added=0 collisions=0 demoted=0 dry_run=True excluded=0 fast=350 okx_available=False okx_matched=1 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=50 unchanged=0
+2026-12-25 08:10:10 [warning  ] binance_discovery_okx_short_tickers covered=107 eligible_okx=120
+2026-12-25 08:10:10 [info     ] binance_symbols_refreshed      active=400 added=0 collisions=0 demoted=0 dry_run=True excluded=0 fast=350 okx_available=False okx_matched=1 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=50 unchanged=0
+2026-12-25 08:10:12 [warning  ] binance_discovery_okx_dropped  eligible_okx=159 stored_active_okx=200
+2026-12-25 08:10:12 [info     ] binance_symbols_refreshed      active=400 added=0 collisions=0 demoted=0 dry_run=True excluded=0 fast=350 okx_available=False okx_matched=200 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=50 unchanged=0
+2026-12-25 08:10:14 [warning  ] binance_discovery_empty_premium_index
+2026-12-25 08:10:14 [info     ] binance_symbols_refreshed      active=400 added=0 collisions=0 demoted=0 dry_run=True excluded=0 fast=350 okx_available=True okx_matched=1 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=50 unchanged=0
+------------------------------ Captured log call -------------------------------
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+______ test_cli_dry_run_env_db_read_only_and_unreachable_or_missing_table ______
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:10:17 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=True excluded=0 fast=305 okx_available=True okx_matched=0 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=0
+2026-12-25 08:10:19 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=True excluded=0 fast=305 okx_available=True okx_matched=0 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=0
+------------------------------ Captured log call -------------------------------
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+_______________ test_funding_interval_changed_at_unit_semantics ________________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:10:22 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=0 fast=305 okx_available=False okx_matched=0 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=305
+2026-12-25 08:10:24 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=0 fast=305 okx_available=False okx_matched=0 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=304
+------------------------------ Captured log call -------------------------------
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+_______ test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail ________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:10:26 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=0
+2026-12-25 08:10:29 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=305
+2026-12-25 08:10:31 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=305
+2026-12-25 08:10:33 [warning  ] binance_discovery_okx_failed   error='OKX timeout' error_type=RuntimeError
+2026-12-25 08:10:33 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=False okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=305
+2026-12-25 08:10:35 [warning  ] binance_discovery_empty_premium_index
+2026-12-25 08:10:35 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=305
+2026-12-25 08:10:37 [warning  ] binance_discovery_low_funding_info_coverage active_count=306 covered=10 new_unknown_funding=1
+2026-12-25 08:10:37 [info     ] binance_symbols_refreshed      active=306 added=1 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=296 unchanged=305
+2026-12-25 08:10:40 [info     ] binance_symbols_refreshed      active=306 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=296 unchanged=305
+2026-12-25 08:10:42 [error    ] binance_discovery_aborted_short_ticker_24h active_count=305 covered=10
+2026-12-25 08:10:44 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=11 okx_available=True okx_matched=104 okx_price_failures=0 promoted=1 relisted=0 removed=0 slow=294 unchanged=304
+2026-12-25 08:10:46 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=1 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=304
+2026-12-25 08:10:48 [info     ] binance_symbols_refreshed      active=303 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=102 okx_price_failures=0 promoted=0 relisted=0 removed=2 slow=293 unchanged=303
+2026-12-25 08:10:50 [info     ] binance_symbols_refreshed      active=303 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=102 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=293 unchanged=303
+2026-12-25 08:10:53 [info     ] binance_symbols_refreshed      active=304 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=103 okx_price_failures=0 promoted=0 relisted=1 removed=0 slow=294 unchanged=303
+------------------------------ Captured log call -------------------------------
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+_________________ test_discovery_transaction_rollback_on_error _________________
+------------------------------ Captured log call -------------------------------
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+_______________ test_cli_dry_run_writes_nothing_and_apply_writes _______________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:10:59 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=True excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=0
+2026-12-25 08:11:02 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=False excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=0
+2026-12-25 08:11:04 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=True excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=0
+------------------------------ Captured log call -------------------------------
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+________ test_funding_interval_changed_at_migration_and_discovery_rules ________
+----------------------------- Captured stdout call -----------------------------
+2026-12-25 08:11:06 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=False excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=0
+2026-12-25 08:11:09 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=305
+2026-12-25 08:11:11 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=304
+2026-12-25 08:11:13 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=304
+2026-12-25 08:11:15 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=305
+------------------------------ Captured log call -------------------------------
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:109 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+- generated xml file: /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/binance/tests/junit.xml -
+=========================== short test summary info ============================
+PASSED tests/test_bn_book.py::test_book_depth_import_pulls_no_okx_or_cryptofeed2_modules
+PASSED tests/test_bn_book.py::test_parse_book_snapshot_fresh_E_old_T_late_dropped_and_invalid_reasons
+PASSED tests/test_bn_book.py::test_next_book_level_steps_up_and_down
+PASSED tests/test_bn_book.py::test_weight_max_date_header_inflight_and_ccxt_depth_by_limit
+PASSED tests/test_bn_book.py::test_book_round_levels_budget_stale_weight_latch_hard_stop_and_fail
+PASSED tests/test_bn_book.py::test_book_loop_cancelled_cleanly_by_stop
+PASSED tests/test_bn_book.py::test_book_round_prioritizes_deeper_then_missed_last_round_then_rest
+PASSED tests/test_bn_book.py::test_book_round_logs_one_warning_on_early_stop_deadline_or_weight
+PASSED tests/test_bn_book_integration.py::test_bn_book_migration_roundtrip_and_checks
+PASSED tests/test_bn_book_integration.py::test_bn_book_writer_roundtrip_and_conflict
+PASSED tests/test_bn_feeds.py::test_binance_market_overrides_only_per_connection_limit
+PASSED tests/test_bn_feeds.py::test_seed_cryptofeed_symbols_offline_and_real_market_endpoints
+PASSED tests/test_bn_feeds.py::test_single_feed_handler_settings_and_status
+PASSED tests/test_bn_feeds.py::test_bad_callback_payload_does_not_stop_real_market_stream
+PASSED tests/test_bn_feeds.py::test_start_cancelled_during_yield_leaves_no_orphan
+PASSED tests/test_bn_feeds.py::test_replace_universe_overlap_open_wait_failure_and_concurrent_stop
+PASSED tests/test_bn_feeds.py::test_liquidation_30min_silence_warning
+PASSED tests/test_bn_ingest.py::test_parse_kline_uses_raw_fields_1000pepe_chinese_and_decimal_types
+PASSED tests/test_bn_ingest.py::test_parse_kline_zero_volume_unclosed_unknown_and_taker_clamping
+PASSED tests/test_bn_ingest.py::test_parse_kline_malformed_returns_none_without_raising[None]
+PASSED tests/test_bn_ingest.py::test_parse_kline_malformed_returns_none_without_raising[not-a-dict]
+PASSED tests/test_bn_ingest.py::test_parse_kline_malformed_returns_none_without_raising[123]
+PASSED tests/test_bn_ingest.py::test_parse_kline_malformed_returns_none_without_raising[bad_payload3]
+PASSED tests/test_bn_ingest.py::test_parse_kline_malformed_returns_none_without_raising[bad_payload4]
+PASSED tests/test_bn_ingest.py::test_parse_kline_malformed_returns_none_without_raising[bad_payload5]
+PASSED tests/test_bn_ingest.py::test_parse_kline_malformed_returns_none_without_raising[bad_payload6]
+PASSED tests/test_bn_ingest.py::test_parse_kline_malformed_returns_none_without_raising[bad_payload7]
+PASSED tests/test_bn_ingest.py::test_parse_kline_malformed_returns_none_without_raising[bad_payload8]
+PASSED tests/test_bn_ingest.py::test_parse_kline_malformed_returns_none_without_raising[bad_payload9]
+PASSED tests/test_bn_ingest.py::test_parse_kline_malformed_returns_none_without_raising[bad_payload10]
+PASSED tests/test_bn_ingest.py::test_parse_kline_malformed_returns_none_without_raising[bad_payload11]
+PASSED tests/test_bn_ingest.py::test_parse_kline_malformed_returns_none_without_raising[bad_payload12]
+PASSED tests/test_bn_ingest.py::test_parse_kline_malformed_returns_none_without_raising[bad_payload13]
+PASSED tests/test_bn_ingest.py::test_parse_rest_kline_closed_open_clamp_and_malformed
+PASSED tests/test_bn_ingest.py::test_parse_mark_event_dict_array_boundary_index_and_errors
+PASSED tests/test_bn_ingest.py::test_parse_liquidation_sides_raw_fields_zero_skip_and_errors
+PASSED tests/test_bn_ingest.py::test_parse_funding_rate_rounding_signs_mark_null_rate_type_and_errors
+PASSED tests/test_bn_ingest.py::test_mark_minute_aggregator_boundary_merge_flush_late_and_silent_coin
+PASSED tests/test_bn_ingest.py::test_writers_taskgroup_shared_close_conflicts_and_overflow
+PASSED tests/test_bn_ingest.py::test_writer_retries_deadlock_serialization_and_tracks_permanent_failure
+PASSED tests/test_bn_ingest.py::test_bn_streams_migration_verbatim_in_init_db_and_rollback
+PASSED tests/test_bn_main.py::test_should_run_daily_and_schedule_helpers
+PASSED tests/test_bn_main.py::test_binance_owner_reuses_collector_lease
+PASSED tests/test_bn_main.py::test_collector_daily_failure_status_dropped_failed_and_db_hiccup
+PASSED tests/test_bn_main.py::test_collector_sigterm_startup_lease_loss_and_hourly_gap_scan
+PASSED tests/test_bn_main.py::test_status_logs_short_summary_once_per_minute_while_redis_updates_every_5s
+PASSED tests/test_bn_main.py::test_feed_manager_stop_error_still_runs_finish_writers
+PASSED tests/test_bn_main.py::test_collection_modes_candles_only_switch_resume_klines_and_query_failure
+PASSED tests/test_bn_oi_ratios.py::test_ccxt_open_interest_no_retry_and_data_endpoints
+PASSED tests/test_bn_oi_ratios.py::test_parse_open_interest_valid_chinese_zero_and_rejects
+PASSED tests/test_bn_oi_ratios.py::test_parse_ratio_5m_valid_chinese_and_rejects_without_clamping
+PASSED tests/test_bn_oi_ratios.py::test_seconds_until_5m_offset_and_early_wake_guard
+PASSED tests/test_bn_oi_ratios.py::test_oi_round_overlap_guard_single_fail_latch_skip_and_age
+PASSED tests/test_bn_oi_ratios.py::test_ratio_round_tier_split_cap_950_late_skip_and_db_first_limit
+PASSED tests/test_bn_oi_ratios.py::test_oi_and_ratio_loops_cancelled_cleanly_by_stop
+PASSED tests/test_bn_oi_ratios.py::test_ratio_deadline_anchored_before_load_latest_and_rechecks
+PASSED tests/test_bn_oi_ratios.py::test_skipped_and_aborted_rounds_reset_counters_and_count_unpolled
+PASSED tests/test_bn_oi_ratios.py::test_unexpected_exception_counts_failure_logs_once_and_finishes_siblings
+PASSED tests/test_bn_oi_ratios.py::test_ratio_load_latest_bounds_lateral_query_and_preserves_limit
+PASSED tests/test_bn_oi_ratios_integration.py::test_bn_oi_ratios_migration_roundtrip_and_checks
+PASSED tests/test_bn_oi_ratios_integration.py::test_bn_oi_ratios_writers_conflicts_and_lateral_probe
+PASSED tests/test_bn_refill.py::test_symbol_floor_onboarding_fallback_and_lookback_cap
+PASSED tests/test_bn_refill.py::test_group_missing_minutes_contiguous_runs_max_limit_and_newest_first
+PASSED tests/test_bn_refill.py::test_collector_state_round_trip_and_transient_io_retry
+PASSED tests/test_bn_refill.py::test_make_rest_clients_wiring
+PASSED tests/test_bn_refill.py::test_kline_refiller_refill_minute_last_10m_live_client_onboarding_open_bar
+PASSED tests/test_bn_refill.py::test_scan_and_refill_24h_newest_first_onboarding_and_backfill_client
+PASSED tests/test_bn_refill.py::test_scan_and_refill_24h_sleeps_on_rate_limited_and_shared_latch
+PASSED tests/test_bn_refill.py::test_scan_and_refill_24h_bounded_retry_pass_on_ccxt_error_then_logs
+PASSED tests/test_bn_refill.py::test_settled_funding_initial_cursor_precedence
+PASSED tests/test_bn_refill.py::test_settled_funding_multipage_equal_boundary_rounding_unknown_and_order
+PASSED tests/test_bn_refill.py::test_settled_funding_single_timestamp_full_page_steps_plus_1ms_and_logs_error
+PASSED tests/test_bn_refill.py::test_settled_funding_waits_on_rate_limit_and_no_state_on_write_error
+PASSED tests/test_bn_refill.py::test_scan_and_refill_24h_waits_when_kline_queue_above_half_max_depth
+PASSED tests/test_bn_refill.py::test_refill_minute_missing_count_preserved_on_total_outage_and_rest_failure
+PASSED tests/test_bn_refill.py::test_find_missing_ranges_passes_scalar_min_floor_bound
+PASSED tests/test_bn_streams_integration.py::test_bn_streams_migration_roundtrip_hypertables_and_constraints
+PASSED tests/test_bn_streams_integration.py::test_postgres_writers_and_collector_state_dedup_and_precision
+PASSED tests/test_bn_switch_quotes.py::test_collector_sets_candle_closed_only_false_and_receives_running_klines
+PASSED tests/test_bn_switch_quotes.py::test_parse_kline_quote_accepts_running_and_closed_and_rejects_bad_inputs
+PASSED tests/test_bn_switch_quotes.py::test_on_kline_updates_quotes_for_candles_only_without_writing_open_bar
+PASSED tests/test_bn_switch_quotes.py::test_publish_quotes_once_writes_single_key_and_counts_redis_errors
+PASSED tests/test_bn_symbols.py::test_settings_binance_defaults_and_tier_validation
+PASSED tests/test_bn_symbols.py::test_eligibility_filters_and_exclusions
+PASSED tests/test_bn_symbols.py::test_canonical_ids_ascii_chinese_unknown_stability_and_collision
+PASSED tests/test_bn_symbols.py::test_okx_match_multipliers_aliases_price_gate_and_exact_priority
+PASSED tests/test_bn_symbols.py::test_okx_match_hysteresis_stored_vs_new_missing_price_and_no_replace
+PASSED tests/test_bn_symbols.py::test_assign_tiers_daily_promotion_hard_cap_and_ties
+PASSED tests/test_bn_symbols.py::test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese
+PASSED tests/test_bn_symbols.py::test_discovery_partial_response_guard_and_okx_failure
+PASSED tests/test_bn_symbols.py::test_cli_dry_run_env_db_read_only_and_unreachable_or_missing_table
+PASSED tests/test_bn_symbols.py::test_bn_symbols_migration_verbatim_in_init_db_and_ci
+PASSED tests/test_bn_symbols.py::test_funding_interval_changed_at_unit_semantics
+PASSED tests/test_bn_symbols_integration.py::test_bn_symbols_migration_roundtrip
+PASSED tests/test_bn_symbols_integration.py::test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail
+PASSED tests/test_bn_symbols_integration.py::test_discovery_transaction_rollback_on_error
+PASSED tests/test_bn_symbols_integration.py::test_cli_dry_run_writes_nothing_and_apply_writes
+PASSED tests/test_bn_symbols_integration.py::test_funding_interval_changed_at_migration_and_discovery_rules
+================== 98 passed, 2 warnings in 117.26s (0:01:57) ==================
+### binance test results
+
+| Report | Pass | Fail | Error | Skip |
+|---|---:|---:|---:|---:|
+| /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/binance/tests/junit.xml | 98 | 0 | 0 | 0 |
+
