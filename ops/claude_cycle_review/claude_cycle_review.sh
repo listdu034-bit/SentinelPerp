@@ -25,6 +25,7 @@ mkdir -p "$LOG_DIR"
 
 STOP=0
 REPORT_WORK_DONE=0
+ACTIVE_REPORT_IDS=""
 SLEEP_PID=""
 EXPORT_TMP=""
 RESP_TMP=""
@@ -41,7 +42,19 @@ log() {
   printf '%s [claude_cycle_review] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG_FILE"
 }
 
+release_active_report_claims() {
+  if [[ -n "$ACTIVE_REPORT_IDS" ]]; then
+    local ids="$ACTIVE_REPORT_IDS"
+    ACTIVE_REPORT_IDS=""
+    log "releasing active report claims ids=$ids"
+    docker compose -f "$COMPOSE_FILE" exec -T api \
+      python -m backend.library.cycle_reports \
+      --release-claims --cycle-ids "$ids" >> "$LOG_FILE" 2>&1 || true
+  fi
+}
+
 cleanup() {
+  release_active_report_claims
   for f in "$EXPORT_TMP" "$RESP_TMP" "$REPORT_EXP_TMP" "$REPORT_RESP_TMP" \
            "$SYNTH_TMP" "$CAND_TMP" \
            "$REPLAY1_TMP" "$RESP1_TMP" "$REPLAY2_TMP" "$RESP2_TMP"; do
@@ -78,6 +91,10 @@ run_reports_step() {
   local batch_ids=""
   local step
   for step in 1 2 3 4; do
+    if (( STOP == 1 )); then
+      release_active_report_claims
+      return 0
+    fi
     : > "$REPORT_EXP_TMP"
     : > "$REPORT_RESP_TMP"
     local export_cmd=(
@@ -89,9 +106,11 @@ run_reports_step() {
     fi
     if ! "${export_cmd[@]}" > "$REPORT_EXP_TMP" 2>> "$LOG_FILE"; then
       log "report-export failed (step=$step)"
+      release_active_report_claims
       return 1
     fi
     if [[ ! -s "$REPORT_EXP_TMP" ]]; then
+      ACTIVE_REPORT_IDS=""
       return 0
     fi
     REPORT_WORK_DONE=1
@@ -107,6 +126,7 @@ for line in open(sys.argv[1], encoding="utf-8"):
 print(",".join(ids))
 ' "$REPORT_EXP_TMP" 2>/dev/null || true)
     fi
+    ACTIVE_REPORT_IDS="$batch_ids"
 
     local rcount
     rcount=$(wc -l < "$REPORT_EXP_TMP")
@@ -135,12 +155,16 @@ print(",".join(ids))
     fi
 
     if (( rc == 75 )); then
+      release_active_report_claims
       return 75
     elif (( rc != 0 )); then
       log "report step=$step helper failed rc=$rc"
+      release_active_report_claims
       return 1
     fi
+    ACTIVE_REPORT_IDS=""
   done
+  ACTIVE_REPORT_IDS=""
   return 0
 }
 

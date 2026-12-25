@@ -36,9 +36,12 @@ from backend.library.cycle_reports import (
     REPORT_WRITER_JSON_SCHEMA,
     WRITER_SYSTEM_PROMPT,
     apply_report_responses,
+    arguments as report_cli_arguments,
+    diagnose_unexported_cycles,
     export_report_tasks,
     lint_report,
     parse_cycle_ids,
+    release_report_claims,
     render_report_markdown,
     submit_report_feedback,
 )
@@ -47,6 +50,7 @@ UTC = timezone.utc
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OPS_DIR = REPO_ROOT / "ops" / "claude_cycle_review"
 HELPER_PATH = OPS_DIR / "claude_cycle_review_helper.py"
+BACKFILL_PATH = OPS_DIR / "advisor_backfill.py"
 SCRIPT_PATH = OPS_DIR / "claude_cycle_review.sh"
 SERVICE_PATH = OPS_DIR / "claude-cycle-review.service"
 
@@ -1816,3 +1820,257 @@ async def test_db_limit_tempfail_never_burns_attempts_in_reports_and_reviews(rep
         )
         == 0
     )
+
+
+def test_advisor_backfill_pure_pass_wait_fresh_outputs_and_safety(tmp_path):
+    """Pure function tests for ops/claude_cycle_review/advisor_backfill.py."""
+    spec = importlib.util.spec_from_file_location("advisor_backfill_mod", BACKFILL_PATH)
+    assert spec is not None and spec.loader is not None
+    bf = importlib.util.module_from_spec(spec)
+    sys.modules["advisor_backfill_mod"] = bf
+    spec.loader.exec_module(bf)
+
+    # Unique run tags across PIDs / timestamps
+    assert bf.make_run_tag(now=1700000000.0, pid=101) != bf.make_run_tag(
+        now=1700000000.0, pid=102
+    )
+    assert bf.chunk_batches([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]
+    assert bf.should_continue_pass([10], pass_num=1, max_passes=3) is True
+    assert bf.should_continue_pass([10], pass_num=3, max_passes=3) is True
+    assert bf.should_continue_pass([10], pass_num=4, max_passes=3) is False
+    assert bf.should_continue_pass([], pass_num=1, max_passes=3) is False
+
+    # Advisor status parsing (JSON & text)
+    assert bf.parse_advisor_status('{"agent_status": "working"}') == "working"
+    assert bf.parse_advisor_status('{"agent_status": "blocked"}') == "blocked"
+    assert bf.parse_advisor_status("agent_status: idle\n") == "idle"
+    assert bf.parse_advisor_status("") == "unknown"
+
+    # Wait state machine: idle >= 30s after all fresh files; blocked > 120s aborts
+    exp = {10, 20}
+    assert (
+        bf.evaluate_wait_state(
+            expected_ids=exp,
+            fresh_ids={10, 20},
+            agent_status="working",
+            idle_seconds=60.0,
+            blocked_seconds=0.0,
+        )
+        == "wait"
+    )
+    assert (
+        bf.evaluate_wait_state(
+            expected_ids=exp,
+            fresh_ids={10, 20},
+            agent_status="idle",
+            idle_seconds=20.0,
+            blocked_seconds=0.0,
+        )
+        == "wait"
+    )
+    assert (
+        bf.evaluate_wait_state(
+            expected_ids=exp,
+            fresh_ids={10, 20},
+            agent_status="idle",
+            idle_seconds=30.0,
+            blocked_seconds=0.0,
+        )
+        == "done"
+    )
+    assert (
+        bf.evaluate_wait_state(
+            expected_ids=exp,
+            fresh_ids={10},
+            agent_status="idle",
+            idle_seconds=60.0,
+            blocked_seconds=0.0,
+        )
+        == "wait"
+    )
+    assert (
+        bf.evaluate_wait_state(
+            expected_ids=exp,
+            fresh_ids=set(),
+            agent_status="blocked",
+            idle_seconds=0.0,
+            blocked_seconds=120.0,
+        )
+        == "wait"
+    )
+    assert (
+        bf.evaluate_wait_state(
+            expected_ids=exp,
+            fresh_ids=set(),
+            agent_status="blocked",
+            idle_seconds=0.0,
+            blocked_seconds=121.0,
+        )
+        == "blocked_abort"
+    )
+
+    # Freshness (mtime > prompt_mtime) & JSON validation
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    prompt_t = 1_700_000_100.0
+    stale_f = out_dir / "1.json"
+    stale_f.write_text('{"one_liner": "old"}', encoding="utf-8")
+    os.utime(stale_f, (prompt_t - 5.0, prompt_t - 5.0))
+
+    good_f = out_dir / "2.json"
+    good_f.write_text('```json\n{"one_liner": "fresh"}\n```', encoding="utf-8")
+    os.utime(good_f, (prompt_t + 5.0, prompt_t + 5.0))
+
+    bad_json_f = out_dir / "3.json"
+    bad_json_f.write_text("{not valid json", encoding="utf-8")
+    os.utime(bad_json_f, (prompt_t + 5.0, prompt_t + 5.0))
+
+    list_json_f = out_dir / "4.json"
+    list_json_f.write_text("[1, 2, 3]", encoding="utf-8")
+    os.utime(list_json_f, (prompt_t + 5.0, prompt_t + 5.0))
+
+    assert bf.list_fresh_json_ids(out_dir, {1, 2, 3, 4, 5}, prompt_t) == {2, 3, 4}
+    valid, bad, reasons = bf.collect_fresh_outputs(out_dir, [1, 2, 3, 4, 5], prompt_t)
+    assert valid == {2: {"one_liner": "fresh"}}
+    assert bad == [1, 3, 4, 5]
+    assert reasons[1] == "stale_mtime"
+    assert reasons[3].startswith("invalid_json")
+    assert reasons[4] == "non_object_json"
+    assert reasons[5] == "missing"
+
+    # Prompt explicitly names files & forbids shell/folder listing
+    prompt = bf.build_advisor_prompt(["/in/2.json"], "/out")
+    assert "/in/2.json" in prompt
+    assert "do NOT run any shell" in prompt
+
+    # Static safety checks: no send-keys, release-claims wired, .cycle_reports ignored
+    bf_src = BACKFILL_PATH.read_text(encoding="utf-8")
+    sh_src = SCRIPT_PATH.read_text(encoding="utf-8")
+    gi_src = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+    assert "send-keys" not in bf_src
+    assert "--release-claims" in bf_src
+    assert "--release-claims" in sh_src
+    assert "ACTIVE_REPORT_IDS" in sh_src
+    assert "/.cycle_reports/" in gi_src
+
+
+async def test_db_release_report_claims_and_unexported_diagnostics(rep_db):
+    """CLI --release-claims releases claims & diagnostics explain skipped IDs."""
+    args = report_cli_arguments(["--release-claims", "--cycle-ids", "561,562"])
+    assert args.release_claims is True
+    assert parse_cycle_ids(args.cycle_ids) == [561, 562]
+
+    conn, symbols = rep_db
+    syms = [f"RPRL{i}-{uuid4().hex[:5]}-USDT-SWAP" for i in range(6)]
+    symbols.extend(syms)
+    t0 = LIVE_HOURLY_START + 24 * HOUR
+    now = t0 + 100 * HOUR
+
+    for s in syms:
+        await _write_hourly_rows(conn, s, t0, range(-6, 16))
+
+    c1 = await _insert_reviewed_cycle(conn, syms[0], start_at=t0)
+    c2 = await _insert_reviewed_cycle(conn, syms[1], start_at=t0)
+    c_done = await _insert_reviewed_cycle(conn, syms[2], start_at=t0)
+    c_fail = await _insert_reviewed_cycle(conn, syms[3], start_at=t0)
+    c_future = await _insert_reviewed_cycle(conn, syms[4], start_at=t0)
+    c_unrev = await _insert_reviewed_cycle(conn, syms[5], start_at=t0, reviewed=False)
+
+    # Export c1 and c2 -> both are status='running' with claimed_until set
+    exp = await export_report_tasks(
+        conn, 2, cycle_ids=[c1["id"], c2["id"]], backlog_enabled=False, now=now
+    )
+    assert {t["cycle_id"] for t in exp} == {c1["id"], c2["id"]}
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports SET attempts = 2, rewrite_count = 1 "
+        "WHERE cycle_id = $1",
+        c1["id"],
+    )
+
+    # Release only c1 -> returns to 'pending' with attempts & rewrite_count untouched!
+    rel = await release_report_claims(conn, [c1["id"]], now=now)
+    assert rel == {"released": 1, "cycle_ids": [c1["id"]]}
+    r1 = await conn.fetchrow(
+        "SELECT status, attempts, rewrite_count, claimed_until "
+        "FROM bn.library_cycle_reports WHERE cycle_id = $1",
+        c1["id"],
+    )
+    assert r1["status"] == "pending"
+    assert r1["attempts"] == 2
+    assert r1["rewrite_count"] == 1
+    assert r1["claimed_until"] is None
+    # c2 remains claimed & running
+    r2 = await conn.fetchrow(
+        "SELECT status, claimed_until FROM bn.library_cycle_reports "
+        "WHERE cycle_id = $1",
+        c2["id"],
+    )
+    assert r2["status"] == "running" and r2["claimed_until"] is not None
+
+    # Re-exporting c1 succeeds immediately now that its claim was released
+    re_exp = await export_report_tasks(
+        conn, 2, cycle_ids=[c1["id"]], backlog_enabled=False, now=now
+    )
+    assert [t["cycle_id"] for t in re_exp] == [c1["id"]]
+
+    # Releasing an audit-claimed 'written' row clears claimed_until, keeps 'written'
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports SET status = 'written', "
+        "claimed_until = $2, attempts = 1 WHERE cycle_id = $1",
+        c1["id"],
+        now + timedelta(minutes=20),
+    )
+    rel_aud = await release_report_claims(conn, [c1["id"]], now=now)
+    assert rel_aud == {"released": 1, "cycle_ids": [c1["id"]]}
+    r1_aud = await conn.fetchrow(
+        "SELECT status, attempts, claimed_until FROM bn.library_cycle_reports "
+        "WHERE cycle_id = $1",
+        c1["id"],
+    )
+    assert r1_aud["status"] == "written"
+    assert r1_aud["attempts"] == 1
+    assert r1_aud["claimed_until"] is None
+
+    # Seed states for diagnose_unexported_cycles
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reports "
+        "(cycle_id, status, mode, last_cycle_status, next_at) "
+        "VALUES ($1, 'passed', 'light', 'complete', $2)",
+        c_done["id"],
+        now - HOUR,
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reports "
+        "(cycle_id, status, mode, attempts, last_cycle_status, next_at) "
+        "VALUES ($1, 'failed', 'light', 3, 'complete', $2)",
+        c_fail["id"],
+        now - HOUR,
+    )
+    await conn.execute(
+        "INSERT INTO bn.library_cycle_reports "
+        "(cycle_id, status, mode, last_cycle_status, next_at) "
+        "VALUES ($1, 'pending', 'light', 'complete', $2)",
+        c_future["id"],
+        now + 2 * HOUR,
+    )
+
+    diag = await diagnose_unexported_cycles(
+        conn,
+        [
+            c2["id"],
+            c_done["id"],
+            c_fail["id"],
+            c_future["id"],
+            c_unrev["id"],
+            999999,
+        ],
+        only_incomplete=True,
+        now=now,
+    )
+    by_id = {d["cycle_id"]: d["reason"] for d in diag}
+    assert by_id[c2["id"]].startswith("claimed(")
+    assert by_id[c_done["id"]].startswith("already_done(")
+    assert by_id[c_fail["id"]].startswith("attempts_exhausted(")
+    assert by_id[c_future["id"]].startswith("next_at_future(")
+    assert by_id[c_unrev["id"]] == "unreviewed"
+    assert by_id[999999] == "not_found"
