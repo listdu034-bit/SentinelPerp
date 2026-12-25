@@ -46,9 +46,6 @@ DEFAULT_WRITER_MODEL = "claude-opus-5-5"
 DEFAULT_AUDITOR_MODEL = "claude-sonnet-5-5"
 CLAIM_LEASE_DURATION = timedelta(minutes=30)
 MAX_REPORT_ATTEMPTS = 3
-OPEN_REFRESH_INTERVAL = timedelta(hours=24)
-OPEN_NEW_HIGH_RATIO = 1.15
-OPEN_DROP_FROM_PEAK_RATIO = 0.75
 MIN_LIQ_VOL_SHARE_PCT = 1.0
 NEUTRAL_FUNDING_CLAMP_PCT = 0.005
 
@@ -1235,6 +1232,9 @@ SELECT r.*, c.symbol, c.status AS cycle_status,
 FROM library_cycle_reports r
 JOIN library_cycles c ON c.id = r.cycle_id
 WHERE r.status = 'written'
+  AND c.status = 'complete'
+  AND c.end_at IS NOT NULL
+  AND coalesce(r.last_cycle_status, 'complete') <> 'open'
   AND (r.claimed_until IS NULL OR r.claimed_until <= $1::timestamptz)
   AND ($2::bigint[] IS NULL OR r.cycle_id = ANY($2::bigint[]))
 ORDER BY
@@ -1244,7 +1244,7 @@ ORDER BY
 LIMIT $3
 """
 
-ELIGIBLE_WRITE_SQL = f"""
+ELIGIBLE_WRITE_SQL = """
 WITH eligible AS (
     SELECT
         c.*,
@@ -1259,44 +1259,43 @@ WITH eligible AS (
         r.updated_at AS report_updated_at,
         r.last_cycle_extreme_price,
         r.last_cycle_low_price,
+        (r.last_cycle_status = 'open') AS is_stale_open,
         (
             r.user_feedback IS NOT NULL
             AND (r.user_feedback->>'resolved_at') IS NULL
         ) AS has_open_feedback,
-        (r.status = 'pending' AND coalesce(r.rewrite_count, 0) > 0) AS is_rewrite,
+        (
+            r.status = 'pending'
+            AND coalesce(r.rewrite_count, 0) > 0
+            AND coalesce(r.last_cycle_status, '') <> 'open'
+        ) AS is_rewrite,
         (c.start_at >= $4::timestamptz) AS is_live_era
     FROM library_cycles c
     LEFT JOIN library_cycle_reports r ON r.cycle_id = c.id
     WHERE c.direction = 'up'
-      AND c.status IN ('complete', 'open')
+      AND c.status = 'complete'
+      AND c.end_at IS NOT NULL
       AND coalesce(c.end_reason, '') <> 'unverified'
-      AND (
-          (
-              c.status = 'complete'
-              AND c.end_at IS NOT NULL
-              AND EXISTS (
-                  SELECT 1 FROM library_cycle_reviews rev
-                  WHERE rev.cycle_id = c.id
-                    AND rev.applied IS TRUE
-                    AND (
-                        rev.verdict IN ('keep', 'adjust')
-                        OR (
-                            rev.verdict = 'merge_next'
-                            AND (rev.new_bounds->>'end_at') IS NOT NULL
-                        )
-                    )
-              )
-          )
-          OR (
-              c.status = 'open'
-              AND c.end_at IS NULL
-              AND (c.prior_high_close IS NULL OR c.breakout_at IS NOT NULL)
-          )
+      AND EXISTS (
+          SELECT 1 FROM library_cycle_reviews rev
+          WHERE rev.cycle_id = c.id
+            AND rev.applied IS TRUE
+            AND (
+                rev.verdict IN ('keep', 'adjust')
+                OR (
+                    rev.verdict = 'merge_next'
+                    AND (rev.new_bounds->>'end_at') IS NOT NULL
+                )
+            )
       )
       AND (r.claimed_until IS NULL OR r.claimed_until <= $1::timestamptz)
-      AND (r.next_at IS NULL OR r.next_at <= $1::timestamptz)
       AND (
-          -- Targeted cycle_ids explicitly requested
+          r.next_at IS NULL
+          OR r.next_at <= $1::timestamptz
+          OR r.last_cycle_status = 'open'
+      )
+      AND (
+          -- Targeted cycle_ids explicitly requested (complete + reviewed only)
           (
               $2::bigint[] IS NOT NULL
               AND c.id = ANY($2::bigint[])
@@ -1304,6 +1303,7 @@ WITH eligible AS (
                   $6::boolean IS FALSE
                   OR r.id IS NULL
                   OR r.status = 'pending'
+                  OR r.last_cycle_status = 'open'
               )
           )
           OR (
@@ -1317,43 +1317,20 @@ WITH eligible AS (
                               r.user_feedback IS NOT NULL
                               AND (r.user_feedback->>'resolved_at') IS NULL
                           )
-                          OR coalesce(r.rewrite_count, 0) > 0
+                          OR (
+                              coalesce(r.rewrite_count, 0) > 0
+                              AND coalesce(r.last_cycle_status, '') <> 'open'
+                          )
                       )
                   )
-                  -- New / refresh backlog only when report_backlog_enabled=True
+                  -- New backlog only when report_backlog_enabled=True
+                  -- (rows written while cycle was open count as missing)
                   OR (
                       $3::boolean IS TRUE
                       AND (
                           r.id IS NULL
                           OR r.status = 'pending'
-                          OR (
-                              c.status = 'open'
-                              AND r.status IN ('passed', 'flagged')
-                              AND (
-                                  r.updated_at <= $1::timestamptz - interval '24 hours'
-                                  OR (
-                                      r.last_cycle_extreme_price IS NOT NULL
-                                      AND c.extreme_price
-                                          > r.last_cycle_extreme_price
-                                          * {OPEN_NEW_HIGH_RATIO}
-                                  )
-                                  OR (
-                                      c.low_price IS NOT NULL
-                                      AND c.extreme_price > 0
-                                      AND c.low_price
-                                          < c.extreme_price
-                                          * {OPEN_DROP_FROM_PEAK_RATIO}
-                                      AND (
-                                          r.last_cycle_low_price IS NULL
-                                          OR r.last_cycle_low_price
-                                              >= coalesce(
-                                                  r.last_cycle_extreme_price,
-                                                  c.extreme_price
-                                              ) * {OPEN_DROP_FROM_PEAK_RATIO}
-                                      )
-                                  )
-                              )
-                          )
+                          OR r.last_cycle_status = 'open'
                       )
                   )
               )
@@ -1487,7 +1464,8 @@ async def export_report_tasks(
                     backlog_used += 1
 
                 cycle = dict(row)
-                is_rewrite = bool(row["is_rewrite"])
+                is_stale_open = bool(row["is_stale_open"])
+                is_rewrite = bool(row["is_rewrite"]) and not is_stale_open
                 stored_pack = _decode_json(row["report_pack"]) if is_rewrite else None
                 if (
                     is_rewrite
@@ -1500,7 +1478,7 @@ async def export_report_tasks(
                 prior_audit = _decode_json(row["report_audit"]) or {}
                 prior_faults = (
                     list(prior_audit.get("faults") or ())
-                    if int(row["rewrite_count"] or 0) > 0
+                    if is_rewrite and int(row["rewrite_count"] or 0) > 0
                     else []
                 )
                 user_fb = _decode_json(row["report_user_feedback"])
@@ -1511,8 +1489,10 @@ async def export_report_tasks(
                     else None
                 )
                 new_version = int(row["report_version"] or 1)
-                is_refresh = row["report_status"] in ("passed", "flagged")
-                if is_refresh:
+                is_fresh_reset = is_stale_open or (
+                    row["report_status"] in ("passed", "flagged")
+                )
+                if is_fresh_reset:
                     new_version += 1
 
                 await conn.execute(
@@ -1536,8 +1516,14 @@ async def export_report_tasks(
                         prompt_version = EXCLUDED.prompt_version,
                         rewrite_count = CASE
                             WHEN library_cycle_reports.status IN ('passed', 'flagged')
+                              OR library_cycle_reports.last_cycle_status = 'open'
                                 THEN 0
                             ELSE library_cycle_reports.rewrite_count
+                        END,
+                        attempts = CASE
+                            WHEN library_cycle_reports.last_cycle_status = 'open'
+                                THEN 0
+                            ELSE library_cycle_reports.attempts
                         END,
                         claimed_until = EXCLUDED.claimed_until,
                         last_cycle_extreme_price = EXCLUDED.last_cycle_extreme_price,
@@ -1576,7 +1562,7 @@ async def export_report_tasks(
                         "json_schema": REPORT_WRITER_JSON_SCHEMA,
                         "prompt_version": REPORT_PROMPT_VERSION,
                         "rewrite_count": (
-                            0 if is_refresh else int(row["rewrite_count"] or 0)
+                            0 if is_fresh_reset else int(row["rewrite_count"] or 0)
                         ),
                     }
                 )
@@ -1897,8 +1883,13 @@ async def submit_report_feedback(
         async with conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
             row = await conn.fetchrow(
-                "SELECT id, cycle_id, status FROM library_cycle_reports "
-                "WHERE cycle_id = $1 FOR UPDATE",
+                "SELECT r.id, r.cycle_id, r.status "
+                "FROM library_cycle_reports r "
+                "JOIN library_cycles c ON c.id = r.cycle_id "
+                "WHERE r.cycle_id = $1 "
+                "  AND c.status = 'complete' "
+                "  AND c.end_at IS NOT NULL "
+                "FOR UPDATE OF r",
                 cycle_id,
             )
             if row is None:
