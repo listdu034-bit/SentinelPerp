@@ -10,7 +10,6 @@ import { resolveMarket } from "./signal/marketData";
 
 const Desk = lazy(() => import("./pages/Desk"));
 const Settings = lazy(() => import("./pages/Settings"));
-const Account = lazy(() => import("./pages/Account"));
 const Market = lazy(() => import("./pages/Market"));
 const DirectionalCycles = lazy(() => import("./pages/DirectionalCycles"));
 const DirectionalCycleDetail = lazy(() => import("./pages/DirectionalCycleDetail"));
@@ -39,7 +38,7 @@ function AuthenticatedApp() {
               <Route path="/" element={<Navigate to="/desk" replace />} />
               <Route path="/desk" element={<Desk />} />
               <Route path="/settings" element={<Settings />} />
-              <Route path="/account" element={<Account />} />
+              <Route path="/account" element={<Navigate to="/desk" replace />} />
               <Route path="/status" element={<Navigate to="/desk" replace />} />
               <Route path="/screener" element={<Navigate to="/desk" replace />} />
               <Route path="/rankings" element={<Navigate to="/desk" replace />} />

@@ -36,29 +36,6 @@ const [profile, rows, minutes, candles, loginFixture] = await Promise.all([
   load('profile'), load('rolling'), load('minutes'), load('candles'), load('login'),
 ]);
 const accountTime = Date.parse(profile.now);
-const okxAccount = {
-  env: 'live', fetched_at: profile.now,
-  config: { uid_tail: '4821', acct_lv: '2', pos_mode: 'long_short_mode' },
-  balance: { total_eq: 12345.67, avail_usdt: 8654.32, upl: -38.42 },
-  positions: [
-    { inst_id: 'BTC-USDT-SWAP', side: 'long', size: 12, notional_usd: 11710.08,
-      avg_px: 96001.20, mark_px: 97584.00, upl: 189.94, upl_ratio: 0.0495,
-      lever: 3, liq_px: 65212.50, margin_mode: 'cross' },
-    { inst_id: 'ETH-USDT-SWAP', side: 'short', size: 18, notional_usd: 6444.90,
-      avg_px: 3554.00, mark_px: 3580.50, upl: -47.76, upl_ratio: -0.0299,
-      lever: 4, liq_px: 4397.62, margin_mode: 'isolated' },
-  ],
-  orders: [{ inst_id: 'SOL-USDT-SWAP', ord_id: '17833', entry: true, side: 'buy', pos_side: 'long', ord_type: 'limit',
-    px: 168.80, sz: 6, filled: 0, state: 'live', created_at: accountTime - 600000 }],
-  fills: [
-    { inst_id: 'BTC-USDT-SWAP', side: 'buy', pos_side: 'long', px: 96001.20, sz: 12,
-      fee: -5.76, fee_ccy: 'USDT', ts: accountTime - 3600000 },
-    { inst_id: 'ETH-USDT-SWAP', side: 'sell', pos_side: 'short', px: 3554.00, sz: 18,
-      fee: -3.20, fee_ccy: 'USDT', ts: accountTime - 7200000 },
-    { inst_id: 'SOL-USDT-SWAP', side: 'sell', pos_side: 'long', px: 175.32, sz: 4,
-      fee: -0.35, fee_ccy: 'USDT', ts: accountTime - 86400000 },
-  ],
-};
 const emptyOkxSlot = { configured: false, masked_api_key: null, perm: null, ip_bound: null, label: null, saved_at: null };
 function exchangeFixture(connected) {
   const apiFields = [{ id: 'api_key', label: 'API Key' }, { id: 'secret_key', label: 'Secret Key' }];
@@ -248,10 +225,7 @@ try {
           return reply(directionalDetailBars(url.searchParams.get('tf') || '1h'));
         }
         if (path === '/api/settings/ai-config/status') return reply({ configured: true, ai_enabled: true, provider: 'deepseek', model: 'deepseek-v4-pro', base_url: 'https://api.deepseek.com/v1', masked_api_key: '••••demo', embeddings_enabled: false });
-        if (path === '/api/exchanges' && request.method() === 'GET') return reply(exchangeFixture(evidence.stage !== 'account-empty'));
-        if (path === '/api/exchanges/okx/account' && request.method() === 'GET' && url.searchParams.get('env') === 'live') {
-          return reply(okxAccount);
-        }
+        if (path === '/api/exchanges' && request.method() === 'GET') return reply(exchangeFixture(true));
         if (path === '/api/exchanges/okx/contracts' && request.method() === 'GET' && url.searchParams.get('env') === 'live') {
           const missing = ['ADA-USDT-SWAP', 'XRP-USDT-SWAP'];
           return reply({ env: 'live', fetched_at: profile.now, tracked: 287, tradable: 287 - missing.length, missing });
@@ -729,8 +703,8 @@ try {
         if (width === 1440) {
           const primaryNav = page.getByRole('navigation', { name: '主导航', exact: true });
           const navHrefs = await primaryNav.locator('a').evaluateAll(els => els.map(el => el.getAttribute('href')));
-          if (navHrefs.join(',') !== '/desk,/library,/account,/settings') {
-            throw new Error(`Desktop primary nav must show only /desk,/library,/account,/settings, got ${navHrefs.join(',')}`);
+          if (navHrefs.join(',') !== '/desk,/library,/settings') {
+            throw new Error(`Desktop primary nav must show only /desk,/library,/settings, got ${navHrefs.join(',')}`);
           }
           if (await primaryNav.getByRole('button', { name: '系统', exact: true }).count() !== 0) {
             throw new Error('Desktop nav must promote 设置 to top level instead of a 系统 dropdown');
@@ -854,6 +828,7 @@ try {
         if (width === 1440 || width === 390) {
           evidence.stage = 'legacy-analysis-redirects';
           for (const [path, target] of [
+            ['/account', '/desk'],
             ['/feature-analysis?symbol=BLUR-USDT-SWAP&time=2026-11-19T07%3A45%3A00Z', '/markets/BLUR-USDT-SWAP'],
             ['/feature-analysis?symbol=..%2Faccount', '/markets/BTC-USDT-SWAP'],
           ]) {
@@ -1019,62 +994,8 @@ try {
 
       if (width === 1440 || width === 390) {
         await page.clock.setFixedTime(new Date(profile.now));
-        evidence.stage = 'account-live';
-        await page.goto(origin + '/account', { waitUntil: 'domcontentloaded' });
-        await page.getByRole('heading', { name: '账户', exact: true }).waitFor();
-        await page.waitForURL(url => url.searchParams.get('env') === 'live');
-        await page.getByText('12,345.67', { exact: true }).waitFor();
-        if (await page.getByRole('radiogroup', { name: '交易环境' }).count()) throw new Error('Account must not show demo/live environment switcher');
-        if (await page.getByText(/模拟盘/).count()) throw new Error('Account must not contain demo (模拟盘) copy');
-        const coverage = page.getByText('可交易合约 285 / 287，缺 2 个', { exact: true });
-        await coverage.click();
-        await page.getByText('ADA', { exact: true }).waitFor();
-        const livePositions = page.getByRole('region', { name: '持仓', exact: true });
-        await livePositions.waitFor();
-        const liveAuto = page.getByRole('region', { name: '实盘自动下单', exact: true });
-        await liveAuto.getByText('前瞻样本不足（2027-01-25 复查），开启即用真实资金', { exact: true }).waitFor();
-        await liveAuto.getByText('未开启', { exact: true }).waitFor();
-        await liveAuto.getByRole('button', { name: '停止自动交易', exact: true }).waitFor();
-        await liveAuto.getByText('实际倍数不超过该币在 OKX 的上限', { exact: true }).waitFor();
-        await liveAuto.getByText('按当前权益 12,345.67 USDT：每仓保证金约 2,469.13 USDT', { exact: true }).waitFor();
-        await liveAuto.getByRole('switch', { name: '允许做多', exact: true }).click();
-        await liveAuto.getByRole('switch', { name: '允许做空', exact: true }).click();
-        const longSlider = liveAuto.getByRole('slider', { name: '做多杠杆', exact: true });
-        const shortSlider = liveAuto.getByRole('slider', { name: '做空杠杆', exact: true });
-        await longSlider.fill('10');
-        await shortSlider.fill('6');
-        await liveAuto.getByText('10x', { exact: true }).waitFor();
-        await liveAuto.getByText('6x', { exact: true }).waitFor();
-        await liveAuto.getByText('做多超过 7x：价格到止损前可能先被强平，亏掉该仓保证金', { exact: true }).waitFor();
-        await liveAuto.getByText('做空超过 4x：价格到止损前可能先被强平，亏掉该仓保证金', { exact: true }).waitFor();
-        await liveAuto.getByText(/每仓保证金 = 总权益 ÷ 5（余额不足按可用）· 做多 10 倍 \/ 做空 6 倍逐仓 · 持仓价值 = 保证金 × 杠杆/).waitFor();
-        await paint(page);
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Live account horizontal overflow');
-        if (width === 390) {
-          if (await page.locator('.account-card').count() !== 2 || await page.locator('.account-table').count() !== 0) throw new Error('Phone live account should show two position cards only');
-        } else if (await page.locator('.account-table').count() !== 1) throw new Error('Desktop live account should show one positions table');
-        const liveShot = `${screenshotDir}/account-live-${width}.png`;
-        await page.screenshot({ path: liveShot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'account', width, scenario: 'live', screenshot: liveShot });
-      }
-
-      if (width === 1440) {
-        evidence.stage = 'account-empty';
-        await page.goto(origin + '/account', { waitUntil: 'domcontentloaded' });
-        const settingsLink = page.getByRole('link', { name: '设置 › 交易所' });
-        await settingsLink.waitFor();
-        await paint(page);
-        const emptyShot = `${screenshotDir}/account-empty-1440.png`;
-        await page.screenshot({ path: emptyShot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'account', width, scenario: 'empty', screenshot: emptyShot });
-
-        evidence.stage = 'settings-exchanges';
-        await settingsLink.click();
-      } else if (width === 390) {
         evidence.stage = 'settings-exchanges';
         await page.goto(origin + '/settings#exchanges', { waitUntil: 'domcontentloaded' });
-      }
-      if (width === 1440 || width === 390) {
         const exchanges = page.getByRole('region', { name: '交易所', exact: true });
         const liveSlot = exchanges.getByRole('region', { name: '实盘' });
         await liveSlot.getByText('••••8d3b', { exact: true }).waitFor();
@@ -1176,27 +1097,6 @@ try {
           await page.screenshot({ path: marketFreshShot, fullPage: true, animations: 'disabled' });
           manifest.push({ page: 'market', width, scenario: 'fresh', screenshot: marketFreshShot });
         }
-
-        evidence.stage = 'fresh-account';
-        await page.goto(origin + '/account', { waitUntil: 'domcontentloaded' });
-        await page.getByRole('heading', { name: '账户', exact: true }).waitFor();
-        await page.getByText('12,345.67', { exact: true }).waitFor();
-        await page.getByText('OKX 账户 · 交易已停用', { exact: true }).waitFor();
-        await page.getByText(freshTradingDisabledReason, { exact: true }).first().waitFor();
-        const freshLiveAuto = page.getByRole('region', { name: '实盘自动下单', exact: true });
-        if (!await freshLiveAuto.getByRole('button', { name: '开启实盘自动交易', exact: true }).isDisabled()) {
-          throw new Error(`Fresh-start Account arm button must be disabled at ${width}px`);
-        }
-        if (!await freshLiveAuto.getByRole('switch', { name: '允许做多', exact: true }).isDisabled()) {
-          throw new Error(`Fresh-start Account long switch must be disabled at ${width}px`);
-        }
-        await paint(page);
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
-          throw new Error(`Fresh-start Account horizontal overflow at ${width}px`);
-        }
-        const accountFreshShot = `${screenshotDir}/account-fresh-${width}.png`;
-        await page.screenshot({ path: accountFreshShot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'account', width, scenario: 'fresh', screenshot: accountFreshShot });
       }
       if (evidence.unexpected.length || evidence.pageerror.length) throw new Error('Unexpected network request or page error; see width diagnostics');
       evidence.stage = 'complete';

@@ -301,6 +301,7 @@ it('places mobile navigation and account in a drawer and closes it after navigat
 
 
 it.each([
+  '/account',
   '/rankings',
   '/screener',
   '/opportunities',
@@ -319,8 +320,9 @@ it.each([
       const nav = screen.getByRole('navigation', { name: '主导航' });
       const links = within(nav).getAllByRole('link');
       expect(links.map(link => link.getAttribute('href'))).toEqual([
-        '/desk', '/library', '/account', '/settings',
+        '/desk', '/library', '/settings',
       ]);
+      expect(within(nav).queryByRole('link', { name: '账户' })).toBeNull();
       expect(within(nav).queryByRole('link', { name: '选币记录' })).toBeNull();
       expect(within(nav).queryByRole('button', { name: '系统' })).toBeNull();
     } finally { client.clear(); }
@@ -355,7 +357,7 @@ it('renders /library as 特征库 instead of redirecting to /desk', async () => 
     expect(await screen.findByRole('heading', { name: '全部已完成周期' })).toBeTruthy();
     const nav = screen.getByRole('navigation', { name: '主导航' });
     expect(within(nav).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
-      '/desk', '/library', '/account', '/settings',
+      '/desk', '/library', '/settings',
     ]);
     expect(within(nav).queryByRole('link', { name: '选币记录' })).toBeNull();
   } finally { client.clear(); }
