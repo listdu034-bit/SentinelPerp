@@ -105,6 +105,75 @@ export function mergeLiveCoin(
 export const chartBars = ['1H', '4H', '1D'] as const;
 export type Bar = typeof chartBars[number];
 
+export const balanceRanges = [
+  { key: '24h', label: '24小时' },
+  { key: '7d', label: '7天' },
+  { key: '30d', label: '30天' },
+] as const;
+export type BalanceRange = typeof balanceRanges[number]['key'];
+
+export interface BalancePoint {
+  time: string;
+  wallet: number | null;
+  upl: number | null;
+  equity: number | null;
+  available: number | null;
+}
+
+export interface DeskBalanceData {
+  exchange: 'binance';
+  range: BalanceRange;
+  status: string;
+  configured: boolean;
+  latest: BalancePoint | null;
+  change_usdt: number | null;
+  change_pct: number | null;
+  points: BalancePoint[];
+}
+
+export interface AIAgentState {
+  name: string;
+  status: string;
+}
+
+export interface AIProviderStatus {
+  id: 'claude' | 'gemini' | 'deepseek';
+  name: string;
+  subtitle: string;
+  roles: string[];
+  models: string[];
+  state: string;
+  state_label: string;
+  quota_text: string;
+  calls_today: number | null;
+  last_call_at: string | null;
+  last_success_at: string | null;
+  last_limit_at: string | null;
+  last_limit_reset: string | null;
+  agents: AIAgentState[];
+  balance: number | null;
+  currency: string | null;
+  updated_at: string | null;
+  detail: string | null;
+}
+
+export interface DeskAIStatusData {
+  as_of: string;
+  providers: AIProviderStatus[];
+}
+
+export function formatBalanceUsdt(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return `${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`;
+}
+
+export function formatSignedBalanceUsdt(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  if (Math.abs(value) < 0.005) return '0.00 USDT';
+  const sign = value > 0 ? '+' : '−';
+  return `${sign}${Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`;
+}
+
 export interface Bucket {
   time: string;
   open: number | null;

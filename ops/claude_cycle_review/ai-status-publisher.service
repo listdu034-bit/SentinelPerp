@@ -1,0 +1,13 @@
+[Unit]
+Description=SentinelPerp Host Gemini Agent Status Publisher (ai:status:gemini)
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/root/ops-tools
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=COMPOSE_FILE=/root/SentinelPerp/docker-compose.yml
+ExecStart=/usr/bin/python3 /root/ops-tools/publish_ai_status.py --mode gemini

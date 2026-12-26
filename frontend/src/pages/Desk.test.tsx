@@ -32,7 +32,7 @@ import {
 } from '../signal/quality';
 import Desk from './Desk';
 import { combineHealthVerdicts } from './DeskSystemHealth';
-import type { ChartData, DeskData } from './deskData';
+import type { ChartData, DeskAIStatusData, DeskBalanceData, DeskData } from './deskData';
 import { LIVE_AUTO_REFETCH_MS } from './orderProgress';
 
 const nowIso = '2026-12-15T14:35:12Z';
@@ -133,6 +133,105 @@ const deskFixture: DeskData = {
     },
   ],
 };
+
+const makeBalanceFixture = (
+  range: '24h' | '7d' | '30d' = '24h',
+  overrides: Partial<DeskBalanceData> = {},
+): DeskBalanceData => ({
+  exchange: 'binance',
+  range,
+  status: 'ok',
+  configured: true,
+  latest: {
+    time: '2026-12-15T14:35:00Z',
+    wallet: 10180.0,
+    upl: 70.0,
+    equity: 10250.0,
+    available: 8400.0,
+  },
+  change_usdt: range === '7d' ? 650.0 : range === '30d' ? 1400.0 : 250.0,
+  change_pct: range === '7d' ? 0.0677 : range === '30d' ? 0.1582 : 0.025,
+  points: [
+    { time: '2026-12-14T15:00:00Z', wallet: 9980, upl: 20, equity: 10000, available: 8100 },
+    { time: '2026-12-15T03:00:00Z', wallet: 10090, upl: 40, equity: 10130, available: 8250 },
+    { time: '2026-12-15T14:35:00Z', wallet: 10180, upl: 70, equity: 10250, available: 8400 },
+  ],
+  ...overrides,
+});
+
+const makeAIStatusFixture = (
+  overrides: Partial<DeskAIStatusData> = {},
+): DeskAIStatusData => ({
+  as_of: nowIso,
+  providers: [
+    {
+      id: 'claude',
+      name: 'Claude',
+      subtitle: '订阅 · 主机后台',
+      roles: ['周期审核', '写报告', '报告审核'],
+      models: ['写: claude-opus-5-5', '审: claude-sonnet-5-5'],
+      state: 'running',
+      state_label: '运行中',
+      quota_text: '额度无法直接查询',
+      calls_today: 14,
+      last_call_at: '2026-12-15T14:30:00Z',
+      last_success_at: '2026-12-15T14:30:00Z',
+      last_limit_at: '2026-12-15T11:00:00Z',
+      last_limit_reset: 'resets 12pm (UTC)',
+      agents: [],
+      balance: null,
+      currency: null,
+      updated_at: '2026-12-15T14:34:00Z',
+      detail: null,
+    },
+    {
+      id: 'gemini',
+      name: 'Gemini',
+      subtitle: 'agy · 顾问 / 写手',
+      roles: ['顾问', '写手'],
+      models: [],
+      state: 'running',
+      state_label: '1/4 工作中',
+      quota_text: '额度无法直接查询',
+      calls_today: null,
+      last_call_at: null,
+      last_success_at: null,
+      last_limit_at: null,
+      last_limit_reset: null,
+      agents: [
+        { name: 'advisor', status: 'working' },
+        { name: 'writer2', status: 'idle' },
+        { name: 'writer3', status: 'idle' },
+        { name: 'antigravity', status: 'offline' },
+      ],
+      balance: null,
+      currency: null,
+      updated_at: '2026-12-15T14:35:00Z',
+      detail: null,
+    },
+    {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      subtitle: 'API · 按量计费',
+      roles: ['特征分析'],
+      models: ['deepseek-v4-pro'],
+      state: 'configured',
+      state_label: '已配置',
+      quota_text: '48.50 CNY',
+      calls_today: null,
+      last_call_at: null,
+      last_success_at: null,
+      last_limit_at: null,
+      last_limit_reset: null,
+      agents: [],
+      balance: 48.5,
+      currency: 'CNY',
+      updated_at: '2026-12-15T14:30:00Z',
+      detail: null,
+    },
+  ],
+  ...overrides,
+});
 
 const makeChart = (symbol: string, bar: '1H' | '4H' | '1D' = '1H'): ChartData => ({
   symbol,
@@ -272,6 +371,11 @@ beforeEach(() => {
   mock = new MockAdapter(authHttp);
   apiMock = new MockAdapter(http);
   mock.onGet('/api/desk').reply(200, deskFixture);
+  mock.onGet('/api/desk/balance').reply(config => {
+    const r = (config.params?.range ?? '24h') as '24h' | '7d' | '30d';
+    return [200, makeBalanceFixture(r)];
+  });
+  mock.onGet('/api/desk/ai-status').reply(200, makeAIStatusFixture());
   mock.onGet(LIVE_AUTO_ENDPOINT).reply(200, makeLiveAutoFixture());
   apiMock.onGet('/status/pipeline').reply(200, makePipelineFixture());
   apiMock.onGet('/quality/overview').reply(200, makeQualityFixture());
@@ -429,13 +533,15 @@ it('disables motion classes under prefers-reduced-motion and locks 6-panel deskt
   expect(root?.className).toContain('is-reduced-motion');
 
   const css = readFileSync(new NodeURL('./desk.css', import.meta.url), 'utf8');
-  expect(css).toContain('grid-template-rows: 300px 620px 280px 300px;');
+  expect(css).toContain('grid-template-rows: 300px 300px 620px 280px 300px;');
   expect(css).toContain('.dn-hero { grid-column: 1 / 4; grid-row: 1; }');
-  expect(css).toContain('.dn-chart { grid-column: 4 / 13; grid-row: 1; }');
-  expect(css).toContain('.dn-orders { grid-column: 7 / 10; grid-row: 2; }');
-  expect(css).toContain('.dn-markets { grid-column: 10 / 13; grid-row: 2; }');
-  expect(css).toContain('.dn-heat { grid-column: 1 / 13; grid-row: 3; }');
-  expect(css).toContain('.dn-signals { grid-column: 1 / 13; grid-row: 4; }');
+  expect(css).toContain('.dn-balance { grid-column: 4 / 9; grid-row: 1; }');
+  expect(css).toContain('.dn-ai { grid-column: 9 / 13; grid-row: 1; }');
+  expect(css).toContain('.dn-chart { grid-column: 1 / 13; grid-row: 2; }');
+  expect(css).toContain('.dn-orders { grid-column: 7 / 10; grid-row: 3; }');
+  expect(css).toContain('.dn-markets { grid-column: 10 / 13; grid-row: 3; }');
+  expect(css).toContain('.dn-heat { grid-column: 1 / 13; grid-row: 4; }');
+  expect(css).toContain('.dn-signals { grid-column: 1 / 13; grid-row: 5; }');
   expect(css).toContain('min-height: 44px;');
 
   const gridPanels = Array.from(view.container.querySelectorAll('.dn-grid > section')).map(el =>
@@ -443,6 +549,8 @@ it('disables motion classes under prefers-reduced-motion and locks 6-panel deskt
   );
   expect(gridPanels).toEqual([
     '实盘绩效',
+    '账户余额',
+    'AI 面板',
     '选中币图',
     '全市场星图',
     '下单',
@@ -450,6 +558,63 @@ it('disables motion classes under prefers-reduced-motion and locks 6-panel deskt
     '爆仓热力',
     '信号记录',
   ]);
+});
+
+it('renders Binance 账户余额 curve with range switch, empty/error states, and AI 面板 statuses', async () => {
+  renderDesk();
+  const balPanel = await screen.findByRole('region', { name: '账户余额' });
+  await within(balPanel).findByText('10,250.00 USDT');
+  expect(within(balPanel).getByRole('img', { name: '币安账户余额曲线' })).toBeTruthy();
+
+  fireEvent.click(within(balPanel).getByRole('button', { name: '7天' }));
+  await within(balPanel).findByText(/\+650\.00 USDT/);
+  expect(
+    mock.history.get.some(req => req.url === '/api/desk/balance' && req.params?.range === '7d'),
+  ).toBe(true);
+
+  fireEvent.click(within(balPanel).getByRole('button', { name: '30天' }));
+  await within(balPanel).findByText(/\+1,400\.00 USDT/);
+
+  const aiPanel = screen.getByRole('region', { name: 'AI 面板' });
+  expect(await within(aiPanel).findByText('Claude')).toBeTruthy();
+  expect(within(aiPanel).getByText('· 今日调用 14 次')).toBeTruthy();
+  expect(within(aiPanel).getByText(/resets 12pm \(UTC\)/)).toBeTruthy();
+  expect(within(aiPanel).getByText('Gemini')).toBeTruthy();
+  expect(within(aiPanel).getByText('advisor')).toBeTruthy();
+  expect(within(aiPanel).getByText('writer2')).toBeTruthy();
+  expect(within(aiPanel).getByText('writer3')).toBeTruthy();
+  expect(within(aiPanel).getByText('antigravity')).toBeTruthy();
+  expect(within(aiPanel).getAllByText('额度无法直接查询').length).toBe(2);
+  expect(within(aiPanel).getByText('DeepSeek')).toBeTruthy();
+  expect(within(aiPanel).getByText('48.50 CNY')).toBeTruthy();
+
+  // Unconfigured Binance keys + unconfigured DeepSeek
+  cleanup();
+  mock.onGet('/api/desk/balance').reply(200, {
+    exchange: 'binance',
+    range: '24h',
+    status: '未填写币安密钥',
+    configured: false,
+    latest: null,
+    change_usdt: null,
+    change_pct: null,
+    points: [],
+  });
+  mock.onGet('/api/desk/ai-status').reply(200, makeAIStatusFixture({
+    providers: makeAIStatusFixture().providers.map(p =>
+      p.id === 'deepseek'
+        ? { ...p, state: 'unconfigured', state_label: '未配置', quota_text: '未配置', balance: null, currency: null }
+        : p,
+    ),
+  }));
+  renderDesk();
+  const balEmpty = await screen.findByRole('region', { name: '账户余额' });
+  expect(await within(balEmpty).findByText('未连接币安账户，去设置里填只读密钥')).toBeTruthy();
+  expect(within(balEmpty).getByRole('link', { name: '去设置填写只读密钥' }).getAttribute('href')).toBe('/settings#exchanges');
+
+  const aiEmpty = screen.getByRole('region', { name: 'AI 面板' });
+  const dsCard = aiEmpty.querySelector('[data-ai-provider="deepseek"]') as HTMLElement;
+  expect(within(dsCard).getAllByText('未配置').length).toBeGreaterThan(0);
 });
 
 it('renders 下单 panel live-only with 5 slots (disarmed empty state, live position click, closed history, and error state)', async () => {

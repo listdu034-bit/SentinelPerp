@@ -5,9 +5,18 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { deskChartFixture, deskFixture, deskLiveAutoFixture, deskLiveFixture, deskTime } from '../frontend/e2e/fixtures/desk.mjs';
+import {
+  deskAIStatusFixture,
+  deskBalanceFixture,
+  deskChartFixture,
+  deskFixture,
+  deskLiveAutoFixture,
+  deskLiveFixture,
+  deskTime,
+} from '../frontend/e2e/fixtures/desk.mjs';
 import { directionalCycles, directionalDetail, directionalDetailBars, directionalOpenCycles, directionalRules, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 import {
+  freshDeskBalanceFixture,
   freshDeskChartFixture,
   freshDeskFixture,
   freshDirectionalCycles,
@@ -46,7 +55,7 @@ function exchangeFixture(connected) {
     ip_bound: true, label: 'CI 实盘', saved_at: new Date(accountTime - 86400000).toISOString() } : emptyOkxSlot;
   return [
     { id: 'okx', name: 'OKX', supported: true, envs, fields: [...apiFields, passphrase], status: { demo: emptyOkxSlot, live } },
-    { id: 'binance', name: 'Binance', supported: false, envs, fields: apiFields, status },
+    { id: 'binance', name: 'Binance', supported: true, envs, fields: apiFields, status },
     { id: 'bybit', name: 'Bybit', supported: false, envs, fields: apiFields, status },
     { id: 'bitget', name: 'Bitget', supported: false, envs, fields: [...apiFields, passphrase], status },
   ];
@@ -305,6 +314,14 @@ try {
         if (path === '/api/desk') {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
           return reply(isFresh ? freshDeskFixture : deskFixture);
+        }
+        if (path === '/api/desk/balance') {
+          if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
+          return reply(isFresh ? freshDeskBalanceFixture : deskBalanceFixture(url.searchParams.get('range') || '24h'));
+        }
+        if (path === '/api/desk/ai-status') {
+          if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
+          return reply(deskAIStatusFixture);
         }
         if (path.startsWith('/api/desk/live/')) {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
@@ -647,48 +664,55 @@ try {
 
         if (width === 1440) {
           const heroBox = await heroRegion.boundingBox();
+          const balanceBox = await desk.getByRole('region', { name: '账户余额', exact: true }).boundingBox();
+          const aiBox = await desk.getByRole('region', { name: 'AI 面板', exact: true }).boundingBox();
           const chartBox = await desk.getByRole('region', { name: '选中币图', exact: true }).boundingBox();
           const starBox = await starmapRegion.boundingBox();
           const ordersBox = await ordersRegion.boundingBox();
           const marketsBox = await marketsRegion.boundingBox();
           const heatBox = await desk.getByRole('region', { name: '爆仓热力', exact: true }).boundingBox();
           const signalsBox = await desk.getByRole('region', { name: '信号记录', exact: true }).boundingBox();
-          if (!heroBox || !chartBox || !starBox || !ordersBox || !marketsBox || !heatBox || !signalsBox) {
+          if (!heroBox || !balanceBox || !aiBox || !chartBox || !starBox || !ordersBox || !marketsBox || !heatBox || !signalsBox) {
             throw new Error('Missing Desk panel bounding boxes at 1440');
           }
-          if (Math.abs(heroBox.height - chartBox.height) > 2 || Math.abs(heroBox.y - chartBox.y) > 2 || heroBox.x + heroBox.width > chartBox.x + 2) {
-            throw new Error('Desk Row 1 must place 实盘绩效 | 选中币图 side by side with equal height at 1440');
+          if (Math.abs(heroBox.height - balanceBox.height) > 2 || Math.abs(balanceBox.height - aiBox.height) > 2
+            || Math.abs(heroBox.y - balanceBox.y) > 2 || Math.abs(balanceBox.y - aiBox.y) > 2
+            || heroBox.x + heroBox.width > balanceBox.x + 2 || balanceBox.x + balanceBox.width > aiBox.x + 2) {
+            throw new Error('Desk Row 1 must place 实盘绩效 | 账户余额 | AI 面板 side by side with equal height at 1440');
+          }
+          if (chartBox.y < heroBox.y + heroBox.height - 2) {
+            throw new Error('Desk Row 2 选中币图 must sit below Row 1 at 1440');
           }
           if (Math.abs(starBox.height - ordersBox.height) > 2 || Math.abs(ordersBox.height - marketsBox.height) > 2
             || Math.abs(starBox.y - ordersBox.y) > 2 || Math.abs(ordersBox.y - marketsBox.y) > 2
             || starBox.x + starBox.width > ordersBox.x + 2 || ordersBox.x + ordersBox.width > marketsBox.x + 2) {
-            throw new Error('Desk Row 2 must place 全市场星图 | 下单 | 行情 side by side with equal height at 1440');
+            throw new Error('Desk Row 3 must place 全市场星图 | 下单 | 行情 side by side with equal height at 1440');
           }
           if (heatBox.y < starBox.y + starBox.height - 2) {
-            throw new Error('Desk Row 3 爆仓热力 must sit below Row 2 at 1440');
+            throw new Error('Desk Row 4 爆仓热力 must sit below Row 3 at 1440');
           }
           if (signalsBox.y < heatBox.y + heatBox.height - 2) {
-            throw new Error('Desk Row 4 信号记录 must sit below 爆仓热力 at 1440');
+            throw new Error('Desk Row 5 信号记录 must sit below 爆仓热力 at 1440');
           }
         }
         if (width === 1024) {
           const heroBox = await heroRegion.boundingBox();
-          const chartBox = await desk.getByRole('region', { name: '选中币图', exact: true }).boundingBox();
+          const balanceBox = await desk.getByRole('region', { name: '账户余额', exact: true }).boundingBox();
           const starBox = await starmapRegion.boundingBox();
           const ordersBox = await ordersRegion.boundingBox();
-          if (!heroBox || !chartBox || !starBox || !ordersBox) throw new Error('Missing Desk panel boxes at 1024');
-          if (Math.abs(heroBox.height - chartBox.height) > 2 || heroBox.x + heroBox.width > chartBox.x + 2) {
-            throw new Error('Desk 1024 Row 1 must place 实盘绩效 | 选中币图 side by side');
+          if (!heroBox || !balanceBox || !starBox || !ordersBox) throw new Error('Missing Desk panel boxes at 1024');
+          if (Math.abs(heroBox.height - balanceBox.height) > 2 || heroBox.x + heroBox.width > balanceBox.x + 2) {
+            throw new Error('Desk 1024 Row 1 must place 实盘绩效 | 账户余额 side by side');
           }
           if (Math.abs(starBox.height - ordersBox.height) > 2 || starBox.x + starBox.width > ordersBox.x + 2) {
-            throw new Error('Desk 1024 Row 2 must place 全市场星图 | 下单 side by side');
+            throw new Error('Desk 1024 Row 4 must place 全市场星图 | 下单 side by side');
           }
         }
         if (width === 390) {
           const order = await desk.locator('.dn-grid > section').evaluateAll(elements =>
             [...elements].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
               .map(element => element.getAttribute('aria-label')));
-          if (order.join('|') !== '实盘绩效|下单|全市场星图|行情|选中币图|爆仓热力|信号记录') {
+          if (order.join('|') !== '实盘绩效|账户余额|AI 面板|下单|全市场星图|行情|选中币图|爆仓热力|信号记录') {
             throw new Error(`Desk phone panel order differs: ${order.join('|')}`);
           }
           const starBox390 = await starmapRegion.boundingBox();
@@ -1001,9 +1025,12 @@ try {
         evidence.stage = 'settings-exchanges';
         await page.goto(origin + '/settings#exchanges', { waitUntil: 'domcontentloaded' });
         const exchanges = page.getByRole('region', { name: '交易所', exact: true });
-        const liveSlot = exchanges.getByRole('region', { name: '实盘' });
+        const okxCard = exchanges.getByRole('region', { name: 'OKX', exact: true });
+        const liveSlot = okxCard.getByRole('region', { name: '实盘' });
         await liveSlot.getByText('••••8d3b', { exact: true }).waitFor();
         await liveSlot.getByText('交易权限仅用于已开启的实盘自动下单', { exact: true }).waitFor();
+        const bnCard = exchanges.getByRole('region', { name: 'Binance', exact: true });
+        await bnCard.getByText('请使用只读 API 密钥（不要开启交易和提现权限）', { exact: true }).first().waitFor();
         if (await exchanges.getByRole('region', { name: '模拟盘' }).count() !== 0) {
           throw new Error('Exchange settings must not render demo slot');
         }
@@ -1013,7 +1040,7 @@ try {
         if (await page.getByText(/模拟盘/).count() !== 0) {
           throw new Error('Settings must not contain demo (模拟盘) copy');
         }
-        for (const name of ['Binance', 'Bybit', 'Bitget']) {
+        for (const name of ['Bybit', 'Bitget']) {
           await exchanges.getByRole('region', { name }).getByText('暂未支持').waitFor();
         }
         const collectionPanel = page.getByRole('region', { name: '采集范围', exact: true });

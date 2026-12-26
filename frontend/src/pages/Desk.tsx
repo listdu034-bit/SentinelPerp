@@ -8,6 +8,8 @@ import type {
   LiveAutoStatusResponse,
 } from '../types';
 import { CollectionModes, useCollectionModes } from '../signal/CollectionModes';
+import DeskAIPanel from './DeskAIPanel';
+import DeskBalancePanel from './DeskBalancePanel';
 import { DeskChartPanel, useDeskChart } from './DeskChart';
 import StarMapTorus, { type TorusAnchorTelemetry } from './StarMapTorus';
 import DeskOrderPulses from './DeskOrderPulses';
@@ -818,6 +820,8 @@ export default function Desk() {
         live={deskLive}
         liveError={liveAutoQuery.isError}
       />
+      <DeskBalancePanel />
+      <DeskAIPanel />
       <DeskChartPanel symbol={symbol} bar={bar} setBar={setBar} query={chartQuery} deskStatus={status} />
       <StarMapTorus
         data={data}

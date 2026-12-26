@@ -1,0 +1,10 @@
+[Unit]
+Description=Run SentinelPerp Host Gemini Agent Status Publisher every minute
+
+[Timer]
+OnCalendar=*:*:00
+Persistent=false
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

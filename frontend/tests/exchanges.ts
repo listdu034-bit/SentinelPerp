@@ -15,7 +15,7 @@ export function exchangeList(live = emptyKey): ExchangeConnection[] {
   const status = { demo: emptyKey, live: emptyKey };
   return [
     { id: 'okx', name: 'OKX', supported: true, envs, fields: [...apiFields, passphrase], status: { ...status, live } },
-    { id: 'binance', name: 'Binance', supported: false, envs, fields: apiFields, status },
+    { id: 'binance', name: 'Binance', supported: true, envs, fields: apiFields, status },
     { id: 'bybit', name: 'Bybit', supported: false, envs, fields: apiFields, status },
     { id: 'bitget', name: 'Bitget', supported: false, envs, fields: [...apiFields, passphrase], status },
   ];

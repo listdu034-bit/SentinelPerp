@@ -12,6 +12,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from backend.api.dependencies import Symbol, get_db, get_redis
+from backend.api.desk_ai import DeskAIStatusResponse, read_desk_ai_status
+from backend.api.desk_balance import (
+    BalanceRange,
+    DeskBalanceResponse,
+    read_desk_balance,
+)
 from backend.api.pipeline import pipeline_status, request_venue
 from backend.api.schemas import PipelineStatusResponse
 from backend.binance.features import LIVE_HOURLY_START, LIVE_MINUTE_START
@@ -1075,3 +1081,22 @@ async def chart(
     result = await read_chart(db, symbol, bar, now)
     await redis.set(key, result.model_dump_json(), ex=60)
     return result
+
+
+@router.get("/balance", response_model=DeskBalanceResponse)
+async def desk_balance(
+    request: Request,
+    range: BalanceRange = "24h",
+    db=Depends(get_db),
+    redis=Depends(get_redis),
+):
+    now = datetime.now(timezone.utc)
+    return await read_desk_balance(
+        request.app.state.settings, db, redis, range, now=now
+    )
+
+
+@router.get("/ai-status", response_model=DeskAIStatusResponse)
+async def desk_ai_status(request: Request, redis=Depends(get_redis)):
+    now = datetime.now(timezone.utc)
+    return await read_desk_ai_status(request.app.state.settings, redis, now=now)

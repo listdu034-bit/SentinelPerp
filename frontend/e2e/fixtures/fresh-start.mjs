@@ -86,6 +86,17 @@ export const freshDeskFixture = {
   signals: [],
 };
 
+export const freshDeskBalanceFixture = {
+  exchange: 'binance',
+  range: '24h',
+  status: '未填写币安密钥',
+  configured: false,
+  latest: null,
+  change_usdt: null,
+  change_pct: null,
+  points: [],
+};
+
 export function freshDeskChartFixture(sym, bar = '1H') {
   const row = freshStars.find(item => item.symbol === sym);
   const basePx = row?.price ?? 0.00001182;

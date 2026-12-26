@@ -226,6 +226,105 @@ export function deskLiveFixture(sym) {
   };
 }
 
+export function deskBalanceFixture(range = '24h') {
+  const stepMs = (range === '30d' ? 12 : range === '7d' ? 3 : 1) * 3_600_000;
+  const count = 24;
+  const points = Array.from({ length: count }, (_, idx) => {
+    const eq = 10_000 + idx * 14.5 + Math.sin(idx * 0.7) * 42;
+    const upl = Math.cos(idx * 0.6) * 65;
+    return {
+      time: stamp(-(count - 1 - idx) * stepMs),
+      wallet: Number((eq - upl).toFixed(2)),
+      upl: Number(upl.toFixed(2)),
+      equity: Number(eq.toFixed(2)),
+      available: Number((eq - 1200).toFixed(2)),
+    };
+  });
+  const latest = points[points.length - 1];
+  const changeUsdt = Number((latest.equity - points[0].equity).toFixed(2));
+  return {
+    exchange: 'binance',
+    range,
+    status: 'ok',
+    configured: true,
+    latest,
+    change_usdt: changeUsdt,
+    change_pct: changeUsdt / points[0].equity,
+    points,
+  };
+}
+
+export const deskAIStatusFixture = {
+  as_of: deskTime,
+  providers: [
+    {
+      id: 'claude',
+      name: 'Claude',
+      subtitle: '订阅 · 主机后台',
+      roles: ['周期审核', '写报告', '报告审核'],
+      models: ['写: claude-opus-5-5', '审: claude-sonnet-5-5'],
+      state: 'running',
+      state_label: '运行中',
+      quota_text: '额度无法直接查询',
+      calls_today: 18,
+      last_call_at: stamp(-120_000),
+      last_success_at: stamp(-120_000),
+      last_limit_at: stamp(-4 * 3_600_000),
+      last_limit_reset: 'resets 12pm (UTC)',
+      agents: [],
+      balance: null,
+      currency: null,
+      updated_at: stamp(-60_000),
+      detail: null,
+    },
+    {
+      id: 'gemini',
+      name: 'Gemini',
+      subtitle: 'agy · 顾问 / 写手',
+      roles: ['顾问', '写手'],
+      models: [],
+      state: 'running',
+      state_label: '1/4 工作中',
+      quota_text: '额度无法直接查询',
+      calls_today: null,
+      last_call_at: null,
+      last_success_at: null,
+      last_limit_at: null,
+      last_limit_reset: null,
+      agents: [
+        { name: 'advisor', status: 'working' },
+        { name: 'writer2', status: 'idle' },
+        { name: 'writer3', status: 'idle' },
+        { name: 'antigravity', status: 'idle' },
+      ],
+      balance: null,
+      currency: null,
+      updated_at: stamp(-30_000),
+      detail: null,
+    },
+    {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      subtitle: 'API · 按量计费',
+      roles: ['特征分析'],
+      models: ['deepseek-v4-pro'],
+      state: 'configured',
+      state_label: '已配置',
+      quota_text: '48.50 CNY',
+      calls_today: null,
+      last_call_at: null,
+      last_success_at: null,
+      last_limit_at: null,
+      last_limit_reset: null,
+      agents: [],
+      balance: 48.5,
+      currency: 'CNY',
+      updated_at: stamp(-180_000),
+      detail: null,
+    },
+  ],
+};
+
 export const deskLiveAutoFixture = {
   armed: true,
   allow_long: true,

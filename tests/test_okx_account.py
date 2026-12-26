@@ -366,7 +366,7 @@ def test_exchange_list_and_unavailable_adapters(api):
     listed = response.json()
     assert [(row["id"], row["name"], row["supported"]) for row in listed] == [
         ("okx", "OKX", True),
-        ("binance", "Binance", False),
+        ("binance", "Binance", True),
         ("bybit", "Bybit", False),
         ("bitget", "Bitget", False),
     ]
@@ -382,7 +382,7 @@ def test_exchange_list_and_unavailable_adapters(api):
         assert not any(slot["configured"] for slot in row["status"].values())
     for exchange_id, status, message in (
         ("unknown", 404, "不支持这个交易所"),
-        ("binance", 400, "暂未支持 Binance"),
+        ("bybit", 400, "暂未支持 Bybit"),
     ):
         root = f"{EXCHANGES_URL}/{exchange_id}"
         for result in (

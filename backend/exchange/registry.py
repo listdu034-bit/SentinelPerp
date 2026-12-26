@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from backend.config.settings import Settings
+from backend.exchange.binance_client import create_binance_client
 from backend.exchange.contracts import ExchangeClient
 from backend.exchange.key_store import Credentials
 from backend.exchange.okx_adapter import create_okx_client
@@ -41,7 +42,7 @@ EXCHANGES = {
         ExchangeAdapter(
             "okx", "OKX", _ENVS, (*_API_KEYS, _PASSPHRASE), create_okx_client
         ),
-        ExchangeAdapter("binance", "Binance", _ENVS, _API_KEYS),
+        ExchangeAdapter("binance", "Binance", _ENVS, _API_KEYS, create_binance_client),
         ExchangeAdapter("bybit", "Bybit", _ENVS, _API_KEYS),
         ExchangeAdapter("bitget", "Bitget", _ENVS, (*_API_KEYS, _PASSPHRASE)),
     )

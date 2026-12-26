@@ -41,6 +41,9 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
       ));
       client.removeQueries({ queryKey: exchangeAccountQuery(exchange.id, env), exact: true });
       client.removeQueries({ queryKey: exchangeContractsQuery(exchange.id, env), exact: true });
+      if (exchange.id === 'binance') {
+        await client.invalidateQueries({ queryKey: ['desk-balance'] });
+      }
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
@@ -59,12 +62,14 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
     void updateKeys('save', values);
   }
 
+  const isBinance = exchange.id === 'binance';
   const permissions = status.perm?.toLowerCase().split(',').map(value => value.trim()) ?? [];
   const canRead = permissions.includes('read') || permissions.includes('read_only');
   const canTrade = permissions.includes('trade');
   return <section className="sg-panel exchange-key-card" aria-label={label}>
     <header><h4>{label}</h4><span className="sg-tag">{status.configured ? '已配置' : '未配置'}</span></header>
-    {live && <p className="sg-muted exchange-live-note">实盘自动交易需要在账户页确认开启</p>}
+    {live && !isBinance && <p className="sg-muted exchange-live-note">实盘自动交易需要在账户页确认开启</p>}
+    {live && isBinance && <p className="sg-muted exchange-live-note">请使用只读 API 密钥（不要开启交易和提现权限）</p>}
     {notice && <div className="sg-inline-error" role="alert">{notice}</div>}
     {status.configured ? <>
       <dl className="exchange-key-details">
@@ -73,16 +78,23 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
           {canRead && <span className="sg-tag">读取</span>}
           {canTrade && <span className="sg-tag">交易</span>}
           {live && canTrade && <small className="sg-muted">交易权限仅用于已开启的实盘自动下单</small>}
+          {isBinance && !canTrade && <small className="sg-muted">仅用于只读余额快照</small>}
           {!canRead && !canTrade && '—'}
         </dd>
-        <dt>IP 绑定</dt><dd>{status.ip_bound ? '已绑定' : <span className="exchange-ip-warning">⚠ 未绑定 IP，建议在 {exchange.name} 绑定服务器出口 IP</span>}</dd>
+        {!isBinance && <>
+          <dt>IP 绑定</dt><dd>{status.ip_bound ? '已绑定' : <span className="exchange-ip-warning">⚠ 未绑定 IP，建议在 {exchange.name} 绑定服务器出口 IP</span>}</dd>
+        </>}
         <dt>保存时间</dt><dd>{status.saved_at ? <time dateTime={status.saved_at}>{new Date(status.saved_at).toLocaleString('zh-CN', { hour12: false })}</time> : '—'}</dd>
       </dl>
       <Popconfirm title={`删除${label}密钥？`} okText="确认删除" cancelText="取消" onConfirm={() => updateKeys('delete')} disabled={!!busy}>
         <button className="sg-button" type="button" disabled={!!busy}>{busy === 'delete' ? '删除中…' : '删除'}</button>
       </Popconfirm>
     </> : <form onSubmit={save} autoComplete="off" className="exchange-key-form">
-      <p className="sg-muted">查看账户只需勾选"读取"；自动下单另需"交易"；不要勾选"提现"；必须绑定服务器出口 IP</p>
+      <p className="sg-muted">
+        {isBinance
+          ? '请使用只读 API 密钥（不要开启交易和提现权限）'
+          : '查看账户只需勾选"读取"；自动下单另需"交易"；不要勾选"提现"；必须绑定服务器出口 IP'}
+      </p>
       {exchange.fields.map(field => <label key={field.id}>
         {field.label}<input type="password" name={field.id} autoComplete="off" required maxLength={128} disabled={!!busy} />
       </label>)}
