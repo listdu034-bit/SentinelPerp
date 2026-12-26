@@ -9,6 +9,10 @@ export interface DeskHeaderData {
   data_since?: string | null;
   history_hours?: number | null;
   trading_disabled_reason?: string | null;
+  breadth_up?: number;
+  breadth_down?: number;
+  breadth_median_24h?: number | null;
+  btc_change_24h?: number | null;
   contracts: number;
   latest_final_minute: string | null;
   bot_enabled: boolean;
@@ -29,6 +33,23 @@ export interface StarCoin {
   funding: number | null;
   oi: number | null;
   oi_coins: number | null;
+  tags?: string[];
+}
+
+export interface SignalRecord {
+  id: number;
+  rule: 'R1' | 'R2';
+  rule_label: string;
+  symbol: string;
+  triggered_at: string;
+  trigger_price: number | null;
+  current_price: number | null;
+  now_pct: number | null;
+  max_pct: number | null;
+  min_pct: number | null;
+  hours_elapsed: number;
+  paper_status: 'open' | 'closed' | 'pending' | null;
+  paper_exit_reason: string | null;
 }
 
 export interface HeatRow {
@@ -48,6 +69,7 @@ export interface DeskData {
   heat_mode: 'top_liq';
   heat_end: string;
   heat: HeatRow[];
+  signals?: SignalRecord[];
 }
 
 export interface LiveCoinData {
@@ -101,6 +123,75 @@ export interface ChartData {
 }
 
 export type MarketSortKey = 'change_desc' | 'change_asc' | 'vol_desc';
+export type MarketStateFilter = 'all' | 'tagged';
+export type CoinTagKind = 'r1' | 'r2' | 'cycle';
+
+export interface ParsedCoinTag {
+  raw: string;
+  kind: CoinTagKind;
+  label: string;
+  title: string;
+}
+
+export function parseCoinTag(raw: string): ParsedCoinTag | null {
+  const tag = raw.trim();
+  if (!tag) return null;
+  if (tag === 'r1') {
+    return { raw: tag, kind: 'r1', label: 'R1', title: 'R1 做多进场（24h 内）' };
+  }
+  if (tag === 'r2') {
+    return { raw: tag, kind: 'r2', label: 'R2', title: 'R2 做多离场（24h 内）' };
+  }
+  if (tag.startsWith('cycle:')) {
+    const stage = tag.slice('cycle:'.length).trim();
+    if (!stage) return null;
+    return { raw: tag, kind: 'cycle', label: stage, title: `上涨周期 · ${stage}` };
+  }
+  return null;
+}
+
+export function parseCoinTags(tags: readonly string[] | undefined): ParsedCoinTag[] {
+  if (!tags?.length) return [];
+  const out: ParsedCoinTag[] = [];
+  for (const raw of tags) {
+    const parsed = parseCoinTag(raw);
+    if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
+export function filterMarketStars(
+  stars: readonly StarCoin[],
+  query: string,
+  stateFilter: MarketStateFilter = 'all',
+): StarCoin[] {
+  const q = query.trim().toUpperCase();
+  return stars.filter(item => {
+    if (stateFilter === 'tagged' && !(item.tags && item.tags.length > 0)) {
+      return false;
+    }
+    if (!q) return true;
+    return coin(item.symbol).toUpperCase().includes(q) || item.symbol.toUpperCase().includes(q);
+  });
+}
+
+const SIGNAL_EXIT_REASON_LABELS: Record<string, string> = {
+  r2_exit: 'R2 离场',
+  trail15: '15% 止损',
+  timeout_72h: '72h 到期',
+};
+
+export function formatSignalPaperStatus(
+  sig: Pick<SignalRecord, 'rule' | 'paper_status' | 'paper_exit_reason'>,
+): string {
+  if (sig.rule !== 'R1' || !sig.paper_status) return '—';
+  if (sig.paper_status === 'open') return '持有中';
+  if (sig.paper_status === 'pending') return '待入场';
+  if (sig.paper_exit_reason) {
+    return SIGNAL_EXIT_REASON_LABELS[sig.paper_exit_reason] ?? sig.paper_exit_reason;
+  }
+  return '已平仓';
+}
 
 const bjFmt = new Intl.DateTimeFormat('en-US', {
   timeZone: 'Asia/Shanghai',

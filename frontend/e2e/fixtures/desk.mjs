@@ -21,6 +21,13 @@ const featuredSpecs = [
   ['VANA', 8.91, -0.178, 6.4, 1.42, 0.99, -0.0015, 3_500_000],
 ];
 
+const featuredTags = {
+  BTW: ['cycle:主升', 'r1'],
+  EDEN: ['cycle:见顶'],
+  NES: ['cycle:起涨'],
+  MEME: ['cycle:回落', 'r2'],
+};
+
 const featuredStars = featuredSpecs.map(([name, px, c24, volx, ls, tp, fund, oi]) => ({
   symbol: symbol(name),
   vol_x: volx,
@@ -31,6 +38,7 @@ const featuredStars = featuredSpecs.map(([name, px, c24, volx, ls, tp, fund, oi]
   funding: fund,
   oi,
   oi_coins: oi / px,
+  tags: featuredTags[name] ?? [],
 }));
 
 const otherStars = Array.from({ length: 289 - featuredStars.length }, (_, i) => {
@@ -74,6 +82,10 @@ export const deskFixture = {
     venue: 'binance',
     data_since: '2026-12-21T08:42:00Z',
     history_hours: 72,
+    breadth_up: 142,
+    breadth_down: 121,
+    breadth_median_24h: 0.012,
+    btc_change_24h: 0.024,
     contracts: 289,
     latest_final_minute: stamp(-480_000),
     bot_enabled: false,
@@ -110,6 +122,53 @@ export const deskFixture = {
   heat_mode: 'top_liq',
   heat_end: stamp(-180_000),
   heat,
+  signals: [
+    {
+      id: 9102,
+      rule: 'R1',
+      rule_label: 'R1 做多进场',
+      symbol: symbol('BTW'),
+      triggered_at: stamp(-5 * 3_600_000),
+      trigger_price: 0.41,
+      current_price: 0.482,
+      now_pct: 0.482 / 0.41 - 1,
+      max_pct: 0.505 / 0.41 - 1,
+      min_pct: 0.398 / 0.41 - 1,
+      hours_elapsed: 5.0,
+      paper_status: 'open',
+      paper_exit_reason: null,
+    },
+    {
+      id: 9101,
+      rule: 'R2',
+      rule_label: 'R2 做多离场',
+      symbol: symbol('MEME'),
+      triggered_at: stamp(-14 * 3_600_000),
+      trigger_price: 0.00042,
+      current_price: 0.00037,
+      now_pct: 0.00037 / 0.00042 - 1,
+      max_pct: 0.000435 / 0.00042 - 1,
+      min_pct: 0.000355 / 0.00042 - 1,
+      hours_elapsed: 14.0,
+      paper_status: null,
+      paper_exit_reason: null,
+    },
+    {
+      id: 9099,
+      rule: 'R1',
+      rule_label: 'R1 做多进场',
+      symbol: symbol('STRK'),
+      triggered_at: stamp(-42 * 3_600_000),
+      trigger_price: 0.56,
+      current_price: 0.614,
+      now_pct: 0.614 / 0.56 - 1,
+      max_pct: 0.648 / 0.56 - 1,
+      min_pct: 0.542 / 0.56 - 1,
+      hours_elapsed: 42.0,
+      paper_status: 'closed',
+      paper_exit_reason: 'r2_exit',
+    },
+  ],
 };
 
 export function deskChartFixture(sym, bar = '1H') {

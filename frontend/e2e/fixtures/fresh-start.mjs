@@ -53,6 +53,10 @@ export const freshDeskFixture = {
     data_since: freshDataSince,
     history_hours: 4,
     trading_disabled_reason: freshTradingDisabledReason,
+    breadth_up: 0,
+    breadth_down: 0,
+    breadth_median_24h: null,
+    btc_change_24h: null,
     contracts: 512,
     latest_final_minute: stamp(-7 * 60_000),
     bot_enabled: false,
@@ -79,6 +83,7 @@ export const freshDeskFixture = {
   heat_mode: 'top_liq',
   heat_end: stamp(-120_000),
   heat: [],
+  signals: [],
 };
 
 export function freshDeskChartFixture(sym, bar = '1H') {

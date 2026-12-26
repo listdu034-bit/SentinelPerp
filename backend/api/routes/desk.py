@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from math import isfinite
+from statistics import median
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -15,6 +17,8 @@ from backend.api.schemas import PipelineStatusResponse
 from backend.binance.features import LIVE_HOURLY_START, LIVE_MINUTE_START
 from backend.config.settings import venue_cache_key, venue_exchange
 from backend.features.hourly import floor_hour
+from backend.library.open_cycles import derive_open_cycle_stage, read_open_cycles
+from backend.opportunities.exit_signals import FORCE_CUSTOM_PLAN_SQL
 
 router = APIRouter(prefix="/desk")
 Bar = Literal["1H", "4H", "1D"]
@@ -23,9 +27,9 @@ BAR_BUCKETS = {"1H": 36, "4H": 36, "1D": 36}
 
 STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
 LIVE_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '2s'"
-DESK_CACHE_KEY = "api:desk:v15"
+DESK_CACHE_KEY = "api:desk:v16"
 DESK_CACHE_TTL = 10
-DESK_SLOW_CACHE_KEY = "api:desk:slow:v3"
+DESK_SLOW_CACHE_KEY = "api:desk:slow:v4"
 DESK_SLOW_CACHE_TTL = 60
 DESK_LIVE_CACHE_TTL = 2
 BINANCE_QUOTES_KEY = "collector:binance:quotes"
@@ -33,6 +37,75 @@ BINANCE_QUOTE_MAX_AGE = timedelta(minutes=15)
 BINANCE_DATA_SINCE = LIVE_MINUTE_START.strftime("%Y-%m-%dT%H:%M:%SZ")
 BINANCE_TRADING_DISABLED_REASON = "当前数据源为币安，OKX 下单已停用"
 FIRST_HOUR_SQL = "SELECT min(hour) FROM feature_hourly"
+BREADTH_EXCLUDED_MAJORS = frozenset({"BTC-USDT-SWAP", "ETH-USDT-SWAP"})
+SIGNAL_LOOKBACK = timedelta(days=7)
+SIGNAL_TAG_LOOKBACK = timedelta(hours=24)
+SIGNAL_MAX_ROWS = 30
+SIGNAL_RULE_LABELS: Mapping[str, tuple[Literal["R1", "R2"], str]] = {
+    "A": ("R1", "R1 做多进场"),
+    "B": ("R2", "R2 做多离场"),
+}
+
+CANDLES_ONLY_MODES_SQL = """
+SELECT DISTINCT symbol
+FROM public.collection_modes
+WHERE mode = 'candles_only'
+  AND valid_from <= $1
+  AND (valid_to IS NULL OR $1 < valid_to)
+"""
+
+SHADOW_EVENTS_VISIBLE_SQL = """
+SELECT 1
+FROM pg_class
+WHERE relname = 'shadow_signal_events'
+  AND pg_table_is_visible(oid)
+LIMIT 1
+"""
+
+RECENT_SIGNALS_SQL = """
+SELECT id, signal, signal_group, side, symbol, t,
+       coalesce(entry_price, price_c) AS trigger_price,
+       paired_entry_price, paired_exit_reason, paired_done_at
+FROM shadow_signal_events
+WHERE t >= $1::timestamptz
+  AND t <= $2::timestamptz
+  AND (
+      (signal = 'A' AND signal_group = 'short_keg' AND side = 1)
+      OR (signal = 'B' AND signal_group = 'crowded')
+  )
+ORDER BY t DESC, id DESC
+LIMIT 200
+"""
+
+SIGNAL_LIVE_STATS_SQL = """
+WITH evs AS (
+    SELECT id, symbol, t
+    FROM unnest($1::bigint[], $2::text[], $3::timestamptz[])
+         AS u(id, symbol, t)
+)
+SELECT
+    e.id,
+    s.latest_price,
+    s.max_high,
+    s.min_low
+FROM evs e
+LEFT JOIN LATERAL (
+    SELECT
+        last(m.price_close, m.time) FILTER (
+            WHERE m.price_close IS NOT NULL AND m.price_close > 0
+        ) AS latest_price,
+        max(coalesce(m.price_high, m.price_close)) FILTER (
+            WHERE coalesce(m.price_high, m.price_close) > 0
+        ) AS max_high,
+        min(coalesce(m.price_low, m.price_close)) FILTER (
+            WHERE coalesce(m.price_low, m.price_close) > 0
+        ) AS min_low
+    FROM market_features_1m m
+    WHERE m.symbol = e.symbol
+      AND m.time > e.t
+      AND m.time <= $4::timestamptz
+) s ON TRUE
+"""
 
 BOT_STATUS_SQL = (
     "SELECT jev_enabled, allow_long, allow_short, disarm_reason "
@@ -194,10 +267,31 @@ class Stats(BaseModel):
     oi: float | None = None
 
 
+class SignalRecord(BaseModel):
+    id: int
+    rule: Literal["R1", "R2"]
+    rule_label: str
+    symbol: str
+    triggered_at: datetime
+    trigger_price: float | None = None
+    current_price: float | None = None
+    now_pct: float | None = None
+    max_pct: float | None = None
+    min_pct: float | None = None
+    hours_elapsed: float
+    paper_status: Literal["open", "closed", "pending"] | None = None
+    paper_exit_reason: str | None = None
+
+
 class SlowSnapshot(BaseModel):
     cached_at: datetime
     hourly_ctx: dict[str, tuple[float | None, float | None]]
     first_hour: datetime | None = None
+    candles_only_symbols: list[str] = []
+    open_cycle_stages: dict[str, str] = {}
+    r1_symbols_24h: list[str] = []
+    r2_symbols_24h: list[str] = []
+    signals: list[SignalRecord] = []
 
 
 BotState = Literal["running", "paused", "disarmed"]
@@ -247,6 +341,10 @@ class Header(BaseModel):
     data_since: str | None = None
     history_hours: float | None = None
     trading_disabled_reason: str | None = None
+    breadth_up: int = 0
+    breadth_down: int = 0
+    breadth_median_24h: float | None = None
+    btc_change_24h: float | None = None
     pipeline: PipelineStatusResponse
 
 
@@ -263,6 +361,7 @@ class StarCoin(BaseModel):
     funding: float | None = None
     oi: float | None = None
     oi_coins: float | None = None
+    tags: list[str] = []
 
 
 class HeatRow(BaseModel):
@@ -282,6 +381,7 @@ class DeskResponse(BaseModel):
     heat_mode: Literal["top_liq"] = "top_liq"
     heat_end: datetime
     heat: list[HeatRow]
+    signals: list[SignalRecord] = []
 
 
 class LiveCoinResponse(BaseModel):
@@ -348,11 +448,121 @@ async def latest_stats(db, latest):
     }
 
 
+def compute_market_breadth(
+    stars: Sequence[StarCoin],
+    candles_only_symbols: Iterable[str] = (),
+) -> tuple[int, int, float | None, float | None]:
+    """Compute altcoin 24h breadth (excluding BTC/ETH & candles_only) + BTC 24h."""
+    excluded = BREADTH_EXCLUDED_MAJORS | set(candles_only_symbols)
+    up = 0
+    down = 0
+    alt_changes: list[float] = []
+    btc_change: float | None = None
+
+    for coin in stars:
+        chg = _finite(coin.change_24h)
+        if coin.symbol == "BTC-USDT-SWAP":
+            btc_change = chg
+        if coin.symbol in excluded or chg is None:
+            continue
+        alt_changes.append(chg)
+        if chg > 0:
+            up += 1
+        elif chg < 0:
+            down += 1
+
+    med = float(median(alt_changes)) if alt_changes else None
+    return up, down, med, btc_change
+
+
+def build_coin_tags(
+    symbol: str,
+    *,
+    open_cycle_stages: Mapping[str, str],
+    r1_symbols_24h: set[str] | frozenset[str],
+    r2_symbols_24h: set[str] | frozenset[str],
+) -> list[str]:
+    """Assemble state tags for one coin: cycle:<stage>, r1, r2."""
+    tags: list[str] = []
+    stage = open_cycle_stages.get(symbol)
+    if stage:
+        tags.append(f"cycle:{stage}")
+    if symbol in r1_symbols_24h:
+        tags.append("r1")
+    if symbol in r2_symbols_24h:
+        tags.append("r2")
+    return tags
+
+
+def build_signal_records(
+    signal_rows: Sequence[Mapping[str, Any]],
+    stats_by_id: Mapping[int, Mapping[str, Any]],
+    now: datetime,
+) -> list[SignalRecord]:
+    """Format recent R1/R2 trigger rows with live since-trigger price performance."""
+    records: list[SignalRecord] = []
+    for row in signal_rows[:SIGNAL_MAX_ROWS]:
+        sig_code = str(row["signal"])
+        meta = SIGNAL_RULE_LABELS.get(sig_code)
+        if meta is None:
+            continue
+        rule, rule_label = meta
+        ev_id = int(row["id"])
+        triggered_at = row["t"]
+        trigger_px = _finite(row.get("trigger_price"))
+        st = stats_by_id.get(ev_id) or {}
+        cur_px = _finite(st.get("latest_price"))
+        max_hi = _finite(st.get("max_high"))
+        min_lo = _finite(st.get("min_low"))
+
+        if trigger_px is not None and trigger_px > 0:
+            now_pct = cur_px / trigger_px - 1.0 if cur_px is not None else None
+            max_pct = max_hi / trigger_px - 1.0 if max_hi is not None else None
+            min_pct = min_lo / trigger_px - 1.0 if min_lo is not None else None
+        else:
+            now_pct = max_pct = min_pct = None
+
+        hours_elapsed = round(
+            max(0.0, (now - triggered_at).total_seconds() / 3600.0), 1
+        )
+        paper_status: Literal["open", "closed", "pending"] | None = None
+        paper_exit_reason: str | None = None
+        if rule == "R1":
+            if row.get("paired_done_at") is not None:
+                paper_status = "closed"
+                raw_reason = row.get("paired_exit_reason")
+                paper_exit_reason = str(raw_reason) if raw_reason else None
+            elif row.get("paired_entry_price") is not None:
+                paper_status = "open"
+            else:
+                paper_status = "pending"
+
+        records.append(
+            SignalRecord(
+                id=ev_id,
+                rule=rule,
+                rule_label=rule_label,
+                symbol=str(row["symbol"]),
+                triggered_at=triggered_at,
+                trigger_price=trigger_px,
+                current_price=cur_px,
+                now_pct=now_pct,
+                max_pct=max_pct,
+                min_pct=min_pct,
+                hours_elapsed=hours_elapsed,
+                paper_status=paper_status,
+                paper_exit_reason=paper_exit_reason,
+            )
+        )
+    return records
+
+
 def _build_coin(
     symbol: str,
     *,
     stats_map: dict[str, Stats],
     hourly_ctx: dict[str, tuple[float | None, float | None]],
+    tags: list[str] | None = None,
 ) -> StarCoin:
     st = stats_map.get(symbol, Stats())
     price = _finite(st.price)
@@ -380,6 +590,7 @@ def _build_coin(
         funding=funding,
         oi=oi,
         oi_coins=oi_coins,
+        tags=list(tags) if tags else [],
     )
 
 
@@ -414,8 +625,11 @@ async def _read_slow_snapshot(
 
     end_hour = floor_hour(now)
 
+    signal_rows: list[Any] = []
+    stats_by_id: dict[int, Mapping[str, Any]] = {}
     async with db.transaction(isolation="repeatable_read", readonly=True):
         await db.execute(STATEMENT_TIMEOUT_SQL)
+        await db.execute(FORCE_CUSTOM_PLAN_SQL)
         hourly_rows = await db.fetch(
             HOURLY_CONTEXT_SQL, end_hour - timedelta(days=7), end_hour, timeout=4
         )
@@ -423,6 +637,52 @@ async def _read_slow_snapshot(
         first_hour = (
             await fetchval(FIRST_HOUR_SQL, timeout=4) if fetchval is not None else None
         )
+        co_rows = await db.fetch(CANDLES_ONLY_MODES_SQL, now, timeout=4)
+        candles_only_symbols = sorted(
+            {str(row["symbol"]) for row in co_rows if row["symbol"]}
+        )
+        has_signals = await db.fetch(SHADOW_EVENTS_VISIBLE_SQL, timeout=4)
+        if has_signals:
+            signal_rows = await db.fetch(
+                RECENT_SIGNALS_SQL, now - SIGNAL_LOOKBACK, now, timeout=4
+            )
+            top_rows = signal_rows[:SIGNAL_MAX_ROWS]
+            if top_rows:
+                stat_rows = await db.fetch(
+                    SIGNAL_LIVE_STATS_SQL,
+                    [int(r["id"]) for r in top_rows],
+                    [str(r["symbol"]) for r in top_rows],
+                    [r["t"] for r in top_rows],
+                    now,
+                    timeout=4,
+                )
+                stats_by_id = {int(r["id"]): dict(r) for r in stat_rows}
+
+    open_cycle_stages: dict[str, str] = {}
+    open_payload = await read_open_cycles(db, now, venue=venue)
+    for cyc in open_payload.get("cycles") or ():
+        if cyc.get("padding_until") is not None:
+            continue
+        sym = str(cyc.get("symbol") or "")
+        if sym and sym not in open_cycle_stages:
+            open_cycle_stages[sym] = derive_open_cycle_stage(cyc)
+
+    tag_cutoff = now - SIGNAL_TAG_LOOKBACK
+    r1_syms_24h = sorted(
+        {
+            str(r["symbol"])
+            for r in signal_rows
+            if r["t"] >= tag_cutoff and str(r["signal"]) == "A"
+        }
+    )
+    r2_syms_24h = sorted(
+        {
+            str(r["symbol"])
+            for r in signal_rows
+            if r["t"] >= tag_cutoff and str(r["signal"]) == "B"
+        }
+    )
+    signals = build_signal_records([dict(r) for r in signal_rows], stats_by_id, now)
 
     snapshot = SlowSnapshot(
         cached_at=now,
@@ -431,6 +691,11 @@ async def _read_slow_snapshot(
             for row in hourly_rows
         },
         first_hour=first_hour,
+        candles_only_symbols=candles_only_symbols,
+        open_cycle_stages=open_cycle_stages,
+        r1_symbols_24h=r1_syms_24h,
+        r2_symbols_24h=r2_syms_24h,
+        signals=signals,
     )
     if redis is not None:
         await redis.set(slow_key, snapshot.model_dump_json(), ex=DESK_SLOW_CACHE_TTL)
@@ -461,7 +726,22 @@ async def read_desk(db, redis, now, *, venue: Literal["okx", "binance"] = "okx")
         heat_syms = list(dict.fromkeys(row["symbol"] for row in heat_rows))
 
     hourly_ctx = slow.hourly_ctx
-    stars = [_build_coin(sym, stats_map=stats, hourly_ctx=hourly_ctx) for sym in stats]
+    r1_set = frozenset(slow.r1_symbols_24h)
+    r2_set = frozenset(slow.r2_symbols_24h)
+    stars = [
+        _build_coin(
+            sym,
+            stats_map=stats,
+            hourly_ctx=hourly_ctx,
+            tags=build_coin_tags(
+                sym,
+                open_cycle_stages=slow.open_cycle_stages,
+                r1_symbols_24h=r1_set,
+                r2_symbols_24h=r2_set,
+            ),
+        )
+        for sym in stats
+    ]
     stars.sort(
         key=lambda coin: (
             coin.vol_x is None,
@@ -473,12 +753,26 @@ async def read_desk(db, redis, now, *, venue: Literal["okx", "binance"] = "okx")
     )
     heat = _build_heat_rows(heat_syms, heat_rows, heat_start)
 
-    extra_syms = {row.symbol for row in heat} - set(stats)
+    signal_syms = {s.symbol for s in slow.signals}
+    extra_syms = ({row.symbol for row in heat} | signal_syms) - set(stats)
     extra_coins = {
-        sym: _build_coin(sym, stats_map=stats, hourly_ctx=hourly_ctx)
+        sym: _build_coin(
+            sym,
+            stats_map=stats,
+            hourly_ctx=hourly_ctx,
+            tags=build_coin_tags(
+                sym,
+                open_cycle_stages=slow.open_cycle_stages,
+                r1_symbols_24h=r1_set,
+                r2_symbols_24h=r2_set,
+            ),
+        )
         for sym in sorted(extra_syms)
     }
 
+    breadth_up, breadth_down, breadth_median_24h, btc_change_24h = (
+        compute_market_breadth(stars, slow.candles_only_symbols)
+    )
     default_symbol = choose_default_symbol(stars)
 
     if venue == "binance":
@@ -527,6 +821,10 @@ async def read_desk(db, redis, now, *, venue: Literal["okx", "binance"] = "okx")
             data_since=data_since,
             history_hours=history_hours,
             trading_disabled_reason=trading_disabled_reason,
+            breadth_up=breadth_up,
+            breadth_down=breadth_down,
+            breadth_median_24h=breadth_median_24h,
+            btc_change_24h=btc_change_24h,
             pipeline=pipeline.model_copy(update={"minutes": None, "hours": None}),
         ),
         generated_at=now,
@@ -538,6 +836,7 @@ async def read_desk(db, redis, now, *, venue: Literal["okx", "binance"] = "okx")
         heat_mode="top_liq",
         heat_end=heat_end,
         heat=heat,
+        signals=slow.signals,
     )
 
 

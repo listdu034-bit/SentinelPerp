@@ -16,6 +16,7 @@ from backend.api.dependencies import get_db, get_redis
 from backend.api.pipeline import CACHE_KEY
 from backend.api.routes import desk
 from backend.api.schemas import PipelineStatusResponse
+from backend.library.open_cycles import derive_open_cycle_stage
 
 START = datetime(2026, 12, 13, 2, tzinfo=timezone.utc)
 NOW = START + timedelta(hours=3)
@@ -137,7 +138,7 @@ def test_desk_http(monkeypatch):
         assert client.get("/api/desk/live/BTC-USDT-SWAP").json() == live_res.json()
         assert live_calls == ["BTC-USDT-SWAP"]
         assert cache.ttls == {
-            "api:desk:v15": 10,
+            desk.DESK_CACHE_KEY: 10,
             "api:desk:chart:v5:UNKNOWN-USDT-SWAP:4H": 60,
             "api:desk:live:v1:BTC-USDT-SWAP": 2,
         }
@@ -153,6 +154,122 @@ def test_choose_default_symbol():
     assert desk.choose_default_symbol([low_vol, high_vol, no_vol]) == "HIGH-USDT-SWAP"
     assert desk.choose_default_symbol([no_vol]) == "NOVOL-USDT-SWAP"
     assert desk.choose_default_symbol([]) is None
+
+
+def test_market_breadth_tags_and_signal_records():
+    """Unit tests for breadth exclusion, open-cycle stage tags, and R1/R2 signals."""
+    stars = [
+        desk.StarCoin(symbol="BTC-USDT-SWAP", change_24h=0.05),
+        desk.StarCoin(symbol="ETH-USDT-SWAP", change_24h=-0.02),
+        desk.StarCoin(symbol="CO-USDT-SWAP", change_24h=0.90),
+        desk.StarCoin(symbol="UP1-USDT-SWAP", change_24h=0.30),
+        desk.StarCoin(symbol="UP2-USDT-SWAP", change_24h=0.10),
+        desk.StarCoin(symbol="DN1-USDT-SWAP", change_24h=-0.20),
+        desk.StarCoin(symbol="NONE-USDT-SWAP", change_24h=None),
+    ]
+    up, down, med, btc = desk.compute_market_breadth(stars, {"CO-USDT-SWAP"})
+    assert up == 2
+    assert down == 1
+    assert med == pytest.approx(0.10)
+    assert btc == pytest.approx(0.05)
+
+    assert desk.compute_market_breadth([], set()) == (0, 0, None, None)
+
+    assert derive_open_cycle_stage({"rise_now_pct": 18.0}) == "起涨"
+    assert derive_open_cycle_stage({"rise_now_pct": 35.0}) == "主升"
+    assert derive_open_cycle_stage({"rise_type": "s1_squeeze"}) == "主升"
+    assert derive_open_cycle_stage({"top_type": "t1_blowoff"}) == "见顶"
+    assert derive_open_cycle_stage({"exit_signal": "exit_s1"}) == "见顶"
+    assert derive_open_cycle_stage({"t3_platform_warning": True}) == "见顶"
+    assert (
+        derive_open_cycle_stage({"top_type": "t1", "drawdown_from_high_pct": -12.5})
+        == "回落"
+    )
+
+    assert desk.build_coin_tags(
+        "UP1-USDT-SWAP",
+        open_cycle_stages={"UP1-USDT-SWAP": "主升"},
+        r1_symbols_24h={"UP1-USDT-SWAP"},
+        r2_symbols_24h=set(),
+    ) == ["cycle:主升", "r1"]
+    assert desk.build_coin_tags(
+        "DN1-USDT-SWAP",
+        open_cycle_stages={},
+        r1_symbols_24h=set(),
+        r2_symbols_24h={"DN1-USDT-SWAP"},
+    ) == ["r2"]
+
+    t_r1 = NOW - timedelta(hours=3, minutes=30)
+    t_r2 = NOW - timedelta(hours=10)
+    sig_rows = [
+        {
+            "id": 101,
+            "signal": "A",
+            "symbol": "UP1-USDT-SWAP",
+            "t": t_r1,
+            "trigger_price": 1.0,
+            "paired_entry_price": 1.02,
+            "paired_exit_reason": None,
+            "paired_done_at": None,
+        },
+        {
+            "id": 102,
+            "signal": "B",
+            "symbol": "DN1-USDT-SWAP",
+            "t": t_r2,
+            "trigger_price": 2.0,
+            "paired_entry_price": None,
+            "paired_exit_reason": None,
+            "paired_done_at": None,
+        },
+        {
+            "id": 103,
+            "signal": "A",
+            "symbol": "UP2-USDT-SWAP",
+            "t": NOW - timedelta(hours=20),
+            "trigger_price": 10.0,
+            "paired_entry_price": 10.1,
+            "paired_exit_reason": "r2_exit",
+            "paired_done_at": NOW - timedelta(hours=4),
+        },
+    ]
+    stats_by_id = {
+        101: {"latest_price": 1.25, "max_high": 1.40, "min_low": 0.95},
+        102: {"latest_price": 1.80, "max_high": 2.10, "min_low": 1.70},
+    }
+    recs = desk.build_signal_records(sig_rows, stats_by_id, NOW)
+    assert len(recs) == 3
+    assert recs[0].rule == "R1"
+    assert recs[0].rule_label == "R1 做多进场"
+    assert recs[0].now_pct == pytest.approx(0.25)
+    assert recs[0].max_pct == pytest.approx(0.40)
+    assert recs[0].min_pct == pytest.approx(-0.05)
+    assert recs[0].hours_elapsed == pytest.approx(3.5)
+    assert recs[0].paper_status == "open"
+    assert recs[0].paper_exit_reason is None
+
+    assert recs[1].rule == "R2"
+    assert recs[1].rule_label == "R2 做多离场"
+    assert recs[1].now_pct == pytest.approx(-0.10)
+    assert recs[1].max_pct == pytest.approx(0.05)
+    assert recs[1].min_pct == pytest.approx(-0.15)
+    assert recs[1].paper_status is None
+
+    assert recs[2].paper_status == "closed"
+    assert recs[2].paper_exit_reason == "r2_exit"
+    assert recs[2].now_pct is None
+
+    many = [
+        {
+            "id": i,
+            "signal": "A",
+            "symbol": f"C{i}-USDT-SWAP",
+            "t": NOW - timedelta(minutes=i),
+            "trigger_price": 1.0,
+        }
+        for i in range(45)
+    ]
+    assert len(desk.build_signal_records(many, {}, NOW)) == desk.SIGNAL_MAX_ROWS
 
 
 def test_build_heat_rows_bounds():
@@ -338,6 +455,39 @@ async def seed_hourly_and_bot(db):
         (START, SYMBOL, 10, 12, 13, 10, 100.0, 120.0, -0.0010),
         (START + timedelta(hours=1), SYMBOL, 12, 20, 21, 12, 200.0, 300.0, -0.0020),
         (START + timedelta(hours=2), SYMBOL, 20, 23, 24, 19, 300.0, 460.0, -0.0025),
+        (
+            end_hour - timedelta(hours=24),
+            OTHER_SYMBOL,
+            11,
+            11,
+            12,
+            10,
+            80.0,
+            90.0,
+            0.0,
+        ),
+        (
+            end_hour - timedelta(hours=24),
+            "BTC-USDT-SWAP",
+            80,
+            80,
+            82,
+            79,
+            500.0,
+            900.0,
+            0.0,
+        ),
+        (
+            end_hour - timedelta(hours=24),
+            "DESKFIXTURE3-USDT-SWAP",
+            5,
+            5,
+            6,
+            4,
+            100.0,
+            100.0,
+            -0.0015,
+        ),
         (START, "DESKFIXTURE3-USDT-SWAP", 5, 10, 20, 4, 100.0, 100.0, -0.0015),
     ]
     for hr, sym, op, cl, hi, lo, vol, oi, fund in rows:
@@ -389,6 +539,31 @@ async def test_desk_queries(monkeypatch):
         await seed_hourly_and_bot(db)
         await db.execute(
             """
+            INSERT INTO public.collection_modes (symbol, mode, valid_from, note)
+            VALUES ('DESKFIXTURE3-USDT-SWAP', 'candles_only', $1, 'desk test')
+            """,
+            NOW - timedelta(days=2),
+        )
+        await db.execute(
+            """
+            INSERT INTO library_cycles (
+                symbol, direction, kind, status,
+                start_at, start_price, trigger_at,
+                extreme_at, extreme_price, evaluated_at,
+                move_pct, sources
+            ) VALUES (
+                $1, 'up', 'fast', 'open',
+                $2, 10.0, $3,
+                $3, 24.0, $3,
+                1.4, ARRAY['detector']
+            )
+            """,
+            SYMBOL,
+            START,
+            START + timedelta(hours=1),
+        )
+        await db.execute(
+            """
             INSERT INTO trades
               (time, exchange, symbol, receipt_timestamp, trade_id, price,
                quantity, side)
@@ -433,6 +608,10 @@ async def test_desk_queries(monkeypatch):
         assert data.slow_cached_at == NOW
         assert data.heat_end == NOW
         assert data.header.contracts == 291
+        assert data.header.breadth_up == 1
+        assert data.header.breadth_down == 1
+        assert data.header.breadth_median_24h == pytest.approx(0.25)
+        assert data.header.btc_change_24h == pytest.approx(0.25)
         assert data.header.bot_state == "running"
         assert data.header.bot_directions == "多空"
         assert data.header.bot_disarm_reason is None
@@ -451,6 +630,30 @@ async def test_desk_queries(monkeypatch):
         assert sym_star.oi_coins == pytest.approx(20.0)
         assert sym_star.ls is None
         assert sym_star.tp == pytest.approx(0.8)
+        assert "cycle:主升" in sym_star.tags
+
+        # Verify SIGNAL_LIVE_STATS_SQL strictly bounds (time > t AND time <= now)
+        live_sig_rows = await db.fetch(
+            desk.SIGNAL_LIVE_STATS_SQL,
+            [7001],
+            [SYMBOL],
+            [START],
+            NOW,
+        )
+        assert len(live_sig_rows) == 1
+        assert live_sig_rows[0]["latest_price"] == pytest.approx(24.0)
+        assert live_sig_rows[0]["max_high"] == pytest.approx(25.0)
+        assert live_sig_rows[0]["min_low"] == pytest.approx(11.0)
+        sig_plan = json.loads(
+            await db.fetchval(
+                "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + desk.SIGNAL_LIVE_STATS_SQL,
+                [7001],
+                [SYMBOL],
+                [START],
+                NOW,
+            )
+        )
+        assert sig_plan and sig_plan[0]["Plan"]
 
         # Heat uses top_liq single-CTE query.
         assert data.heat_mode == "top_liq"
@@ -581,6 +784,16 @@ async def test_desk_queries(monkeypatch):
                     "chart_1d",
                     desk.CHART_DAILY_SQL,
                     (SYMBOL, NOW - timedelta(days=36), NOW),
+                ),
+                (
+                    "candles_only_modes",
+                    desk.CANDLES_ONLY_MODES_SQL,
+                    (NOW,),
+                ),
+                (
+                    "signal_live_stats",
+                    desk.SIGNAL_LIVE_STATS_SQL,
+                    ([7001], [SYMBOL], [START], NOW),
                 ),
             ):
                 plan = await db.fetchval(

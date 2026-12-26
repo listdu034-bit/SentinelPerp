@@ -35,6 +35,7 @@ export const CONDUIT_MIN_VIEWPORT_PX = 1100;
 export const TORUS_HIT_RADIUS_PX = 12;
 
 export type TorusCategory = 'held' | 'up' | 'down' | 'flat';
+export type TorusTagKind = 'r1' | 'r2' | 'cycle';
 
 export const TORUS_COLORS: Record<TorusCategory, string> = {
   held: '#E8F1F8',
@@ -43,8 +44,20 @@ export const TORUS_COLORS: Record<TorusCategory, string> = {
   flat: '#B9BCC9',
 };
 
+export const TORUS_TAG_COLORS: Record<TorusTagKind, string> = {
+  r1: '#2EE6D6',
+  r2: '#FFB020',
+  cycle: '#B794F6',
+};
+
 export interface TorusLegendItem {
   key: TorusCategory;
+  label: string;
+  color: string;
+}
+
+export interface TorusTagLegendItem {
+  key: TorusTagKind;
   label: string;
   color: string;
 }
@@ -54,6 +67,12 @@ export const TORUS_LEGEND: readonly TorusLegendItem[] = [
   { key: 'up', label: '上涨', color: TORUS_COLORS.up },
   { key: 'down', label: '下跌', color: TORUS_COLORS.down },
   { key: 'flat', label: '平盘', color: TORUS_COLORS.flat },
+];
+
+export const TORUS_TAG_LEGEND: readonly TorusTagLegendItem[] = [
+  { key: 'cycle', label: '周期', color: TORUS_TAG_COLORS.cycle },
+  { key: 'r1', label: 'R1', color: TORUS_TAG_COLORS.r1 },
+  { key: 'r2', label: 'R2', color: TORUS_TAG_COLORS.r2 },
 ];
 
 export interface TorusPoint3D {
@@ -147,6 +166,9 @@ export interface TorusNode {
   ringColor?: string;
   radius: number;
   heldSide?: PickDirection;
+  tags: string[];
+  tagKinds: TorusTagKind[];
+  tagRingColor?: string;
 }
 
 export interface TorusLinkItem {
@@ -777,6 +799,19 @@ export function classifyTorusCategory(
   return 'flat';
 }
 
+/** Extract distinct visual tag kinds in priority order: r1 > r2 > cycle. */
+export function classifyNodeTagKinds(tags: readonly string[] | undefined): TorusTagKind[] {
+  if (!tags?.length) return [];
+  const hasR1 = tags.includes('r1');
+  const hasR2 = tags.includes('r2');
+  const hasCycle = tags.some(t => t.startsWith('cycle:'));
+  const kinds: TorusTagKind[] = [];
+  if (hasR1) kinds.push('r1');
+  if (hasR2) kinds.push('r2');
+  if (hasCycle) kinds.push('cycle');
+  return kinds;
+}
+
 /** Build all contract nodes on the torus from Desk data and held live positions. */
 export function buildTorusNodes(
   data: DeskData | undefined,
@@ -808,7 +843,17 @@ export function buildTorusNodes(
           ? TORUS_COLORS.down
           : TORUS_COLORS.up
         : undefined;
-    const radius = category === 'held' ? 5.0 : category === 'flat' ? 2.0 : 2.4;
+    const tags = star?.tags ? [...star.tags] : [];
+    const tagKinds = classifyNodeTagKinds(tags);
+    const tagRingColor = tagKinds.length > 0 ? TORUS_TAG_COLORS[tagKinds[0]] : undefined;
+    const radius =
+      category === 'held'
+        ? 5.0
+        : tagKinds.length > 0
+          ? 3.1
+          : category === 'flat'
+            ? 2.0
+            : 2.4;
 
     nodes.push({
       symbol: sym,
@@ -821,6 +866,9 @@ export function buildTorusNodes(
       ringColor,
       radius,
       heldSide: heldPos?.side,
+      tags,
+      tagKinds,
+      tagRingColor,
     });
   }
   return nodes;
@@ -1000,7 +1048,14 @@ export function hitTestTorusNodes(
     const dy = pointerY - py;
     const dist2 = dx * dx + dy * dy;
     if (dist2 > r2) continue;
-    const priorityBonus = node.category === 'held' ? -24 : node.category === 'flat' ? 0 : -6;
+    const priorityBonus =
+      node.category === 'held'
+        ? -24
+        : node.tagKinds.length > 0
+          ? -12
+          : node.category === 'flat'
+            ? 0
+            : -6;
     const frontBonus = proj.isFront ? -6 : 6;
     const score = Math.sqrt(dist2) + priorityBonus * 0.25 + frontBonus * 0.25;
     if (!best || score < best.score) {

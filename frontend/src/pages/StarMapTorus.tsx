@@ -10,7 +10,7 @@ import {
 } from 'react';
 import type { LiveAutoPosition } from '../types';
 import {
-  coin, fundingPercent, multiple, price, signedPercent,
+  coin, fundingPercent, multiple, parseCoinTags, price, signedPercent,
   type DeskData, type StarCoin,
 } from './deskData';
 import {
@@ -40,6 +40,8 @@ import {
   TORUS_REV_MS,
   TORUS_STRAND_COUNT,
   TORUS_STRAND_FALLBACK_COUNT,
+  TORUS_TAG_COLORS,
+  TORUS_TAG_LEGEND,
   TORUS_TILT_X_RAD,
   TORUS_VIEW_Y_RAD,
   TORUS_VIEW_Z_RAD,
@@ -91,8 +93,10 @@ function formatTooltip(
 ): string {
   const head = linkItem?.label ?? coin(item?.symbol ?? fallbackSym);
   if (!item) return head;
+  const parsedTags = parseCoinTags(item.tags);
+  const tagText = parsedTags.length > 0 ? `[${parsedTags.map(t => t.label).join('/')}]` : null;
   const parts = [
-    head,
+    tagText ? `${head} ${tagText}` : head,
     `现价 ${price(item.price)}`,
     `24h ${signedPercent(item.change_24h)}`,
     `1h 量 ${item.vol_x != null ? multiple(item.vol_x, 1) : '—'}`,
@@ -441,8 +445,10 @@ export default function StarMapTorus({
           const cue = computeDepthCue(proj.depthNorm);
           const dotPad =
             node.category === 'held'
-              ? Math.max(4.0, 5.0 * cue.dotScale) + 4
-              : 2.4 * cue.dotScale + 2;
+              ? Math.max(4.0, 5.0 * cue.dotScale) + (node.tagKinds.length > 0 ? 7 : 4)
+              : node.tagKinds.length > 0
+                ? 3.1 * cue.dotScale + 6
+                : 2.4 * cue.dotScale + 2;
           const topEdge = Math.min(proj.y, proj.tipY ?? proj.y) - dotPad;
           const bottomEdge = Math.max(proj.y, proj.tipY ?? proj.y) + dotPad;
           if (topEdge < minTopEdge) minTopEdge = topEdge;
@@ -725,9 +731,10 @@ export default function StarMapTorus({
         ctx.stroke();
         ctx.restore();
 
+        const hasTags = node.tagKinds.length > 0;
         const dotR = isHeld
           ? Math.max(4.0, 5.0 * cue.dotScale)
-          : (node.category === 'flat' ? 2.0 : 2.4) * cue.dotScale;
+          : (hasTags ? 3.1 : node.category === 'flat' ? 2.0 : 2.4) * cue.dotScale;
 
         if (isHeld) {
           const haloR = dotR * 2.9;
@@ -774,12 +781,24 @@ export default function StarMapTorus({
           ctx.stroke();
         }
 
+        if (hasTags) {
+          const baseRingOffset = isHeld ? 3.6 : 2.4;
+          node.tagKinds.forEach((kind, idx) => {
+            ctx.strokeStyle = TORUS_TAG_COLORS[kind];
+            ctx.globalAlpha = Math.max(0.28, (proj.isFront ? 0.92 : 0.42) * cue.spikeAlpha);
+            ctx.lineWidth = kind === 'cycle' ? 1.35 : 1.6;
+            ctx.beginPath();
+            ctx.arc(tx, ty, dotR + baseRingOffset + idx * 2.1, 0, Math.PI * 2);
+            ctx.stroke();
+          });
+        }
+
         if (isHighlighted) {
           ctx.strokeStyle = TORUS_HIGHLIGHT_COLOR;
           ctx.globalAlpha = 0.95;
           ctx.lineWidth = 1.6;
           ctx.beginPath();
-          ctx.arc(tx, ty, dotR + 3.5, 0, Math.PI * 2);
+          ctx.arc(tx, ty, dotR + (hasTags ? 5.2 : 3.5), 0, Math.PI * 2);
           ctx.stroke();
         }
         ctx.restore();
@@ -992,6 +1011,18 @@ export default function StarMapTorus({
                     aria-hidden="true"
                   >
                     ●
+                  </span>{' '}
+                  <span>{entry.label}</span>
+                </span>
+              ))}
+              {TORUS_TAG_LEGEND.map(entry => (
+                <span key={entry.key} className="dn-legend-tag">
+                  <span
+                    className="dn-legend-ring"
+                    style={{ color: entry.color }}
+                    aria-hidden="true"
+                  >
+                    ○
                   </span>{' '}
                   <span>{entry.label}</span>
                 </span>

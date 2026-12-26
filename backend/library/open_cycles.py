@@ -113,6 +113,33 @@ def _finite_pos(value: Any) -> float | None:
     return num if math.isfinite(num) and num > 0 else None
 
 
+def _finite_num(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def derive_open_cycle_stage(cycle: Mapping[str, Any]) -> str:
+    """Derive a concise Chinese stage label for an open up-cycle."""
+    dd = _finite_num(cycle.get("drawdown_from_high_pct"))
+    if dd is not None and dd <= -10.0:
+        return "回落"
+    if (
+        cycle.get("top_type")
+        or cycle.get("exit_signal")
+        or cycle.get("t3_platform_warning")
+    ):
+        return "见顶"
+    rise = _finite_num(cycle.get("rise_now_pct"))
+    if (rise is not None and rise >= 30.0) or cycle.get("rise_type"):
+        return "主升"
+    return "起涨"
+
+
 def _iso(value: datetime | str | None) -> str | None:
     if value is None:
         return None

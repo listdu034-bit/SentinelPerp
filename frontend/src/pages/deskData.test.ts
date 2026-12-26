@@ -2,11 +2,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   botChipState, bpsPercent, compactCoins,
-  deskLivePositions, deskLiveState,
-  formatAge, formatFreshStartNotice,
+  deskLivePositions, deskLiveState, filterMarketStars,
+  formatAge, formatFreshStartNotice, formatSignalPaperStatus,
   FRESH_START_FULL_HOURS,
   fundingPercent, heatCellColor, isFreshStartAccumulating,
-  lagClock, lagSource, lagTone, mergeLiveCoin, price, resolveCoin, retTone,
+  lagClock, lagSource, lagTone, mergeLiveCoin, parseCoinTag, parseCoinTags,
+  price, resolveCoin, retTone,
   signedPercent, sortMarketStars,
   type DeskData, type LiveCoinData, type StarCoin,
 } from './deskData';
@@ -287,5 +288,42 @@ describe('desk neon data helpers', () => {
     };
     expect(deskLivePositions(okxLive)).toHaveLength(1);
     expect(deskLiveState(okxLive)).toBe(okxLive);
+  });
+
+  it('parses coin state tags, filters tagged coins, and formats signal paper status', () => {
+    expect(parseCoinTag('r1')).toEqual({
+      raw: 'r1', kind: 'r1', label: 'R1', title: 'R1 做多进场（24h 内）',
+    });
+    expect(parseCoinTag('r2')).toEqual({
+      raw: 'r2', kind: 'r2', label: 'R2', title: 'R2 做多离场（24h 内）',
+    });
+    expect(parseCoinTag('cycle:主升')).toEqual({
+      raw: 'cycle:主升', kind: 'cycle', label: '主升', title: '上涨周期 · 主升',
+    });
+    expect(parseCoinTag('')).toBeNull();
+    expect(parseCoinTag('unknown')).toBeNull();
+    expect(parseCoinTags(['cycle:起涨', 'r1', 'bad'])).toHaveLength(2);
+
+    const stars = [
+      makeCoin({ symbol: 'A-USDT-SWAP', tags: ['r1'] }),
+      makeCoin({ symbol: 'B-USDT-SWAP', tags: [] }),
+      makeCoin({ symbol: 'C-USDT-SWAP', tags: ['cycle:见顶', 'r2'] }),
+    ];
+    expect(filterMarketStars(stars, '', 'all').map(s => s.symbol)).toEqual([
+      'A-USDT-SWAP', 'B-USDT-SWAP', 'C-USDT-SWAP',
+    ]);
+    expect(filterMarketStars(stars, '', 'tagged').map(s => s.symbol)).toEqual([
+      'A-USDT-SWAP', 'C-USDT-SWAP',
+    ]);
+    expect(filterMarketStars(stars, 'c', 'tagged').map(s => s.symbol)).toEqual([
+      'C-USDT-SWAP',
+    ]);
+
+    expect(formatSignalPaperStatus({ rule: 'R1', paper_status: 'open', paper_exit_reason: null })).toBe('持有中');
+    expect(formatSignalPaperStatus({ rule: 'R1', paper_status: 'pending', paper_exit_reason: null })).toBe('待入场');
+    expect(formatSignalPaperStatus({ rule: 'R1', paper_status: 'closed', paper_exit_reason: 'r2_exit' })).toBe('R2 离场');
+    expect(formatSignalPaperStatus({ rule: 'R1', paper_status: 'closed', paper_exit_reason: 'trail15' })).toBe('15% 止损');
+    expect(formatSignalPaperStatus({ rule: 'R1', paper_status: 'closed', paper_exit_reason: 'timeout_72h' })).toBe('72h 到期');
+    expect(formatSignalPaperStatus({ rule: 'R2', paper_status: null, paper_exit_reason: null })).toBe('—');
   });
 });
