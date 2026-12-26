@@ -5,6 +5,7 @@ import {
   angularDistance,
   buildTorusLinks,
   buildTorusNodes,
+  classifyNodeTagKinds,
   classifyTorusCategory,
   computeCameraMatrix,
   computeConduitPulseSchedule,
@@ -44,6 +45,8 @@ import {
   TORUS_SPIKE_MIN_PX,
   TORUS_STRAND_COUNT,
   TORUS_STRAND_FALLBACK_COUNT,
+  TORUS_TAG_COLORS,
+  TORUS_TAG_LEGEND,
   TORUS_TOP_MARGIN_MIN_PX,
   TORUS_VERTICAL_CENTER_RATIO,
   TORUS_VERTICAL_CENTER_SAFE_RATIO,
@@ -400,5 +403,36 @@ describe('starMapTorus category mapping, legend, links, and diffing', () => {
       { left: 20, top: 40 },
     );
     expect(tip).toEqual({ x: 490, y: 190, isFront: true, fromTip: true });
+  });
+
+  it('classifies coin state tags and assigns distinct marker rings on torus nodes', () => {
+    expect(classifyNodeTagKinds(undefined)).toEqual([]);
+    expect(classifyNodeTagKinds(['cycle:起涨'])).toEqual(['cycle']);
+    expect(classifyNodeTagKinds(['cycle:主升', 'r2', 'r1'])).toEqual(['r1', 'r2', 'cycle']);
+    expect(TORUS_TAG_LEGEND.map(item => item.key)).toEqual(['cycle', 'r1', 'r2']);
+
+    const nodes = buildTorusNodes(
+      {
+        stars: [
+          makeStar({ symbol: 'R1COIN-USDT-SWAP', tags: ['cycle:主升', 'r1'] }),
+          makeStar({ symbol: 'R2COIN-USDT-SWAP', tags: ['r2'] }),
+          makeStar({ symbol: 'CYC-USDT-SWAP', tags: ['cycle:见顶'] }),
+          makeStar({ symbol: 'PLAIN-USDT-SWAP', tags: [] }),
+        ],
+      } as unknown as DeskData,
+      [],
+    );
+    const r1 = nodes.find(n => n.symbol === 'R1COIN-USDT-SWAP')!;
+    const r2 = nodes.find(n => n.symbol === 'R2COIN-USDT-SWAP')!;
+    const cyc = nodes.find(n => n.symbol === 'CYC-USDT-SWAP')!;
+    const plain = nodes.find(n => n.symbol === 'PLAIN-USDT-SWAP')!;
+    expect(r1.tagKinds).toEqual(['r1', 'cycle']);
+    expect(r1.tagRingColor).toBe(TORUS_TAG_COLORS.r1);
+    expect(r2.tagKinds).toEqual(['r2']);
+    expect(r2.tagRingColor).toBe(TORUS_TAG_COLORS.r2);
+    expect(cyc.tagKinds).toEqual(['cycle']);
+    expect(cyc.tagRingColor).toBe(TORUS_TAG_COLORS.cycle);
+    expect(plain.tagKinds).toEqual([]);
+    expect(plain.tagRingColor).toBeUndefined();
   });
 });

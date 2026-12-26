@@ -678,7 +678,8 @@ try {
           const ordersBox = await ordersRegion.boundingBox();
           const marketsBox = await marketsRegion.boundingBox();
           const heatBox = await desk.getByRole('region', { name: '爆仓热力', exact: true }).boundingBox();
-          if (!heroBox || !chartBox || !starBox || !ordersBox || !marketsBox || !heatBox) {
+          const signalsBox = await desk.getByRole('region', { name: '信号记录', exact: true }).boundingBox();
+          if (!heroBox || !chartBox || !starBox || !ordersBox || !marketsBox || !heatBox || !signalsBox) {
             throw new Error('Missing Desk panel bounding boxes at 1440');
           }
           if (Math.abs(heroBox.height - chartBox.height) > 2 || Math.abs(heroBox.y - chartBox.y) > 2 || heroBox.x + heroBox.width > chartBox.x + 2) {
@@ -691,6 +692,9 @@ try {
           }
           if (heatBox.y < starBox.y + starBox.height - 2) {
             throw new Error('Desk Row 3 爆仓热力 must sit below Row 2 at 1440');
+          }
+          if (signalsBox.y < heatBox.y + heatBox.height - 2) {
+            throw new Error('Desk Row 4 信号记录 must sit below 爆仓热力 at 1440');
           }
         }
         if (width === 1024) {
@@ -710,7 +714,7 @@ try {
           const order = await desk.locator('.dn-grid > section').evaluateAll(elements =>
             [...elements].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
               .map(element => element.getAttribute('aria-label')));
-          if (order.join('|') !== '实盘绩效|下单|全市场星图|行情|选中币图|爆仓热力') {
+          if (order.join('|') !== '实盘绩效|下单|全市场星图|行情|选中币图|爆仓热力|信号记录') {
             throw new Error(`Desk phone panel order differs: ${order.join('|')}`);
           }
           const starBox390 = await starmapRegion.boundingBox();

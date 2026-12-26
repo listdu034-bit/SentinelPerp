@@ -513,7 +513,7 @@ async def test_read_desk_binance_metadata_and_fresh_start_empty_data(monkeypatch
     assert res.stars == []
     assert res.heat == []
     assert res.default_symbol is None
-    assert "binance:api:desk:slow:v3" in redis.values
+    assert f"binance:{desk.DESK_SLOW_CACHE_KEY}" in redis.values
 
     # OKX defaults keep optional metadata None, unprefixed cache key, and live bot state
     redis_okx = FakeRedis()
@@ -526,7 +526,7 @@ async def test_read_desk_binance_metadata_and_fresh_start_empty_data(monkeypatch
     assert res_okx.header.bot_enabled is True
     assert res_okx.header.bot_paused is False
     assert res_okx.header.bot_directions == "多空"
-    assert "api:desk:slow:v3" in redis_okx.values
+    assert desk.DESK_SLOW_CACHE_KEY in redis_okx.values
 
     # Pre-publish first_hour == LIVE_HOURLY_START still reports LIVE_MINUTE_START
     redis_live_only = FakeRedis()

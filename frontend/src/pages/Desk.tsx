@@ -14,11 +14,13 @@ import DeskOrderPulses from './DeskOrderPulses';
 import DeskSystemHealth from './DeskSystemHealth';
 import {
   beijing, beijingClock, botChipState, coin,
-  deskLivePositions, deskLiveState, formatAge, formatFreshStartNotice,
-  FRESH_START_FULL_HOURS, fundingPercent, heatCellColor, isDeskTradingDisabled,
-  isFreshStartAccumulating, lagClock, lagSource, lagTone, multiple, price,
+  deskLivePositions, deskLiveState, filterMarketStars, formatAge,
+  formatFreshStartNotice, formatSignalPaperStatus, FRESH_START_FULL_HOURS,
+  heatCellColor, isDeskTradingDisabled, isFreshStartAccumulating,
+  lagClock, lagSource, lagTone, multiple, parseCoinTags, price,
   resolveCoin, retTone, signedPercent, sortMarketStars, utcClock,
-  type Bar, type DeskData, type HeatRow, type MarketSortKey, type StarCoin,
+  type Bar, type DeskData, type HeatRow, type MarketSortKey,
+  type MarketStateFilter, type SignalRecord, type StarCoin,
 } from './deskData';
 import {
   disarmReasonLabel, formatHeldMinutes, formatPerfMetaLine, formatPerfPct,
@@ -119,12 +121,50 @@ function DeskHeader({
   const lagAt = lagSource(header);
   const lagClass = lagTone(lagAt, nowMs);
   const marketAge = formatAge(data?.market_minute_at ?? data?.generated_at ?? lagAt, nowMs);
+  const hasBreadth =
+    header != null
+    && (
+      (header.breadth_up ?? 0) > 0
+      || (header.breadth_down ?? 0) > 0
+      || header.breadth_median_24h != null
+      || header.btc_change_24h != null
+    );
   return <div className="dn-header" role="region" aria-label="交易台概览">
     <div className="dn-brand">
       <img src="/brand/mark-128.png" alt="" width={36} height={36} className="dn-brand-mark" />
       <h1 className="dn-title">交易台</h1>
     </div>
     <div className="dn-counters">
+      <div
+        className="dn-breadth"
+        data-desk-breadth="bar"
+        title="山寨币 24h 广度（不含 BTC / ETH 及仅 K 线合约）与 BTC 24h 涨跌"
+      >
+        <div className="dn-breadth-item">
+          <div className="dn-counter-label">山寨涨跌</div>
+          <div className="dn-breadth-val">
+            {hasBreadth ? (
+              <>
+                <span className="dn-up">{header?.breadth_up ?? 0}</span>
+                <span className="dn-muted">/</span>
+                <span className="dn-down">{header?.breadth_down ?? 0}</span>
+              </>
+            ) : '—'}
+          </div>
+        </div>
+        <div className="dn-breadth-item">
+          <div className="dn-counter-label">中位 24h</div>
+          <div className={`dn-breadth-val ${retTone(header?.breadth_median_24h)}`}>
+            {signedPercent(header?.breadth_median_24h ?? null, 1)}
+          </div>
+        </div>
+        <div className="dn-breadth-item">
+          <div className="dn-counter-label">BTC 24h</div>
+          <div className={`dn-breadth-val ${retTone(header?.btc_change_24h)}`}>
+            {signedPercent(header?.btc_change_24h ?? null, 1)}
+          </div>
+        </div>
+      </div>
       <div className="dn-counter" title="最新分钟数据距现在的时间（正常 2–3 分钟）">
         <div className="dn-counter-label">采集延迟</div>
         <div className={`dn-counter-value${lagClass ? ` ${lagClass}` : ''}`}>{lagClock(lagAt, nowMs)}</div>
@@ -413,7 +453,12 @@ function OrdersPanel({
 const MARKET_SORTS: ReadonlyArray<{ key: MarketSortKey; label: string }> = [
   { key: 'change_desc', label: '24h 涨' },
   { key: 'change_asc', label: '24h 跌' },
-  { key: 'vol_desc', label: '1h 放量' },
+  { key: 'vol_desc', label: '成交倍数' },
+];
+
+const MARKET_FILTERS: ReadonlyArray<{ key: MarketStateFilter; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'tagged', label: '有状态' },
 ];
 
 const INITIAL_MARKET_ROWS = 50;
@@ -432,24 +477,30 @@ function MarketOverviewPanel({
   status?: string;
 }) {
   const [sortKey, setSortKey] = useState<MarketSortKey>('change_desc');
+  const [stateFilter, setStateFilter] = useState<MarketStateFilter>('all');
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toUpperCase();
-    const base = q
-      ? stars.filter(item => coin(item.symbol).toUpperCase().includes(q) || item.symbol.toUpperCase().includes(q))
-      : stars;
-    return sortMarketStars(base, sortKey);
-  }, [stars, sortKey, query]);
+  const taggedCount = useMemo(
+    () => stars.filter(item => item.tags && item.tags.length > 0).length,
+    [stars],
+  );
 
-  const visible = query.trim() || showAll ? filtered : filtered.slice(0, INITIAL_MARKET_ROWS);
+  const filtered = useMemo(() => {
+    const base = filterMarketStars(stars, query, stateFilter);
+    return sortMarketStars(base, sortKey);
+  }, [stars, sortKey, stateFilter, query]);
+
+  const visible =
+    query.trim() || stateFilter === 'tagged' || showAll
+      ? filtered
+      : filtered.slice(0, INITIAL_MARKET_ROWS);
   const count = totalContracts ?? stars.length;
 
   return <section className="dn-panel dn-markets" aria-label="行情">
     <div className="dn-panel-head">
       <h2>◆ 行情 <span className="dn-panel-head-sub">· {count}</span></h2>
-      <span className="dn-panel-sub">价格 · 24h 涨跌幅</span>
+      <span className="dn-panel-sub">有状态 {taggedCount}</span>
     </div>
     <div className="dn-panel-body dn-markets-body">
       {status ? (
@@ -467,6 +518,19 @@ function MarketOverviewPanel({
               value={query}
               onChange={e => setQuery(e.target.value)}
             />
+            <div className="dn-markets-filters" role="group" aria-label="状态筛选">
+              {MARKET_FILTERS.map(opt => (
+                <button
+                  type="button"
+                  key={opt.key}
+                  className="dn-filter-chip"
+                  aria-pressed={stateFilter === opt.key}
+                  onClick={() => setStateFilter(opt.key)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
             <div className="dn-markets-sorts" role="group" aria-label="行情排序">
               {MARKET_SORTS.map(opt => (
                 <button
@@ -482,57 +546,158 @@ function MarketOverviewPanel({
             </div>
           </div>
           {visible.length === 0 ? (
-            <p className="dn-empty">无匹配合约</p>
+            <p className="dn-empty">
+              {stateFilter === 'tagged' && !query.trim() ? '暂无有状态合约' : '无匹配合约'}
+            </p>
           ) : (
-            <div className="dn-markets-list">
-              {visible.map(item => {
-                const name = coin(item.symbol);
-                const selected = item.symbol === symbol;
-                return (
-                  <div
-                    key={item.symbol}
-                    className={`dn-market-row${selected ? ' is-selected' : ''}`}
-                  >
-                    <button
-                      type="button"
-                      className="dn-market-pick"
-                      aria-pressed={selected}
-                      onClick={() => pick(item.symbol)}
+            <>
+              <div className="dn-markets-head" aria-hidden="true">
+                <span>币</span>
+                <span className="dn-col-r">24h</span>
+                <span className="dn-col-r">成交倍数</span>
+                <span className="dn-col-r">状态</span>
+              </div>
+              <div className="dn-markets-list">
+                {visible.map(item => {
+                  const name = coin(item.symbol);
+                  const selected = item.symbol === symbol;
+                  const parsedTags = parseCoinTags(item.tags);
+                  return (
+                    <div
+                      key={item.symbol}
+                      className={`dn-market-row${selected ? ' is-selected' : ''}`}
                     >
-                      <span className="dn-market-top">
-                        <span className="dn-market-sym">{name}</span>
-                        <span className="dn-market-px">{price(item.price)}</span>
+                      <button
+                        type="button"
+                        className="dn-market-pick"
+                        aria-pressed={selected}
+                        onClick={() => pick(item.symbol)}
+                      >
+                        <span className="dn-market-coin">
+                          <span className="dn-market-sym">{name}</span>
+                          <span className="dn-market-px">{price(item.price)}</span>
+                        </span>
                         <span className={`dn-market-chg ${retTone(item.change_24h)}`}>
                           {signedPercent(item.change_24h)}
                         </span>
-                      </span>
-                      <span className="dn-market-sub">
-                        <span>1h 量 {item.vol_x != null ? multiple(item.vol_x, 1) : '—'}</span>
-                        <span>资金费 {fundingPercent(item.funding, 3)}</span>
-                      </span>
-                    </button>
-                    <Link
-                      className="dn-market-link"
-                      to={`/markets/${encodeURIComponent(item.symbol)}`}
-                      aria-label={`查看 ${name} 详情`}
-                    >
-                      详情
-                    </Link>
-                  </div>
-                );
-              })}
-              {!query.trim() && !showAll && filtered.length > INITIAL_MARKET_ROWS && (
-                <button
-                  type="button"
-                  className="dn-markets-more"
-                  onClick={() => setShowAll(true)}
-                >
-                  展开全部 {filtered.length} 个合约
-                </button>
-              )}
-            </div>
+                        <span className="dn-market-vol">
+                          {item.vol_x != null ? multiple(item.vol_x, 1) : '—'}
+                        </span>
+                        <span className="dn-market-tags">
+                          {parsedTags.length > 0 ? (
+                            parsedTags.map(tag => (
+                              <span
+                                key={tag.raw}
+                                className={`dn-tag-chip is-${tag.kind}`}
+                                title={tag.title}
+                              >
+                                {tag.label}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="dn-muted">—</span>
+                          )}
+                        </span>
+                      </button>
+                      <Link
+                        className="dn-market-link"
+                        to={`/markets/${encodeURIComponent(item.symbol)}`}
+                        aria-label={`查看 ${name} 详情`}
+                      >
+                        详情
+                      </Link>
+                    </div>
+                  );
+                })}
+                {!query.trim() && stateFilter === 'all' && !showAll && filtered.length > INITIAL_MARKET_ROWS && (
+                  <button
+                    type="button"
+                    className="dn-markets-more"
+                    onClick={() => setShowAll(true)}
+                  >
+                    展开全部 {filtered.length} 个合约
+                  </button>
+                )}
+              </div>
+            </>
           )}
         </>
+      )}
+    </div>
+  </section>;
+}
+
+function SignalsPanel({
+  signals,
+  symbol,
+  pick,
+  status,
+}: {
+  signals: SignalRecord[];
+  symbol?: string;
+  pick: (sym: string) => void;
+  status?: string;
+}) {
+  return <section className="dn-panel dn-signals" aria-label="信号记录">
+    <div className="dn-panel-head">
+      <h2>◆ 信号记录 <span className="dn-panel-head-sub">· 近 7 天 R1 / R2</span></h2>
+      <span className="dn-panel-sub">最新 {signals.length} 条</span>
+    </div>
+    <div className="dn-panel-body dn-signals-body">
+      {status ? (
+        <p className="dn-empty" role={status.includes('失败') ? 'alert' : 'status'}>{status}</p>
+      ) : signals.length === 0 ? (
+        <p className="dn-empty">近 7 天暂无 R1 / R2 信号记录</p>
+      ) : (
+        <div className="dn-signals-wrap">
+          <div className="dn-signals-head" aria-hidden="true">
+            <span>规则</span>
+            <span>币</span>
+            <span>触发时间 (北京)</span>
+            <span className="dn-col-r">触发价</span>
+            <span className="dn-col-r">现在</span>
+            <span className="dn-col-r">期间最高</span>
+            <span className="dn-col-r">期间最低</span>
+            <span className="dn-col-r">已过</span>
+            <span className="dn-col-r">模拟单</span>
+          </div>
+          <div className="dn-signals-list">
+            {signals.map(sig => {
+              const name = coin(sig.symbol);
+              const selected = sig.symbol === symbol;
+              const paperText = formatSignalPaperStatus(sig);
+              return (
+                <button
+                  type="button"
+                  key={sig.id}
+                  className={`dn-signal-row${selected ? ' is-selected' : ''}`}
+                  aria-pressed={selected}
+                  onClick={() => pick(sig.symbol)}
+                >
+                  <span className={`dn-sig-rule is-${sig.rule.toLowerCase()}`}>
+                    {sig.rule_label}
+                  </span>
+                  <span className="dn-sig-sym">{name}</span>
+                  <span className="dn-sig-time">{beijing(sig.triggered_at, true)}</span>
+                  <span className="dn-col-r dn-sig-px">{price(sig.trigger_price)}</span>
+                  <span className={`dn-col-r ${retTone(sig.now_pct)}`}>
+                    {signedPercent(sig.now_pct, 1)}
+                  </span>
+                  <span className={`dn-col-r ${retTone(sig.max_pct)}`}>
+                    {signedPercent(sig.max_pct, 1)}
+                  </span>
+                  <span className={`dn-col-r ${retTone(sig.min_pct)}`}>
+                    {signedPercent(sig.min_pct, 1)}
+                  </span>
+                  <span className="dn-col-r dn-muted">{sig.hours_elapsed.toFixed(1)}h</span>
+                  <span className={`dn-col-r dn-sig-paper${sig.paper_status === 'open' ? ' is-open' : ''}`}>
+                    {paperText}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       )}
     </div>
   </section>;
@@ -688,6 +853,7 @@ export default function Desk() {
         ordersKey={ordersKey}
       />
       <HeatPanel heat={data?.heat ?? []} heatEnd={data?.heat_end} symbol={symbol} pick={setSelection} status={status} />
+      <SignalsPanel signals={data?.signals ?? []} symbol={symbol} pick={setSelection} status={status} />
     </div>
   </div>;
 }

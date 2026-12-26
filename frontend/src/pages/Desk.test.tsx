@@ -43,6 +43,10 @@ const deskFixture: DeskData = {
   slow_cached_at: '2026-12-15T14:34:50Z',
   header: {
     contracts: 5,
+    breadth_up: 2,
+    breadth_down: 2,
+    breadth_median_24h: 0.093,
+    btc_change_24h: 0.032,
     latest_final_minute: '2026-12-15T14:32:31Z',
     bot_enabled: false,
     bot_paused: true,
@@ -57,26 +61,31 @@ const deskFixture: DeskData = {
       symbol: 'EDEN-USDT-SWAP', vol_x: 12.4,
       price: 0.09524, change_24h: 0.42,
       ls: 1.08, tp: 0.88, funding: -0.0005, oi: 4_200_000, oi_coins: 44_099_118,
+      tags: ['cycle:主升', 'r1'],
     },
     {
       symbol: 'MEME-USDT-SWAP', vol_x: 24.0,
       price: 0.00037, change_24h: 0.188,
       ls: 1.37, tp: 0.92, funding: -0.0025, oi: 1_500_000, oi_coins: 4_054_054_054,
+      tags: ['cycle:回落', 'r2'],
     },
     {
       symbol: 'FALL-USDT-SWAP', vol_x: 9.0,
       price: 0.0661, change_24h: -0.35,
       ls: 1.12, tp: 0.78, funding: -0.0008, oi: 900_000, oi_coins: 13_615_733,
+      tags: [],
     },
     {
       symbol: 'BTC-USDT-SWAP', vol_x: 2.1,
       price: 96420.5, change_24h: 0.032,
       ls: 1.01, tp: 1.02, funding: 0.0001, oi: 8_500_000_000, oi_coins: 88_155,
+      tags: [],
     },
     {
       symbol: 'OTHER-USDT-SWAP', vol_x: null,
       price: 1.2, change_24h: -0.002,
       ls: 0.95, tp: 1.01, funding: 0.0001, oi: 500_000, oi_coins: 416_666,
+      tags: [],
     },
   ],
   extra_coins: {
@@ -90,6 +99,38 @@ const deskFixture: DeskData = {
   heat_end: '2026-12-15T14:32:00Z',
   heat: [
     { symbol: 'MEME-USDT-SWAP', cells: Array.from({ length: 30 }, (_, i) => (i === 20 ? 2108 : 0)), total: 2108 },
+  ],
+  signals: [
+    {
+      id: 701,
+      rule: 'R1',
+      rule_label: 'R1 做多进场',
+      symbol: 'EDEN-USDT-SWAP',
+      triggered_at: '2026-12-15T10:00:00Z',
+      trigger_price: 0.08,
+      current_price: 0.09524,
+      now_pct: 0.1905,
+      max_pct: 0.25,
+      min_pct: -0.025,
+      hours_elapsed: 4.6,
+      paper_status: 'open',
+      paper_exit_reason: null,
+    },
+    {
+      id: 702,
+      rule: 'R2',
+      rule_label: 'R2 做多离场',
+      symbol: 'MEME-USDT-SWAP',
+      triggered_at: '2026-12-15T06:00:00Z',
+      trigger_price: 0.00042,
+      current_price: 0.00037,
+      now_pct: -0.119,
+      max_pct: 0.03,
+      min_pct: -0.145,
+      hours_elapsed: 8.6,
+      paper_status: null,
+      paper_exit_reason: null,
+    },
   ],
 };
 
@@ -285,6 +326,10 @@ it('renders kept neon desk panels without removed rule counters, ticker, candida
     expect(within(deskHeader).queryByText(retired)).toBeNull();
   }
   expect(within(deskHeader).getByText(/^全市场 /)).toBeTruthy();
+  const breadthBar = deskHeader.querySelector('[data-desk-breadth="bar"]') as HTMLElement;
+  expect(within(breadthBar).getByText('山寨涨跌')).toBeTruthy();
+  expect(within(breadthBar).getByText('+9.3%')).toBeTruthy();
+  expect(within(breadthBar).getByText('+3.2%')).toBeTruthy();
 
   const starmap = screen.getByRole('region', { name: '全市场星图' });
   await within(starmap).findByText('5 合约 · 持仓 0');
@@ -296,6 +341,9 @@ it('renders kept neon desk panels without removed rule counters, ticker, candida
   expect(within(legend).getByText('上涨')).toBeTruthy();
   expect(within(legend).getByText('下跌')).toBeTruthy();
   expect(within(legend).getByText('平盘')).toBeTruthy();
+  expect(within(legend).getByText('周期')).toBeTruthy();
+  expect(within(legend).getByText('R1')).toBeTruthy();
+  expect(within(legend).getByText('R2')).toBeTruthy();
   for (const retired of ['候选·做多', '候选·做空', '见顶信号', '别碰']) {
     expect(within(legend).queryByText(retired)).toBeNull();
   }
@@ -328,9 +376,18 @@ it('renders MarketOverviewPanel (行情) with prices, 24h changes, sorting, filt
   fireEvent.click(within(markets).getByRole('button', { name: '24h 跌' }));
   expect(getRowSyms()[0]).toBe('FALL');
 
-  // Switch to 1h 放量 (MEME 24x first)
-  fireEvent.click(within(markets).getByRole('button', { name: '1h 放量' }));
+  // Switch to 成交倍数 (MEME 24x first)
+  fireEvent.click(within(markets).getByRole('button', { name: '成交倍数' }));
   expect(getRowSyms()[0]).toBe('MEME');
+
+  // Tag chips render in 状态 column & 有状态 filter shows only tagged coins
+  expect(within(markets).getByText('主升')).toBeTruthy();
+  expect(within(markets).getByText('R1')).toBeTruthy();
+  expect(within(markets).getByText('R2')).toBeTruthy();
+  fireEvent.click(within(markets).getByRole('button', { name: '有状态' }));
+  expect(getRowSyms()).toEqual(['MEME', 'EDEN']);
+  fireEvent.click(within(markets).getByRole('button', { name: '全部' }));
+  expect(getRowSyms()).toHaveLength(5);
 
   // Filter search input
   fireEvent.change(within(markets).getByRole('searchbox', { name: '筛选行情合约' }), {
@@ -342,6 +399,16 @@ it('renders MarketOverviewPanel (行情) with prices, 24h changes, sorting, filt
   // Clicking BTC selects it for DeskChartPanel
   fireEvent.click(within(markets).getByRole('button', { name: /BTC/ }));
   await within(chart).findByRole('heading', { level: 2, name: '◆ BTC · 价格 / 持仓量（币） / 资金费 · 36h' });
+
+  // Signal records panel renders R1/R2 triggers, paper status, and clicking selects coin
+  const signals = screen.getByRole('region', { name: '信号记录' });
+  expect(within(signals).getByText('R1 做多进场')).toBeTruthy();
+  expect(within(signals).getByText('R2 做多离场')).toBeTruthy();
+  expect(within(signals).getByText('持有中')).toBeTruthy();
+  expect(within(signals).getByText('12-15 18:00')).toBeTruthy();
+  expect(within(signals).getByText('+19.1%')).toBeTruthy();
+  fireEvent.click(within(signals).getByRole('button', { name: /MEME/ }));
+  await within(chart).findByRole('heading', { level: 2, name: '◆ MEME · 价格 / 持仓量（币） / 资金费 · 36h' });
 
   // Clicking MEME in 爆仓热力 selects MEME and switches bar to 4H
   const heat = screen.getByRole('region', { name: '爆仓热力' });
@@ -362,12 +429,13 @@ it('disables motion classes under prefers-reduced-motion and locks 6-panel deskt
   expect(root?.className).toContain('is-reduced-motion');
 
   const css = readFileSync(new NodeURL('./desk.css', import.meta.url), 'utf8');
-  expect(css).toContain('grid-template-rows: 300px 620px 280px;');
+  expect(css).toContain('grid-template-rows: 300px 620px 280px 300px;');
   expect(css).toContain('.dn-hero { grid-column: 1 / 4; grid-row: 1; }');
   expect(css).toContain('.dn-chart { grid-column: 4 / 13; grid-row: 1; }');
   expect(css).toContain('.dn-orders { grid-column: 7 / 10; grid-row: 2; }');
   expect(css).toContain('.dn-markets { grid-column: 10 / 13; grid-row: 2; }');
   expect(css).toContain('.dn-heat { grid-column: 1 / 13; grid-row: 3; }');
+  expect(css).toContain('.dn-signals { grid-column: 1 / 13; grid-row: 4; }');
   expect(css).toContain('min-height: 44px;');
 
   const gridPanels = Array.from(view.container.querySelectorAll('.dn-grid > section')).map(el =>
@@ -380,6 +448,7 @@ it('disables motion classes under prefers-reduced-motion and locks 6-panel deskt
     '下单',
     '行情',
     '爆仓热力',
+    '信号记录',
   ]);
 });
 
