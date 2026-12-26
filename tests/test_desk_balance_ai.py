@@ -7,6 +7,7 @@ import json
 import os
 import sys
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -219,10 +220,10 @@ def test_exchange_route_accepts_binance_readonly_keys(tmp_path, monkeypatch):
                 "label": "USDⓈ-M 只读",
             }
 
-    monkeypatch.setattr(
-        EXCHANGES["binance"],
-        "factory",
-        lambda _s, _k, _e: _OkClient(),
+    monkeypatch.setitem(
+        EXCHANGES,
+        "binance",
+        replace(EXCHANGES["binance"], factory=lambda _s, _k, _e: _OkClient()),
     )
 
     with TestClient(app) as client:
@@ -618,6 +619,7 @@ async def test_db_account_balance_snapshots_roundtrip(tmp_path):
     tx = conn.transaction()
     await tx.start()
     try:
+
         class _StubClient:
             def __init__(self, eq: float):
                 self._eq = eq

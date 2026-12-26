@@ -336,9 +336,7 @@ async def fetch_deepseek_status(
                 quota_text=f"读取失败: {err}",
                 updated_at=cached.get("updated_at"),
             )
-        quota_text = (
-            f"{bal:.2f} {ccy or ''}".strip() if bal is not None else "余额未知"
-        )
+        quota_text = f"{bal:.2f} {ccy or ''}".strip() if bal is not None else "余额未知"
         return AIProviderStatus(
             id="deepseek",
             name="DeepSeek",

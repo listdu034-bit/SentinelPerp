@@ -296,7 +296,7 @@ async def read_desk_balance(
     latest_row: Any = None
     db_error: str | None = None
     try:
-        async with db.transaction(isolation="repeatable_read", readonly=True):
+        async with db.transaction(readonly=True):
             await db.execute(BALANCE_TIMEOUT_SQL)
             has_table = await db.fetchval(BALANCE_TABLE_EXISTS_SQL)
             if has_table:
