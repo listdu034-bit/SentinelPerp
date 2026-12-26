@@ -1,0 +1,20 @@
+unformatted: File would be reformatted
+   --> backend/api/desk_ai.py:339:22
+    |
+338 |             )
+    -         quota_text = (
+    -             f"{bal:.2f} {ccy or ''}".strip() if bal is not None else "余额未知"
+    -         )
+339 +         quota_text = f"{bal:.2f} {ccy or ''}".strip() if bal is not None else "余额未知"
+340 |         return AIProviderStatus(
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_desk_balance_ai.py:621:1
+    |
+620 |     try:
+621 +
+622 |         class _StubClient:
+    |
+
+2 files would be reformatted, 345 files already formatted

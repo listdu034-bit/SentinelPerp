@@ -1,0 +1,13 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_bn_symbols.sql:30: NOTICE:  relation "bn_symbols" already exists, skipping
+CREATE TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_bn_symbols.sql:33: NOTICE:  relation "idx_bn_symbols_status_tier" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_bn_symbols.sql:37: NOTICE:  relation "idx_bn_symbols_okx_symbol" already exists, skipping
+psql:/task-scripts/migrate_bn_symbols.sql:46: NOTICE:  relation "bn_symbol_tier_changes" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_bn_symbols.sql:49: NOTICE:  relation "idx_bn_symbol_tier_changes_changed_at" already exists, skipping
+CREATE INDEX
+COMMIT
