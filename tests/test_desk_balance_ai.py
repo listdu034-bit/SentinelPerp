@@ -51,10 +51,8 @@ from backend.exchange.registry import EXCHANGES
 
 NOW = datetime(2026, 12, 26, 10, 0, tzinfo=UTC)
 REPO_ROOT = Path(__file__).resolve().parents[1]
-OPS_DIR = REPO_ROOT / "ops" / "claude_cycle_review"
+OPS_DIR = REPO_ROOT / "ops" / "ai_status"
 PUBLISHER_PATH = OPS_DIR / "publish_ai_status.py"
-HELPER_PATH = OPS_DIR / "claude_cycle_review_helper.py"
-WORKER_SH_PATH = OPS_DIR / "claude_cycle_review.sh"
 
 
 class FakeRedis:
@@ -511,7 +509,7 @@ def test_desk_balance_and_ai_http_routes(tmp_path, monkeypatch):
         assert ids == ["claude", "gemini", "deepseek"]
 
 
-def test_host_ai_status_publisher_pure_logic_and_ops_wiring(tmp_path):
+def test_host_ai_status_publisher_log_parser_and_units(tmp_path):
     spec = importlib.util.spec_from_file_location(
         "publish_ai_status_mod", PUBLISHER_PATH
     )
@@ -526,43 +524,75 @@ def test_host_ai_status_publisher_pure_logic_and_ops_wiring(tmp_path):
     )
     assert pub.extract_reset_text("plain error") is None
 
-    s1 = pub.merge_claude_status(
-        None,
-        state="running",
-        calls_delta=3,
-        succeeded_delta=2,
-        limit_hit=False,
+    log_lines = [
+        "2026-12-25T23:55:00Z [claude_cycle_review_helper] start cycle_id=1 "
+        "symbol=OLD-USDT-SWAP attempt=1 stage=cycle_review model=claude-opus-5-5",
+        "2026-12-25T23:56:00Z [claude_cycle_review_helper] done cycle_id=1 "
+        "symbol=OLD-USDT-SWAP stage=cycle_review verdict=keep",
+        "2026-12-26T08:05:00Z [claude_cycle_review] started compose=/c batch=3 "
+        "parallel=2 timeout=600s model=claude-opus-5-5",
+        "2026-12-26T08:06:01Z [claude_cycle_review_helper] start cycle_id=524 "
+        "symbol=BARD-USDT-SWAP attempt=1 stage=report_write model=claude-opus-5-5",
+        "2026-12-26T08:07:52Z [claude_cycle_review_helper] done cycle_id=524 "
+        "symbol=BARD-USDT-SWAP stage=report_write verdict=None",
+        "2026-12-26T08:08:09Z [claude_cycle_review_helper] start cycle_id=524 "
+        "symbol=BARD-USDT-SWAP attempt=1 stage=report_audit model=claude-sonnet-5-5",
+        "2026-12-26T08:08:27Z [claude_cycle_review_helper] done cycle_id=524 "
+        "symbol=BARD-USDT-SWAP stage=report_audit verdict=pass",
+        "2026-12-26T09:08:32Z [claude_cycle_review_helper] start lessons_synthesis",
+        "2026-12-26T09:08:56Z [claude_cycle_review_helper] "
+        "done lessons_synthesis proposed=1",
+        "2026-12-26T09:15:00Z [claude_cycle_review_helper] subscription_limit "
+        "cycle_id=525 symbol=FOO-USDT-SWAP detail=You've hit your 5-hour limit · "
+        "resets 12pm (UTC)",
+        "2026-12-26T09:15:02Z [claude_cycle_review] subscription usage/rate limit "
+        "hit; backing off 1800s",
+    ]
+
+    limited = pub.parse_claude_log(log_lines, now=NOW, service_active=True)
+    assert limited["state"] == "rate_limited"
+    assert limited["calls_date"] == "2026-12-26"
+    assert limited["calls_today"] == 3
+    assert limited["success_today"] == 3
+    assert limited["last_call_at"] == "2026-12-26T09:08:32+00:00"
+    assert limited["last_success_at"] == "2026-12-26T09:08:56+00:00"
+    assert limited["last_limit_at"] == "2026-12-26T09:15:02+00:00"
+    assert limited["last_limit_reset"] == "resets 12pm (UTC)"
+    assert limited["models"] == {
+        "review": "claude-opus-5-5",
+        "writer": "claude-opus-5-5",
+        "auditor": "claude-sonnet-5-5",
+    }
+
+    # Verify compatibility with backend desk_ai parser
+    parsed_api = parse_claude_redis_status(json.dumps(limited), now=NOW)
+    assert parsed_api.state == "rate_limited"
+    assert parsed_api.calls_today == 3
+    assert parsed_api.last_limit_reset == "resets 12pm (UTC)"
+
+    # Subsequent idle sleep switches state to sleeping while preserving limit info
+    sleeping = pub.parse_claude_log(
+        [
+            *log_lines,
+            "2026-12-26T09:46:00Z [claude_cycle_review] no eligible cycles; "
+            "sleeping 600s",
+        ],
         now=NOW,
+        service_active=True,
     )
-    assert s1["calls_today"] == 3
-    assert s1["success_today"] == 2
-    assert s1["last_call_at"] == NOW.isoformat()
-    assert s1["last_limit_at"] is None
+    assert sleeping["state"] == "sleeping"
+    assert sleeping["last_limit_reset"] == "resets 12pm (UTC)"
 
-    s2 = pub.merge_claude_status(
-        s1,
-        state="rate_limited",
-        calls_delta=2,
-        succeeded_delta=1,
-        limit_hit=True,
-        limit_message="You've hit your 5-hour limit · resets 12pm (UTC)",
-        now=NOW + timedelta(minutes=10),
-    )
-    assert s2["calls_today"] == 5
-    assert s2["last_limit_reset"] == "resets 12pm (UTC)"
-    assert s2["state"] == "rate_limited"
+    # Stopped systemd service overrides log state
+    stopped = pub.parse_claude_log(log_lines, now=NOW, service_active=False)
+    assert stopped["state"] == "stopped"
 
-    # UTC day rollover resets daily count but preserves last_limit_at
-    s3 = pub.merge_claude_status(
-        s2,
-        state="sleeping",
-        calls_delta=1,
-        succeeded_delta=1,
-        limit_hit=False,
-        now=NOW + timedelta(days=1),
-    )
-    assert s3["calls_today"] == 1
-    assert s3["last_limit_reset"] == "resets 12pm (UTC)"
+    # Tail reader works on real file and handles missing files gracefully
+    sample_log = tmp_path / "claude_cycle_review.log"
+    sample_log.write_text("\n".join(log_lines) + "\n", encoding="utf-8")
+    tail = pub.read_log_tail_lines(str(sample_log))
+    assert len(tail) == len(log_lines)
+    assert pub.read_log_tail_lines(str(tmp_path / "missing.log")) == []
 
     assert pub.parse_herdr_agent("advisor", '{"agent_status": "working"}', 0) == {
         "name": "advisor",
@@ -589,22 +619,11 @@ def test_host_ai_status_publisher_pure_logic_and_ops_wiring(tmp_path):
     assert gem["blocked_count"] == 1
     assert gem["online_count"] == 2
 
-    sh_src = WORKER_SH_PATH.read_text(encoding="utf-8")
-    assert "publish_ai_status.py" in sh_src
-    assert "--stats-file" in sh_src
-    assert "publish_gemini_status" in sh_src
-    assert (OPS_DIR / "ai-status-publisher.timer").is_file()
-
-    # Helper --stats-file arg is supported cleanly
-    h_spec = importlib.util.spec_from_file_location(
-        "claude_helper_stats_mod", HELPER_PATH
-    )
-    assert h_spec is not None and h_spec.loader is not None
-    helper = importlib.util.module_from_spec(h_spec)
-    sys.modules["claude_helper_stats_mod"] = helper
-    h_spec.loader.exec_module(helper)
-    parsed_args = helper.arguments(["--stats-file", str(tmp_path / "stats.json")])
-    assert parsed_args.stats_file == str(tmp_path / "stats.json")
+    service_unit = (OPS_DIR / "ai-status-publisher.service").read_text(encoding="utf-8")
+    timer_unit = (OPS_DIR / "ai-status-publisher.timer").read_text(encoding="utf-8")
+    assert "--mode both" in service_unit
+    assert "/root/ops-tools/logs/claude_cycle_review.log" in service_unit
+    assert "OnCalendar=*:*:00" in timer_unit
 
 
 @pytest.mark.skipif(

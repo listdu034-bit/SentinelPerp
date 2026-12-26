@@ -415,7 +415,6 @@ async def run_one(
     auditor_model: str = DEFAULT_AUDITOR_MODEL,
     timeout: float,
     limit_hit: asyncio.Event,
-    limit_messages: list[str] | None = None,
 ) -> tuple[dict[str, Any] | None, bool]:
     """Run one cycle review or deep-report prompt via `claude -p`.
 
@@ -516,8 +515,6 @@ async def run_one(
     if any(is_subscription_limit(src) for src in limit_sources):
         limit_hit.set()
         snippet = (err or stderr_text or stdout_text).strip().replace("\n", " ")[:200]
-        if limit_messages is not None:
-            limit_messages.append(snippet)
         _log(f"subscription_limit cycle_id={cycle_id} symbol={symbol} detail={snippet}")
         return None, True
 
@@ -545,7 +542,6 @@ async def run_synthesis(
     claude_bin: str = "claude",
     model: str = DEFAULT_MODEL,
     timeout: float = DEFAULT_TIMEOUT,
-    limit_messages: list[str] | None = None,
 ) -> tuple[dict[str, Any] | None, bool]:
     """Run one lesson-synthesis prompt via `claude -p` with synthesis JSON schema."""
     model_label = f"{model}{MODEL_LABEL_SUFFIX}"
@@ -609,8 +605,6 @@ async def run_synthesis(
 
     if any(is_subscription_limit(src) for src in limit_sources):
         snippet = (err or stderr_text or stdout_text).strip().replace("\n", " ")[:200]
-        if limit_messages is not None:
-            limit_messages.append(snippet)
         _log(f"synthesis_subscription_limit detail={snippet}")
         return None, True
 
@@ -631,11 +625,9 @@ async def process_batch(
     auditor_model: str = DEFAULT_AUDITOR_MODEL,
     parallel: int = DEFAULT_PARALLEL,
     timeout: float = DEFAULT_TIMEOUT,
-    stats_out: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     sem = asyncio.Semaphore(max(1, min(int(parallel), MAX_PARALLEL)))
     limit_hit = asyncio.Event()
-    limit_messages: list[str] = []
 
     async def _guarded(item: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:
         async with sem:
@@ -646,30 +638,16 @@ async def process_batch(
                 auditor_model=auditor_model,
                 timeout=timeout,
                 limit_hit=limit_hit,
-                limit_messages=limit_messages,
             )
 
     results = await asyncio.gather(*(_guarded(item) for item in items))
     outputs: list[dict[str, Any]] = []
     any_limit = False
-    succeeded = 0
     for out, hit in results:
         if hit:
             any_limit = True
-            continue
         if out is not None:
             outputs.append(out)
-            if "response" in out:
-                succeeded += 1
-    if stats_out is not None:
-        stats_out.update(
-            {
-                "calls": len(items),
-                "succeeded": succeeded,
-                "limit_hit": any_limit,
-                "limit_message": limit_messages[0] if limit_messages else None,
-            }
-        )
     return outputs, any_limit
 
 
@@ -710,22 +688,7 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="read ONE synthesis JSON prompt from stdin and print candidate JSON",
     )
-    parser.add_argument(
-        "--stats-file",
-        default=None,
-        help="optional path to write a small JSON run summary for status publishing",
-    )
     return parser.parse_args(argv)
-
-
-def _write_stats(path: str | None, stats: dict[str, Any]) -> None:
-    if not path:
-        return
-    try:
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(stats, fh, ensure_ascii=False)
-    except OSError:
-        pass
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -735,24 +698,13 @@ def main(argv: list[str] | None = None) -> int:
         if not raw:
             return 0
         item = json.loads(raw)
-        synth_limits: list[str] = []
         candidate, hit_limit = asyncio.run(
             run_synthesis(
                 item,
                 claude_bin=args.claude_bin,
                 model=args.model,
                 timeout=args.timeout,
-                limit_messages=synth_limits,
             )
-        )
-        _write_stats(
-            args.stats_file,
-            {
-                "calls": 1,
-                "succeeded": 1 if (candidate is not None and not hit_limit) else 0,
-                "limit_hit": hit_limit,
-                "limit_message": synth_limits[0] if synth_limits else None,
-            },
         )
         if hit_limit:
             return EXIT_RATE_LIMITED
@@ -765,7 +717,6 @@ def main(argv: list[str] | None = None) -> int:
     items = [json.loads(line) for line in sys.stdin if line.strip()]
     if not items:
         return 0
-    stats: dict[str, Any] = {}
     outputs, any_limit = asyncio.run(
         process_batch(
             items,
@@ -774,10 +725,8 @@ def main(argv: list[str] | None = None) -> int:
             auditor_model=args.auditor_model,
             parallel=args.parallel,
             timeout=args.timeout,
-            stats_out=stats,
         )
     )
-    _write_stats(args.stats_file, stats)
     for out in outputs:
         sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
     sys.stdout.flush()

@@ -15,7 +15,6 @@ ERROR_SLEEP="${ERROR_SLEEP:-60}"
 LOG_DIR="${LOG_DIR:-/root/ops-tools/logs}"
 LOG_FILE="${LOG_FILE:-$LOG_DIR/claude_cycle_review.log}"
 HELPER="${HELPER:-/root/ops-tools/claude_cycle_review_helper.py}"
-STATUS_PUBLISHER="${STATUS_PUBLISHER:-/root/ops-tools/publish_ai_status.py}"
 export PATH="/root/.local/bin:${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 CLAUDE_MODEL="${CLAUDE_MODEL:-claude-opus-5-5}"
 REPORT_WRITER_MODEL="${REPORT_WRITER_MODEL:-claude-opus-5-5}"
@@ -38,36 +37,9 @@ REPLAY1_TMP=""
 RESP1_TMP=""
 REPLAY2_TMP=""
 RESP2_TMP=""
-STATS_TMP=""
 
 log() {
   printf '%s [claude_cycle_review] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG_FILE"
-}
-
-publish_claude_status() {
-  local state="$1"
-  local stats_file="${2:-}"
-  [[ -f "$STATUS_PUBLISHER" ]] || return 0
-  local cmd=(
-    python3 "$STATUS_PUBLISHER"
-    --mode claude
-    --compose-file "$COMPOSE_FILE"
-    --state "$state"
-    --review-model "$CLAUDE_MODEL"
-    --writer-model "$REPORT_WRITER_MODEL"
-    --auditor-model "$REPORT_AUDITOR_MODEL"
-  )
-  if [[ -n "$stats_file" && -f "$stats_file" ]]; then
-    cmd+=(--stats-file "$stats_file")
-  fi
-  "${cmd[@]}" >> "$LOG_FILE" 2>&1 || true
-}
-
-publish_gemini_status() {
-  [[ -f "$STATUS_PUBLISHER" ]] || return 0
-  python3 "$STATUS_PUBLISHER" \
-    --mode gemini \
-    --compose-file "$COMPOSE_FILE" >> "$LOG_FILE" 2>&1 || true
 }
 
 release_active_report_claims() {
@@ -85,7 +57,7 @@ cleanup() {
   release_active_report_claims
   for f in "$EXPORT_TMP" "$RESP_TMP" "$REPORT_EXP_TMP" "$REPORT_RESP_TMP" \
            "$SYNTH_TMP" "$CAND_TMP" \
-           "$REPLAY1_TMP" "$RESP1_TMP" "$REPLAY2_TMP" "$RESP2_TMP" "$STATS_TMP"; do
+           "$REPLAY1_TMP" "$RESP1_TMP" "$REPLAY2_TMP" "$RESP2_TMP"; do
     [[ -n "$f" && -f "$f" ]] && rm -f "$f"
   done
 }
@@ -161,8 +133,6 @@ print(",".join(ids))
     log "report step=$step exported $rcount task(s) ids=$batch_ids"
 
     local rc=0
-    STATS_TMP=$(mktemp /tmp/claude_stats.XXXXXX.json)
-    publish_claude_status "running"
     set +e
     python3 "$HELPER" \
       --parallel "$PARALLEL" \
@@ -170,15 +140,9 @@ print(",".join(ids))
       --model "$REPORT_WRITER_MODEL" \
       --auditor-model "$REPORT_AUDITOR_MODEL" \
       --claude-bin "$CLAUDE_BIN" \
-      --stats-file "$STATS_TMP" \
       < "$REPORT_EXP_TMP" > "$REPORT_RESP_TMP" 2>> "$LOG_FILE"
     rc=$?
     set -e
-    if (( rc == 75 )); then
-      publish_claude_status "rate_limited" "$STATS_TMP"
-    else
-      publish_claude_status "running" "$STATS_TMP"
-    fi
 
     if [[ -s "$REPORT_RESP_TMP" ]]; then
       if rep_out=$(docker compose -f "$COMPOSE_FILE" exec -T api \
@@ -336,7 +300,6 @@ run_lessons_step() {
 log "started compose=$COMPOSE_FILE batch=$EXPORT_BATCH parallel=$PARALLEL timeout=${CALL_TIMEOUT}s model=$CLAUDE_MODEL"
 
 while (( STOP == 0 )); do
-  publish_gemini_status
   EXPORT_TMP=$(mktemp /tmp/claude_cycle_export.XXXXXX.jsonl)
   RESP_TMP=$(mktemp /tmp/claude_cycle_resp.XXXXXX.jsonl)
 
@@ -374,7 +337,6 @@ while (( STOP == 0 )); do
     if (( REPORT_WORK_DONE == 1 )); then
       continue
     fi
-    publish_claude_status "sleeping"
     log "no eligible cycles; sleeping ${IDLE_SLEEP}s"
     sleep_interruptible "$IDLE_SLEEP"
     continue
@@ -383,23 +345,15 @@ while (( STOP == 0 )); do
   count=$(wc -l < "$EXPORT_TMP")
   log "exported $count cycle prompt(s)"
 
-  STATS_TMP=$(mktemp /tmp/claude_stats.XXXXXX.json)
-  publish_claude_status "running"
   set +e
   python3 "$HELPER" \
     --parallel "$PARALLEL" \
     --timeout "$CALL_TIMEOUT" \
     --model "$CLAUDE_MODEL" \
     --claude-bin "$CLAUDE_BIN" \
-    --stats-file "$STATS_TMP" \
     < "$EXPORT_TMP" > "$RESP_TMP" 2>> "$LOG_FILE"
   helper_rc=$?
   set -e
-  if (( helper_rc == 75 )); then
-    publish_claude_status "rate_limited" "$STATS_TMP"
-  else
-    publish_claude_status "sleeping" "$STATS_TMP"
-  fi
 
   if [[ -s "$RESP_TMP" ]]; then
     if apply_out=$(docker compose -f "$COMPOSE_FILE" exec -T api \
@@ -425,5 +379,4 @@ while (( STOP == 0 )); do
   fi
 done
 
-publish_claude_status "stopped"
 log "stopped cleanly"
