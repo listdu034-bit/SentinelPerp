@@ -1939,6 +1939,126 @@ async def submit_report_feedback(
     }
 
 
+async def release_report_claims(
+    db: Any,
+    cycle_ids: Sequence[int] | None = None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Release running/claimed report rows back to pending (or written) safely.
+
+    Leaves attempts, rewrite_count, pack, and audit untouched.
+    """
+    now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    target_ids = [int(cid) for cid in cycle_ids] if cycle_ids else None
+    async with _acquire(db) as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+            rows = await conn.fetch(
+                """
+                UPDATE library_cycle_reports
+                SET status = CASE
+                        WHEN status = 'running' THEN 'pending'
+                        ELSE status
+                    END,
+                    claimed_until = NULL,
+                    updated_at = $2
+                WHERE ($1::bigint[] IS NULL OR cycle_id = ANY($1::bigint[]))
+                  AND (status = 'running' OR claimed_until IS NOT NULL)
+                RETURNING cycle_id, status
+                """,
+                target_ids,
+                now_utc,
+            )
+    released = [int(r["cycle_id"]) for r in rows]
+    return {
+        "released": len(released),
+        "cycle_ids": released,
+    }
+
+
+async def diagnose_unexported_cycles(
+    db: Any,
+    cycle_ids: Sequence[int],
+    *,
+    only_incomplete: bool = False,
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Explain why targeted cycle IDs were not exported (for stderr logging)."""
+    if not cycle_ids:
+        return []
+    now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    ids = [int(cid) for cid in cycle_ids]
+    async with _acquire(db) as conn:
+        rows = await conn.fetch(
+            """
+            SELECT
+                req.cid AS cycle_id,
+                c.id IS NOT NULL AS cycle_exists,
+                c.status AS cycle_status,
+                c.end_at,
+                c.end_reason,
+                EXISTS (
+                    SELECT 1 FROM library_cycle_reviews rev
+                    WHERE rev.cycle_id = c.id
+                      AND rev.applied IS TRUE
+                      AND (
+                          rev.verdict IN ('keep', 'adjust')
+                          OR (
+                              rev.verdict = 'merge_next'
+                              AND (rev.new_bounds->>'end_at') IS NOT NULL
+                          )
+                      )
+                ) AS is_reviewed,
+                r.status AS report_status,
+                r.attempts,
+                r.claimed_until,
+                r.next_at,
+                r.last_cycle_status
+            FROM unnest($1::bigint[]) AS req(cid)
+            LEFT JOIN library_cycles c ON c.id = req.cid
+            LEFT JOIN library_cycle_reports r ON r.cycle_id = req.cid
+            """,
+            ids,
+        )
+
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        cid = int(r["cycle_id"])
+        if not r["cycle_exists"]:
+            reason = "not_found"
+        elif r["cycle_status"] != "complete" or r["end_at"] is None:
+            reason = f"not_complete(status={r['cycle_status']})"
+        elif (r["end_reason"] or "") == "unverified":
+            reason = "unverified"
+        elif not r["is_reviewed"]:
+            reason = "unreviewed"
+        elif r["claimed_until"] is not None and r["claimed_until"] > now_utc:
+            until_s = r["claimed_until"].astimezone(timezone.utc).isoformat()
+            reason = f"claimed(status={r['report_status']},until={until_s})"
+        elif r["report_status"] == "failed":
+            reason = f"attempts_exhausted(attempts={r['attempts']})"
+        elif (
+            r["next_at"] is not None
+            and r["next_at"] > now_utc
+            and r["last_cycle_status"] != "open"
+        ):
+            nxt_s = r["next_at"].astimezone(timezone.utc).isoformat()
+            reason = f"next_at_future(next_at={nxt_s})"
+        elif (
+            only_incomplete
+            and r["report_status"] in ("passed", "flagged")
+            and r["last_cycle_status"] != "open"
+        ):
+            reason = f"already_done(status={r['report_status']})"
+        elif r["report_status"] == "running":
+            reason = "running_unclaimed"
+        else:
+            reason = f"skipped(report_status={r['report_status']})"
+        out.append({"cycle_id": cid, "reason": reason})
+    return out
+
+
 def parse_cycle_ids(raw: str | None) -> list[int] | None:
     if raw is None:
         return None
@@ -1992,6 +2112,11 @@ def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="read JSONL writer/auditor responses from stdin, lint, and apply",
     )
+    parser.add_argument(
+        "--release-claims",
+        action="store_true",
+        help="release claimed/running report rows (scoped by --cycle-ids) to pending",
+    )
     return parser.parse_args(argv)
 
 
@@ -2008,6 +2133,10 @@ async def main(argv: Sequence[str] | None = None) -> int:
         },
     )
     try:
+        if args.release_claims:
+            res = await release_report_claims(pool, cycle_ids=target_ids)
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+            return 0
         if args.report_export is not None:
             tasks = await export_report_tasks(
                 pool,
@@ -2016,6 +2145,18 @@ async def main(argv: Sequence[str] | None = None) -> int:
                 stage=args.stage,
                 only_incomplete=args.pending_only,
             )
+            exported_ids = {int(t["cycle_id"]) for t in tasks}
+            if target_ids:
+                missing_ids = [cid for cid in target_ids if cid not in exported_ids]
+                if missing_ids:
+                    reasons = await diagnose_unexported_cycles(
+                        pool, missing_ids, only_incomplete=args.pending_only
+                    )
+                    summary = ", ".join(
+                        f"{d['cycle_id']}={d['reason']}" for d in reasons
+                    )
+                    sys.stderr.write(f"[cycle_reports] unexported: {summary}\n")
+                    sys.stderr.flush()
             for task in tasks:
                 print(json.dumps(task, ensure_ascii=False))
             return 0
