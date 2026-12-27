@@ -41,9 +41,10 @@ BREADTH_EXCLUDED_MAJORS = frozenset({"BTC-USDT-SWAP", "ETH-USDT-SWAP"})
 SIGNAL_LOOKBACK = timedelta(days=7)
 SIGNAL_TAG_LOOKBACK = timedelta(hours=24)
 SIGNAL_MAX_ROWS = 30
-SIGNAL_RULE_LABELS: Mapping[str, tuple[Literal["R1", "R2"], str]] = {
+SIGNAL_RULE_LABELS: Mapping[str, tuple[Literal["R1", "R2", "R3"], str]] = {
     "A": ("R1", "R1 做多进场"),
     "B": ("R2", "R2 做多离场"),
+    "C": ("R3", "R3 溢价转空"),
 }
 
 CANDLES_ONLY_MODES_SQL = """
@@ -65,13 +66,15 @@ LIMIT 1
 RECENT_SIGNALS_SQL = """
 SELECT id, signal, signal_group, side, symbol, t,
        coalesce(entry_price, price_c) AS trigger_price,
-       paired_entry_price, paired_exit_reason, paired_done_at
+       paired_entry_price, paired_exit_reason, paired_done_at,
+       snapshot
 FROM shadow_signal_events
 WHERE t >= $1::timestamptz
   AND t <= $2::timestamptz
   AND (
       (signal = 'A' AND signal_group = 'short_keg' AND side = 1)
       OR (signal = 'B' AND signal_group = 'crowded')
+      OR (signal = 'C' AND signal_group = 'premium_flip' AND side = 1)
   )
 ORDER BY t DESC, id DESC
 LIMIT 200
@@ -269,7 +272,7 @@ class Stats(BaseModel):
 
 class SignalRecord(BaseModel):
     id: int
-    rule: Literal["R1", "R2"]
+    rule: Literal["R1", "R2", "R3"]
     rule_label: str
     symbol: str
     triggered_at: datetime
@@ -281,6 +284,7 @@ class SignalRecord(BaseModel):
     hours_elapsed: float
     paper_status: Literal["open", "closed", "pending"] | None = None
     paper_exit_reason: str | None = None
+    version_a: bool | None = None
 
 
 class SlowSnapshot(BaseModel):
@@ -291,6 +295,7 @@ class SlowSnapshot(BaseModel):
     open_cycle_stages: dict[str, str] = {}
     r1_symbols_24h: list[str] = []
     r2_symbols_24h: list[str] = []
+    r3_symbols_24h: list[str] = []
     signals: list[SignalRecord] = []
 
 
@@ -481,8 +486,9 @@ def build_coin_tags(
     open_cycle_stages: Mapping[str, str],
     r1_symbols_24h: set[str] | frozenset[str],
     r2_symbols_24h: set[str] | frozenset[str],
+    r3_symbols_24h: set[str] | frozenset[str] = frozenset(),
 ) -> list[str]:
-    """Assemble state tags for one coin: cycle:<stage>, r1, r2."""
+    """Assemble state tags for one coin: cycle:<stage>, r1, r2, r3."""
     tags: list[str] = []
     stage = open_cycle_stages.get(symbol)
     if stage:
@@ -491,7 +497,23 @@ def build_coin_tags(
         tags.append("r1")
     if symbol in r2_symbols_24h:
         tags.append("r2")
+    if symbol in r3_symbols_24h:
+        tags.append("r3")
     return tags
+
+
+def _snapshot_version_a(raw: Any) -> bool | None:
+    if isinstance(raw, Mapping):
+        val = raw.get("version_a")
+        return bool(val) if isinstance(val, bool) else None
+    if isinstance(raw, str) and raw.strip():
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            return None
+        if isinstance(doc, Mapping) and isinstance(doc.get("version_a"), bool):
+            return bool(doc["version_a"])
+    return None
 
 
 def build_signal_records(
@@ -499,7 +521,7 @@ def build_signal_records(
     stats_by_id: Mapping[int, Mapping[str, Any]],
     now: datetime,
 ) -> list[SignalRecord]:
-    """Format recent R1/R2 trigger rows with live since-trigger price performance."""
+    """Format recent R1/R2/R3 trigger rows with live since-trigger performance."""
     records: list[SignalRecord] = []
     for row in signal_rows[:SIGNAL_MAX_ROWS]:
         sig_code = str(row["signal"])
@@ -534,6 +556,7 @@ def build_signal_records(
                 paper_exit_reason = str(raw_reason) if raw_reason else None
             elif row.get("paired_entry_price") is not None:
                 paper_status = "open"
+        version_a = _snapshot_version_a(row.get("snapshot")) if rule == "R3" else None
 
         records.append(
             SignalRecord(
@@ -550,6 +573,7 @@ def build_signal_records(
                 hours_elapsed=hours_elapsed,
                 paper_status=paper_status,
                 paper_exit_reason=paper_exit_reason,
+                version_a=version_a,
             )
         )
     return records
@@ -680,6 +704,13 @@ async def _read_slow_snapshot(
             if r["t"] >= tag_cutoff and str(r["signal"]) == "B"
         }
     )
+    r3_syms_24h = sorted(
+        {
+            str(r["symbol"])
+            for r in signal_rows
+            if r["t"] >= tag_cutoff and str(r["signal"]) == "C"
+        }
+    )
     signals = build_signal_records([dict(r) for r in signal_rows], stats_by_id, now)
 
     snapshot = SlowSnapshot(
@@ -693,6 +724,7 @@ async def _read_slow_snapshot(
         open_cycle_stages=open_cycle_stages,
         r1_symbols_24h=r1_syms_24h,
         r2_symbols_24h=r2_syms_24h,
+        r3_symbols_24h=r3_syms_24h,
         signals=signals,
     )
     if redis is not None:
@@ -726,6 +758,7 @@ async def read_desk(db, redis, now, *, venue: Literal["okx", "binance"] = "okx")
     hourly_ctx = slow.hourly_ctx
     r1_set = frozenset(slow.r1_symbols_24h)
     r2_set = frozenset(slow.r2_symbols_24h)
+    r3_set = frozenset(slow.r3_symbols_24h)
     stars = [
         _build_coin(
             sym,
@@ -736,6 +769,7 @@ async def read_desk(db, redis, now, *, venue: Literal["okx", "binance"] = "okx")
                 open_cycle_stages=slow.open_cycle_stages,
                 r1_symbols_24h=r1_set,
                 r2_symbols_24h=r2_set,
+                r3_symbols_24h=r3_set,
             ),
         )
         for sym in stats
@@ -763,6 +797,7 @@ async def read_desk(db, redis, now, *, venue: Literal["okx", "binance"] = "okx")
                 open_cycle_stages=slow.open_cycle_stages,
                 r1_symbols_24h=r1_set,
                 r2_symbols_24h=r2_set,
+                r3_symbols_24h=r3_set,
             ),
         )
         for sym in sorted(extra_syms)

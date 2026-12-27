@@ -16,6 +16,7 @@
   --dn-amber: #FFB020;
   --dn-yellow: #FFD23F;
   --dn-violet: #B794F6;
+  --dn-sky: #38BDF8;
   --dn-mono: 'JetBrains Mono', ui-monospace, monospace;
   --dn-sans: Inter, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
   background: var(--dn-bg);
@@ -834,6 +835,11 @@
   border-color: rgba(255, 176, 32, .45);
   background: rgba(255, 176, 32, .12);
 }
+.dn-tag-chip.is-r3 {
+  color: var(--dn-sky);
+  border-color: rgba(56, 189, 248, .48);
+  background: rgba(56, 189, 248, .12);
+}
 .dn-tag-chip.is-cycle {
   color: var(--dn-violet);
   border-color: rgba(183, 148, 246, .45);
@@ -1332,6 +1338,37 @@
   color: var(--dn-amber);
   border-color: rgba(255, 176, 32, .45);
   background: rgba(255, 176, 32, .1);
+}
+.dn-sig-rule.is-r3 {
+  color: var(--dn-sky);
+  border-color: rgba(56, 189, 248, .48);
+  background: rgba(56, 189, 248, .1);
+}
+.dn-sig-sym-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.dn-sig-ver {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 4px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  font: 600 9.5px/1.2 var(--dn-sans);
+  white-space: nowrap;
+}
+.dn-sig-ver.is-a {
+  color: var(--dn-sky);
+  border-color: rgba(56, 189, 248, .45);
+  background: rgba(56, 189, 248, .12);
+}
+.dn-sig-ver.is-b {
+  color: var(--dn-secondary);
+  border-color: rgba(140, 160, 179, .38);
+  background: rgba(140, 160, 179, .08);
 }
 .dn-sig-sym {
   color: var(--dn-strong);

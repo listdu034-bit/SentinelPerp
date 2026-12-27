@@ -121,6 +121,15 @@ SEED_DAYS = 32
 MAX_STOP_LOOKBACK = 7 * DAY
 DEFAULT_OUTCOME_BATCH = 50
 
+R3_LOOKBACK_BARS = 24  # bars i-23..i (last 6h)
+R3_MIN_LOW_LAG_BARS = 4  # i - j >= 4 (low at least 1h before)
+R3_UP_THRESHOLD = 0.10
+R3_ACCCH_THRESHOLD = -0.15
+R3_OICH_THRESHOLD = 0.03
+R3_FFILL_BARS = 4
+R3_COOLDOWN_BARS = 96  # 24h = 96 15m bars
+R3_VERSION_A_VOL24_USD = 2_000_000.0
+
 _TRADE_VALID = frozenset({"VALID", "ZERO"})
 _LIQ_VALID = frozenset({"OBSERVED", "NONE_OBSERVED", "VALID"})
 _OBI_VALID = frozenset({"VALID", "ZERO"})
@@ -148,7 +157,7 @@ WHERE time >= $1::timestamptz
 
 UPSERT_BARS15_SQL = """
 INSERT INTO shadow_bars15 (
-    symbol, tb, c, h, l, vol_usd, acc, frh, oic, valid_mins
+    symbol, tb, c, h, l, vol_usd, acc, frh, oic, fr, basis, valid_mins
 )
 SELECT
     symbol,
@@ -179,6 +188,14 @@ SELECT
               AND oi_usd IS NOT NULL AND oi_usd > 0
               AND price_close IS NOT NULL AND price_close > 0
         ))[1] AS oic,
+    (array_agg(funding_rate ORDER BY time DESC)
+        FILTER (
+            WHERE funding_status = 'VALID' AND funding_rate IS NOT NULL
+        ))[1] AS fr,
+    (array_agg(basis_mark_index_bps ORDER BY time DESC)
+        FILTER (
+            WHERE basis_status = 'VALID' AND basis_mark_index_bps IS NOT NULL
+        ))[1] AS basis,
     count(*)::smallint AS valid_mins
 FROM (
     SELECT
@@ -200,7 +217,9 @@ FROM (
         funding_status,
         funding_interval_hours,
         oi_usd,
-        oi_status
+        oi_status,
+        basis_mark_index_bps,
+        basis_status
     FROM market_features_1m
     WHERE is_final IS TRUE
       AND symbol = ANY($1::text[])
@@ -216,7 +235,45 @@ SET c = EXCLUDED.c,
     acc = EXCLUDED.acc,
     frh = EXCLUDED.frh,
     oic = EXCLUDED.oic,
+    fr = EXCLUDED.fr,
+    basis = EXCLUDED.basis,
     valid_mins = EXCLUDED.valid_mins
+"""
+
+R3_WINDOW_BARS15_SQL = """
+SELECT symbol, tb, c, l, vol_usd, acc, frh, oic, fr, basis
+FROM shadow_bars15
+WHERE symbol = ANY($1::text[])
+  AND tb >= $2::timestamptz
+  AND tb <= $3::timestamptz
+ORDER BY symbol, tb ASC
+"""
+
+R3_COOLDOWN_LOAD_SQL = """
+SELECT symbol, last_breakout_tb
+FROM shadow_r3_cooldown
+WHERE symbol = ANY($1::text[])
+  AND last_breakout_tb > $2::timestamptz
+"""
+
+R3_COOLDOWN_UPSERT_SQL = """
+INSERT INTO shadow_r3_cooldown (symbol, last_breakout_tb)
+VALUES ($1, $2::timestamptz)
+ON CONFLICT (symbol) DO UPDATE
+SET last_breakout_tb = GREATEST(
+    shadow_r3_cooldown.last_breakout_tb,
+    EXCLUDED.last_breakout_tb
+)
+"""
+
+R3_VOL24_SQL = """
+SELECT symbol,
+       coalesce(sum(vol_usd), 0.0) AS vol24
+FROM shadow_bars15
+WHERE symbol = ANY($1::text[])
+  AND tb > $2::timestamptz - INTERVAL '24 hours'
+  AND tb <= $2::timestamptz
+GROUP BY symbol
 """
 
 C_7D_SQL = """
@@ -765,6 +822,150 @@ def detect_signal_a_edges(
         if cur_hit and not prev_hit:
             sides.append(side)
     return sides
+
+
+def evaluate_r3_premium_flip_bar(
+    bars: Sequence[Mapping[str, Any]],
+    *,
+    target_tb: datetime,
+    last_breakout_tb: datetime | None = None,
+) -> tuple[dict[str, Any] | None, datetime | None]:
+    """Evaluate frozen R3 rule on finished 15m bar ``target_tb`` (causal, doc 84).
+
+    Returns ``(trigger_or_None, next_last_breakout_tb)``.
+    Cooldown advances ``last_breakout_tb`` as soon as the up/low test passes
+    (before acc/oi/funding/basis checks), matching ``s8_proto.py`` exactly.
+    """
+    tb_i = floor_15m(target_tb)
+    prev_last = floor_15m(last_breakout_tb) if last_breakout_tb is not None else None
+    if prev_last is not None and tb_i - prev_last < R3_COOLDOWN_BARS * BAR15:
+        return None, prev_last
+
+    grid_len = R3_LOOKBACK_BARS + R3_FFILL_BARS
+    grid_start = tb_i - (grid_len - 1) * BAR15
+    grid = [grid_start + k * BAR15 for k in range(grid_len)]
+    by_tb = {floor_15m(r["tb"]): r for r in bars}
+
+    raw_l: list[float | None] = []
+    raw_c: list[float | None] = []
+    raw_acc: list[float | None] = []
+    raw_oic: list[float | None] = []
+    for ts in grid:
+        r = by_tb.get(ts)
+        if r is None:
+            raw_l.append(None)
+            raw_c.append(None)
+            raw_acc.append(None)
+            raw_oic.append(None)
+            continue
+        raw_l.append(_finite_pos(r.get("l")))
+        raw_c.append(_finite_pos(r.get("c")))
+        raw_acc.append(_finite_pos(r.get("acc")))
+        raw_oic.append(_finite_pos(r.get("oic")))
+
+    i = grid_len - 1
+    close_i = raw_c[i]
+    if close_i is None:
+        return None, prev_last
+
+    win_start = i - R3_LOOKBACK_BARS + 1
+    j: int | None = None
+    low_j: float | None = None
+    for k in range(win_start, i + 1):
+        lv = raw_l[k]
+        if lv is not None and (low_j is None or lv < low_j):
+            low_j = lv
+            j = k
+    if j is None or low_j is None or i - j < R3_MIN_LOW_LAG_BARS:
+        return None, prev_last
+
+    up = close_i / low_j - 1.0
+    if up < R3_UP_THRESHOLD:
+        return None, prev_last
+
+    # Cooldown latches on up/low breakout BEFORE acc/oi/funding/basis checks.
+    next_last = tb_i
+
+    acc_ff = ffill_values(raw_acc, R3_FFILL_BARS)
+    oic_ff = ffill_values(raw_oic, R3_FFILL_BARS)
+    acc_j, acc_i = acc_ff[j], acc_ff[i]
+    oic_j, oic_i = oic_ff[j], oic_ff[i]
+    if (
+        acc_j is None
+        or acc_i is None
+        or acc_j <= 0.0
+        or acc_i <= 0.0
+        or oic_j is None
+        or oic_i is None
+        or oic_j <= 0.0
+        or oic_i <= 0.0
+    ):
+        return None, next_last
+
+    accch = acc_i / acc_j - 1.0
+    oich = oic_i / oic_j - 1.0
+    if accch > R3_ACCCH_THRESHOLD or oich < R3_OICH_THRESHOLD:
+        return None, next_last
+
+    row_i = by_tb.get(tb_i)
+    fr_i = _finite(row_i.get("fr")) if row_i is not None else None
+    basis_i = _finite(row_i.get("basis")) if row_i is not None else None
+    if fr_i is None or fr_i <= 0.0 or basis_i is None or basis_i <= 0.0:
+        return None, next_last
+
+    frh_i = _finite(row_i.get("frh")) if row_i is not None else None
+    return (
+        {
+            "bar_tb": tb_i,
+            "t": tb_i + BAR15,
+            "low_time": grid[j],
+            "low_price": low_j,
+            "close": close_i,
+            "up": up,
+            "acc": acc_i,
+            "accch": accch,
+            "oic": oic_i,
+            "oich": oich,
+            "funding": fr_i,
+            "frh": frh_i,
+            "basis": basis_i,
+        },
+        next_last,
+    )
+
+
+def scan_r3_premium_flip_series(
+    bars: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Chronologically scan 15m bars for R3 triggers (causal, with vol24/version_a)."""
+    ordered = sorted(bars, key=lambda r: floor_15m(r["tb"]))
+    if not ordered:
+        return []
+    by_tb = {floor_15m(r["tb"]): r for r in ordered}
+    sorted_tbs = sorted(by_tb)
+    last_breakout_tb: datetime | None = None
+    triggers: list[dict[str, Any]] = []
+
+    for tb_i in sorted_tbs:
+        lo_win = tb_i - (R3_LOOKBACK_BARS + R3_FFILL_BARS - 1) * BAR15
+        win_bars = [by_tb[ts] for ts in sorted_tbs if lo_win <= ts <= tb_i]
+        trig, last_breakout_tb = evaluate_r3_premium_flip_bar(
+            win_bars,
+            target_tb=tb_i,
+            last_breakout_tb=last_breakout_tb,
+        )
+        if trig is None:
+            continue
+        vol_lo = tb_i - R3_COOLDOWN_BARS * BAR15
+        vol24 = sum(
+            _finite(by_tb[ts].get("vol_usd")) or 0.0
+            for ts in sorted_tbs
+            if vol_lo < ts <= tb_i
+        )
+        trig["vol24"] = float(vol24)
+        trig["version_a"] = bool(vol24 >= R3_VERSION_A_VOL24_USD)
+        triggers.append(trig)
+    return triggers
 
 
 def extract_1m_grid(
@@ -1921,12 +2122,117 @@ async def run_paired_trades_pass(
 _C7D_CACHE: dict[datetime, tuple[tuple[str, ...], dict[str, float]]] = {}
 _STATE_CACHE: dict[datetime, dict[str, dict[str, Any] | None]] = {}
 _STATE_CACHE_MAX_MARKS = 2
+_R3_LAST_EVAL_TB: datetime | None = None
 
 
 def clear_state_cache() -> None:
-    """Clear the per-mark 7d-close and state caches (for tests or forced reloads)."""
+    """Clear the per-mark 7d-close, state, and R3 eval caches."""
+    global _R3_LAST_EVAL_TB
     _C7D_CACHE.clear()
     _STATE_CACHE.clear()
+    _R3_LAST_EVAL_TB = None
+
+
+async def run_r3_premium_flip_pass(
+    conn: Any,
+    symbols: Sequence[str],
+    tb_now: datetime,
+    *,
+    force: bool = False,
+) -> int:
+    """Evaluate frozen R3 rule on finished 15m bar ``tb_now`` for altcoin universe."""
+    global _R3_LAST_EVAL_TB
+    if not symbols:
+        return 0
+    tb_utc = floor_15m(tb_now)
+    if not force and _R3_LAST_EVAL_TB == tb_utc:
+        return 0
+
+    sym_list = list(symbols)
+    win_lo = tb_utc - (R3_LOOKBACK_BARS + R3_FFILL_BARS - 1) * BAR15
+    cd_lo = tb_utc - R3_COOLDOWN_BARS * BAR15
+
+    async with conn.transaction(readonly=True):
+        await conn.execute("SET LOCAL statement_timeout = '10s'")
+        bar_rows = await conn.fetch(R3_WINDOW_BARS15_SQL, sym_list, win_lo, tb_utc)
+        cd_rows = await conn.fetch(R3_COOLDOWN_LOAD_SQL, sym_list, cd_lo)
+
+    bars_by_sym: dict[str, list[dict[str, Any]]] = {}
+    for r in bar_rows:
+        bars_by_sym.setdefault(str(r["symbol"]), []).append(dict(r))
+    cooldown_by_sym = {
+        str(r["symbol"]): floor_15m(r["last_breakout_tb"]) for r in cd_rows
+    }
+
+    cooldown_updates: list[tuple[str, datetime]] = []
+    triggers: list[tuple[str, dict[str, Any]]] = []
+    for sym in sym_list:
+        sym_bars = bars_by_sym.get(sym)
+        if not sym_bars:
+            continue
+        prev_cd = cooldown_by_sym.get(sym)
+        trig, next_cd = evaluate_r3_premium_flip_bar(
+            sym_bars,
+            target_tb=tb_utc,
+            last_breakout_tb=prev_cd,
+        )
+        if next_cd is not None and next_cd != prev_cd:
+            cooldown_updates.append((sym, next_cd))
+        if trig is not None:
+            triggers.append((sym, trig))
+
+    if cooldown_updates:
+        await conn.executemany(R3_COOLDOWN_UPSERT_SQL, cooldown_updates)
+
+    inserted = 0
+    if triggers:
+        trig_syms = [sym for sym, _ in triggers]
+        async with conn.transaction(readonly=True):
+            await conn.execute("SET LOCAL statement_timeout = '5s'")
+            vol_rows = await conn.fetch(R3_VOL24_SQL, trig_syms, tb_utc)
+        vol24_by_sym = {str(r["symbol"]): _finite(r["vol24"]) or 0.0 for r in vol_rows}
+        for sym, trig in triggers:
+            vol24 = float(vol24_by_sym.get(sym, 0.0))
+            version_a = bool(vol24 >= R3_VERSION_A_VOL24_USD)
+            snap = {
+                "bar_tb": trig["bar_tb"].isoformat(),
+                "up": trig["up"],
+                "accch": trig["accch"],
+                "oich": trig["oich"],
+                "funding": trig["funding"],
+                "basis": trig["basis"],
+                "vol24": vol24,
+                "version_a": version_a,
+                "low_time": trig["low_time"].isoformat(),
+                "low_price": trig["low_price"],
+                "close": trig["close"],
+            }
+            ev_id = await conn.fetchval(
+                INSERT_EVENT_SQL,
+                "C",
+                "premium_flip",
+                1,
+                sym,
+                trig["t"],
+                trig["close"],
+                None,
+                False,
+                False,
+                None,
+                trig["frh"],
+                trig["acc"],
+                None,
+                trig["oich"],
+                None,
+                None,
+                None,
+                json.dumps(snap, allow_nan=False),
+            )
+            if ev_id is not None:
+                inserted += 1
+
+    _R3_LAST_EVAL_TB = tb_utc
+    return inserted
 
 
 def find_candidate_symbols(
@@ -2117,6 +2423,7 @@ async def run_shadow_signals_tick(
                 "bars15_chunks": 0,
                 "signal_a_inserted": 0,
                 "signal_b_inserted": 0,
+                "signal_c_inserted": 0,
                 "outcomes_filled": 0,
                 "paired_closed": 0,
                 "state_candidates": 0,
@@ -2135,6 +2442,7 @@ async def run_shadow_signals_tick(
                         "bars15_chunks": 0,
                         "signal_a_inserted": 0,
                         "signal_b_inserted": 0,
+                        "signal_c_inserted": 0,
                         "outcomes_filled": 0,
                         "paired_closed": 0,
                         "state_candidates": 0,
@@ -2154,6 +2462,7 @@ async def run_shadow_signals_tick(
                         "bars15_chunks": 0,
                         "signal_a_inserted": 0,
                         "signal_b_inserted": 0,
+                        "signal_c_inserted": 0,
                         "outcomes_filled": 0,
                         "paired_closed": 0,
                         "state_candidates": 0,
@@ -2407,6 +2716,13 @@ async def run_shadow_signals_tick(
                         else:
                             signal_b_inserted += 1
 
+                signal_c_inserted = await run_r3_premium_flip_pass(
+                    conn,
+                    symbols,
+                    tb_now,
+                    force=bars15_chunks > 0,
+                )
+
                 outcomes_filled = await run_outcomes_pass(
                     conn,
                     latest_final_utc,
@@ -2427,6 +2743,7 @@ async def run_shadow_signals_tick(
                     "bars15_chunks": bars15_chunks,
                     "signal_a_inserted": signal_a_inserted,
                     "signal_b_inserted": signal_b_inserted,
+                    "signal_c_inserted": signal_c_inserted,
                     "outcomes_filled": outcomes_filled,
                     "paired_closed": paired_closed,
                     "state_candidates": len(candidates),
