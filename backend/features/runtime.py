@@ -850,7 +850,12 @@ class M2Runtime:
         task = asyncio.current_task()
         self.running.add(task)
         try:
-            summary = await run_shadow_signals_tick(self.pool)
+            summary = await run_shadow_signals_tick(
+                self.pool,
+                r1_paper_enabled=bool(
+                    getattr(self.settings, "shadow_r1_paper_enabled", False)
+                ),
+            )
             if (
                 summary.get("signal_a_inserted")
                 or summary.get("signal_b_inserted")

@@ -534,8 +534,6 @@ def build_signal_records(
                 paper_exit_reason = str(raw_reason) if raw_reason else None
             elif row.get("paired_entry_price") is not None:
                 paper_status = "open"
-            else:
-                paper_status = "pending"
 
         records.append(
             SignalRecord(

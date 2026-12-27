@@ -232,13 +232,34 @@ def test_market_breadth_tags_and_signal_records():
             "paired_exit_reason": "r2_exit",
             "paired_done_at": NOW - timedelta(hours=4),
         },
+        {
+            "id": 104,
+            "signal": "A",
+            "symbol": "UP3-USDT-SWAP",
+            "t": NOW - timedelta(hours=2),
+            "trigger_price": 5.0,
+            "paired_entry_price": None,
+            "paired_exit_reason": None,
+            "paired_done_at": None,
+        },
+        {
+            "id": 105,
+            "signal": "A",
+            "symbol": "UP4-USDT-SWAP",
+            "t": NOW - timedelta(hours=8),
+            "trigger_price": 3.0,
+            "paired_entry_price": 3.05,
+            "paired_exit_reason": "stopped_by_user",
+            "paired_done_at": NOW - timedelta(hours=1),
+        },
     ]
     stats_by_id = {
         101: {"latest_price": 1.25, "max_high": 1.40, "min_low": 0.95},
         102: {"latest_price": 1.80, "max_high": 2.10, "min_low": 1.70},
+        104: {"latest_price": 5.50, "max_high": 5.80, "min_low": 4.90},
     }
     recs = desk.build_signal_records(sig_rows, stats_by_id, NOW)
-    assert len(recs) == 3
+    assert len(recs) == 5
     assert recs[0].rule == "R1"
     assert recs[0].rule_label == "R1 做多进场"
     assert recs[0].now_pct == pytest.approx(0.25)
@@ -258,6 +279,17 @@ def test_market_breadth_tags_and_signal_records():
     assert recs[2].paper_status == "closed"
     assert recs[2].paper_exit_reason == "r2_exit"
     assert recs[2].now_pct is None
+
+    # R1 without paper trade has no paper_status (not "pending"), keeps live stats
+    assert recs[3].rule == "R1"
+    assert recs[3].paper_status is None
+    assert recs[3].paper_exit_reason is None
+    assert recs[3].now_pct == pytest.approx(0.10)
+
+    # R1 stopped by user keeps closed status + stopped_by_user exit reason
+    assert recs[4].rule == "R1"
+    assert recs[4].paper_status == "closed"
+    assert recs[4].paper_exit_reason == "stopped_by_user"
 
     many = [
         {

@@ -118,6 +118,7 @@ SIGNAL_B_24H_MINS = 1440
 ENTRY_DELAY_MINS = 2
 
 SEED_DAYS = 32
+MAX_STOP_LOOKBACK = 7 * DAY
 DEFAULT_OUTCOME_BATCH = 50
 
 _TRADE_VALID = frozenset({"VALID", "ZERO"})
@@ -420,6 +421,19 @@ ORDER BY t ASC, id ASC
 LIMIT $2
 """
 
+PENDING_OPEN_PAIRED_SQL = """
+SELECT id, symbol, t, snapshot, paired_entry_price
+FROM shadow_signal_events
+WHERE signal = 'A'
+  AND signal_group = 'short_keg'
+  AND side = 1
+  AND paired_done_at IS NULL
+  AND paired_entry_price IS NOT NULL
+  AND t + INTERVAL '2 minutes' <= $1::timestamptz
+ORDER BY t ASC, id ASC
+LIMIT $2
+"""
+
 R2_TIMES_SQL = """
 SELECT symbol, t
 FROM shadow_signal_events
@@ -496,6 +510,7 @@ SET paired_entry_price = $2,
     paired_net = $9,
     paired_done_at = $10::timestamptz
 WHERE id = $1
+  AND paired_done_at IS NULL
 """
 
 UPDATE_PAIRED_ENTRY_SQL = """
@@ -1205,6 +1220,63 @@ def compute_paired_long_trade(
     return {"done": False, "paired_entry_price": entry}
 
 
+def compute_paired_stop_exit(
+    t: datetime,
+    entry_price: float,
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    latest_final: datetime,
+    default_interval_hours: int = 8,
+) -> dict[str, Any] | None:
+    """Close an open R1 paired paper trade at the latest finished 1m close."""
+    entry = _finite_pos(entry_price)
+    if entry is None:
+        return None
+    t_utc = _as_utc(t)
+    entry_t = t_utc + ENTRY_DELAY_MINS * MINUTE
+    latest_utc = _as_utc(latest_final)
+    if latest_utc < entry_t:
+        return None
+
+    rows_by_ts = {_as_utc(r["time"]): r for r in rows}
+    exit_t: datetime | None = None
+    exit_px: float | None = None
+    for back in range(FFILL_PRICE_MINS + 1):
+        cand_t = latest_utc - back * MINUTE
+        if cand_t < entry_t:
+            break
+        row = rows_by_ts.get(cand_t)
+        if row is not None:
+            c = _finite_pos(row.get("price_close"))
+            if c is not None:
+                exit_t = cand_t
+                exit_px = c
+                break
+    if exit_t is None or exit_px is None:
+        return None
+
+    ret = exit_px / entry - 1.0
+    carry, _ = compute_settlement_carry(
+        rows_by_ts,
+        entry_t,
+        exit_t,
+        side=1,
+        default_interval_hours=default_interval_hours,
+    )
+    hold_mins = max(0, int((exit_t - entry_t).total_seconds() // 60))
+    return {
+        "done": True,
+        "paired_entry_price": entry,
+        "paired_exit_at": exit_t,
+        "paired_exit_price": exit_px,
+        "paired_exit_reason": "stopped_by_user",
+        "paired_hold_minutes": hold_mins,
+        "paired_ret": ret,
+        "paired_carry": carry,
+        "paired_net": ret + carry - FEE_ROUND_TRIP,
+    }
+
+
 def simulate_long_trailing_stop(
     entry: float,
     entry_t: datetime,
@@ -1735,36 +1807,41 @@ async def run_paired_trades_pass(
     *,
     limit: int = DEFAULT_OUTCOME_BATCH,
     now: datetime | None = None,
+    r1_paper_enabled: bool = False,
 ) -> int:
-    """Evaluate open R1 paired paper-long trades (R2 exit / 15% trail / 72h)."""
+    """Evaluate open R1 paired paper trades (or close open trades when stopped)."""
     done_at = _as_utc(now) if now is not None else datetime.now(UTC)
     latest_utc = _as_utc(latest_final)
     async with conn.transaction(readonly=True):
         await conn.execute("SET LOCAL statement_timeout = '10s'")
-        pending = await conn.fetch(PENDING_PAIRED_SQL, latest_utc, limit)
+        pending = await conn.fetch(
+            PENDING_PAIRED_SQL if r1_paper_enabled else PENDING_OPEN_PAIRED_SQL,
+            latest_utc,
+            limit,
+        )
     if not pending:
         return 0
 
-    syms = sorted({str(r["symbol"]) for r in pending})
-    min_t = min(_as_utc(r["t"]) for r in pending)
-    max_hi = min(
-        latest_utc,
-        max(_as_utc(r["t"]) for r in pending)
-        + (ENTRY_DELAY_MINS + SIGNAL_B_HORIZON_MINS) * MINUTE,
-    )
-    async with conn.transaction(readonly=True):
-        await conn.execute("SET LOCAL statement_timeout = '5s'")
-        r2_rows = await conn.fetch(R2_TIMES_SQL, syms, min_t, max_hi)
     r2_by_sym: dict[str, list[datetime]] = {}
-    for r in r2_rows:
-        r2_by_sym.setdefault(str(r["symbol"]), []).append(_as_utc(r["t"]))
+    if r1_paper_enabled:
+        syms = sorted({str(r["symbol"]) for r in pending})
+        min_t = min(_as_utc(r["t"]) for r in pending)
+        max_hi = min(
+            latest_utc,
+            max(_as_utc(r["t"]) for r in pending)
+            + (ENTRY_DELAY_MINS + SIGNAL_B_HORIZON_MINS) * MINUTE,
+        )
+        async with conn.transaction(readonly=True):
+            await conn.execute("SET LOCAL statement_timeout = '5s'")
+            r2_rows = await conn.fetch(R2_TIMES_SQL, syms, min_t, max_hi)
+        for r in r2_rows:
+            r2_by_sym.setdefault(str(r["symbol"]), []).append(_as_utc(r["t"]))
 
     closed = 0
     for ev in pending:
         sym = str(ev["symbol"])
         ev_t = _as_utc(ev["t"])
         entry_t = ev_t + ENTRY_DELAY_MINS * MINUTE
-        hi = min(latest_utc, entry_t + (SIGNAL_B_HORIZON_MINS + 2) * MINUTE)
         snap = (
             json.loads(ev["snapshot"])
             if isinstance(ev["snapshot"], str)
@@ -1772,6 +1849,38 @@ async def run_paired_trades_pass(
         )
         default_iv = int((snap.get("at_t") or {}).get("funding_interval_hours") or 8)
 
+        if not r1_paper_enabled:
+            lo = max(entry_t, latest_utc - MAX_STOP_LOOKBACK)
+            hi = latest_utc
+            async with conn.transaction(readonly=True):
+                await conn.execute("SET LOCAL statement_timeout = '10s'")
+                m_rows = await conn.fetch(OUTCOME_1M_SQL, sym, lo, hi)
+            res = compute_paired_stop_exit(
+                ev_t,
+                ev["paired_entry_price"],
+                m_rows,
+                latest_final=latest_utc,
+                default_interval_hours=default_iv,
+            )
+            if res is None:
+                continue
+            await conn.execute(
+                UPDATE_PAIRED_CLOSED_SQL,
+                ev["id"],
+                res["paired_entry_price"],
+                res["paired_exit_at"],
+                res["paired_exit_price"],
+                res["paired_exit_reason"],
+                res["paired_hold_minutes"],
+                res["paired_ret"],
+                res["paired_carry"],
+                res["paired_net"],
+                done_at,
+            )
+            closed += 1
+            continue
+
+        hi = min(latest_utc, entry_t + (SIGNAL_B_HORIZON_MINS + 2) * MINUTE)
         async with conn.transaction(readonly=True):
             await conn.execute("SET LOCAL statement_timeout = '10s'")
             m_rows = await conn.fetch(OUTCOME_1M_SQL, sym, entry_t, hi)
@@ -1997,6 +2106,7 @@ async def run_shadow_signals_tick(
     now: datetime | None = None,
     seed_days: int = SEED_DAYS,
     outcome_batch_limit: int = DEFAULT_OUTCOME_BATCH,
+    r1_paper_enabled: bool = False,
 ) -> dict[str, Any]:
     """Run one real-time rules tick (sync bars15, prefilter candidates, check R1/R2)."""
     now_utc = _as_utc(now) if now is not None else datetime.now(UTC)
@@ -2308,6 +2418,7 @@ async def run_shadow_signals_tick(
                     latest_final_utc,
                     limit=outcome_batch_limit,
                     now=now_utc,
+                    r1_paper_enabled=r1_paper_enabled,
                 )
 
                 return {
@@ -2345,6 +2456,13 @@ def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
             f"(default {DEFAULT_OUTCOME_BATCH})"
         ),
     )
+    parser.add_argument(
+        "--r1-paper-enabled",
+        action="store_true",
+        default=os.environ.get("SHADOW_R1_PAPER_ENABLED", "").strip().lower()
+        in ("1", "true", "yes", "on"),
+        help="enable R1 paired paper trades (default from SHADOW_R1_PAPER_ENABLED)",
+    )
     return parser.parse_args(argv)
 
 
@@ -2364,6 +2482,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
             pool,
             seed_days=args.seed_days,
             outcome_batch_limit=args.outcome_limit,
+            r1_paper_enabled=bool(args.r1_paper_enabled),
         )
         print(json.dumps(summary, indent=2, ensure_ascii=False))
     finally:
