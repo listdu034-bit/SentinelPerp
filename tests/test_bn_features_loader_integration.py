@@ -217,9 +217,9 @@ async def test_loader_all_sources_edges_and_upsert_revision_idempotence():
                 today + timedelta(minutes=2),
                 minute,
                 end + timedelta(seconds=30),
-                minute - timedelta(minutes=24),  # 1500s before end -> VALID for slow
+                minute - timedelta(minutes=25),  # 1560s before end -> VALID for slow
                 s_miss,
-                minute - timedelta(minutes=23),
+                minute - timedelta(minutes=24),
             )
 
         # Verify raw loader snapshot

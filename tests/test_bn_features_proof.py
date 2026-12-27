@@ -410,23 +410,23 @@ async def test_audit_final_minutes_tier_since_rule_zero_differences(monkeypatch)
     sources_by_minute = {
         m_before: {
             "XNY-USDT-SWAP": _sample_sources(
-                m_before, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+                m_before, ratio_age_seconds=1000, ratio_tier="fast", tier_since=promo
             ),
         },
         m_after_5: {
             "XNY-USDT-SWAP": _sample_sources(
-                m_after_5, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+                m_after_5, ratio_age_seconds=1000, ratio_tier="fast", tier_since=promo
             ),
             "NULL-USDT-SWAP": _sample_sources(
-                m_after_5, ratio_age_seconds=700, ratio_tier="fast", tier_since=None
+                m_after_5, ratio_age_seconds=1000, ratio_tier="fast", tier_since=None
             ),
         },
         m_after_20: {
             "XNY-USDT-SWAP": _sample_sources(
-                m_after_20, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+                m_after_20, ratio_age_seconds=1000, ratio_tier="fast", tier_since=promo
             ),
             "SLOW-USDT-SWAP": _sample_sources(
-                m_after_20, ratio_age_seconds=1100, ratio_tier="slow", tier_since=promo
+                m_after_20, ratio_age_seconds=1700, ratio_tier="slow", tier_since=promo
             ),
         },
     }

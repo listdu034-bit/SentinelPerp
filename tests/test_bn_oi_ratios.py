@@ -1160,9 +1160,7 @@ async def test_unexpected_exception_counts_failure_logs_once_and_finishes_siblin
         live, oi_w, lambda: wins, wall_clock=lambda: oi_now, concurrency=3
     )
     rc = Ratio5mCollector(
-        _RatioPool(
-            hot_symbols=["BAD1-USDT-SWAP", "BAD2-USDT-SWAP", "GOOD-USDT-SWAP"]
-        ),
+        _RatioPool(hot_symbols=["BAD1-USDT-SWAP", "BAD2-USDT-SWAP", "GOOD-USDT-SWAP"]),
         data,
         r_w,
         lambda: wins,

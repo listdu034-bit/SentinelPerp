@@ -307,11 +307,10 @@ async def test_hot_symbols_sql_priority_dedupe_and_cap():
         # 2) Open cycle (priority 2); also add sig_r1 to test cross-tier dedupe
         await conn.execute(
             "INSERT INTO bn.library_cycles "
-            "(symbol, direction, status, start_at, top_at, extreme_at, low_at, "
-            "start_price, top_price, extreme_price, low_price, rise_pct, fall_pct, "
-            "hours_up, hours_down) VALUES "
-            "($1, 'up', 'open', $3, $4, $4, $4, 1, 2, 2, 2, 100, 0, 5, 0), "
-            "($2, 'up', 'open', $3, $4, $4, $4, 1, 2, 2, 2, 100, 0, 5, 0)",
+            "(symbol, direction, kind, status, start_at, trigger_at, extreme_at, "
+            "sources) VALUES "
+            "($1, 'up', 'fast', 'open', $3, $3, $4, ARRAY['detector']::text[]), "
+            "($2, 'up', 'fast', 'open', $3, $3, $4, ARRAY['detector']::text[])",
             cyc_sym,
             sig_r1,
             now - timedelta(hours=10),
