@@ -400,7 +400,7 @@ def make_rest_clients(
     *,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     backfill_rate_limit_ms: int = 250,
-    data_rate_limit_ms: int = 100,
+    data_rate_limit_ms: int = 50,
     book_rate_limit_ms: int = 5,
     session: Any = None,
     clock: Callable[[], float] = monotonic,
