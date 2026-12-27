@@ -1268,3 +1268,190 @@ async def test_ratio_load_latest_bounds_lateral_query_and_preserves_limit():
         assert direct_args[2] == ratio_now - timedelta(minutes=5 * RATIO_MAX_LIMIT)
     finally:
         await data.close()
+
+
+def test_plan_ratio_slot_full_coverage_372_fast_140_slow_realistic_marks():
+    """Over 4 consecutive slots (+185s marks), every slow >=1x and every fast >=2x."""
+    fast = [_win(f"F{i:03d}-USDT-SWAP", tier="fast") for i in range(372)]
+    slow = [_win(f"S{i:03d}-USDT-SWAP", tier="slow") for i in range(140)]
+    windows = [*fast, *slow]
+    base_mark = datetime(2026, 12, 27, 9, 55, 0, tzinfo=timezone.utc)
+
+    hot_scenarios: list[tuple[str, list[list[str]]]] = [
+        ("no_hot", [[], [], [], []]),
+        (
+            "static_hot_50",
+            [
+                [
+                    *[f"F{i:03d}-USDT-SWAP" for i in range(45)],
+                    *[f"S{i:03d}-USDT-SWAP" for i in range(5)],
+                ]
+            ]
+            * 4,
+        ),
+        (
+            "shifting_hot_50",
+            [
+                [
+                    *[f"F{(i + 11 * k) % 372:03d}-USDT-SWAP" for i in range(45)],
+                    *[f"S{(i + 7 * k) % 140:03d}-USDT-SWAP" for i in range(5)],
+                ]
+                for k in range(4)
+            ],
+        ),
+    ]
+
+    for label, hot_per_slot in hot_scenarios:
+        counts: Counter[str] = Counter()
+        deferred: tuple[str, ...] = ()
+        for k in range(4):
+            # Realistic wake time: mark + 185s offset passed through floor_5m
+            wake = base_mark + timedelta(minutes=5 * k, seconds=185)
+            mark = floor_5m(wake)
+            plan = plan_ratio_slot(
+                windows,
+                mark=mark,
+                hot_symbols=hot_per_slot[k],
+                deferred_symbols=deferred,
+            )
+            deferred = plan.deferred_next
+            assert plan.planned_requests <= RATIO_MAX_REQUESTS, label
+            assert plan.capped_requests == 0, label
+            sel_syms = [w.symbol for w in plan.selected]
+            assert len(sel_syms) == len(set(sel_syms)), label
+            for sym in sel_syms:
+                counts[sym] += 1
+            for h in hot_per_slot[k]:
+                assert h in sel_syms, (label, k, h)
+
+        missed_fast = [w.symbol for w in fast if counts[w.symbol] < 2]
+        missed_slow = [w.symbol for w in slow if counts[w.symbol] < 1]
+        assert missed_fast == [], (label, len(missed_fast))
+        assert missed_slow == [], (label, len(missed_slow))
+
+
+async def test_deadline_truncated_slow_tail_deferred_and_polled_next_slot(monkeypatch):
+    """Slow-lane coins cut off by the 280s deadline must run immediately next slot."""
+    # Default data_rate_limit_ms=50 gives 20 req/s ceiling (fits 900 req in 95s)
+    live, backfill, default_data, book = make_rest_clients(
+        "https://fapi.binance.com",
+        session=FakeHttpSession(lambda m, u, kw: json_response(200, [])),
+    )
+    try:
+        assert default_data.exchange.rateLimit == 50
+    finally:
+        await live.close()
+        await backfill.close()
+        await default_data.close()
+        await book.close()
+
+    tail_names = [
+        "IOST",
+        "LAYER",
+        "MASK",
+        "MERL",
+        "NAORIS",
+        "NXPC",
+        "OPEN",
+        "PUNDIX",
+        "RIF",
+        "RSR",
+        "SKR",
+        "SPELL",
+        "STBL",
+        "TAG",
+        "TRIA",
+        "UB",
+        "WAXP",
+        "XPIN",
+    ]
+    # Build 4*18 = 72 slow coins where slot 0 has A..H head + 18 tail coins
+    head_slow = [_win(f"A{i:02d}-USDT-SWAP", tier="slow") for i in range(4 * 17)]
+    tail_slow = []
+    for name in tail_names:
+        tail_slow.append(_win(f"{name}-USDT-SWAP", tier="slow"))
+        # Pad 3 intervening symbols so each tail coin lands on idx % 4 == 0
+        for pad in range(3):
+            tail_slow.append(_win(f"{name}Z{pad}-USDT-SWAP", tier="slow"))
+    fast_wins = [_win(f"FAST{i:02d}-USDT-SWAP", tier="fast") for i in range(10)]
+    all_wins = [*fast_wins, *head_slow, *tail_slow]
+
+    clock = [1000.0]
+    mark0 = datetime(2026, 12, 27, 10, 0, 0, tzinfo=timezone.utc)
+    mark1 = mark0 + timedelta(minutes=5)
+    assert (int(mark0.timestamp()) // 300) % 4 == 0
+
+    cur_mark = [mark0]
+    req_order: list[str] = []
+    truncate_at = [True]
+
+    async def handler(method: str, url: str, kwargs: dict[str, Any]):
+        sym = parse_qs(urlparse(url).query)["symbol"][0]
+        canon = sym.removesuffix("USDT") + "-USDT-SWAP"
+        req_order.append(canon)
+        # Simulate hitting the 95s hard-stop right before the IOST..XPIN slow tail
+        if truncate_at[0] and canon == "A64-USDT-SWAP":
+            clock[0] += 100.0
+        return json_response(
+            200,
+            [
+                {
+                    "symbol": sym,
+                    "longShortRatio": "1.2",
+                    "longAccount": "0.55",
+                    "shortAccount": "0.45",
+                    "timestamp": int(cur_mark[0].timestamp() * 1000),
+                }
+            ],
+        )
+
+    fake_log = MagicMock()
+    monkeypatch.setattr(oi_mod, "log", fake_log)
+    data = BinanceRestClient(
+        "https://fapi.binance.com",
+        rate_limit_ms=50,
+        max_retries_on_failure=0,
+        session=FakeHttpSession(handler),
+        clock=lambda: clock[0],
+    )
+    data.exchange.enableRateLimit = False
+    hot_syms = ["FAST00-USDT-SWAP", "FAST01-USDT-SWAP"]
+    rc = Ratio5mCollector(
+        _RatioPool(hot_symbols=hot_syms),
+        data,
+        _MemWriter(),
+        lambda: all_wins,
+        clock=lambda: clock[0],
+        wall_clock=lambda: cur_mark[0] + timedelta(seconds=185),
+        concurrency=1,
+    )
+    try:
+        # Slot 0: hits deadline right before the 18 tail coins -> all 18 deferred!
+        await rc.poll_round(now=mark0 + timedelta(seconds=185))
+        tail_set = {f"{n}-USDT-SWAP" for n in tail_names}
+        assert tail_set.issubset(set(rc._deferred_symbols))
+        assert rc.left_out_last_round >= len(tail_names)
+        assert any(
+            c.args == ("binance_ratio_round_incomplete",)
+            for c in fake_log.warning.call_args_list
+        )
+
+        # Slot 1 (+5 min later): all 18 deferred slow coins run IMMEDIATELY after hot
+        # and BEFORE fast/slow base coins!
+        truncate_at[0] = False
+        req_order.clear()
+        cur_mark[0] = mark1
+        clock[0] += 300.0
+        await rc.poll_round(now=mark1 + timedelta(seconds=185))
+        assert tail_set.issubset(set(req_order))
+        # Deferred coins ran strictly after hot (6 reqs) and before base fast
+        first_base_fast_idx = next(
+            i
+            for i, s in enumerate(req_order)
+            if s.startswith("FAST") and s not in hot_syms
+        )
+        assert tail_set.issubset(set(req_order[6:first_base_fast_idx]))
+        assert rc._deferred_symbols == ()
+        assert rc.left_out_last_round == 0
+    finally:
+        await data.close()

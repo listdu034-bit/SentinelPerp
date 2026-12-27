@@ -128,7 +128,7 @@ LIMIT $4::int
 
 @dataclass(frozen=True)
 class RatioSlotPlan:
-    """Deterministic per-5m-slot ratio polling plan (hot + base fast/slow)."""
+    """Deterministic per-5m-slot ratio polling plan (hot + deferred + base)."""
 
     hot: tuple[SymbolWindow, ...]
     fast: tuple[SymbolWindow, ...]
@@ -138,10 +138,11 @@ class RatioSlotPlan:
     capped_coins: int
     capped_requests: int
     planned_requests: int
+    deferred: tuple[SymbolWindow, ...] = ()
 
     @property
     def selected(self) -> tuple[SymbolWindow, ...]:
-        return (*self.hot, *self.fast, *self.slow)
+        return (*self.hot, *self.deferred, *self.fast, *self.slow)
 
 
 def plan_ratio_slot(
@@ -157,6 +158,9 @@ def plan_ratio_slot(
     """Plan one 5-min ratio window with hot lane, deterministic RR base, and hard cap.
 
     - Hot lane (<= ``hot_limit``): polled every 5 min (priority order preserved).
+    - Deferred lane: coins dropped by cap OR cut off by deadline in the previous slot
+      run immediately after ``hot`` and before regular ``fast``/``slow`` so the
+      alphabetical tail of the slow lane can never starve across cycles.
     - Base fast lane: deterministic round-robin every 10 min (``sorted_idx % 2``).
     - Base slow lane: deterministic round-robin every 20 min (``sorted_idx % 4``).
     - ``hot ∩ base`` is deduplicated (base indices are anchored before subtraction so
@@ -182,17 +186,12 @@ def plan_ratio_slot(
     slow_base = [w for w in ordered if w.ratio_tier != "fast"]
 
     deferred_seen: set[str] = set()
-    fast_deferred: list[SymbolWindow] = []
-    slow_deferred: list[SymbolWindow] = []
+    deferred_all: list[SymbolWindow] = []
     for sym in deferred_symbols:
         if sym in deferred_seen or sym in hot_set or sym not in by_sym:
             continue
         deferred_seen.add(sym)
-        win = by_sym[sym]
-        if win.ratio_tier == "fast":
-            fast_deferred.append(win)
-        else:
-            slow_deferred.append(win)
+        deferred_all.append(by_sym[sym])
 
     fast_due = [
         w
@@ -208,29 +207,31 @@ def plan_ratio_slot(
         and w.symbol not in hot_set
         and w.symbol not in deferred_seen
     ]
-    fast_all = [*fast_deferred, *fast_due]
-    slow_all = [*slow_deferred, *slow_due]
 
     metric_count = max(1, len(metrics))
     max_coins = max(0, max_requests // metric_count)
     hot = tuple(hot_all[:max_coins])
     rem = max(0, max_coins - len(hot))
-    fast = tuple(fast_all[:rem])
+    deferred = tuple(deferred_all[:rem])
+    rem = max(0, rem - len(deferred))
+    fast = tuple(fast_due[:rem])
     rem = max(0, rem - len(fast))
-    slow = tuple(slow_all[:rem])
+    slow = tuple(slow_due[:rem])
 
     dropped = [
         *hot_all[len(hot) :],
-        *fast_all[len(fast) :],
-        *slow_all[len(slow) :],
+        *deferred_all[len(deferred) :],
+        *fast_due[len(fast) :],
+        *slow_due[len(slow) :],
     ]
     capped_coins = len(dropped)
-    selected_count = len(hot) + len(fast) + len(slow)
-    eligible_count = len(hot_all) + len(fast_all) + len(slow_all)
+    selected_count = len(hot) + len(deferred) + len(fast) + len(slow)
+    eligible_count = len(hot_all) + len(deferred_all) + len(fast_due) + len(slow_due)
     return RatioSlotPlan(
         hot=hot,
         fast=fast,
         slow=slow,
+        deferred=deferred,
         deferred_next=tuple(w.symbol for w in dropped),
         eligible_count=eligible_count,
         capped_coins=capped_coins,
@@ -639,7 +640,6 @@ class Ratio5mCollector:
         ):
             return _skip(lateness_after)
 
-        self._deferred_symbols = plan.deferred_next
         if cap_left_out > 0:
             log.warning(
                 "binance_ratio_round_capped",
@@ -654,6 +654,7 @@ class Ratio5mCollector:
         failed = 0
         written = 0
         polled_coins: set[str] = set()
+        polled_metrics: dict[str, set[str]] = {}
         marks_seen: dict[str, set[str]] = {}
         unexpected_logged = False
 
@@ -677,6 +678,7 @@ class Ratio5mCollector:
                 limit = self._request_limit(w.symbol, metric, mark)
                 requests_made += 1
                 polled_coins.add(w.symbol)
+                polled_metrics.setdefault(w.symbol, set()).add(metric)
                 try:
                     if metric == "global_account":
                         raw = await self.data_client.global_long_short_account_ratio(
@@ -733,8 +735,8 @@ class Ratio5mCollector:
                             error=str(exc)[:200],
                         )
 
-        # Hot coins first, then fast base, then slow base (all 3 metrics each).
-        for tier_group in (plan.hot, plan.fast, plan.slow):
+        # Hot first, then deferred (prior cap/deadline drops), then fast & slow base.
+        for tier_group in (plan.hot, plan.deferred, plan.fast, plan.slow):
             if not tier_group:
                 continue
             await asyncio.gather(
@@ -742,6 +744,26 @@ class Ratio5mCollector:
             )
 
         unpolled = sum(1 for w in selected if w.symbol not in polled_coins)
+        incomplete = [
+            w.symbol
+            for w in selected
+            if len(polled_metrics.get(w.symbol, ())) < len(RATIO_METRICS)
+        ]
+        # Defer both cap-dropped and deadline/backpressure-truncated coins to next slot.
+        self._deferred_symbols = tuple(
+            dict.fromkeys([*plan.deferred_next, *incomplete])
+        )
+        if incomplete:
+            log.warning(
+                "binance_ratio_round_incomplete",
+                mark=mark.isoformat(),
+                planned=plan.planned_requests,
+                requests=requests_made,
+                unpolled=unpolled,
+                incomplete=len(incomplete),
+                deferred_next=len(self._deferred_symbols),
+                elapsed_seconds=round(max(0.0, self._clock() - t0), 2),
+            )
         missing_mark = sum(
             1
             for sym in polled_coins
