@@ -117,15 +117,28 @@ it("restores saved DeepSeek settings with its common models and status label", a
     expect(await screen.findByRole("option", { name: "deepseek-flash" })).toBeTruthy();
 });
 
-it('shows unsupported cards without credential forms', async () => {
+it('shows unsupported cards without credential forms and Binance read-only key form', async () => {
     await start();
     const exchanges = within(screen.getByRole('region', { name: '交易所' }));
-    for (const name of ['Binance', 'Bybit', 'Bitget']) {
+    for (const name of ['Bybit', 'Bitget']) {
         const card = within(await exchanges.findByRole('region', { name }));
         expect(card.getByText('暂未支持')).toBeTruthy();
         expect(card.queryByLabelText('API Key')).toBeNull();
         expect(card.queryByRole('button')).toBeNull();
     }
+    const binance = within(await exchanges.findByRole('region', { name: 'Binance' }));
+    const bnLive = within(binance.getByRole('region', { name: '实盘' }));
+    expect(bnLive.getAllByText('请使用只读 API 密钥（不要开启交易和提现权限）').length).toBeGreaterThan(0);
+    expect(bnLive.queryByLabelText('Passphrase')).toBeNull();
+    fireEvent.change(bnLive.getByLabelText('API Key'), { target: { value: 'bn-ro-key-1234' } });
+    fireEvent.change(bnLive.getByLabelText('Secret Key'), { target: { value: 'bn-ro-sec-5678' } });
+    mock.onPut('/api/exchanges/binance/keys/live').reply(config => {
+        expect(JSON.parse(config.data)).toEqual({ api_key: 'bn-ro-key-1234', secret_key: 'bn-ro-sec-5678' });
+        return [200, { ...savedKey, masked_api_key: '••••1234', perm: 'read_only', ip_bound: false }];
+    });
+    fireEvent.click(bnLive.getByRole('button', { name: '验证并保存' }));
+    expect(await binance.findByText('••••1234')).toBeTruthy();
+    expect(binance.getByText('仅用于只读余额快照')).toBeTruthy();
 });
 
 it('builds the form from the selected exchange credential fields (live only)', async () => {

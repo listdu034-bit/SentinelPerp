@@ -71,6 +71,20 @@ beforeEach(() => {
     },
     stars: [], heat: [], heat_mode: "top_liq", heat_end: "2026-12-15T14:32:00Z",
   });
+  authMock.onGet("/api/desk/balance").reply(200, {
+    exchange: "binance",
+    range: "24h",
+    status: "未填写币安密钥",
+    configured: false,
+    latest: null,
+    change_usdt: null,
+    change_pct: null,
+    points: [],
+  });
+  authMock.onGet("/api/desk/ai-status").reply(200, {
+    as_of: "2026-12-15T14:35:12Z",
+    providers: [],
+  });
   authMock.onGet("/api/exchanges/okx/bot/live-auto").reply(200, {
     armed: false, allow_long: false, allow_short: false,
     order_source: "jev", auto_leverage: 1, pct: 0.05, max_positions: 5,

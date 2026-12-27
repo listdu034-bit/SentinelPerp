@@ -23,6 +23,7 @@ from pydantic import (
 
 from backend.api.auth import current_user
 from backend.api.dependencies import get_db
+from backend.api.desk_balance import BALANCE_STATUS_REDIS_KEY
 from backend.exchange.contracts import (
     ExchangeClient,
     ExchangeError,
@@ -213,7 +214,7 @@ async def save_keys(exchange: str, env: str, request: Request, response: Respons
     if env == "live":
         if not perm:
             raise HTTPException(400, "读不到这个密钥的权限，无法确认安全，未保存。")
-        if not config["ip"]:
+        if exchange != "binance" and not config["ip"]:
             raise HTTPException(
                 400, "实盘密钥必须绑定服务器出口 IP，请在 OKX 绑定后重试。"
             )
@@ -232,8 +233,22 @@ async def save_keys(exchange: str, env: str, request: Request, response: Respons
             await _disarm_live_on_key_change(request, exchange)
         _store(request).save(exchange, env, record)
         cache.invalidate(slot)
+        if exchange == "binance":
+            await _clear_balance_status_cache(request)
     response.headers["Cache-Control"] = "no-store"
     return record.status(adapter.fields[0].id)
+
+
+async def _clear_balance_status_cache(request: Request) -> None:
+    redis_client = getattr(request.app.state, "redis", None)
+    if redis_client is None or not hasattr(redis_client, "connection"):
+        return
+    try:
+        conn = redis_client.connection()
+        if conn is not None:
+            await conn.delete(BALANCE_STATUS_REDIS_KEY)
+    except Exception:
+        log.debug("Failed to clear balance status cache", exc_info=True)
 
 
 @router.delete("/{exchange}/keys/{env}", status_code=204)
@@ -246,6 +261,8 @@ async def delete_keys(exchange: str, env: str, request: Request):
         if env == "live":
             await _disarm_live_on_key_change(request, exchange)
         cache.invalidate(slot)
+        if exchange == "binance":
+            await _clear_balance_status_cache(request)
     return Response(status_code=204)
 
 

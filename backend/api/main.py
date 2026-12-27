@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException
 from backend.api import websocket
 from backend.api.auth import AuthService, current_user
 from backend.api.auth import router as auth_router
+from backend.api.desk_balance import balance_snapshot_loop
 from backend.api.limiter import limiter
 from backend.api.observe import SlowRequestMiddleware
 from backend.api.routes import (
@@ -64,6 +65,7 @@ async def lifespan(app):
     app.state.database, app.state.redis = database, redis
     app.state.discovery, app.state.catalog_lock = discovery, asyncio.Lock()
     publisher = None
+    balance_task = None
     runtime = None
     try:
         is_binance = bool(getattr(settings, "is_binance_venue", False))
@@ -79,16 +81,18 @@ async def lifespan(app):
         app.state.m2 = runtime
         runtime.start()
         publisher = asyncio.create_task(websocket.market_publisher(app))
+        balance_task = asyncio.create_task(balance_snapshot_loop(app))
         yield
     finally:
         try:
             if runtime:
                 await runtime.close()
         finally:
-            if publisher:
-                publisher.cancel()
-                with suppress(asyncio.CancelledError):
-                    await publisher
+            for bg_task in (balance_task, publisher):
+                if bg_task:
+                    bg_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await bg_task
             try:
                 await discovery.close()
             finally:
