@@ -12,14 +12,17 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import asyncpg
 import pytest
 
+from backend.binance import features_5m as f5m_mod
 from backend.binance import features_main as main_mod
 from backend.binance.features_5m import (
     ARCHIVE_RATIO_DELAY,
+    BN_5M_BACKFILL_LOCK,
     BN_5M_LOCK,
     FIVE_MINUTES,
     affected_5m_buckets,
@@ -31,6 +34,7 @@ from backend.binance.features_5m import (
 )
 from backend.binance.features_5m_backfill import (
     PROGRESS_STATE_KEY,
+    backfill_5m_day,
     backfill_5m_range,
     compare_live_vs_archive_ratios,
     extract_archive_ratio_tuples,
@@ -1346,4 +1350,193 @@ async def test_5m_v2_all_columns_raw_aggregates_null_vs_zero_and_preservation(tm
                 await conn.execute(
                     f"DELETE FROM {tbl} WHERE symbol = ANY($1::text[])", syms
                 )
+        await pool.close()
+
+
+@REQUIRES_DB
+async def test_5m_pass1_repair_scan_lock_warning_and_backfill_live_domain_isolation(
+    monkeypatch,
+):
+    """Verify 2h repair scan, restart-gap heal, lock-skip warning, and backfill 2h."""
+    assert BN_5M_BACKFILL_LOCK == 420304
+    assert BN_5M_BACKFILL_LOCK != BN_5M_LOCK
+
+    dsn = os.environ["TEST_DATABASE_URL"]
+    pool = await asyncpg.create_pool(dsn, min_size=2, max_size=4)
+    tag = uuid4().hex[:6].upper()
+    sym = f"GAP{tag}-USDT-SWAP"
+    # Anchor to current floored 5m UTC so timestamps are inside 7d retention
+    ref_now = floor_5m(datetime.now(UTC))
+    b_old = ref_now - timedelta(hours=2, minutes=10)  # backfill domain (< now - 2h)
+    b_restart_1 = ref_now - timedelta(minutes=75)  # missing (restart gap)
+    b_restart_2 = ref_now - timedelta(minutes=70)  # missing (restart gap)
+    b_partial = ref_now - timedelta(minutes=45)  # stuck at minutes_final = 1
+    b_missing = ref_now - timedelta(minutes=35)  # missing (skipped pass1)
+    b_live_edge = ref_now - timedelta(minutes=25)  # inside live 2h domain
+
+    try:
+        async with pool.acquire() as conn:
+            # 1) Seed 1 minute of b_partial, write 5m row -> stuck at minutes_final=1
+            await conn.execute(
+                """
+                INSERT INTO bn.market_features_1m (
+                    time, symbol, price_open, price_high, price_low, price_close,
+                    volume, volume_usd, buy_volume_usd, sell_volume_usd, delta_usd,
+                    trade_count, trade_status, oi, oi_usd, oi_status,
+                    funding_rate, funding_interval_hours, funding_status,
+                    basis_mark_index_bps, mark_close, index_close, basis_status,
+                    liq_status, book_status, obi_10bps_status,
+                    account_ls_status, top_position_ls_status, top_account_ls_status,
+                    coverage, quality, age_seconds, source_flags, is_final
+                ) VALUES (
+                    $1, $2, 100, 105, 98, 101,
+                    10.0, 1000.0, 600.0, 400.0, 200.0,
+                    10, 'VALID', 1000.0, 101000.0, 'VALID',
+                    0.0001, 8, 'VALID',
+                    2.0, 101.1, 101.0, 'VALID',
+                    'NONE_OBSERVED', 'NOT_COLLECTED', 'NOT_COLLECTED',
+                    'VALID', 'VALID', 'VALID',
+                    1.0, 1.0, 0, 31, TRUE
+                )
+                """,
+                b_partial,
+                sym,
+            )
+        p_init = await run_5m_pass1(pool, b_partial + timedelta(minutes=7, seconds=30))
+        assert p_init is not None
+        async with pool.acquire() as conn:
+            mf_before = await conn.fetchval(
+                "SELECT minutes_final FROM bn.market_features_5m "
+                "WHERE symbol = $1 AND time = $2",
+                sym,
+                b_partial,
+            )
+            assert mf_before == 1
+
+            # Remaining 4 minutes arrive for b_partial (minutes 1..4), plus full
+            # buckets for b_missing, b_restart_1, b_restart_2, b_live_edge, b_old.
+            for i in range(1, 5):
+                await conn.execute(
+                    """
+                    INSERT INTO bn.market_features_1m (
+                        time, symbol, price_open, price_high, price_low, price_close,
+                        volume, volume_usd, buy_volume_usd, sell_volume_usd, delta_usd,
+                        trade_count, trade_status, oi, oi_usd, oi_status,
+                        funding_rate, funding_interval_hours, funding_status,
+                        basis_mark_index_bps, mark_close, index_close, basis_status,
+                        liq_status, book_status, obi_10bps_status,
+                        account_ls_status, top_position_ls_status,
+                        top_account_ls_status,
+                        coverage, quality, age_seconds, source_flags, is_final
+                    ) VALUES (
+                        $1, $2, 100, 106, 97, 102,
+                        10.0, 1000.0, 600.0, 400.0, 200.0,
+                        10, 'VALID', 1000.0, 102000.0, 'VALID',
+                        0.0001, 8, 'VALID',
+                        2.0, 102.1, 102.0, 'VALID',
+                        'NONE_OBSERVED', 'NOT_COLLECTED', 'NOT_COLLECTED',
+                        'VALID', 'VALID', 'VALID',
+                        1.0, 1.0, 0, 31, TRUE
+                    )
+                    """,
+                    b_partial + timedelta(minutes=i),
+                    sym,
+                )
+            for b in (b_old, b_restart_1, b_restart_2, b_missing, b_live_edge):
+                await _seed_1m_bucket(conn, sym, b, is_final=True)
+
+        # 2) Backfill NEVER touches buckets >= floor_5m(now - 2h) (live writer domain)
+        for day in sorted({b_old.date(), b_live_edge.date()}):
+            await backfill_5m_day(
+                pool,
+                day,
+                now=ref_now + timedelta(seconds=150),
+                symbols=[sym],
+                use_archive=False,
+            )
+        async with pool.acquire() as conn:
+            written_by_bf = {
+                r["time"]
+                for r in await conn.fetch(
+                    "SELECT time FROM bn.market_features_5m WHERE symbol = $1", sym
+                )
+            }
+        assert b_old in written_by_bf
+        assert b_live_edge not in written_by_bf
+        assert b_missing not in written_by_bf
+        assert b_restart_1 not in written_by_bf
+
+        # 3) Lock-skip warning when BN_5M_LOCK is held; BN_5M_BACKFILL_LOCK does NOT
+        # block live pass1!
+        fake_log = MagicMock()
+        monkeypatch.setattr(f5m_mod, "log", fake_log)
+        pass1_now = ref_now + timedelta(seconds=150)
+
+        async with pool.acquire() as blocker:
+            async with blocker.transaction():
+                assert await blocker.fetchval(
+                    "SELECT pg_try_advisory_xact_lock($1)", BN_5M_LOCK
+                )
+                assert await run_5m_pass1(pool, pass1_now) is None
+                assert (
+                    await run_5m_pass2(pool, ref_now + timedelta(seconds=290)) is None
+                )
+                assert (
+                    await reroll_5m_buckets(pool, {b_missing: [sym]}, now=pass1_now)
+                    is None
+                )
+
+        warn_events = [
+            (c.args[0], c.kwargs)
+            for c in fake_log.warning.call_args_list
+            if c.args and c.args[0] == "bn_features_5m_pass_skipped_lock"
+        ]
+        warn_passes = {kw["pass_name"] for _, kw in warn_events}
+        assert warn_passes == {"pass1", "pass2", "reroll"}
+        for _, kw in warn_events:
+            assert kw["lock_key"] == BN_5M_LOCK
+            assert kw["bucket_start"] < kw["bucket_end"]
+
+        # 4) Holding BN_5M_BACKFILL_LOCK does NOT block live pass1, and pass1 repairs
+        # b_partial (1 -> 5) + b_missing + b_restart_1 + b_restart_2 + b_live_edge!
+        async with pool.acquire() as bf_blocker:
+            async with bf_blocker.transaction():
+                assert await bf_blocker.fetchval(
+                    "SELECT pg_try_advisory_xact_lock($1)", BN_5M_BACKFILL_LOCK
+                )
+                with pytest.raises(RuntimeError, match="BN_5M_BACKFILL_LOCK"):
+                    await backfill_5m_day(
+                        pool,
+                        b_old.date(),
+                        now=pass1_now,
+                        symbols=[sym],
+                        use_archive=False,
+                    )
+                res_heal = await run_5m_pass1(pool, pass1_now)
+                assert res_heal is not None
+                assert res_heal["repaired_buckets"] >= 5
+
+        async with pool.acquire() as conn:
+            rows_5m = {
+                r["time"]: r["minutes_final"]
+                for r in await conn.fetch(
+                    "SELECT time, minutes_final FROM bn.market_features_5m "
+                    "WHERE symbol = $1",
+                    sym,
+                )
+            }
+        for b in (b_old, b_restart_1, b_restart_2, b_partial, b_missing, b_live_edge):
+            assert rows_5m.get(b) == 5, (b, rows_5m.get(b))
+
+        # 5) Second pass1 sees zero remaining holes (repaired_buckets == 0)
+        res_clean = await run_5m_pass1(pool, pass1_now)
+        assert res_clean is not None and res_clean["repaired_buckets"] == 0
+    finally:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "DELETE FROM bn.market_features_5m WHERE symbol = $1", sym
+            )
+            await conn.execute(
+                "DELETE FROM bn.market_features_1m WHERE symbol = $1", sym
+            )
         await pool.close()

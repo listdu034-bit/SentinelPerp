@@ -39,8 +39,9 @@ import structlog
 
 from backend.binance.features_5m import (
     ARCHIVE_RATIO_DELAY,
-    BN_5M_LOCK,
+    BN_5M_BACKFILL_LOCK,
     FIVE_MINUTES,
+    LIVE_DOMAIN_CUTOFF,
     RATIO_MISSING_TIMEOUT,
     apply_archive_ratios_5m,
     floor_5m,
@@ -308,10 +309,16 @@ async def _fetch_day_archive_ratios(
     downloader: ArchiveDownloader,
     day: date,
     symbol_pairs: Sequence[tuple[str, str]],
+    *,
+    day_end: datetime | None = None,
 ) -> list[tuple[str, datetime, str, float, datetime]]:
     """Download & parse daily metrics zips for ``day`` (plus day+1 00:00 END slot)."""
     day_start = _day_utc(day)
-    day_end = day_start + timedelta(days=1)
+    end_utc = (
+        day_end.astimezone(UTC)
+        if day_end is not None
+        else day_start + timedelta(days=1)
+    )
     # 23:55 bucket has END timestamp (day+1) 00:00:00, which may appear in day+1 zip.
     day_strs = (day.isoformat(), (day + timedelta(days=1)).isoformat())
     all_rows: list[tuple[str, datetime, str, float, datetime]] = []
@@ -330,7 +337,7 @@ async def _fetch_day_archive_ratios(
             finally:
                 downloader.cleanup(path)
         return extract_archive_ratio_tuples(
-            symbol, parsed, day_start=day_start, day_end=day_end
+            symbol, parsed, day_start=day_start, day_end=end_utc
         )
 
     results = await asyncio.gather(*(_one(s, b) for s, b in symbol_pairs))
@@ -382,10 +389,12 @@ async def backfill_5m_day(
     use_archive: bool = True,
     decompress_chunks: bool = True,
 ) -> dict[str, int]:
-    """Backfill one UTC day into ``bn.market_features_5m`` (never writes 1m rows)."""
+    """Backfill one UTC day into ``bn.market_features_5m`` (never writes >= now-2h)."""
     day_start = _day_utc(day)
     now_utc = now.astimezone(UTC)
-    day_end = min(day_start + timedelta(days=1), floor_5m(now_utc))
+    # Never write buckets in the live writer's 2-hour domain [floor_5m(now-2h), now).
+    live_cutoff = floor_5m(now_utc - LIVE_DOMAIN_CUTOFF)
+    day_end = min(day_start + timedelta(days=1), live_cutoff)
     if day_start >= day_end:
         return {
             "rows_scanned": 0,
@@ -406,10 +415,10 @@ async def backfill_5m_day(
                 )
         async with conn.transaction():
             if not await conn.fetchval(
-                "SELECT pg_try_advisory_xact_lock($1)", BN_5M_LOCK
+                "SELECT pg_try_advisory_xact_lock($1)", BN_5M_BACKFILL_LOCK
             ):
                 raise RuntimeError(
-                    f"Could not acquire BN_5M_LOCK for {day.isoformat()}"
+                    f"Could not acquire BN_5M_BACKFILL_LOCK for {day.isoformat()}"
                 )
             await conn.execute(BACKFILL_STATEMENT_TIMEOUT_SQL)
             agg_res = await upsert_5m_range(
@@ -432,11 +441,21 @@ async def backfill_5m_day(
             if sym_filter is None or str(r["symbol"]) in sym_filter
         ]
         if pairs:
-            archive_rows = await _fetch_day_archive_ratios(downloader, day, pairs)
+            archive_rows = await _fetch_day_archive_ratios(
+                downloader, day, pairs, day_end=day_end
+            )
             for idx in range(0, len(archive_rows), ARCHIVE_BATCH_SIZE):
                 batch = archive_rows[idx : idx + ARCHIVE_BATCH_SIZE]
                 async with _conn_ctx(pool) as conn:
                     async with conn.transaction():
+                        if not await conn.fetchval(
+                            "SELECT pg_try_advisory_xact_lock($1)",
+                            BN_5M_BACKFILL_LOCK,
+                        ):
+                            raise RuntimeError(
+                                "Could not acquire BN_5M_BACKFILL_LOCK "
+                                f"for {day.isoformat()} archive patch"
+                            )
                         await conn.execute(BACKFILL_STATEMENT_TIMEOUT_SQL)
                         archive_updated += await apply_archive_ratios_5m(
                             conn, batch, start=day_start, end=day_end
@@ -459,7 +478,8 @@ async def backfill_5m_range(
     downloader: ArchiveDownloader | None = None,
 ) -> dict[str, Any]:
     """Resumable day-by-day 5m backfill pausing compression for the run."""
-    today_utc = now.astimezone(UTC).date()
+    now_utc = now.astimezone(UTC)
+    live_cutoff = floor_5m(now_utc - LIVE_DOMAIN_CUTOFF)
     finished = set() if force else await load_backfill_progress(pool)
     job_id = await pause_5m_compression_job(pool)
     days_done: list[str] = []
@@ -484,14 +504,15 @@ async def backfill_5m_range(
         cur = start_day
         while cur <= end_day:
             ds = cur.isoformat()
-            if not force and ds in finished and cur < today_utc:
+            day_fully_historical = (_day_utc(cur) + timedelta(days=1)) <= live_cutoff
+            if not force and ds in finished and day_fully_historical:
                 totals["days_skipped"] += 1
                 cur += timedelta(days=1)
                 continue
             res = await backfill_5m_day(
                 pool,
                 cur,
-                now=now,
+                now=now_utc,
                 downloader=dl if use_archive else None,
                 symbols=symbols,
                 use_archive=use_archive,
@@ -505,9 +526,9 @@ async def backfill_5m_range(
             ):
                 totals[k] += res[k]
             days_done.append(ds)
-            if cur < today_utc and symbols is None:
+            if day_fully_historical and symbols is None:
                 finished.add(ds)
-                await save_backfill_progress(pool, finished, now)
+                await save_backfill_progress(pool, finished, now_utc)
             log.info("bn_features_5m_backfill_day", day=ds, **res)
             cur += timedelta(days=1)
     finally:
