@@ -1112,9 +1112,7 @@ def _summarize_phase(
     fr_max = max(fr_vals, key=lambda x: x[1]) if fr_vals else None
     fr_min = min(fr_vals, key=lambda x: x[1]) if fr_vals else None
     fr_ivs = [
-        int(r["funding_interval_hours"])
-        for r in seg
-        if r.get("funding_interval_hours")
+        int(r["funding_interval_hours"]) for r in seg if r.get("funding_interval_hours")
     ]
 
     acc_vals = [
@@ -1735,8 +1733,7 @@ def _compute_coverage(
             sum(
                 1
                 for r in rows
-                if r.get("delta_usd") is not None
-                or r.get("buy_volume_usd") is not None
+                if r.get("delta_usd") is not None or r.get("buy_volume_usd") is not None
             )
         ),
         "oi": _fam_stat(sum(1 for r in rows if r.get("oi_coin") is not None)),

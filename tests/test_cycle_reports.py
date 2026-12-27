@@ -2677,7 +2677,7 @@ def test_lint_family_signals_all_9_keys_number_check_and_rewrite_compat():
 async def test_db_hourly_1m_agg_sql_all_families_null_vs_zero_and_raw_liq_sides(rep_db):
     """Real DB: HOURLY_1M_AGG_SQL + raw bn_liquidations sides + bn_symbols + rewrite."""
     conn, symbols = rep_db
-    sym = f"V21-{uuid4().hex[:5].upper()}-USDT-SWAP"
+    sym = f"V21{uuid4().hex[:5].upper()}-USDT-SWAP"
     symbols.append(sym)
     # Use recent timestamp inside 7-day retention window of public.bn_liquidations
     now_utc = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
