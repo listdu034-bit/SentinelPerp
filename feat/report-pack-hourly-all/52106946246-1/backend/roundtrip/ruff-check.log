@@ -1,0 +1,23 @@
+E501 Line too long (95 > 88)
+   --> backend/library/cycle_reports.py:315:62
+    |
+313 |     "14. 每个阶段必填 family_signals 对象，包含全部 9 个键："
+314 |     "price_path（价格路径/振幅/高低点分钟）、volume_trades（成交额/币量/笔数/单笔均额）、"
+315 |     "taker_cvd（主动买卖/净买/买卖比/窗口累计净买 cum_delta）、oi（持仓币数/变动%/OI成交比）、"
+    |                                                                                         ^^^^^^^
+316 |     "funding（资金费率/周期切换/触及上下限）、basis_mark_index（基差均/极值与标指价）、"
+317 |     "ratios_3（账户/大户持仓/大户账户三组多空比）、liquidations（多空爆仓额/笔数/强度/偏度）、"
+    |
+
+E501 Line too long (96 > 88)
+   --> backend/library/cycle_reports.py:320:50
+    |
+318 |     "orderbook（10bps 深度均/极小/OBI、前10档深度/OBI、价差均/极值）。"
+319 |     "每个键必须为非空字符串：有信号须引用对应北京时间小时（MM-DD HH:00）与数据包数值，"
+320 |     "无信号写「无明显信号」，该阶段未采集写「未采集」；绝不得把数据包中的 '-'（未采集）写成 0。"
+    |                                                                                          ^^^^^^^
+321 |     "若数据包「结构事件」包含新币上线、费率周期切换或触及上下限，必须在对应阶段或正文说明。\n\n"
+322 |     "只返回符合 JSON Schema 的 JSON 对象。"
+    |
+
+Found 2 errors.

@@ -1,0 +1,18 @@
+unformatted: File would be reformatted
+    --> backend/library/cycle_report_pack.py:1115:41
+     |
+1114 |     fr_ivs = [
+     -         int(r["funding_interval_hours"])
+     -         for r in seg
+     -         if r.get("funding_interval_hours")
+1115 +         int(r["funding_interval_hours"]) for r in seg if r.get("funding_interval_hours")
+1116 |     ]
+--------------------------------------------------------------------------------
+1735 |                 for r in rows
+     -                 if r.get("delta_usd") is not None
+     -                 or r.get("buy_volume_usd") is not None
+1736 +                 if r.get("delta_usd") is not None or r.get("buy_volume_usd") is not None
+1737 |             )
+     |
+
+1 file would be reformatted, 349 files already formatted
