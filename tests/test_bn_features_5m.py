@@ -19,6 +19,7 @@ import asyncpg
 import pytest
 
 from backend.binance import features_5m as f5m_mod
+from backend.binance import features_5m_backfill as f5m_bf_mod
 from backend.binance import features_main as main_mod
 from backend.binance.features_5m import (
     ARCHIVE_RATIO_DELAY,
@@ -38,6 +39,7 @@ from backend.binance.features_5m_backfill import (
     backfill_5m_range,
     compare_live_vs_archive_ratios,
     extract_archive_ratio_tuples,
+    iter_day_slices,
 )
 from backend.binance.features_main import BinanceFeaturesRunner
 from backend.binance.history_sources import ArchiveDownloader, archive_url
@@ -1538,5 +1540,148 @@ async def test_5m_pass1_repair_scan_lock_warning_and_backfill_live_domain_isolat
             )
             await conn.execute(
                 "DELETE FROM bn.market_features_1m WHERE symbol = $1", sym
+            )
+        await pool.close()
+
+
+@REQUIRES_DB
+async def test_5m_backfill_day_hourly_slices_cutoff_logging_and_idempotent_rerun(
+    monkeypatch,
+):
+    """backfill_5m_day splits into 24 1h slices, respects 2h cutoff, is idempotent."""
+    # 1) Pure slice helper checks
+    d0 = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+    full_slices = iter_day_slices(d0, d0 + timedelta(days=1))
+    assert len(full_slices) == 24
+    assert full_slices[0] == (d0, d0 + timedelta(hours=1))
+    assert full_slices[-1] == (d0 + timedelta(hours=23), d0 + timedelta(days=1))
+    assert all(b - a == timedelta(hours=1) for a, b in full_slices)
+    assert iter_day_slices(d0, d0) == []
+
+    cutoff_slices = iter_day_slices(d0, d0 + timedelta(hours=13, minutes=15))
+    assert len(cutoff_slices) == 14
+    assert cutoff_slices[-1] == (
+        d0 + timedelta(hours=13),
+        d0 + timedelta(hours=13, minutes=15),
+    )
+
+    # 2) Real DB: 24 slices, cutoff respected, per-slice timing logged, idempotent
+    dsn = os.environ["TEST_DATABASE_URL"]
+    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=3)
+    tag = uuid4().hex[:6].upper()
+    sym_full = f"SLC1{tag}-USDT-SWAP"
+    sym_cut = f"SLC2{tag}-USDT-SWAP"
+    syms = [sym_full, sym_cut]
+    target_day = (datetime.now(UTC) - timedelta(days=2)).date()
+    day_start = datetime(target_day.year, target_day.month, target_day.day, tzinfo=UTC)
+
+    full_buckets = [
+        day_start,
+        day_start + timedelta(hours=11, minutes=30),
+        day_start + timedelta(hours=23, minutes=55),
+    ]
+    cut_before = day_start + timedelta(hours=13, minutes=10)
+    cut_at = day_start + timedelta(hours=13, minutes=15)  # == live_cutoff -> excluded
+    cut_after = day_start + timedelta(hours=14, minutes=0)
+
+    recorded_slices: list[tuple[datetime, datetime]] = []
+    real_upsert = f5m_bf_mod.upsert_5m_range
+
+    async def _spy_upsert(conn, start, end, **kwargs):
+        recorded_slices.append((start, end))
+        return await real_upsert(conn, start, end, **kwargs)
+
+    fake_log = MagicMock()
+    monkeypatch.setattr(f5m_bf_mod, "upsert_5m_range", _spy_upsert)
+    monkeypatch.setattr(f5m_bf_mod, "log", fake_log)
+
+    try:
+        async with pool.acquire() as conn:
+            for b in full_buckets:
+                await _seed_1m_bucket(conn, sym_full, b, is_final=True)
+            for b in (cut_before, cut_at, cut_after):
+                await _seed_1m_bucket(conn, sym_cut, b, is_final=True)
+
+        # Full historical day -> exactly 24 1h slices + 24 timing log entries
+        now_full = day_start + timedelta(days=2)
+        res1 = await backfill_5m_day(
+            pool,
+            target_day,
+            now=now_full,
+            symbols=[sym_full],
+            use_archive=False,
+        )
+        assert res1["slices"] == 24
+        assert res1["rows_inserted"] == 3
+        assert res1["rows_updated"] == 0
+        assert len(recorded_slices) == 24
+        assert recorded_slices == iter_day_slices(
+            day_start, day_start + timedelta(days=1)
+        )
+        slice_logs = [
+            c.kwargs
+            for c in fake_log.info.call_args_list
+            if c.args and c.args[0] == "bn_features_5m_backfill_slice"
+        ]
+        assert len(slice_logs) == 24
+        assert all(
+            isinstance(kw["elapsed_ms"], float) and kw["elapsed_ms"] >= 0
+            for kw in slice_logs
+        )
+
+        # Idempotent re-run -> 24 slices again, 0 inserts/updates, revision_count == 0
+        recorded_slices.clear()
+        res2 = await backfill_5m_day(
+            pool,
+            target_day,
+            now=now_full,
+            symbols=[sym_full],
+            use_archive=False,
+        )
+        assert res2["slices"] == 24
+        assert res2["rows_inserted"] == 0
+        assert res2["rows_updated"] == 0
+        assert len(recorded_slices) == 24
+        async with pool.acquire() as conn:
+            full_rows = await conn.fetch(
+                "SELECT time, revision_count FROM bn.market_features_5m "
+                "WHERE symbol = $1 ORDER BY time",
+                sym_full,
+            )
+        assert [r["time"] for r in full_rows] == full_buckets
+        assert all(r["revision_count"] == 0 for r in full_rows)
+
+        # Partial day with live cutoff = 13:15 (now = 15:18) -> 14 slices, >=13:15 off
+        recorded_slices.clear()
+        now_cut = day_start + timedelta(hours=15, minutes=18)
+        res_cut = await backfill_5m_day(
+            pool,
+            target_day,
+            now=now_cut,
+            symbols=[sym_cut],
+            use_archive=False,
+        )
+        assert res_cut["slices"] == 14
+        assert res_cut["rows_inserted"] == 1
+        assert len(recorded_slices) == 14
+        assert all(end <= cut_at for _, end in recorded_slices)
+        assert recorded_slices[-1] == (day_start + timedelta(hours=13), cut_at)
+
+        async with pool.acquire() as conn:
+            cut_times = [
+                r["time"]
+                for r in await conn.fetch(
+                    "SELECT time FROM bn.market_features_5m WHERE symbol = $1",
+                    sym_cut,
+                )
+            ]
+        assert cut_times == [cut_before]
+    finally:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "DELETE FROM bn.market_features_5m WHERE symbol = ANY($1::text[])", syms
+            )
+            await conn.execute(
+                "DELETE FROM bn.market_features_1m WHERE symbol = ANY($1::text[])", syms
             )
         await pool.close()
