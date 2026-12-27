@@ -125,6 +125,7 @@ MINUTE_STATS_SQL = """
 SELECT DISTINCT ON (symbol) symbol, time, price_close AS price,
     CASE WHEN account_ls_status = 'VALID' THEN account_ls_ratio END AS ls,
     CASE WHEN top_position_ls_status = 'VALID' THEN top_position_ls_ratio END AS tp,
+    CASE WHEN top_account_ls_status = 'VALID' THEN top_account_ls_ratio END AS ta,
     CASE WHEN funding_status = 'VALID' THEN funding_rate END AS funding,
     CASE WHEN oi_status = 'VALID' THEN oi_usd END AS oi
 FROM market_features_1m
@@ -272,6 +273,7 @@ class Stats(BaseModel):
     price: float | None = None
     ls: float | None = None
     tp: float | None = None
+    ta: float | None = None
     funding: float | None = None
     oi: float | None = None
 
@@ -369,6 +371,7 @@ class StarCoin(BaseModel):
     change_24h: float | None = None
     ls: float | None = None
     tp: float | None = None
+    ta: float | None = None
     funding: float | None = None
     oi: float | None = None
     oi_coins: float | None = None
@@ -411,6 +414,9 @@ class LiveCoinResponse(BaseModel):
     tp: float | None = None
     tp_at: datetime | None = None
     tp_age_seconds: int | None = None
+    ta: float | None = None
+    ta_at: datetime | None = None
+    ta_age_seconds: int | None = None
 
 
 class Bucket(BaseModel):
@@ -596,6 +602,7 @@ def _build_coin(
     price = _finite(st.price)
     ls = _finite(st.ls)
     tp = _finite(st.tp)
+    ta = _finite(st.ta)
     funding = _finite(st.funding)
     oi = _finite(st.oi)
     oi_coins = oi / price if oi is not None and price and price > 0 else None
@@ -615,6 +622,7 @@ def _build_coin(
         change_24h=change_24h,
         ls=ls,
         tp=tp,
+        ta=ta,
         funding=funding,
         oi=oi,
         oi_coins=oi_coins,
@@ -1003,6 +1011,9 @@ async def read_live_coin(
         tp_row = await db.fetchrow(
             LIVE_LS_SQL, symbol, "top_positions", sample_since, now, timeout=2
         )
+        ta_row = await db.fetchrow(
+            LIVE_LS_SQL, symbol, "top_accounts", sample_since, now, timeout=2
+        )
 
     funding = _finite(fund_row["funding_rate"]) if fund_row is not None else None
     funding_at = fund_row["time"] if funding is not None else None
@@ -1010,6 +1021,8 @@ async def read_live_coin(
     ls_at = ls_row["time"] if ls is not None else None
     tp = _finite(tp_row["ratio"]) if tp_row is not None else None
     tp_at = tp_row["time"] if tp is not None else None
+    ta = _finite(ta_row["ratio"]) if ta_row is not None else None
+    ta_at = ta_row["time"] if ta is not None else None
 
     return LiveCoinResponse(
         symbol=symbol,
@@ -1027,6 +1040,9 @@ async def read_live_coin(
         tp=tp,
         tp_at=tp_at,
         tp_age_seconds=_age_seconds(tp_at, now),
+        ta=ta,
+        ta_at=ta_at,
+        ta_age_seconds=_age_seconds(ta_at, now),
     )
 
 

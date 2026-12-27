@@ -183,12 +183,16 @@ describe('desk neon data helpers', () => {
       tp: 0.72,
       tp_at: '2026-12-15T14:33:12Z',
       tp_age_seconds: 120,
+      ta: 1.48,
+      ta_at: '2026-12-15T14:33:12Z',
+      ta_age_seconds: 120,
     };
     const merged = mergeLiveCoin(base, live)!;
     expect(merged.price).toBe(0.94);
     expect(merged.funding).toBe(-0.0015);
     expect(merged.ls).toBe(1.35);
     expect(merged.tp).toBe(0.72);
+    expect(merged.ta).toBe(1.48);
     expect(merged.oi_coins).toBe(123_456);
 
     expect(mergeLiveCoin(base, { ...live, symbol: 'OTHER-USDT-SWAP' })).toBe(base);

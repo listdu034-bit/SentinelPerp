@@ -1,5 +1,6 @@
 """Validated environment configuration for the collector."""
 
+from datetime import datetime
 from functools import lru_cache
 from typing import Literal
 
@@ -82,6 +83,7 @@ class Settings(BaseSettings):
     binance_rest_url: str = "https://fapi.binance.com"
     binance_ratio_fast_limit: int = Field(350, ge=1)
     binance_ratio_fast_hard_cap: int = Field(400, ge=1)
+    binance_top_account_live_start: datetime | None = None
     binance_per_connection_limit: int = Field(180, ge=1, le=200)
     binance_backfill_rate_limit_ms: int = Field(250, ge=50)
     binance_writer_queue_size: int = Field(10000, ge=100)

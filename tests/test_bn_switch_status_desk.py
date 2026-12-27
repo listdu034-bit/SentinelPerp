@@ -205,6 +205,9 @@ def _make_live_db(*, minute_price: float | None = 99.5, funding: float | None = 
                     else None
                 )
             if sql == desk.LIVE_LS_SQL:
+                metric = args[1] if len(args) > 1 else None
+                if metric == "top_accounts" and funding is not None:
+                    return {"ratio": 1.48, "time": NOW - timedelta(minutes=3)}
                 return None
             return None
 
@@ -237,6 +240,8 @@ async def test_read_live_coin_binance_quotes_candles_only_and_fallbacks():
     assert res.price_age_seconds == 4
     assert res.price_source == "trade"
     assert res.funding == 0.0001
+    assert res.ta == pytest.approx(1.48)
+    assert res.ta_age_seconds == 180
     assert desk.LIVE_TRADE_SQL not in queries
     assert desk.LIVE_MINUTE_PRICE_SQL not in queries
 

@@ -94,11 +94,16 @@ WITH stale AS MATERIALIZED (
     CROSS JOIN LATERAL (
         VALUES
             ('als', 'global_account', m.account_ls_status, m.account_ls_time),
+            ('tls', 'top_account', m.top_account_ls_status, m.top_account_ls_time),
             ('tps', 'top_position', m.top_position_ls_status, m.top_position_ls_time)
     ) AS v(source, metric, status, ratio_time)
     WHERE m.time >= $1
       AND m.time < $2
-      AND (m.account_ls_status = 'STALE' OR m.top_position_ls_status = 'STALE')
+      AND (
+          m.account_ls_status = 'STALE'
+          OR m.top_account_ls_status = 'STALE'
+          OR m.top_position_ls_status = 'STALE'
+      )
       AND v.status = 'STALE'
       AND v.ratio_time IS NOT NULL
       AND v.ratio_time >= $3
@@ -529,7 +534,7 @@ def apply_binance_ratio_source_gaps(values, gap_rows):
     minutes_by_time = {minute.time: minute for minute in values["minutes"]}
     for row in gap_rows:
         source = row["source"]
-        if source not in ("als", "tps"):
+        if source not in ("als", "tls", "tps"):
             continue
         size = int(row["count"] or 0)
         if size <= 0:
@@ -726,6 +731,7 @@ async def pipeline_status(
                     values, symbols = window_snapshot(rows, start)
                     if venue == "binance" and (
                         values["sources"]["als"].get("STALE", 0) > 0
+                        or values["sources"]["tls"].get("STALE", 0) > 0
                         or values["sources"]["tps"].get("STALE", 0) > 0
                     ):
                         try:

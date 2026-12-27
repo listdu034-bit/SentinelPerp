@@ -208,6 +208,7 @@ async def test_read_cycle_bars_per_tf_statement_timeout(tf, expected_timeout_sql
                 "funding_bps": 1.2345678,
                 "account_ls": 1.123456,
                 "top_position_ls": 1.567891,
+                "top_account_ls": 1.43219,
                 "long_liq_usd": 432.8,
                 "short_liq_usd": 12.2,
                 "is_final": True,
@@ -224,9 +225,12 @@ async def test_read_cycle_bars_per_tf_statement_timeout(tf, expected_timeout_sql
         assert payload["bars"]["oi_usd"] == [987654]
         assert payload["bars"]["long_liq_usd"] == [433]
         assert payload["bars"]["short_liq_usd"] == [12]
+        assert payload["bars"]["top_account_ls"] == [1.4322]
         assert isinstance(payload["bars"]["volume_usd"][0], int)
     else:
         assert "buy_volume_usd" in payload["bars"]
+        assert "top_account_ls" in payload["bars"]
+        assert payload["bars"]["top_account_ls"] == [1.43219]
         assert "is_final" in payload["bars"]
 
 

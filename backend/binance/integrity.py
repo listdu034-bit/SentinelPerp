@@ -19,9 +19,11 @@ from backend.binance.features import (
     _CO_MODES_SQL,
     LIVE_MINUTE_START,
     MINUTE,
+    TOP_ACCOUNT_LIVE_START,
     build_feature_row,
     ceil_minute,
     floor_minute,
+    get_top_account_live_start,
     load_minute,
 )
 from backend.binance.features_proof import compare_feature_rows
@@ -66,7 +68,7 @@ MAX_SOURCE_GAP_EXAMPLES = 10
 _WINDOW_LAG = timedelta(minutes=8)
 _WINDOW_LOOKBACK = timedelta(hours=2)
 _LATE_FINAL_LAG = timedelta(minutes=10)
-_RATIO_LAG = timedelta(minutes=20)
+_RATIO_LAG = timedelta(minutes=25)
 _SOURCE_GAP_LOOKAHEAD = timedelta(minutes=60)
 _RECOMPUTE_MIN_AGE = timedelta(minutes=15)
 _RECOMPUTE_MAX_AGE = timedelta(minutes=75)
@@ -288,9 +290,15 @@ FROM (
     FROM public.bn_ratios_5m
     WHERE time >= $1::timestamptz AND time < $2::timestamptz
       AND symbol = ANY($3::text[])
-      AND metric IN ('global_account', 'top_position')
+      AND (
+          metric IN ('global_account', 'top_position')
+          OR (metric = 'top_account' AND time >= $4::timestamptz)
+      )
     GROUP BY symbol, time
-    HAVING count(DISTINCT metric) = 2
+    HAVING count(DISTINCT metric) = CASE
+        WHEN time >= $4::timestamptz THEN 3
+        ELSE 2
+    END
 ) complete_slots
 GROUP BY symbol
 """
@@ -316,22 +324,26 @@ WITH missing_metrics AS (
         interval '5 minutes'
     ) AS m
     CROSS JOIN (
-        VALUES ('global_account'::text), ('top_position'::text)
+        VALUES
+            ('global_account'::text),
+            ('top_position'::text),
+            ('top_account'::text)
     ) AS mt(metric)
-    WHERE NOT EXISTS (
-        SELECT 1 FROM public.collection_modes cm
-        WHERE cm.symbol = u.symbol
-          AND cm.mode = 'candles_only'
-          AND cm.valid_from <= m
-          AND (cm.valid_to IS NULL OR m < cm.valid_to)
-    )
-    AND NOT EXISTS (
-        SELECT 1 FROM public.bn_ratios_5m r
-        WHERE r.symbol = u.symbol
-          AND r.metric = mt.metric
-          AND r.time = m
-          AND r.time >= $1::timestamptz AND r.time < $2::timestamptz
-    )
+    WHERE (mt.metric <> 'top_account' OR m >= $7::timestamptz)
+      AND NOT EXISTS (
+          SELECT 1 FROM public.collection_modes cm
+          WHERE cm.symbol = u.symbol
+            AND cm.mode = 'candles_only'
+            AND cm.valid_from <= m
+            AND (cm.valid_to IS NULL OR m < cm.valid_to)
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM public.bn_ratios_5m r
+          WHERE r.symbol = u.symbol
+            AND r.metric = mt.metric
+            AND r.time = m
+            AND r.time >= $1::timestamptz AND r.time < $2::timestamptz
+      )
 ),
 classified_slots AS (
     SELECT
@@ -755,12 +767,22 @@ async def _check_missing_oi(
     )
 
 
+def _effective_top_account_live_start(override: datetime | None = None) -> datetime:
+    if override is not None:
+        return _as_utc(override)
+    env_start = get_top_account_live_start()
+    if env_start != TOP_ACCOUNT_LIVE_START:
+        return _as_utc(env_start)
+    return _as_utc(TOP_ACCOUNT_LIVE_START)
+
+
 async def _check_missing_ratio(
     pool: Any,
     scope: _IntegrityScope,
     *,
     timeout_seconds: float,
     meta: dict[str, Any] | None = None,
+    top_account_live_start: datetime | None = None,
 ) -> dict[str, Any] | None:
     if meta is not None:
         meta["source_gaps"] = {"count": 0, "examples": []}
@@ -775,9 +797,14 @@ async def _check_missing_ratio(
         return None
     first_window_slot, last_slot, slot_starts, expected, force_detail = plan
     symbols = list(slot_starts)
+    ta_live_start = _effective_top_account_live_start(top_account_live_start)
     async with _readonly_tx(pool, timeout_seconds=timeout_seconds) as conn:
         count_rows = await conn.fetch(
-            _MISSING_RATIO_COUNTS_SQL, first_window_slot, ratio_end, symbols
+            _MISSING_RATIO_COUNTS_SQL,
+            first_window_slot,
+            ratio_end,
+            symbols,
+            ta_live_start,
         )
         counts = {str(r["symbol"]): int(r["cnt"]) for r in count_rows}
         deficient = [
@@ -795,6 +822,7 @@ async def _check_missing_ratio(
             [slot_starts[s] for s in deficient],
             last_slot,
             last_slot + _SOURCE_GAP_LOOKAHEAD,
+            ta_live_start,
         )
     if meta is not None:
         meta["source_gaps"] = _source_gaps_from_row(row)
@@ -1013,6 +1041,7 @@ async def _run_single_check(
     timeout_seconds: float,
     seed: int | None,
     meta: dict[str, Any] | None = None,
+    top_account_live_start: datetime | None = None,
 ) -> dict[str, Any] | None:
     if name == "missing_candles":
         return await _check_missing_candles(
@@ -1032,7 +1061,11 @@ async def _run_single_check(
         return await _check_missing_oi(pool, scope, timeout_seconds=timeout_seconds)
     if name == "missing_ratio":
         return await _check_missing_ratio(
-            pool, scope, timeout_seconds=timeout_seconds, meta=meta
+            pool,
+            scope,
+            timeout_seconds=timeout_seconds,
+            meta=meta,
+            top_account_live_start=top_account_live_start,
         )
     if name == "recompute":
         return await _check_recompute(
@@ -1071,6 +1104,7 @@ async def run_binance_integrity(
     total_timeout: float = INTEGRITY_TOTAL_TIMEOUT_SECONDS,
     seed: int | None = None,
     clock: Callable[[], float] = monotonic,
+    top_account_live_start: datetime | None = None,
 ) -> dict[str, Any]:
     """Run all Binance read-only integrity checks within a bounded total timeout."""
     now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
@@ -1147,6 +1181,8 @@ async def run_binance_integrity(
                 }
                 if name == "missing_ratio":
                     check_kwargs["meta"] = source_gaps_meta
+                    if top_account_live_start is not None:
+                        check_kwargs["top_account_live_start"] = top_account_live_start
                 elif name == "recompute":
                     check_kwargs["meta"] = recompute_meta
                 failure = await _run_single_check(
@@ -1200,6 +1236,7 @@ async def run_and_record_binance_integrity(
     total_timeout: float = INTEGRITY_TOTAL_TIMEOUT_SECONDS,
     seed: int | None = None,
     clock: Callable[[], float] = monotonic,
+    top_account_live_start: datetime | None = None,
 ) -> dict[str, Any]:
     """Run Binance integrity checks and persist the OKX-compatible run record."""
     began = _as_utc(now) if now is not None else datetime.now(timezone.utc)
@@ -1210,6 +1247,7 @@ async def run_and_record_binance_integrity(
         total_timeout=total_timeout,
         seed=seed,
         clock=clock,
+        top_account_live_start=top_account_live_start,
     )
     elapsed = max(0.0, clock() - t0)
     finished = (

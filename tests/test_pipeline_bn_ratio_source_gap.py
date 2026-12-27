@@ -180,6 +180,7 @@ def test_source_gap_sql_has_bounded_predicates_and_deduplication():
     assert "public.bn_ratios_5m" in sql
     assert "global_account" in sql
     assert "top_position" in sql
+    assert "top_account" in sql
     assert "r.time >= $3" in sql
     assert "r.time <= $4" in sql
     assert "INTERVAL '5 minutes'" in sql

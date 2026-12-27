@@ -30,6 +30,7 @@ export interface StarCoin {
   change_24h: number | null;
   ls: number | null;
   tp: number | null;
+  ta?: number | null;
   funding: number | null;
   oi: number | null;
   oi_coins: number | null;
@@ -89,6 +90,9 @@ export interface LiveCoinData {
   tp: number | null;
   tp_at: string | null;
   tp_age_seconds: number | null;
+  ta?: number | null;
+  ta_at?: string | null;
+  ta_age_seconds?: number | null;
 }
 
 export function mergeLiveCoin(
@@ -100,7 +104,10 @@ export function mergeLiveCoin(
   const funding = live.funding ?? selected.funding;
   const ls = live.ls ?? selected.ls;
   const tp = live.tp ?? selected.tp;
-  return { ...selected, price: nextPrice, funding, ls, tp };
+  const ta = live.ta ?? selected.ta;
+  return ta === undefined
+    ? { ...selected, price: nextPrice, funding, ls, tp }
+    : { ...selected, price: nextPrice, funding, ls, tp, ta };
 }
 
 export const chartBars = ['1H', '4H', '1D'] as const;

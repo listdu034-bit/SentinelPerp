@@ -26,7 +26,7 @@ export const binanceChecks = [
   {key:'late_final',title:'定稿过晚',meaning:'超过 10 分钟前的数据仍未定稿'},
   {key:'missing_book',title:'缺盘口',meaning:'最近 2 小时，采集盘口的合约每分钟都应有盘口快照'},
   {key:'missing_oi',title:'缺持仓量',meaning:'最近 2 小时，采集持仓量的合约每分钟都应有持仓量数据'},
-  {key:'missing_ratio',title:'缺多空比',meaning:'20 分钟前、最近 2 小时内，采集多空比的合约每 5 分钟都应有多空比数据'},
+  {key:'missing_ratio',title:'缺多空比',meaning:'25 分钟前、最近 2 小时内，采集多空比的合约每 5 分钟都应有多空比数据'},
   {key:'recompute',title:'重算不一致',meaning:'抽查已定稿分钟重算结果与存库值不一致'},
 ] as const;
 
