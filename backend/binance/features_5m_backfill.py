@@ -28,6 +28,7 @@ import argparse
 import asyncio
 import json
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -62,6 +63,7 @@ log = structlog.get_logger(__name__)
 
 UTC = timezone.utc
 PROGRESS_STATE_KEY = "features_5m_backfill_progress"
+BACKFILL_SLICE_DURATION = timedelta(hours=1)
 BACKFILL_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '120s'"
 LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '5s'"
 RESUME_COMPRESSION_ATTEMPTS = 5
@@ -98,6 +100,26 @@ _ARCHIVE_METRIC_COLS: tuple[tuple[str, str], ...] = (
 
 def _day_utc(d: date) -> datetime:
     return datetime(d.year, d.month, d.day, tzinfo=UTC)
+
+
+def iter_day_slices(
+    day_start: datetime,
+    day_end: datetime,
+    *,
+    slice_duration: timedelta = BACKFILL_SLICE_DURATION,
+) -> list[tuple[datetime, datetime]]:
+    """Split ``[day_start, day_end)`` into contiguous ``slice_duration`` windows."""
+    if slice_duration <= timedelta(0):
+        raise ValueError("slice_duration must be positive")
+    start = day_start.astimezone(UTC)
+    end = day_end.astimezone(UTC)
+    slices: list[tuple[datetime, datetime]] = []
+    cur = start
+    while cur < end:
+        nxt = min(cur + slice_duration, end)
+        slices.append((cur, nxt))
+        cur = nxt
+    return slices
 
 
 @asynccontextmanager
@@ -395,15 +417,23 @@ async def backfill_5m_day(
     # Never write buckets in the live writer's 2-hour domain [floor_5m(now-2h), now).
     live_cutoff = floor_5m(now_utc - LIVE_DOMAIN_CUTOFF)
     day_end = min(day_start + timedelta(days=1), live_cutoff)
-    if day_start >= day_end:
+    slices = iter_day_slices(day_start, day_end)
+    if not slices:
         return {
             "rows_scanned": 0,
             "rows_inserted": 0,
             "rows_updated": 0,
+            "slices": 0,
             "archive_ratios_updated": 0,
         }
 
     sym_list = list(symbols) if symbols is not None else None
+    agg_res: dict[str, int] = {
+        "rows_scanned": 0,
+        "rows_inserted": 0,
+        "rows_updated": 0,
+        "slices": len(slices),
+    }
     async with _conn_ctx(pool) as conn:
         if decompress_chunks:
             async with conn.transaction():
@@ -413,21 +443,34 @@ async def backfill_5m_day(
                     day_end + timedelta(microseconds=1),
                     day_start - timedelta(microseconds=1),
                 )
-        async with conn.transaction():
-            if not await conn.fetchval(
-                "SELECT pg_try_advisory_xact_lock($1)", BN_5M_BACKFILL_LOCK
-            ):
-                raise RuntimeError(
-                    f"Could not acquire BN_5M_BACKFILL_LOCK for {day.isoformat()}"
+        for slice_start, slice_end in slices:
+            async with conn.transaction():
+                if not await conn.fetchval(
+                    "SELECT pg_try_advisory_xact_lock($1)", BN_5M_BACKFILL_LOCK
+                ):
+                    raise RuntimeError(
+                        f"Could not acquire BN_5M_BACKFILL_LOCK for {day.isoformat()}"
+                    )
+                await conn.execute(BACKFILL_STATEMENT_TIMEOUT_SQL)
+                t0 = time.monotonic()
+                slice_res = await upsert_5m_range(
+                    conn,
+                    slice_start,
+                    slice_end,
+                    now=now_utc,
+                    symbols=sym_list,
+                    missing_timeout=RATIO_MISSING_TIMEOUT,
                 )
-            await conn.execute(BACKFILL_STATEMENT_TIMEOUT_SQL)
-            agg_res = await upsert_5m_range(
-                conn,
-                day_start,
-                day_end,
-                now=now_utc,
-                symbols=sym_list,
-                missing_timeout=RATIO_MISSING_TIMEOUT,
+                elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
+            for key in ("rows_scanned", "rows_inserted", "rows_updated"):
+                agg_res[key] += int(slice_res[key])
+            log.info(
+                "bn_features_5m_backfill_slice",
+                day=day.isoformat(),
+                slice_start=slice_start.isoformat(),
+                slice_end=slice_end.isoformat(),
+                elapsed_ms=elapsed_ms,
+                **slice_res,
             )
 
     archive_updated = 0
