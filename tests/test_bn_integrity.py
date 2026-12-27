@@ -1759,7 +1759,7 @@ async def test_db_integration_all_eight_checks_clean_and_violating(check: str):
                 expected_min = ratio_target
                 await pool.execute(
                     "DELETE FROM public.bn_ratios_5m "
-                    "WHERE symbol = $1 AND time = $2::timestamptz "
+                    "WHERE symbol = $1 AND time >= $2::timestamptz "
                     "AND metric = 'top_position'",
                     s_main,
                     ratio_target,

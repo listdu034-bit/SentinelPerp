@@ -323,8 +323,13 @@ async def test_hot_symbols_sql_priority_dedupe_and_cap():
             # idx=0 has largest 24h move (25%), idx=24 has smallest (1%)
             cur_close = 100.0 * (1.0 + (25 - idx) * 0.01)
             await conn.execute(
-                "INSERT INTO bn.feature_hourly (symbol, hour, close, minutes) VALUES "
-                "($1, $2, 100.0, 60), ($1, $3, $4, 60)",
+                "INSERT INTO bn.feature_hourly ("
+                "symbol, hour, close, long_liq_usd, short_liq_usd, minutes, "
+                "final_minutes, trade_minutes, oi_minutes, funding_minutes, "
+                "basis_minutes, obi_minutes"
+                ") VALUES "
+                "($1, $2, 100.0, 0, 0, 60, 60, 60, 60, 60, 60, 60), "
+                "($1, $3, $4, 0, 0, 60, 60, 60, 60, 60, 60, 60)",
                 sym,
                 h_prev,
                 h_cur,
