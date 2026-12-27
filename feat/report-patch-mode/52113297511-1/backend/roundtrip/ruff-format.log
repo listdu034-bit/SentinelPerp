@@ -1,0 +1,35 @@
+unformatted: File would be reformatted
+    --> backend/library/cycle_reports.py:1454:24
+     |
+1453 |             "2. 原报告中已被新数据包支持的正确判断与结论没有被无故删掉。\n"
+     -             "```json\n"
+     -             + json.dumps(old_report, ensure_ascii=False, indent=2)
+     -             + "\n```"
+1454 +             "```json\n" + json.dumps(old_report, ensure_ascii=False, indent=2) + "\n```"
+1455 |         )
+--------------------------------------------------------------------------------
+1925 |             pack = await build_cycle_report_pack(conn, cycle, now=now_utc)
+     -         prior_faults = (
+     -             list(prev_ps.get("last_faults") or ()) if is_rewrite else []
+     -         )
+1926 +         prior_faults = list(prev_ps.get("last_faults") or ()) if is_rewrite else []
+1927 |         rewrite_count = int(prev_ps.get("rewrite_count") or 0) if is_resume else 0
+--------------------------------------------------------------------------------
+2652 |                     cleaned_audit = (
+     -                         {
+     -                             k: v
+     -                             for k, v in existing_audit.items()
+     -                             if k != "prior_status"
+     -                         }
+2653 +                         {k: v for k, v in existing_audit.items() if k != "prior_status"}
+2654 |                         if isinstance(existing_audit, Mapping)
+--------------------------------------------------------------------------------
+3002 |                 raw_audit = _decode_json(row["audit"])
+     -                 audit_dict = (
+     -                     dict(raw_audit) if isinstance(raw_audit, Mapping) else None
+     -                 )
+3003 +                 audit_dict = dict(raw_audit) if isinstance(raw_audit, Mapping) else None
+3004 |                 audit_changed = False
+     |
+
+1 file would be reformatted, 349 files already formatted
