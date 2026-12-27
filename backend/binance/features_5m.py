@@ -28,14 +28,49 @@ log = structlog.get_logger(__name__)
 UTC = timezone.utc
 FIVE_MINUTES = timedelta(minutes=5)
 BN_5M_LOCK = 420303
+BN_5M_BACKFILL_LOCK = 420304
 STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '10s'"
 
 PASS1_OFFSET_SECONDS = 150.0  # :02:30 / :07:30
 PASS2_OFFSET_SECONDS = 290.0  # :04:50 / :09:50
 PASS1_LOOKBACK_BUCKETS = 2  # just-finished bucket + prior M-7 finalized bucket
+PASS1_REPAIR_LOOKBACK = timedelta(hours=2)
+LIVE_DOMAIN_CUTOFF = timedelta(hours=2)
 PASS2_SCAN_LOOKBACK = timedelta(minutes=45)
 RATIO_MISSING_TIMEOUT = timedelta(minutes=35)
 ARCHIVE_RATIO_DELAY = timedelta(seconds=280)
+
+FIND_REPAIR_5M_BUCKETS_SQL = """
+WITH m1 AS (
+    SELECT
+        symbol,
+        public.time_bucket(
+            INTERVAL '5 minutes',
+            time,
+            TIMESTAMPTZ '1970-01-01 00:00:00+00'
+        ) AS bucket,
+        count(*)::smallint AS final_count
+    FROM bn.market_features_1m
+    WHERE time >= $1::timestamptz
+      AND time < $2::timestamptz
+      AND is_final IS TRUE
+    GROUP BY symbol, 2
+),
+f5 AS (
+    SELECT symbol, time AS bucket, minutes_final
+    FROM bn.market_features_5m
+    WHERE time >= $1::timestamptz
+      AND time < $2::timestamptz
+)
+SELECT DISTINCT m1.bucket
+FROM m1
+LEFT JOIN f5
+  ON f5.symbol = m1.symbol
+ AND f5.bucket = m1.bucket
+WHERE f5.bucket IS NULL
+   OR f5.minutes_final < m1.final_count
+ORDER BY m1.bucket ASC
+"""
 
 
 def floor_5m(ts: datetime) -> datetime:
@@ -1186,8 +1221,22 @@ SELECT count(*)::int AS rows_updated FROM updated
 """
 
 
-async def _try_lock_and_prepare(conn: Any, *, timeout_sql: str) -> bool:
+async def _try_lock_and_prepare(
+    conn: Any,
+    *,
+    timeout_sql: str,
+    pass_name: str,
+    bucket_start: datetime,
+    bucket_end: datetime,
+) -> bool:
     if not await conn.fetchval("SELECT pg_try_advisory_xact_lock($1)", BN_5M_LOCK):
+        log.warning(
+            "bn_features_5m_pass_skipped_lock",
+            pass_name=pass_name,
+            lock_key=BN_5M_LOCK,
+            bucket_start=bucket_start.astimezone(UTC).isoformat(),
+            bucket_end=bucket_end.astimezone(UTC).isoformat(),
+        )
         return False
     await conn.execute(timeout_sql)
     return True
@@ -1228,17 +1277,59 @@ async def run_5m_pass1(
     now: datetime,
     *,
     lookback_buckets: int = PASS1_LOOKBACK_BUCKETS,
+    repair_lookback: timedelta = PASS1_REPAIR_LOOKBACK,
 ) -> dict[str, int] | None:
-    """Pass 1 (:02:30 / :07:30): aggregate finished 5m buckets for all coins."""
+    """Pass 1 (:02:30 / :07:30): aggregate latest 2 buckets & repair 2h holes."""
     now_utc = now.astimezone(UTC)
     end = floor_5m(now_utc)
     start = end - FIVE_MINUTES * max(1, lookback_buckets)
+    repair_start = floor_5m(end - repair_lookback)
 
     async def _run(conn: Any) -> dict[str, int] | None:
+        repair_buckets: list[datetime] = []
         async with conn.transaction():
-            if not await _try_lock_and_prepare(conn, timeout_sql=STATEMENT_TIMEOUT_SQL):
+            if not await _try_lock_and_prepare(
+                conn,
+                timeout_sql=STATEMENT_TIMEOUT_SQL,
+                pass_name="pass1",
+                bucket_start=start,
+                bucket_end=end,
+            ):
                 return None
-            return await upsert_5m_range(conn, start, end, now=now_utc)
+            totals = await upsert_5m_range(conn, start, end, now=now_utc)
+            if repair_start < start:
+                rows = await conn.fetch(FIND_REPAIR_5M_BUCKETS_SQL, repair_start, start)
+                repair_buckets = [floor_5m(r["bucket"]) for r in rows]
+
+        repaired_count = 0
+        for bucket in repair_buckets:
+            bucket_end = bucket + FIVE_MINUTES
+            async with conn.transaction():
+                if not await _try_lock_and_prepare(
+                    conn,
+                    timeout_sql=STATEMENT_TIMEOUT_SQL,
+                    pass_name="pass1_repair",
+                    bucket_start=bucket,
+                    bucket_end=bucket_end,
+                ):
+                    break
+                part = await upsert_5m_range(conn, bucket, bucket_end, now=now_utc)
+                totals["rows_scanned"] += part["rows_scanned"]
+                totals["rows_inserted"] += part["rows_inserted"]
+                totals["rows_updated"] += part["rows_updated"]
+                repaired_count += 1
+
+        if repaired_count > 0:
+            log.info(
+                "bn_features_5m_pass1_repaired",
+                repaired_buckets=repaired_count,
+                first_bucket=repair_buckets[0].isoformat(),
+                last_bucket=repair_buckets[repaired_count - 1].isoformat(),
+                rows_inserted=totals["rows_inserted"],
+                rows_updated=totals["rows_updated"],
+            )
+        totals["repaired_buckets"] = repaired_count
+        return totals
 
     if _is_pool(pool):
         async with pool.acquire() as conn:
@@ -1260,7 +1351,13 @@ async def run_5m_pass2(
 
     async def _run(conn: Any) -> dict[str, int] | None:
         async with conn.transaction():
-            if not await _try_lock_and_prepare(conn, timeout_sql=STATEMENT_TIMEOUT_SQL):
+            if not await _try_lock_and_prepare(
+                conn,
+                timeout_sql=STATEMENT_TIMEOUT_SQL,
+                pass_name="pass2",
+                bucket_start=start,
+                bucket_end=end,
+            ):
                 return None
             row = await conn.fetchrow(
                 PASS2_PATCH_5M_SQL, start, end, now_utc, missing_timeout
@@ -1298,25 +1395,33 @@ async def reroll_5m_buckets(
     now: datetime,
 ) -> dict[str, int] | None:
     """Re-roll specific ``(bucket, symbols)`` affected by late 1m kline revisions."""
-    if not buckets:
+    non_empty = [
+        (floor_5m(b), list(syms)) for b, syms in sorted(buckets.items()) if syms
+    ]
+    if not non_empty:
         return {"buckets": 0, "rows_scanned": 0, "rows_inserted": 0, "rows_updated": 0}
     now_utc = now.astimezone(UTC)
     totals = {"buckets": 0, "rows_scanned": 0, "rows_inserted": 0, "rows_updated": 0}
+    range_start = non_empty[0][0]
+    range_end = non_empty[-1][0] + FIVE_MINUTES
 
     async def _run(conn: Any) -> dict[str, int] | None:
         async with conn.transaction():
-            if not await _try_lock_and_prepare(conn, timeout_sql=STATEMENT_TIMEOUT_SQL):
+            if not await _try_lock_and_prepare(
+                conn,
+                timeout_sql=STATEMENT_TIMEOUT_SQL,
+                pass_name="reroll",
+                bucket_start=range_start,
+                bucket_end=range_end,
+            ):
                 return None
-            for raw_bucket, syms in sorted(buckets.items()):
-                if not syms:
-                    continue
-                bucket = floor_5m(raw_bucket)
+            for bucket, syms in non_empty:
                 part = await upsert_5m_range(
                     conn,
                     bucket,
                     bucket + FIVE_MINUTES,
                     now=now_utc,
-                    symbols=list(syms),
+                    symbols=syms,
                 )
                 totals["buckets"] += 1
                 totals["rows_scanned"] += part["rows_scanned"]
