@@ -2287,7 +2287,7 @@ async def test_db_r3_premium_flip_end_to_end_rules_and_btc_excluded(shadow_db):
             bars_seed,
         )
 
-        # Seed finalized 1m bars for the finishing 15m bar [tb_now, mark) = [05:45, 06:00)
+        # Seed finalized 1m bars for finishing 15m bar [tb_now, mark) = [05:45, 06:00)
         m1_rows = []
         for sym, vol_min, basis_val, basis_st in (
             ("BTC-USDT-SWAP", 35_000.0, 6.0, "VALID"),
