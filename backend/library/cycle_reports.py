@@ -42,7 +42,7 @@ from backend.library.cycle_review import is_tempfail_response
 
 # Next reserved advisory lock after cycle_review.LOCK=420231.
 LOCK = 420232
-REPORT_PROMPT_VERSION = "cycle-report-v2"
+REPORT_PROMPT_VERSION = "cycle-report-v3"
 DEFAULT_WRITER_MODEL = "claude-opus-5-5"
 DEFAULT_AUDITOR_MODEL = "claude-sonnet-5-5"
 CLAIM_LEASE_DURATION = timedelta(minutes=30)
@@ -118,6 +118,7 @@ REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
     "required": [
         "one_liner",
+        "volume",
         "phases",
         "anomalies",
         "tags",
@@ -127,6 +128,7 @@ REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
     ],
     "properties": {
         "one_liner": {"type": "string"},
+        "volume": {"type": "string"},
         "phases": {
             "type": "array",
             "items": {
@@ -236,6 +238,7 @@ REPORT_AUDITOR_JSON_SCHEMA: dict[str, Any] = {
                             "forward_prediction",
                             "number_mismatch",
                             "tags_mismatch",
+                            "volume",
                             "user_feedback_unaddressed",
                             "other",
                         ],
@@ -286,7 +289,14 @@ WRITER_SYSTEM_PROMPT = (
     "必须在正文里明确说明。\n"
     "11. 必须如实在 data_gaps_note 中披露数据包给出的数据缺口；"
     "无爆仓或无盘口的阶段不得提及或编造对应数值。\n"
-    "12. 若附带修正清单或用户意见，必须逐条落实，但绝不能在报告任何字段"
+    "12. 必填「volume」（成交额）专段：按「起涨前 / 主升 / 冲顶 / 下跌」顺序，"
+    "原样引用数据包「2h 等宽成交额对比」与下跌期 2h 成交额数字"
+    "（pre_rise_vol_2h_m、peak_vol_2h_m 及 peak_vol_2h_at_bj、pre_to_peak_vol_x、"
+    "top_push_vol_2h_m、top_vs_peak_vol_2h_ratio、fall_vol_2h_median_m、"
+    "fall_vs_peak_vol_ratio），绝不自己心算比值；"
+    "若 top_vs_peak_vol_2h_ratio < 0.5 必须明确写出「缩量新高」，"
+    "若 > 1 必须明确写出「放量冲顶」。\n"
+    "13. 若附带修正清单或用户意见，必须逐条落实，但绝不能在报告任何字段"
     "（含 data_gaps_note）提及「上次复核」「上次审核」「复核发现」或改稿过程。\n\n"
     "只返回符合 JSON Schema 的 JSON 对象。"
 )
@@ -316,7 +326,12 @@ AUDITOR_SYSTEM_PROMPT = (
     "crowd_pattern）与数据包及正文是否一致——无爆仓阶段不得选爆仓/逼空标签，"
     "无盘口阶段不得选 thin_book_spike，delta<=0 不得选 active_chase_buy，"
     "最高费率<=0.005% 不得选 long_crowding_exhaustion，"
-    "极小爆仓（<1% 成交）不得选 short_squeeze/short_capitulation/long_liq_cascade。\n\n"
+    "极小爆仓（<1% 成交）不得选 short_squeeze/short_capitulation/long_liq_cascade。\n"
+    "7. volume：核查必填「volume」（成交额）专段是否存在且覆盖"
+    "起涨前 / 主升 / 冲顶 / 下跌，引用数字是否与数据包 2h 等宽成交额数值一致，"
+    "且「缩量新高」（top_vs_peak_vol_2h_ratio < 0.5）/"
+    "「放量冲顶」（top_vs_peak_vol_2h_ratio > 1）表述是否与数据包比值一致；"
+    "否则记录 category='volume' 故障。\n\n"
     "没有实质性错误则 verdict='pass'（faults 为空数组）；"
     "存在任一实质性错误则 verdict='fail' 并在 faults 逐条列出位置和具体问题。\n"
     "只返回符合 JSON Schema 的 JSON 对象。"
@@ -354,7 +369,7 @@ _TIMESTAMP_RE = re.compile(
 _STRUCTURAL_RE = re.compile(
     r"\bP\d+\b"
     r"|第\s*\d+\s*(?:段|个|小时|天|次)"
-    r"|\b(?:10\s*bps?|4h|8h|12h|24h|48h|72h)\b"
+    r"|\b(?:10\s*bps?|2h|4h|8h|12h|24h|48h|72h)\b"
     r"|(?:7|14|30)\s*[日天]"
     r"|1\s*分钟"
     r"|0\.005%|0\.01%"
@@ -725,6 +740,7 @@ def lint_report(
     # 1) Required top-level fields
     required = (
         "one_liner",
+        "volume",
         "phases",
         "anomalies",
         "tags",
@@ -736,7 +752,7 @@ def lint_report(
         if field not in report:
             faults.append(
                 {
-                    "category": "other",
+                    "category": "volume" if field == "volume" else "other",
                     "location": field,
                     "detail": f"缺少必填字段 {field}",
                 }
@@ -752,6 +768,65 @@ def lint_report(
                 "detail": "one_liner 不能为空",
             }
         )
+
+    vol_text = report.get("volume")
+    if not isinstance(vol_text, str) or not vol_text.strip():
+        faults.append(
+            {
+                "category": "volume",
+                "location": "volume",
+                "detail": "volume（成交额）专段不能为空",
+            }
+        )
+    else:
+        s2t_agg = (pack.get("aggregates") or {}).get("start_to_top") or {}
+        vol_ratio = s2t_agg.get("top_vs_peak_vol_2h_ratio")
+        if vol_ratio is not None:
+            r_val = float(vol_ratio)
+            if r_val < 0.5 and "缩量新高" not in vol_text:
+                faults.append(
+                    {
+                        "category": "volume",
+                        "location": "volume",
+                        "detail": (
+                            f"top_vs_peak_vol_2h_ratio={r_val:.2f} < 0.5，"
+                            "必须明确写出「缩量新高」"
+                        ),
+                    }
+                )
+            if r_val < 0.5 and "放量冲顶" in vol_text:
+                faults.append(
+                    {
+                        "category": "volume",
+                        "location": "volume",
+                        "detail": (
+                            f"top_vs_peak_vol_2h_ratio={r_val:.2f} < 0.5，"
+                            "不得写「放量冲顶」"
+                        ),
+                    }
+                )
+            if r_val >= 0.5 and "缩量新高" in vol_text:
+                faults.append(
+                    {
+                        "category": "volume",
+                        "location": "volume",
+                        "detail": (
+                            f"top_vs_peak_vol_2h_ratio={r_val:.2f} >= 0.5，"
+                            "不得写「缩量新高」"
+                        ),
+                    }
+                )
+            if r_val > 1.0 and "放量冲顶" not in vol_text:
+                faults.append(
+                    {
+                        "category": "volume",
+                        "location": "volume",
+                        "detail": (
+                            f"top_vs_peak_vol_2h_ratio={r_val:.2f} > 1，"
+                            "必须明确写出「放量冲顶」"
+                        ),
+                    }
+                )
 
     # 2) Contiguous phases identical to pack phases (ids + exact Beijing time ranges)
     pack_phases = list(pack.get("phases") or [])
@@ -891,6 +966,8 @@ def lint_report(
 
     # 5) Collect all prose texts & verify meta-talk, forbidden phrases, numbers
     text_entries: list[tuple[str, str]] = [("one_liner", str(report["one_liner"]))]
+    if isinstance(vol_text, str) and vol_text.strip():
+        text_entries.append(("volume", vol_text))
     if isinstance(rep_phases, list):
         for p_rep in rep_phases:
             if not isinstance(p_rep, Mapping):
@@ -1031,6 +1108,9 @@ def render_report_markdown(
             )
 
     lines.extend(["", "## 一句话", str(report.get("one_liner") or "").strip()])
+    vol_para = str(report.get("volume") or "").strip()
+    if vol_para:
+        lines.extend(["", "## 成交额", vol_para])
 
     pack_by_id = {p["id"]: p for p in pack.get("phases") or ()}
     lines.extend(
@@ -1208,6 +1288,11 @@ def build_api_report_payload(row: Mapping[str, Any] | None) -> dict[str, Any] | 
             "reviewed_count"
         ),
         "one_liner": report.get("one_liner") or "",
+        "volume": (
+            str(report["volume"]).strip()
+            if isinstance(report.get("volume"), str) and report["volume"].strip()
+            else None
+        ),
         "phases": phases_out,
         "anomalies": report.get("anomalies") or [],
         "tags": {

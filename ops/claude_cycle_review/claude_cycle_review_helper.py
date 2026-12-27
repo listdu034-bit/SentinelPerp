@@ -67,6 +67,7 @@ REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
     "required": [
         "one_liner",
+        "volume",
         "phases",
         "anomalies",
         "tags",
@@ -76,6 +77,7 @@ REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
     ],
     "properties": {
         "one_liner": {"type": "string"},
+        "volume": {"type": "string"},
         "phases": {
             "type": "array",
             "items": {
@@ -218,6 +220,7 @@ REPORT_AUDITOR_JSON_SCHEMA: dict[str, Any] = {
                             "forward_prediction",
                             "number_mismatch",
                             "tags_mismatch",
+                            "volume",
                             "user_feedback_unaddressed",
                             "other",
                         ],

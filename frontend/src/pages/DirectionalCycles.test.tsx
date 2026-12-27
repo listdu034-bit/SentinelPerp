@@ -1030,6 +1030,8 @@ it('renders DeepReportView (passed & flagged) and submits report-feedback', asyn
 
   mountDetail();
   await screen.findByText(sampleReport.one_liner);
+  // Old reports without `volume` stay readable and do not render an empty 成交额 block
+  expect(screen.queryByRole('heading', { name: '成交额' })).toBeNull();
   const table = screen.getByRole('table', { name: '逐段走势' });
   expect(within(table).getByText('P1 放量拉升')).toBeTruthy();
   expect(screen.getByText('主动追买')).toBeTruthy();
@@ -1053,7 +1055,7 @@ it('renders DeepReportView (passed & flagged) and submits report-feedback', asyn
   });
   expect(await screen.findByText('已记下，会按你的说明重写报告')).toBeTruthy();
 
-  // Flagged report renders warning banner and audit faults
+  // Flagged report with new `volume` field renders 成交额 block + warning banner
   cleanup();
   client.clear();
   mock.onGet('/library/cycles/1').reply(200, {
@@ -1061,6 +1063,7 @@ it('renders DeepReportView (passed & flagged) and submits report-feedback', asyn
     venue: 'binance',
     deep_report: {
       ...sampleReport,
+      volume: '起涨前2h中位 4.0M，主升峰值 89.0M，冲顶 28.0M（比值 0.31），属缩量新高。',
       status: 'flagged',
       feedback_pending: true,
       audit_faults: [
@@ -1073,6 +1076,8 @@ it('renders DeepReportView (passed & flagged) and submits report-feedback', asyn
   expect(
     await screen.findByText('该报告未通过自动复核，部分解读可能与数据包存在偏差，请结合原始数据核对。'),
   ).toBeTruthy();
+  expect(screen.getByRole('heading', { name: '成交额' })).toBeTruthy();
+  expect(screen.getByText(/属缩量新高/)).toBeTruthy();
   expect(screen.getByText(/持仓下降未结合 delta/)).toBeTruthy();
   expect(screen.getByText('已反馈，等待重写')).toBeTruthy();
 
