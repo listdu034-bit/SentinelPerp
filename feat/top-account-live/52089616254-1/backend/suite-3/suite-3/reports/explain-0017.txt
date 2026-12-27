@@ -1,0 +1,43 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Limit",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 2.38,
+      "Total Cost": 2.38,
+      "Plan Rows": 1,
+      "Plan Width": 88,
+      "Plans": [
+        {
+          "Node Type": "Sort",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 2.38,
+          "Total Cost": 2.38,
+          "Plan Rows": 1,
+          "Plan Width": 88,
+          "Sort Key": ["t", "id"],
+          "Plans": [
+            {
+              "Node Type": "Index Scan",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Scan Direction": "Forward",
+              "Index Name": "idx_shadow_signal_events_pending_paired",
+              "Relation Name": "shadow_signal_events",
+              "Alias": "shadow_signal_events",
+              "Startup Cost": 0.14,
+              "Total Cost": 2.37,
+              "Plan Rows": 1,
+              "Plan Width": 88,
+              "Filter": "((paired_entry_price IS NOT NULL) AND ((t + '00:02:00'::interval) <= '2026-12-22 08:14:00+00'::timestamp with time zone))"
+            }
+          ]
+        }
+      ]
+    }
+  }
+]
