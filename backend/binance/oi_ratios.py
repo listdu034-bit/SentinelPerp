@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from time import monotonic
@@ -30,6 +30,10 @@ from backend.storage.collection_modes import candles_only
 log = structlog.get_logger(__name__)
 
 FIVE_MINUTES = timedelta(minutes=5)
+FAST_CADENCE = timedelta(minutes=10)
+SLOW_CADENCE = timedelta(minutes=20)
+LAST_POLL_SEED_LOOKBACK = timedelta(hours=2)
+_EPOCH_UTC = datetime.min.replace(tzinfo=timezone.utc)
 OI_OFFSET_SECONDS = 20.0
 OI_HARD_STOP_SECONDS = 55.0
 OI_CONCURRENCY = 16
@@ -57,6 +61,13 @@ _RATIO_LATEST_SQL = (
     "WHERE symbol = s.symbol AND metric = m.metric AND time >= $3 "
     "ORDER BY time DESC LIMIT 1"
     ") r ON true"
+)
+
+_RATIO_LAST_POLL_SEED_SQL = (
+    "SELECT symbol, max(receipt_timestamp) AS last_receipt "
+    "FROM bn_ratios_5m "
+    "WHERE time >= $1 AND receipt_timestamp >= $1 "
+    "GROUP BY symbol"
 )
 
 HOT_SYMBOLS_SQL = """
@@ -151,23 +162,29 @@ def plan_ratio_slot(
     mark: datetime,
     hot_symbols: Sequence[str] = (),
     deferred_symbols: Sequence[str] = (),
+    last_polled: Mapping[str, datetime] | None = None,
     metrics: Sequence[str] = RATIO_METRICS,
     max_requests: int = RATIO_MAX_REQUESTS,
     hot_limit: int = HOT_LANE_LIMIT,
 ) -> RatioSlotPlan:
-    """Plan one 5-min ratio window with hot lane, deterministic RR base, and hard cap.
+    """Plan one 5-min ratio window with hot, deferred, due-by-age base, and hard cap.
 
     - Hot lane (<= ``hot_limit``): polled every 5 min (priority order preserved).
     - Deferred lane: coins dropped by cap OR cut off by deadline in the previous slot
       run immediately after ``hot`` and before regular ``fast``/``slow`` so the
       alphabetical tail of the slow lane can never starve across cycles.
-    - Base fast lane: deterministic round-robin every 10 min (``sorted_idx % 2``).
-    - Base slow lane: deterministic round-robin every 20 min (``sorted_idx % 4``).
-    - ``hot ∩ base`` is deduplicated (base indices are anchored before subtraction so
-      hot membership never shifts other coins' slots).
-    - Hard cap ``max_requests`` drops lowest-priority base coins (slow tail, then fast
-      tail) and returns them in ``deferred_next`` for the next slot.
+    - Base fast / slow lanes: list-position-independent **due by age**. A non-hot base
+      coin is due when ``(mark - last_polled[sym]) >= cadence`` (10 min fast, 20 min
+      slow) or it has no recent poll mark, ordered oldest-first and paced by a per-slot
+      quota of ``ceil(n_fast / 2) + ceil(0.05 * n_fast)`` fast and
+      ``ceil(n_slow / 4) + ceil(0.05 * n_slow)`` slow (5% slack absorbs promotions,
+      new listings, and retries without pushing due coins 5 min late). Tier churn
+      never flips parity for unrelated coins.
+    - Hard cap ``max_requests`` drops lowest-priority scheduled coins (slow tail, then
+      fast tail) and returns them in ``deferred_next`` for the next slot.
     """
+    mark_utc = mark.astimezone(timezone.utc)
+    polled_map = last_polled or {}
     ordered = sorted(windows, key=lambda w: w.symbol)
     by_sym = {w.symbol: w for w in ordered}
 
@@ -181,10 +198,6 @@ def plan_ratio_slot(
         if len(hot_all) >= hot_limit:
             break
 
-    slot = int(mark.astimezone(timezone.utc).timestamp()) // 300
-    fast_base = [w for w in ordered if w.ratio_tier == "fast"]
-    slow_base = [w for w in ordered if w.ratio_tier != "fast"]
-
     deferred_seen: set[str] = set()
     deferred_all: list[SymbolWindow] = []
     for sym in deferred_symbols:
@@ -193,20 +206,38 @@ def plan_ratio_slot(
         deferred_seen.add(sym)
         deferred_all.append(by_sym[sym])
 
-    fast_due = [
-        w
-        for idx, w in enumerate(fast_base)
-        if idx % 2 == slot % 2
-        and w.symbol not in hot_set
-        and w.symbol not in deferred_seen
+    fast_pool = [
+        w for w in ordered if w.ratio_tier == "fast" and w.symbol not in hot_set
     ]
-    slow_due = [
-        w
-        for idx, w in enumerate(slow_base)
-        if idx % 4 == slot % 4
-        and w.symbol not in hot_set
-        and w.symbol not in deferred_seen
+    slow_pool = [
+        w for w in ordered if w.ratio_tier != "fast" and w.symbol not in hot_set
     ]
+    n_fast = len(fast_pool)
+    n_slow = len(slow_pool)
+    fast_quota = (n_fast + 1) // 2 + (n_fast + 19) // 20
+    slow_quota = (n_slow + 3) // 4 + (n_slow + 19) // 20
+
+    def _select_due(
+        pool: list[SymbolWindow], cadence: timedelta, quota: int
+    ) -> list[SymbolWindow]:
+        if quota <= 0:
+            return []
+        candidates: list[tuple[int, datetime, str, SymbolWindow]] = []
+        for w in pool:
+            if w.symbol in deferred_seen:
+                continue
+            prev = polled_map.get(w.symbol)
+            if prev is None:
+                candidates.append((0, _EPOCH_UTC, w.symbol, w))
+            else:
+                prev_utc = prev.astimezone(timezone.utc)
+                if (mark_utc - prev_utc) >= cadence:
+                    candidates.append((1, prev_utc, w.symbol, w))
+        candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+        return [item[3] for item in candidates[:quota]]
+
+    fast_due = _select_due(fast_pool, FAST_CADENCE, fast_quota)
+    slow_due = _select_due(slow_pool, SLOW_CADENCE, slow_quota)
 
     metric_count = max(1, len(metrics))
     max_coins = max(0, max_requests // metric_count)
@@ -409,6 +440,8 @@ class Ratio5mCollector:
         self._hot_symbols: tuple[str, ...] = ()
         self._hot_loaded_at: float | None = None
         self._deferred_symbols: tuple[str, ...] = ()
+        self._last_polled: dict[str, datetime] = {}
+        self._last_polled_seeded = False
         self.stats: Counter[str] = Counter()
         self.requests_last_round = 0
         self.planned_last_round = 0
@@ -495,6 +528,30 @@ class Ratio5mCollector:
         )[:HOT_LANE_LIMIT]
         return self._hot_symbols
 
+    async def _seed_last_polled(self, mark: datetime) -> None:
+        """Seed per-symbol last-poll marks once at startup (bounded last 2 h)."""
+        if self._last_polled_seeded:
+            return
+        since = mark.astimezone(timezone.utc) - LAST_POLL_SEED_LOOKBACK
+        try:
+            rows = await _with_conn(
+                self.pool,
+                lambda c: c.fetch(_RATIO_LAST_POLL_SEED_SQL, since),
+                sleep=self._sleep,
+            )
+        except Exception as exc:
+            log.warning(
+                "binance_ratio_seed_last_polled_failed",
+                error_type=type(exc).__name__,
+                error=str(exc)[:200],
+            )
+            return
+        for row in rows:
+            ts = row["last_receipt"]
+            if ts is not None:
+                self._last_polled.setdefault(str(row["symbol"]), floor_5m(ts))
+        self._last_polled_seeded = True
+
     async def _load_latest(
         self, symbols: Sequence[str], *, since: datetime | None = None
     ) -> None:
@@ -565,6 +622,7 @@ class Ratio5mCollector:
                 mark=mark,
                 hot_symbols=self._hot_symbols,
                 deferred_symbols=self._deferred_symbols,
+                last_polled=self._last_polled,
             )
             self.stats["skipped_rounds"] += 1
             self._set_round_result(
@@ -585,11 +643,13 @@ class Ratio5mCollector:
             return 0
 
         hot_symbols = await self._load_hot_symbols(now_utc)
+        await self._seed_last_polled(mark)
         plan = plan_ratio_slot(
             windows,
             mark=mark,
             hot_symbols=hot_symbols,
             deferred_symbols=self._deferred_symbols,
+            last_polled=self._last_polled,
         )
         selected = plan.selected
         eligible_count = plan.eligible_count
@@ -655,6 +715,7 @@ class Ratio5mCollector:
         written = 0
         polled_coins: set[str] = set()
         polled_metrics: dict[str, set[str]] = {}
+        succeeded_metrics: dict[str, set[str]] = {}
         marks_seen: dict[str, set[str]] = {}
         unexpected_logged = False
 
@@ -714,6 +775,7 @@ class Ratio5mCollector:
                             if row.time == mark:
                                 marks_seen.setdefault(w.symbol, set()).add(metric)
                     self._initialized.add((w.symbol, metric))
+                    succeeded_metrics.setdefault(w.symbol, set()).add(metric)
                 except asyncio.CancelledError:
                     raise
                 except RateLimited as exc:
@@ -742,6 +804,10 @@ class Ratio5mCollector:
             await asyncio.gather(
                 *(_fetch_pair(w, m) for w in tier_group for m in RATIO_METRICS)
             )
+
+        for w in selected:
+            if len(succeeded_metrics.get(w.symbol, ())) == len(RATIO_METRICS):
+                self._last_polled[w.symbol] = mark
 
         unpolled = sum(1 for w in selected if w.symbol not in polled_coins)
         incomplete = [

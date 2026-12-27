@@ -196,7 +196,7 @@ async def test_bn_oi_ratios_writers_conflicts_and_lateral_probe():
         assert oi_row["open_interest"] == Decimal("100.123456")
         assert r_row["ratio"] == Decimal("1.8105")
 
-        # LATERAL probe via Ratio5mCollector._load_latest works against real DB
+        # LATERAL probe + startup last-poll seed work against real DB
         client = BinanceRestClient(
             "https://fapi.binance.com",
             session=FakeHttpSession(lambda m, u, kw: json_response(200, [])),
@@ -207,6 +207,13 @@ async def test_bn_oi_ratios_writers_conflicts_and_lateral_probe():
                 ["BTC-USDT-SWAP", "ETH-USDT-SWAP"], since=T0 - timedelta(hours=1)
             )
             assert rc._db_latest == {("BTC-USDT-SWAP", "global_account"): T0}
+            await rc._seed_last_polled(T0 + timedelta(minutes=10))
+            assert rc._last_polled_seeded is True
+            assert rc._last_polled == {"BTC-USDT-SWAP": T0}
+            # Bounded 2h query ignores receipts older than 2 hours
+            rc_old = Ratio5mCollector(pool, client, r_w, lambda: [])
+            await rc_old._seed_last_polled(T0 + timedelta(hours=3))
+            assert rc_old._last_polled == {}
         finally:
             await client.close()
 
