@@ -1,0 +1,868 @@
+
+> sentinelperp-console@0.1.0 test
+> vitest run --maxWorkers=1 --reporter=default --reporter=junit --outputFile=/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.12 [39m[90m/home/runner/work/SentinelPerp/SentinelPerp/frontend[39m
+
+[90mstderr[2m | src/pages/Desk.test.tsx[2m > [22m[2mrenders kept neon desk panels without removed rule counters, ticker, candidate pool, phase portrait, or feed
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [31m❯[39m src/pages/Desk.test.tsx [2m([22m[2m19 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 1774[2mms[22m[39m
+   [32m✓[39m renders kept neon desk panels without removed rule counters, ticker, candidate pool, phase portrait, or feed[32m 202[2mms[22m[39m
+[31m   [31m×[31m renders MarketOverviewPanel (行情) with prices, 24h changes, sorting, filtering, selection, and market detail links[39m[32m 222[2mms[22m[39m
+   [32m✓[39m disables motion classes under prefers-reduced-motion and locks 6-panel desktop/mobile layout in CSS[32m 67[2mms[22m[39m
+   [32m✓[39m renders 下单 panel live-only with 5 slots (disarmed empty state, live position click, closed history, and error state)[32m 161[2mms[22m[39m
+   [32m✓[39m shows role=alert on desk error and explicit empty states when lists are empty[32m 50[2mms[22m[39m
+   [32m✓[39m uses pipeline.latest_minute for 采集延迟 with tooltip and severity colours[32m 169[2mms[22m[39m
+   [32m✓[39m handles LIVE empty state, auto-disarm visibility, and disarmed live-closed history[32m 86[2mms[22m[39m
+   [32m✓[39m selects WebGL renderer when available, falls back on webglcontextlost, and hides order conduits below 1100px[32m 67[2mms[22m[39m
+   [32m✓[39m renders header bot chip text and tone for running, paused, and disarmed states[32m 87[2mms[22m[39m
+   [32m✓[39m renders real-time performance strip with signed number colours, sample-size note, and 5s poll[32m 66[2mms[22m[39m
+   [32m✓[39m computes combined system health verdict as the worse of pipeline and quality[32m 1[2mms[22m[39m
+   [32m✓[39m renders Desk header system health chip and opens 360px popover with pipeline and quality rows[32m 77[2mms[22m[39m
+   [32m✓[39m opens system health as a bottom sheet on 390px narrow viewports[32m 71[2mms[22m[39m
+   [32m✓[39m shows observation queue count and names in desk header and opens/closes dialog[32m 69[2mms[22m[39m
+   [32m✓[39m supports nested confirm dialog (Escape closes top only) and sends PUT from desk[32m 98[2mms[22m[39m
+   [32m✓[39m shows fallback dash and remains clickable when observation queue query fails[32m 55[2mms[22m[39m
+   [32m✓[39m renders Binance fresh-start notice and archive-history notice without accumulating pill after publish[32m 56[2mms[22m[39m
+   [32m✓[39m clears OKX positions, closed trades, star map held count, and left hero performance on Binance but keeps them on OKX[32m 56[2mms[22m[39m
+   [32m✓[39m shows Binance integrity states (waiting, pass, soft-gap warn, red failure, stale >35m, source gaps, SOURCE_GAP green)[32m 112[2mms[22m[39m
+[90mstderr[2m | src/pages/DirectionalCycles.test.tsx[2m > [22m[2mshows the completed-cycle columns and searches by coin
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/DirectionalCycles.test.tsx [2m([22m[2m20 tests[22m[2m)[22m[33m 1094[2mms[22m[39m
+ [32m✓[39m src/pages/starMapTorus.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 94[2mms[22m[39m
+ [32m✓[39m src/components/LiveAutoCard.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 428[2mms[22m[39m
+[90mstderr[2m | src/App.test.tsx[2m > [22m[2mredirects anonymous protected routes to login without requesting session
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrestores a session and clears the token after logout
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders route /markets/BTC-USDT-SWAP with API contract fixtures
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /login and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /status
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:91:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mcompletes fresh login from /quality?window=24h and opens a protected page
+[22m[39m[auth] Profile verified; session stored
+[auth] Redirecting to /quality?window=24h
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:91:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (200)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Token received; loading profile
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mshows profile failures after a successful login (503)
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login started
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrejects an HTML login response instead of silently staying on login
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2msettings saves, verifies, clears secret and deletes configuration
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mplaces mobile navigation and account in a drawer and closes it after navigation
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:91:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /account to /desk with kept primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:91:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /rankings to /desk with kept primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:91:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /screener to /desk with kept primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:91:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /opportunities to /desk with kept primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:91:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /opportunity-model to /desk with kept primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:91:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /status to /desk with kept primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:91:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /quality to /desk with kept primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:91:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /movers to /desk with kept primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:91:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /picks to /desk with kept primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:91:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mredirects removed route /picks/history to /desk with kept primary nav
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:91:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mrenders /library as 特征库 instead of redirecting to /desk
+[22m[39m[auth] Session restored
+
+[90mstdout[2m | src/App.test.tsx[2m > [22m[2mkeeps the authenticated session and reports failed logout from the account popover
+[22m[39m[auth] Session restored
+
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/nodes/HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/jsdom/lib/jsdom/living/generated/HTMLCanvasElement.js:131:58)
+    at /home/runner/work/SentinelPerp/SentinelPerp/frontend/src/pages/DeskOrderPulses.tsx:91:26
+    at commitHookEffectListMount (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:23189:26)
+    at commitPassiveMountOnFiber (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24970:11)
+    at commitPassiveMountEffects_complete (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24930:9)
+    at commitPassiveMountEffects_begin (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24917:7)
+    at commitPassiveMountEffects (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:24905:3)
+    at flushPassiveEffectsImpl (/home/runner/work/SentinelPerp/SentinelPerp/frontend/node_modules/react-dom/cjs/react-dom.development.js:27078:3) undefined
+ [32m✓[39m src/App.test.tsx [2m([22m[2m22 tests[22m[2m)[22m[33m 24803[2mms[22m[39m
+   [33m[2m✓[22m[39m settings saves, verifies, clears secret and deletes configuration [33m 11772[2mms[22m[39m
+   [33m[2m✓[22m[39m places mobile navigation and account in a drawer and closes it after navigation [33m 1724[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /account to /desk with kept primary nav [33m 747[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /rankings to /desk with kept primary nav [33m 755[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /screener to /desk with kept primary nav [33m 746[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /opportunities to /desk with kept primary nav [33m 744[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /opportunity-model to /desk with kept primary nav [33m 762[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /status to /desk with kept primary nav [33m 718[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /quality to /desk with kept primary nav [33m 719[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /movers to /desk with kept primary nav [33m 715[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /picks to /desk with kept primary nav [33m 717[2mms[22m[39m
+   [33m[2m✓[22m[39m redirects removed route /picks/history to /desk with kept primary nav [33m 744[2mms[22m[39m
+   [33m[2m✓[22m[39m renders /library as 特征库 instead of redirecting to /desk [33m 1070[2mms[22m[39m
+   [33m[2m✓[22m[39m keeps the authenticated session and reports failed logout from the account popover [33m 2253[2mms[22m[39m
+ [32m✓[39m src/pages/deskData.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+[90mstderr[2m | src/pages/Settings.test.tsx[2m > [22m[2mswitches protocols, restores defaults, saves and tests a custom model
+[22m[39mWarning: Warning: There may be circular references
+
+ [32m✓[39m src/pages/Settings.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[33m 51877[2mms[22m[39m
+   [33m[2m✓[22m[39m switches protocols, restores defaults, saves and tests a custom model [33m 16588[2mms[22m[39m
+   [33m[2m✓[22m[39m shows fallback model warning and keeps manual input available [33m 4968[2mms[22m[39m
+   [33m[2m✓[22m[39m offers DeepSeek defaults and models, saves its provider and explains embedding limits [33m 8162[2mms[22m[39m
+   [33m[2m✓[22m[39m restores saved DeepSeek settings with its common models and status label [33m 4665[2mms[22m[39m
+   [33m[2m✓[22m[39m shows unsupported cards without credential forms [33m 2229[2mms[22m[39m
+   [33m[2m✓[22m[39m builds the form from the selected exchange credential fields (live only) [33m 2560[2mms[22m[39m
+   [33m[2m✓[22m[39m shows live key rejections, saves/deletes a masked live key, and renders no demo slot or bot switch [33m 7956[2mms[22m[39m
+   [33m[2m✓[22m[39m omits removed Jev pick-agent settings section [33m 2235[2mms[22m[39m
+   [33m[2m✓[22m[39m renders CollectionModes control section on the Settings page [33m 2510[2mms[22m[39m
+ [32m✓[39m src/signal/quality.test.ts [2m([22m[2m37 tests[22m[2m)[22m[32m 27[2mms[22m[39m
+ [32m✓[39m src/screener.test.tsx [2m([22m[2m23 tests[22m[2m)[22m[33m 449[2mms[22m[39m
+[90mstderr[2m | src/pages/Market.interaction.test.tsx[2m > [22m[2muses container width 1440 for wide layout
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/pages/Market.interaction.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[33m 997[2mms[22m[39m
+   [33m[2m✓[22m[39m shows 60 newest rows initially and expands in batches [33m 383[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.interaction.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 167[2mms[22m[39m
+ [32m✓[39m src/signal/CollectionModes.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[33m 335[2mms[22m[39m
+ [32m✓[39m src/signal/pipeline.test.ts [2m([22m[2m37 tests[22m[2m)[22m[32m 24[2mms[22m[39m
+[90mstderr[2m | src/pages/Login.test.tsx[2m > [22m[2muses a plain Signal form, wordmark, h1, labels and autocomplete without antd
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mshows the errorMessage result in an alert and clears it on the next submit
+[22m[39m[auth] Login failed
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/quality?window=24h"
+[22m[39m[auth] Redirecting to /quality?window=24h
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/markets/BTC-USDT-SWAP#chart"
+[22m[39m[auth] Redirecting to /markets/BTC-USDT-SWAP#chart
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "//evil"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/login"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/login?next=/quality"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "\\"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for "/markets\\evil"
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for undefined
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for 123
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mkeeps the existing logged-in redirect whitelist for {"pathname":"/quality"}
+[22m[39m[auth] Redirecting to /status
+
+[90mstdout[2m | src/pages/Login.test.tsx[2m > [22m[2mhonors the safe destination after login through the form submit path
+[22m[39m[auth] Redirecting to /quality?window=24h
+
+ [32m✓[39m src/pages/Login.test.tsx [2m([22m[2m16 tests[22m[2m)[22m[32m 228[2mms[22m[39m
+[90mstderr[2m | src/signal/Shell.test.tsx[2m > [22m[2mshows top-level primary links (/desk, /library, /settings) without retired /picks or /account links
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/Shell.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[32m 229[2mms[22m[39m
+ [32m✓[39m src/market.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 96[2mms[22m[39m
+ [2m[90m↓[39m[22m src/live.integration.test.tsx [2m([22m[2m3 tests[22m[2m | [22m[33m3 skipped[39m[2m)[22m
+ [32m✓[39m src/signal/marketCells.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[32m 222[2mms[22m[39m
+ [32m✓[39m src/signal/data.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/signal/marketChart.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/signal/MarketCards.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 167[2mms[22m[39m
+ [32m✓[39m src/api.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 242[2mms[22m[39m
+ [32m✓[39m src/components/ConnectionStatus.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 109[2mms[22m[39m
+[90mstderr[2m | src/signal/depthLowBase.test.tsx[2m > [22m[2mlabels LOW_BASE and explains it in the cell
+[22m[39m⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition.
+⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath.
+
+ [32m✓[39m src/signal/depthLowBase.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 199[2mms[22m[39m
+ [32m✓[39m src/signal/marketQuery.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 177[2mms[22m[39m
+ [32m✓[39m src/format.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m src/theme.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 41[2mms[22m[39m
+ [32m✓[39m src/labels.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/signal/marketData.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/errorMessages.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/components/useSustainedFlag.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m src/components/CandleChart.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/pages/Market.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/m2.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 3[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/pages/Desk.test.tsx[2m > [22mrenders MarketOverviewPanel (行情) with prices, 24h changes, sorting, filtering, selection, and market detail links
+[31m[1mTestingLibraryElementError[22m[39m: Found multiple elements with the role "button" and name `/MEME/`
+
+Here are the matching elements:
+
+Ignored nodes: comments, script, style
+[36m<button[39m
+  [33maria-pressed[39m=[32m"false"[39m
+  [33mclass[39m=[32m"dn-signal-row"[39m
+  [33mtype[39m=[32m"button"[39m
+[36m>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-sig-rule is-r2"[39m
+  [36m>[39m
+    [0mR2 做多离场[0m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-sig-sym-wrap"[39m
+  [36m>[39m
+    [36m<span[39m
+      [33mclass[39m=[32m"dn-sig-sym"[39m
+    [36m>[39m
+      [0mMEME[0m
+    [36m</span>[39m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-sig-time"[39m
+  [36m>[39m
+    [0m12-15 14:00[0m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-col-r dn-sig-px"[39m
+  [36m>[39m
+    [0m0.00042[0m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-col-r dn-down"[39m
+  [36m>[39m
+    [0m−11.9%[0m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-col-r dn-up"[39m
+  [36m>[39m
+    [0m+3.0%[0m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-col-r dn-down"[39m
+  [36m>[39m
+    [0m−14.5%[0m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-col-r dn-muted"[39m
+  [36m>[39m
+    [0m8.6[0m
+    [0mh[0m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-col-r dn-sig-paper"[39m
+  [36m>[39m
+    [0m—[0m
+  [36m</span>[39m
+[36m</button>[39m
+
+Ignored nodes: comments, script, style
+[36m<button[39m
+  [33maria-pressed[39m=[32m"false"[39m
+  [33mclass[39m=[32m"dn-signal-row"[39m
+  [33mtype[39m=[32m"button"[39m
+[36m>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-sig-rule is-r3"[39m
+  [36m>[39m
+    [0mR3 溢价转空[0m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-sig-sym-wrap"[39m
+  [36m>[39m
+    [36m<span[39m
+      [33mclass[39m=[32m"dn-sig-sym"[39m
+    [36m>[39m
+      [0mMEME[0m
+    [36m</span>[39m
+    [36m<span[39m
+      [33mclass[39m=[32m"dn-sig-ver is-b"[39m
+      [33mtitle[39m=[32m"B版：24h 成交额 < $2M"[39m
+    [36m>[39m
+      [0mB版[0m
+    [36m</span>[39m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-sig-time"[39m
+  [36m>[39m
+    [0m12-15 20:00[0m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-col-r dn-sig-px"[39m
+  [36m>[39m
+    [0m0.00035[0m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-col-r dn-up"[39m
+  [36m>[39m
+    [0m+5.7%[0m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-col-r dn-up"[39m
+  [36m>[39m
+    [0m+8.0%[0m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-col-r dn-down"[39m
+  [36m>[39m
+    [0m−1.0%[0m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-col-r dn-muted"[39m
+  [36m>[39m
+    [0m2.6[0m
+    [0mh[0m
+  [36m</span>[39m
+  [36m<span[39m
+    [33mclass[39m=[32m"dn-col-r dn-sig-paper"[39m
+  [36m>[39m
+    [0m—[0m
+  [36m</span>[39m
+[36m</button>[39m
+
+(If this is intentional, then use the `*AllBy*` variant of the query (like `queryAllByText`, `getAllByText`, or `findAllByText`)).
+
+Ignored nodes: comments, script, style
+[36m<section[39m
+  [33maria-label[39m=[32m"信号记录"[39m
+  [33mclass[39m=[32m"dn-panel dn-signals"[39m
+[36m>[39m
+  [36m<div[39m
+    [33mclass[39m=[32m"dn-panel-head"[39m
+  [36m>[39m
+    [36m<h2>[39m
+      [0m◆ 信号记录 [0m
+      [36m<span[39m
+        [33mclass[39m=[32m"dn-panel-head-sub"[39m
+      [36m>[39m
+        [0m· 近 7 天 R1 / R2 / R3[0m
+      [36m</span>[39m
+    [36m</h2>[39m
+    [36m<span[39m
+      [33mclass[39m=[32m"dn-panel-sub"[39m
+    [36m>[39m
+      [0m最新 [0m
+      [0m4[0m
+      [0m 条[0m
+    [36m</span>[39m
+  [36m</div>[39m
+  [36m<div[39m
+    [33mclass[39m=[32m"dn-panel-body dn-signals-body"[39m
+  [36m>[39m
+    [36m<div[39m
+      [33mclass[39m=[32m"dn-signals-wrap"[39m
+    [36m>[39m
+      [36m<div[39m
+        [33maria-hidden[39m=[32m"true"[39m
+        [33mclass[39m=[32m"dn-signals-head"[39m
+      [36m>[39m
+        [36m<span>[39m
+          [0m规则[0m
+        [36m</span>[39m
+        [36m<span>[39m
+          [0m币[0m
+        [36m</span>[39m
+        [36m<span>[39m
+          [0m触发时间 (北京)[0m
+        [36m</span>[39m
+        [36m<span[39m
+          [33mclass[39m=[32m"dn-col-r"[39m
+        [36m>[39m
+          [0m触发价[0m
+        [36m</span>[39m
+        [36m<span[39m
+          [33mclass[39m=[32m"dn-col-r"[39m
+        [36m>[39m
+          [0m现在[0m
+        [36m</span>[39m
+        [36m<span[39m
+          [33mclass[39m=[32m"dn-col-r"[39m
+        [36m>[39m
+          [0m期间最高[0m
+        [36m</span>[39m
+        [36m<span[39m
+          [33mclass[39m=[32m"dn-col-r"[39m
+        [36m>[39m
+          [0m期间最低[0m
+        [36m</span>[39m
+        [36m<span[39m
+          [33mclass[39m=[32m"dn-col-r"[39m
+        [36m>[39m
+          [0m已过[0m
+        [36m</span>[39m
+        [36m<span[39m
+          [33mclass[39m=[32m"dn-col-r"[39m
+        [36m>[39m
+          [0m模拟单[0m
+        [36m</span>[39m
+      [36m</div>[39m
+      [36m<div[39m
+        [33mclass[39m=[32m"dn-signals-list"[39m
+      [36m>[39m
+        [36m<button[39m
+          [33maria-pressed[39m=[32m"false"[39m
+          [33mclass[39m=[32m"dn-signal-row"[39m
+          [33mtype[39m=[32m"button"[39m
+        [36m>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-sig-rule is-r1"[39m
+          [36m>[39m
+            [0mR1 做多进场[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-sig-sym-wrap"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-sig-sym"[39m
+            [36m>[39m
+              [0mEDEN[0m
+            [36m</span>[39m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-sig-time"[39m
+          [36m>[39m
+            [0m12-15 18:00[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-sig-px"[39m
+          [36m>[39m
+            [0m0.08[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-up"[39m
+          [36m>[39m
+            [0m+19.1%[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-up"[39m
+          [36m>[39m
+            [0m+25.0%[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-down"[39m
+          [36m>[39m
+            [0m−2.5%[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-muted"[39m
+          [36m>[39m
+            [0m4.6[0m
+            [0mh[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-sig-paper is-open"[39m
+          [36m>[39m
+            [0m持有中[0m
+          [36m</span>[39m
+        [36m</button>[39m
+        [36m<button[39m
+          [33maria-pressed[39m=[32m"false"[39m
+          [33mclass[39m=[32m"dn-signal-row"[39m
+          [33mtype[39m=[32m"button"[39m
+        [36m>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-sig-rule is-r2"[39m
+          [36m>[39m
+            [0mR2 做多离场[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-sig-sym-wrap"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-sig-sym"[39m
+            [36m>[39m
+              [0mMEME[0m
+            [36m</span>[39m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-sig-time"[39m
+          [36m>[39m
+            [0m12-15 14:00[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-sig-px"[39m
+          [36m>[39m
+            [0m0.00042[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-down"[39m
+          [36m>[39m
+            [0m−11.9%[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-up"[39m
+          [36m>[39m
+            [0m+3.0%[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-down"[39m
+          [36m>[39m
+            [0m−14.5%[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-muted"[39m
+          [36m>[39m
+            [0m8.6[0m
+            [0mh[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-sig-paper"[39m
+          [36m>[39m
+            [0m—[0m
+          [36m</span>[39m
+        [36m</button>[39m
+        [36m<button[39m
+          [33maria-pressed[39m=[32m"false"[39m
+          [33mclass[39m=[32m"dn-signal-row"[39m
+          [33mtype[39m=[32m"button"[39m
+        [36m>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-sig-rule is-r3"[39m
+          [36m>[39m
+            [0mR3 溢价转空[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-sig-sym-wrap"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-sig-sym"[39m
+            [36m>[39m
+              [0mEDEN[0m
+            [36m</span>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-sig-ver is-a"[39m
+              [33mtitle[39m=[32m"A版：24h 成交额 ≥ $2M"[39m
+            [36m>[39m
+              [0mA版[0m
+            [36m</span>[39m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-sig-time"[39m
+          [36m>[39m
+            [0m12-15 19:00[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-sig-px"[39m
+          [36m>[39m
+            [0m0.088[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-up"[39m
+          [36m>[39m
+            [0m+8.2%[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-up"[39m
+          [36m>[39m
+            [0m+12.0%[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-down"[39m
+          [36m>[39m
+            [0m−1.5%[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-muted"[39m
+          [36m>[39m
+            [0m3.6[0m
+            [0mh[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-sig-paper"[39m
+          [36m>[39m
+            [0m—[0m
+          [36m</span>[39m
+        [36m</button>[39m
+        [36m<button[39m
+          [33maria-pressed[39m=[32m"false"[39m
+          [33mclass[39m=[32m"dn-signal-row"[39m
+          [33mtype[39m=[32m"button"[39m
+        [36m>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-sig-rule is-r3"[39m
+          [36m>[39m
+            [0mR3 溢价转空[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-sig-sym-wrap"[39m
+          [36m>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-sig-sym"[39m
+            [36m>[39m
+              [0mMEME[0m
+            [36m</span>[39m
+            [36m<span[39m
+              [33mclass[39m=[32m"dn-sig-ver is-b"[39m
+              [33mtitle[39m=[32m"B版：24h 成交额 < $2M"[39m
+            [36m>[39m
+              [0mB版[0m
+            [36m</span>[39m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-sig-time"[39m
+          [36m>[39m
+            [0m12-15 20:00[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-sig-px"[39m
+          [36m>[39m
+            [0m0.00035[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-up"[39m
+          [36m>[39m
+            [0m+5.7%[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-up"[39m
+          [36m>[39m
+            [0m+8.0%[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-down"[39m
+          [36m>[39m
+            [0m−1.0%[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-muted"[39m
+          [36m>[39m
+            [0m2.6[0m
+            [0mh[0m
+          [36m</span>[39m
+          [36m<span[39m
+            [33mclass[39m=[32m"dn-col-r dn-sig-paper"[39m
+          [36m>[39m
+            [0m—[0m
+          [36m</span>[39m
+        [36m</button>[39m
+      [36m</div>[39m
+    [36m</div>[39m
+  [36m</div>[39m
+[36m</section>[39m
+[90m [2m❯[22m Object.getElementError node_modules/@testing-library/dom/dist/config.js:[2m37:19[22m[39m
+[90m [2m❯[22m getElementError node_modules/@testing-library/dom/dist/query-helpers.js:[2m20:35[22m[39m
+[90m [2m❯[22m getMultipleElementsFoundError node_modules/@testing-library/dom/dist/query-helpers.js:[2m23:10[22m[39m
+[90m [2m❯[22m node_modules/@testing-library/dom/dist/query-helpers.js:[2m55:13[22m[39m
+[90m [2m❯[22m node_modules/@testing-library/dom/dist/query-helpers.js:[2m95:19[22m[39m
+[36m [2m❯[22m src/pages/Desk.test.tsx:[2m445:35[22m[39m
+    [90m443|[39m   [34mexpect[39m([34mwithin[39m(signals)[33m.[39m[34mgetByText[39m([32m'12-15 18:00'[39m))[33m.[39m[34mtoBeTruthy[39m()[33m;[39m
+    [90m444|[39m   [34mexpect[39m([34mwithin[39m(signals)[33m.[39m[34mgetByText[39m([32m'+19.1%'[39m))[33m.[39m[34mtoBeTruthy[39m()[33m;[39m
+    [90m445|[39m   fireEvent.click(within(signals).getByRole('button', { name: /MEME/ }…
+    [90m   |[39m                                   [31m^[39m
+    [90m446|[39m   await within(chart).findByRole('heading', { level: 2, name: '◆ MEME …
+    [90m447|[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m32 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (34)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m328 passed[39m[22m[2m | [22m[33m3 skipped[39m[90m (332)[39m
+[2m   Start at [22m 15:56:52
+[2m   Duration [22m 103.45s[2m (transform 1.39s, setup 0ms, import 9.44s, tests 83.87s, environment 6.73s)[22m
+
+JUNIT report written to /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/vitest.xml
