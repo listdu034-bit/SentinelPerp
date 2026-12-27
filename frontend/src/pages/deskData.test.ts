@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   botChipState, bpsPercent, compactCoins,
   deskLivePositions, deskLiveState, filterMarketStars,
-  formatAge, formatFreshStartNotice, formatSignalPaperStatus,
+  formatAge, formatFreshStartNotice, formatSignalPaperStatus, formatSignalVersion,
   FRESH_START_FULL_HOURS,
   fundingPercent, heatCellColor, isFreshStartAccumulating,
   lagClock, lagSource, lagTone, mergeLiveCoin, parseCoinTag, parseCoinTags,
@@ -297,6 +297,9 @@ describe('desk neon data helpers', () => {
     expect(parseCoinTag('r2')).toEqual({
       raw: 'r2', kind: 'r2', label: 'R2', title: 'R2 做多离场（24h 内）',
     });
+    expect(parseCoinTag('r3')).toEqual({
+      raw: 'r3', kind: 'r3', label: 'R3', title: 'R3 上涨中散户转空+新空单（溢价，24h 内）',
+    });
     expect(parseCoinTag('cycle:主升')).toEqual({
       raw: 'cycle:主升', kind: 'cycle', label: '主升', title: '上涨周期 · 主升',
     });
@@ -327,5 +330,9 @@ describe('desk neon data helpers', () => {
     expect(formatSignalPaperStatus({ rule: 'R1', paper_status: 'closed', paper_exit_reason: 'timeout_72h' })).toBe('72h 到期');
     expect(formatSignalPaperStatus({ rule: 'R1', paper_status: 'closed', paper_exit_reason: 'stopped_by_user' })).toBe('模拟单已停');
     expect(formatSignalPaperStatus({ rule: 'R2', paper_status: null, paper_exit_reason: null })).toBe('—');
+    expect(formatSignalPaperStatus({ rule: 'R3', paper_status: null, paper_exit_reason: null })).toBe('—');
+    expect(formatSignalVersion({ rule: 'R3', version_a: true })).toBe('A版');
+    expect(formatSignalVersion({ rule: 'R3', version_a: false })).toBe('B版');
+    expect(formatSignalVersion({ rule: 'R1', version_a: null })).toBeNull();
   });
 });

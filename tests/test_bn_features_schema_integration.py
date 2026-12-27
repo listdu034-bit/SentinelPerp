@@ -202,6 +202,9 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
         hist_rb = SCRIPTS / "rollback_bn_history.sql"
         if hist_rb.exists():
             await conn.execute(hist_rb.read_text())
+        shadow_r3_rb = SCRIPTS / "rollback_shadow_r3_premium_flip.sql"
+        if shadow_r3_rb.exists():
+            await conn.execute(shadow_r3_rb.read_text())
         shadow_rb = SCRIPTS / "rollback_shadow_signals.sql"
         if shadow_rb.exists():
             await conn.execute(shadow_rb.read_text())
@@ -245,4 +248,7 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
         shadow_stop_mig = SCRIPTS / "migrate_shadow_r1_paper_stop.sql"
         if shadow_stop_mig.exists():
             await conn.execute(shadow_stop_mig.read_text())
+        shadow_r3_mig = SCRIPTS / "migrate_shadow_r3_premium_flip.sql"
+        if shadow_r3_mig.exists():
+            await conn.execute(shadow_r3_mig.read_text())
         await conn.close()

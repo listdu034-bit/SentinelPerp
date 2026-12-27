@@ -198,6 +198,13 @@ def test_market_breadth_tags_and_signal_records():
         r1_symbols_24h=set(),
         r2_symbols_24h={"DN1-USDT-SWAP"},
     ) == ["r2"]
+    assert desk.build_coin_tags(
+        "R3C-USDT-SWAP",
+        open_cycle_stages={"R3C-USDT-SWAP": "起涨"},
+        r1_symbols_24h=set(),
+        r2_symbols_24h=set(),
+        r3_symbols_24h={"R3C-USDT-SWAP"},
+    ) == ["cycle:起涨", "r3"]
 
     t_r1 = NOW - timedelta(hours=3, minutes=30)
     t_r2 = NOW - timedelta(hours=10)
@@ -252,14 +259,37 @@ def test_market_breadth_tags_and_signal_records():
             "paired_exit_reason": "stopped_by_user",
             "paired_done_at": NOW - timedelta(hours=1),
         },
+        {
+            "id": 106,
+            "signal": "C",
+            "symbol": "R3A-USDT-SWAP",
+            "t": NOW - timedelta(hours=4),
+            "trigger_price": 2.0,
+            "paired_entry_price": None,
+            "paired_exit_reason": None,
+            "paired_done_at": None,
+            "snapshot": json.dumps({"version_a": True, "vol24": 3_000_000.0}),
+        },
+        {
+            "id": 107,
+            "signal": "C",
+            "symbol": "R3B-USDT-SWAP",
+            "t": NOW - timedelta(hours=1),
+            "trigger_price": 4.0,
+            "paired_entry_price": None,
+            "paired_exit_reason": None,
+            "paired_done_at": None,
+            "snapshot": {"version_a": False, "vol24": 800_000.0},
+        },
     ]
     stats_by_id = {
         101: {"latest_price": 1.25, "max_high": 1.40, "min_low": 0.95},
         102: {"latest_price": 1.80, "max_high": 2.10, "min_low": 1.70},
         104: {"latest_price": 5.50, "max_high": 5.80, "min_low": 4.90},
+        106: {"latest_price": 2.30, "max_high": 2.50, "min_low": 1.90},
     }
     recs = desk.build_signal_records(sig_rows, stats_by_id, NOW)
-    assert len(recs) == 5
+    assert len(recs) == 7
     assert recs[0].rule == "R1"
     assert recs[0].rule_label == "R1 做多进场"
     assert recs[0].now_pct == pytest.approx(0.25)
@@ -290,6 +320,20 @@ def test_market_breadth_tags_and_signal_records():
     assert recs[4].rule == "R1"
     assert recs[4].paper_status == "closed"
     assert recs[4].paper_exit_reason == "stopped_by_user"
+    assert recs[4].version_a is None
+
+    # R3 records include live stats + A/B version_a flag and no paper status
+    assert recs[5].rule == "R3"
+    assert recs[5].rule_label == "R3 溢价转空"
+    assert recs[5].version_a is True
+    assert recs[5].paper_status is None
+    assert recs[5].now_pct == pytest.approx(0.15)
+    assert recs[5].max_pct == pytest.approx(0.25)
+    assert recs[5].min_pct == pytest.approx(-0.05)
+
+    assert recs[6].rule == "R3"
+    assert recs[6].version_a is False
+    assert recs[6].paper_status is None
 
     many = [
         {

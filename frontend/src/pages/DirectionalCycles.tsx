@@ -199,14 +199,20 @@ const exitReasonLabels: Record<NonNullable<LongRuleTrigger['exit_reason']>, stri
   r2_exit: 'R2 离场',
   trail15: '15% 移动止损',
   timeout_72h: '72h 到期',
+  stopped_by_user: '模拟单已停',
 };
 
-function triggerStatusLabel(ruleCode: 'R1' | 'R2', item: LongRuleTrigger): string {
+function triggerStatusLabel(ruleCode: 'R1' | 'R2' | 'R3', item: LongRuleTrigger): string {
   if (ruleCode === 'R1') {
     if (item.status === 'closed') {
       return item.exit_reason ? exitReasonLabels[item.exit_reason] : '已平仓';
     }
-    return item.status === 'open' ? '持仓中' : '待入场';
+    return item.status === 'open' ? '持仓中' : '仅记录';
+  }
+  if (ruleCode === 'R3') {
+    if (item.version_a === true) return 'A版 · 仅记录';
+    if (item.version_a === false) return 'B版 · 仅记录';
+    return '仅记录';
   }
   if (item.status === 'closed') {
     return item.dn10_48h ? '已满48h · 跌10%' : '已满48h';
@@ -215,11 +221,13 @@ function triggerStatusLabel(ruleCode: 'R1' | 'R2', item: LongRuleTrigger): strin
 }
 
 function LongRuleCardView({ rule }: { rule: LongRuleCard }) {
-  const horizons = [
-    ['24h', rule.horizon_vs_control.h24],
-    ['48h', rule.horizon_vs_control.h48],
-    ['72h', rule.horizon_vs_control.h72],
-  ] as const;
+  const horizons = rule.horizon_vs_control
+    ? ([
+      ['24h', rule.horizon_vs_control.h24],
+      ['48h', rule.horizon_vs_control.h48],
+      ['72h', rule.horizon_vs_control.h72],
+    ] as const)
+    : null;
 
   return (
     <article className="sg-panel cycle-rule-card">
@@ -232,6 +240,7 @@ function LongRuleCardView({ rule }: { rule: LongRuleCard }) {
         </div>
         <p className="cycle-rule-cond">{rule.condition}</p>
         <p className="cycle-rule-role-detail">{rule.role_detail}</p>
+        {rule.note && <p className="cycle-rule-note">{rule.note}</p>}
       </div>
 
       <div className="cycle-rule-layer is-forward">
@@ -262,23 +271,35 @@ function LongRuleCardView({ rule }: { rule: LongRuleCard }) {
           </div>
         </dl>
 
-        <div className="cycle-forward-rows">
-          <div className="cycle-forward-row is-sub">
-            <strong>24 / 48 / 72h 均收益 vs {rule.horizon_vs_control.control_label}</strong>
-          </div>
-          {horizons.map(([label, bucket]) => (
-            <div className="cycle-forward-row" key={label}>
-              <strong>{label}</strong>
-              <span className={bucket.mean_ret != null && bucket.mean_ret < 0 ? 'cycle-loss' : bucket.mean_ret != null && bucket.mean_ret > 0 ? 'cycle-gain' : ''}>
-                规则 {signedRatioPercent(bucket.mean_ret, 1)} (n={number(bucket.n, 0)})
-              </span>
-              <span>
-                对照 {signedRatioPercent(bucket.control_mean_ret, 1)} (n={number(bucket.control_n, 0)})
-              </span>
-              <span>差值 {signedRatioPercent(bucket.diff, 1)}</span>
+        {rule.version_counts && (
+          <div className="cycle-forward-rows">
+            <div className="cycle-forward-row is-sub">
+              <strong>版本分布</strong>
+              <span>A版 (24h ≥ $2M) {number(rule.version_counts.a, 0)}</span>
+              <span>B版 (24h &lt; $2M) {number(rule.version_counts.b, 0)}</span>
             </div>
-          ))}
-        </div>
+          </div>
+        )}
+
+        {rule.horizon_vs_control && horizons && (
+          <div className="cycle-forward-rows">
+            <div className="cycle-forward-row is-sub">
+              <strong>24 / 48 / 72h 均收益 vs {rule.horizon_vs_control.control_label}</strong>
+            </div>
+            {horizons.map(([label, bucket]) => (
+              <div className="cycle-forward-row" key={label}>
+                <strong>{label}</strong>
+                <span className={bucket.mean_ret != null && bucket.mean_ret < 0 ? 'cycle-loss' : bucket.mean_ret != null && bucket.mean_ret > 0 ? 'cycle-gain' : ''}>
+                  规则 {signedRatioPercent(bucket.mean_ret, 1)} (n={number(bucket.n, 0)})
+                </span>
+                <span>
+                  对照 {signedRatioPercent(bucket.control_mean_ret, 1)} (n={number(bucket.control_n, 0)})
+                </span>
+                <span>差值 {signedRatioPercent(bucket.diff, 1)}</span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {rule.paired_trade && (
           <div className="cycle-forward-rows cycle-rule-subblock">
@@ -404,7 +425,7 @@ export default function DirectionalCycles() {
     refetchInterval: tab === 'open' ? 30000 : false,
   });
   const rulesQuery = useQuery({
-    queryKey: ['library', 'cycles', 'rules', 'v3'],
+    queryKey: ['library', 'cycles', 'rules', 'v4'],
     queryFn: ({ signal }) => libraryGet<LibraryRulesResponse>('/cycles/rules', signal),
     enabled: tab === 'rules',
   });

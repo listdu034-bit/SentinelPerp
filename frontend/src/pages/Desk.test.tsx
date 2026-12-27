@@ -131,6 +131,38 @@ const deskFixture: DeskData = {
       paper_status: null,
       paper_exit_reason: null,
     },
+    {
+      id: 703,
+      rule: 'R3',
+      rule_label: 'R3 溢价转空',
+      symbol: 'FALL-USDT-SWAP',
+      triggered_at: '2026-12-15T11:00:00Z',
+      trigger_price: 0.061,
+      current_price: 0.0661,
+      now_pct: 0.0836,
+      max_pct: 0.12,
+      min_pct: -0.015,
+      hours_elapsed: 3.6,
+      paper_status: null,
+      paper_exit_reason: null,
+      version_a: true,
+    },
+    {
+      id: 704,
+      rule: 'R3',
+      rule_label: 'R3 溢价转空',
+      symbol: 'OTHER-USDT-SWAP',
+      triggered_at: '2026-12-15T12:00:00Z',
+      trigger_price: 1.13,
+      current_price: 1.2,
+      now_pct: 0.0619,
+      max_pct: 0.08,
+      min_pct: -0.01,
+      hours_elapsed: 2.6,
+      paper_status: null,
+      paper_exit_reason: null,
+      version_a: false,
+    },
   ],
 };
 
@@ -404,6 +436,9 @@ it('renders MarketOverviewPanel (行情) with prices, 24h changes, sorting, filt
   const signals = screen.getByRole('region', { name: '信号记录' });
   expect(within(signals).getByText('R1 做多进场')).toBeTruthy();
   expect(within(signals).getByText('R2 做多离场')).toBeTruthy();
+  expect(within(signals).getAllByText('R3 溢价转空')).toHaveLength(2);
+  expect(within(signals).getByText('A版')).toBeTruthy();
+  expect(within(signals).getByText('B版')).toBeTruthy();
   expect(within(signals).getByText('持有中')).toBeTruthy();
   expect(within(signals).getByText('12-15 18:00')).toBeTruthy();
   expect(within(signals).getByText('+19.1%')).toBeTruthy();

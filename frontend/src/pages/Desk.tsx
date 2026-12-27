@@ -15,7 +15,7 @@ import DeskSystemHealth from './DeskSystemHealth';
 import {
   beijing, beijingClock, botChipState, coin,
   deskLivePositions, deskLiveState, filterMarketStars, formatAge,
-  formatFreshStartNotice, formatSignalPaperStatus, FRESH_START_FULL_HOURS,
+  formatFreshStartNotice, formatSignalPaperStatus, formatSignalVersion, FRESH_START_FULL_HOURS,
   heatCellColor, isDeskTradingDisabled, isFreshStartAccumulating,
   lagClock, lagSource, lagTone, multiple, parseCoinTags, price,
   resolveCoin, retTone, signedPercent, sortMarketStars, utcClock,
@@ -640,14 +640,14 @@ function SignalsPanel({
 }) {
   return <section className="dn-panel dn-signals" aria-label="信号记录">
     <div className="dn-panel-head">
-      <h2>◆ 信号记录 <span className="dn-panel-head-sub">· 近 7 天 R1 / R2</span></h2>
+      <h2>◆ 信号记录 <span className="dn-panel-head-sub">· 近 7 天 R1 / R2 / R3</span></h2>
       <span className="dn-panel-sub">最新 {signals.length} 条</span>
     </div>
     <div className="dn-panel-body dn-signals-body">
       {status ? (
         <p className="dn-empty" role={status.includes('失败') ? 'alert' : 'status'}>{status}</p>
       ) : signals.length === 0 ? (
-        <p className="dn-empty">近 7 天暂无 R1 / R2 信号记录</p>
+        <p className="dn-empty">近 7 天暂无 R1 / R2 / R3 信号记录</p>
       ) : (
         <div className="dn-signals-wrap">
           <div className="dn-signals-head" aria-hidden="true">
@@ -666,6 +666,7 @@ function SignalsPanel({
               const name = coin(sig.symbol);
               const selected = sig.symbol === symbol;
               const paperText = formatSignalPaperStatus(sig);
+              const versionChip = formatSignalVersion(sig);
               return (
                 <button
                   type="button"
@@ -677,7 +678,17 @@ function SignalsPanel({
                   <span className={`dn-sig-rule is-${sig.rule.toLowerCase()}`}>
                     {sig.rule_label}
                   </span>
-                  <span className="dn-sig-sym">{name}</span>
+                  <span className="dn-sig-sym-wrap">
+                    <span className="dn-sig-sym">{name}</span>
+                    {versionChip && (
+                      <span
+                        className={`dn-sig-ver ${sig.version_a ? 'is-a' : 'is-b'}`}
+                        title={sig.version_a ? 'A版：24h 成交额 ≥ $2M' : 'B版：24h 成交额 < $2M'}
+                      >
+                        {versionChip}
+                      </span>
+                    )}
+                  </span>
                   <span className="dn-sig-time">{beijing(sig.triggered_at, true)}</span>
                   <span className="dn-col-r dn-sig-px">{price(sig.trigger_price)}</span>
                   <span className={`dn-col-r ${retTone(sig.now_pct)}`}>
