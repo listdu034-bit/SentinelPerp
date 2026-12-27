@@ -581,6 +581,55 @@ const rulesPayload: LibraryRulesResponse = {
         },
       ],
     },
+    {
+      key: 'r3_premium_flip',
+      code: 'R3',
+      label: 'R3 上涨中散户转空+新空单（溢价）',
+      role_badge: '做多记录 · 仅观察',
+      role_tone: 'r3',
+      condition: '15 分钟收盘较近 6 小时最低点（至少 1 小时前）涨幅 ≥ +10%，期间散户多空比下降 ≥ 15% 且币本位持仓量上升 ≥ +3%，同时当前资金费 > 0 且合约溢价（基差 > 0）',
+      role_detail: '每币 24h 最多触发 1 次（排除 BTC / ETH 与观察列表，按突破起算冷却）；不设成交额门槛，按 24h 成交额 ≥ $2M 标记 A版 / B版',
+      note: '离场：动态离场设计中，暂只记录',
+      pass_rule: '2027-02-10 复查（上线后 45 天）：n ≥ 40；同步对比 A版与 B版，动态离场方案另行设计',
+      forward_badge: '前瞻实测 · 2026-12-27 起',
+      review_date: '2027-02-10',
+      min_n: 40,
+      sample_insufficient: true,
+      sample_badge: '样本不足',
+      triggers: { count: 2, coins: 2, days: 1, pending: 2 },
+      version_counts: { a: 1, b: 1 },
+      horizon_vs_control: null,
+      paired_trade: null,
+      exit_metrics: null,
+      recent_triggers: [
+        {
+          symbol: 'STRK-USDT-SWAP',
+          t: '2026-12-27T04:00:00Z',
+          status: 'pending',
+          exit_reason: null,
+          outcome_ret: 0.065,
+          hold_hours: null,
+          dn10_48h: null,
+          p24h: null,
+          p48h: null,
+          p72h: null,
+          version_a: true,
+        },
+        {
+          symbol: 'RIVER-USDT-SWAP',
+          t: '2026-12-27T02:00:00Z',
+          status: 'pending',
+          exit_reason: null,
+          outcome_ret: -0.012,
+          hold_hours: null,
+          dn10_48h: null,
+          p24h: null,
+          p48h: null,
+          p72h: null,
+          version_a: false,
+        },
+      ],
+    },
   ],
 };
 
@@ -632,6 +681,7 @@ it('renders the rules tab with ONLY R1 & R2 cards, forward badges, paired trade,
   fireEvent.click(screen.getByRole('tab', { name: '规则' }));
   await screen.findByRole('heading', { name: 'R1 空头拥挤点火' });
   expect(screen.getByRole('heading', { name: 'R2 高位杀空结束' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'R3 上涨中散户转空+新空单（溢价）' })).toBeTruthy();
   expect(screen.getByLabelText('位置').textContent).toBe('/library?tab=rules');
 
   // Old S/T/F sections, old banner, threshold note, and shadow wording must be gone
@@ -643,9 +693,15 @@ it('renders the rules tab with ONLY R1 & R2 cards, forward badges, paired trade,
 
   // Forward badges, sample insufficient thresholds, review dates
   expect(screen.getAllByText('前瞻实测 · 2026-12-24 起')).toHaveLength(2);
+  expect(screen.getByText('前瞻实测 · 2026-12-27 起')).toBeTruthy();
   expect(screen.getByText('样本不足 (n < 30)')).toBeTruthy();
   expect(screen.getByText('样本不足 (n < 25)')).toBeTruthy();
+  expect(screen.getByText('样本不足 (n < 40)')).toBeTruthy();
   expect(screen.getAllByText('复查 2027-01-25')).toHaveLength(2);
+  expect(screen.getByText('复查 2027-02-10')).toBeTruthy();
+  expect(screen.getByText('离场：动态离场设计中，暂只记录')).toBeTruthy();
+  expect(screen.getByText('A版 · 仅记录')).toBeTruthy();
+  expect(screen.getByText('B版 · 仅记录')).toBeTruthy();
 
   // R1 paired trade & exit reasons + R2 dn10 rate + recent triggers
   expect(screen.getByText('配对纸面多单')).toBeTruthy();

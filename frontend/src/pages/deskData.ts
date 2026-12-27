@@ -38,7 +38,7 @@ export interface StarCoin {
 
 export interface SignalRecord {
   id: number;
-  rule: 'R1' | 'R2';
+  rule: 'R1' | 'R2' | 'R3';
   rule_label: string;
   symbol: string;
   triggered_at: string;
@@ -50,6 +50,7 @@ export interface SignalRecord {
   hours_elapsed: number;
   paper_status: 'open' | 'closed' | 'pending' | null;
   paper_exit_reason: string | null;
+  version_a?: boolean | null;
 }
 
 export interface HeatRow {
@@ -193,7 +194,7 @@ export interface ChartData {
 
 export type MarketSortKey = 'change_desc' | 'change_asc' | 'vol_desc';
 export type MarketStateFilter = 'all' | 'tagged';
-export type CoinTagKind = 'r1' | 'r2' | 'cycle';
+export type CoinTagKind = 'r1' | 'r2' | 'r3' | 'cycle';
 
 export interface ParsedCoinTag {
   raw: string;
@@ -210,6 +211,9 @@ export function parseCoinTag(raw: string): ParsedCoinTag | null {
   }
   if (tag === 'r2') {
     return { raw: tag, kind: 'r2', label: 'R2', title: 'R2 做多离场（24h 内）' };
+  }
+  if (tag === 'r3') {
+    return { raw: tag, kind: 'r3', label: 'R3', title: 'R3 上涨中散户转空+新空单（溢价，24h 内）' };
   }
   if (tag.startsWith('cycle:')) {
     const stage = tag.slice('cycle:'.length).trim();
@@ -248,18 +252,25 @@ const SIGNAL_EXIT_REASON_LABELS: Record<string, string> = {
   r2_exit: 'R2 离场',
   trail15: '15% 止损',
   timeout_72h: '72h 到期',
+  stopped_by_user: '模拟单已停',
 };
 
 export function formatSignalPaperStatus(
   sig: Pick<SignalRecord, 'rule' | 'paper_status' | 'paper_exit_reason'>,
 ): string {
-  if (sig.rule !== 'R1' || !sig.paper_status) return '—';
+  if (sig.rule !== 'R1' || !sig.paper_status || sig.paper_status === 'pending') return '—';
   if (sig.paper_status === 'open') return '持有中';
-  if (sig.paper_status === 'pending') return '待入场';
   if (sig.paper_exit_reason) {
     return SIGNAL_EXIT_REASON_LABELS[sig.paper_exit_reason] ?? sig.paper_exit_reason;
   }
   return '已平仓';
+}
+
+export function formatSignalVersion(
+  sig: Pick<SignalRecord, 'rule' | 'version_a'>,
+): 'A版' | 'B版' | null {
+  if (sig.rule !== 'R3' || typeof sig.version_a !== 'boolean') return null;
+  return sig.version_a ? 'A版' : 'B版';
 }
 
 const bjFmt = new Intl.DateTimeFormat('en-US', {

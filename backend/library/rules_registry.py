@@ -1,20 +1,24 @@
-"""Read model for /library?tab=rules (formal Binance long entry R1 & exit R2 rules)."""
+"""Read model for /library?tab=rules (formal Binance long rules R1, R2, R3)."""
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-LIBRARY_RULES_CACHE_KEY = "api:library:cycles:rules:v3"
+LIBRARY_RULES_CACHE_KEY = "api:library:cycles:rules:v4"
 LIBRARY_RULES_CACHE_TTL = 60
 
 FORWARD_BADGE = "前瞻实测 · 2026-12-24 起"
+R3_FORWARD_BADGE = "前瞻实测 · 2026-12-27 起"
 SAMPLE_INSUFFICIENT_BADGE = "样本不足"
 REVIEW_DATE = "2027-01-25"
+R3_REVIEW_DATE = "2027-02-10"
 R1_MIN_N = 30
 R2_MIN_N = 25
+R3_MIN_N = 40
 
 RULES_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
 RULE_EVENTS_TABLE_SQL = "SELECT to_regclass('shadow_signal_events') IS NOT NULL"
@@ -44,11 +48,18 @@ SELECT
     avg(exit_trail8_tot)
         FILTER (WHERE exit_trail8_tot IS NOT NULL) AS mean_exit_trail8_tot,
     avg(exit_trail15_tot)
-        FILTER (WHERE exit_trail15_tot IS NOT NULL) AS mean_exit_trail15_tot
+        FILTER (WHERE exit_trail15_tot IS NOT NULL) AS mean_exit_trail15_tot,
+    count(*) FILTER (
+        WHERE (snapshot->>'version_a')::boolean IS TRUE
+    )::int AS version_a_count,
+    count(*) FILTER (
+        WHERE coalesce((snapshot->>'version_a')::boolean, FALSE) IS FALSE
+    )::int AS version_b_count
 FROM shadow_signal_events
 WHERE (
     (signal = 'A' AND side = 1 AND signal_group IN ('short_keg', 'normal'))
     OR (signal = 'B' AND signal_group IN ('crowded', 'control'))
+    OR (signal = 'C' AND side = 1 AND signal_group = 'premium_flip')
 )
 GROUP BY signal, signal_group
 """
@@ -92,6 +103,16 @@ SELECT symbol, t, price_c, entry_price, p24h, p48h, p72h, tot48h,
 FROM shadow_signal_events
 WHERE signal = 'B'
   AND signal_group = 'crowded'
+ORDER BY t DESC, id DESC
+LIMIT 10
+"""
+
+RECENT_R3_TRIGGERS_SQL = """
+SELECT symbol, t, price_c, snapshot
+FROM shadow_signal_events
+WHERE signal = 'C'
+  AND signal_group = 'premium_flip'
+  AND side = 1
 ORDER BY t DESC, id DESC
 LIMIT 10
 """
@@ -151,6 +172,32 @@ R2_SPEC: Mapping[str, Any] = {
     ),
     "min_n": R2_MIN_N,
     "control_label": "高位非拥挤对照",
+}
+
+R3_SPEC: Mapping[str, Any] = {
+    "key": "r3_premium_flip",
+    "code": "R3",
+    "label": "R3 上涨中散户转空+新空单（溢价）",
+    "role_badge": "做多记录 · 仅观察",
+    "role_tone": "r3",
+    "condition": (
+        "15 分钟收盘较近 6 小时最低点（至少 1 小时前）涨幅 ≥ +10%，"
+        "期间散户多空比下降 ≥ 15% 且币本位持仓量上升 ≥ +3%，"
+        "同时当前资金费 > 0 且合约溢价（基差 > 0）"
+    ),
+    "role_detail": (
+        "每币 24h 最多触发 1 次（排除 BTC / ETH 与观察列表，按突破起算冷却）；"
+        "不设成交额门槛，按 24h 成交额 ≥ $2M 标记 A版 / B版"
+    ),
+    "note": "离场：动态离场设计中，暂只记录",
+    "pass_rule": (
+        "2027-02-10 复查（上线后 45 天）：n ≥ 40；同步对比 A版（24h 成交额 ≥ $2M）"
+        "与 B版（不限成交额），动态离场方案另行设计"
+    ),
+    "min_n": R3_MIN_N,
+    "forward_badge": R3_FORWARD_BADGE,
+    "review_date": R3_REVIEW_DATE,
+    "control_label": None,
 }
 
 
@@ -293,16 +340,56 @@ def _format_r2_recent(
     return items
 
 
+def _parse_snapshot_dict(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, Mapping):
+        return dict(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return {}
+        return dict(parsed) if isinstance(parsed, Mapping) else {}
+    return {}
+
+
+def _format_r3_recent(
+    rows: Sequence[Mapping[str, Any]],
+    live_prices: Mapping[str, float],
+) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        snap = _parse_snapshot_dict(row.get("snapshot"))
+        raw_va = snap.get("version_a")
+        version_a = bool(raw_va) if isinstance(raw_va, bool) else None
+        items.append(
+            {
+                "symbol": str(row["symbol"]),
+                "t": _iso(row["t"]),
+                "status": "pending",
+                "exit_reason": None,
+                "outcome_ret": _live_return(row, live_prices),
+                "hold_hours": None,
+                "dn10_48h": None,
+                "p24h": None,
+                "p48h": None,
+                "p72h": None,
+                "version_a": version_a,
+            }
+        )
+    return items
+
+
 def build_rules_payload(
     *,
     summary_rows: Sequence[Mapping[str, Any]],
     paired_row: Mapping[str, Any] | None,
     r1_recent_rows: Sequence[Mapping[str, Any]],
     r2_recent_rows: Sequence[Mapping[str, Any]],
+    r3_recent_rows: Sequence[Mapping[str, Any]] = (),
     live_prices: Mapping[str, float] | None = None,
     as_of: datetime,
 ) -> dict[str, Any]:
-    """Assemble the /api/library/cycles/rules JSON payload with ONLY R1 & R2."""
+    """Assemble the /api/library/cycles/rules JSON payload with R1, R2, and R3."""
     prices = live_prices or {}
     by_key = {(str(r["signal"]), str(r["signal_group"])): r for r in summary_rows}
 
@@ -310,6 +397,7 @@ def build_rules_payload(
     r1_ctrl = by_key.get(("A", "normal"))
     r2_row = by_key.get(("B", "crowded"))
     r2_ctrl = by_key.get(("B", "control"))
+    r3_row = by_key.get(("C", "premium_flip"))
 
     r1_count = int(r1_row["trigger_count"]) if r1_row else 0
     r1_insufficient = r1_count < R1_MIN_N
@@ -413,6 +501,39 @@ def build_rules_payload(
         "recent_triggers": _format_r2_recent(r2_recent_rows, prices),
     }
 
+    r3_count = int(r3_row["trigger_count"]) if r3_row else 0
+    r3_insufficient = r3_count < R3_MIN_N
+    r3_card = {
+        "key": R3_SPEC["key"],
+        "code": R3_SPEC["code"],
+        "label": R3_SPEC["label"],
+        "role_badge": R3_SPEC["role_badge"],
+        "role_tone": R3_SPEC["role_tone"],
+        "condition": R3_SPEC["condition"],
+        "role_detail": R3_SPEC["role_detail"],
+        "note": R3_SPEC["note"],
+        "pass_rule": R3_SPEC["pass_rule"],
+        "forward_badge": R3_SPEC["forward_badge"],
+        "review_date": R3_SPEC["review_date"],
+        "min_n": R3_MIN_N,
+        "sample_insufficient": r3_insufficient,
+        "sample_badge": SAMPLE_INSUFFICIENT_BADGE if r3_insufficient else None,
+        "triggers": {
+            "count": r3_count,
+            "coins": int(r3_row["coins"]) if r3_row else 0,
+            "days": int(r3_row["days"]) if r3_row else 0,
+            "pending": r3_count,
+        },
+        "version_counts": {
+            "a": int(r3_row.get("version_a_count") or 0) if r3_row else 0,
+            "b": int(r3_row.get("version_b_count") or 0) if r3_row else 0,
+        },
+        "horizon_vs_control": None,
+        "paired_trade": None,
+        "exit_metrics": None,
+        "recent_triggers": _format_r3_recent(r3_recent_rows, prices),
+    }
+
     return {
         "as_of": as_of.isoformat(),
         "badges": {
@@ -420,14 +541,14 @@ def build_rules_payload(
             "sample_insufficient": SAMPLE_INSUFFICIENT_BADGE,
         },
         "review_date": REVIEW_DATE,
-        "rules": [r1_card, r2_card],
+        "rules": [r1_card, r2_card, r3_card],
     }
 
 
 async def read_library_rules(
     db: Any, *, now: datetime | None = None, venue: str = "okx"
 ) -> dict[str, Any]:
-    """Read live R1 / R2 long-rule evidence from shadow_signal_events (4s readonly)."""
+    """Read live R1 / R2 / R3 rule evidence from shadow_signal_events (4s readonly)."""
     del venue
     as_of = now or datetime.now(timezone.utc)
     async with db.transaction(readonly=True):
@@ -439,6 +560,7 @@ async def read_library_rules(
                 paired_row=None,
                 r1_recent_rows=(),
                 r2_recent_rows=(),
+                r3_recent_rows=(),
                 live_prices={},
                 as_of=as_of,
             )
@@ -446,10 +568,12 @@ async def read_library_rules(
         paired_row = await db.fetchrow(R1_PAIRED_SUMMARY_SQL)
         r1_recent = await db.fetch(RECENT_R1_TRIGGERS_SQL)
         r2_recent = await db.fetch(RECENT_R2_TRIGGERS_SQL)
+        r3_recent = await db.fetch(RECENT_R3_TRIGGERS_SQL)
 
         pending_syms = sorted(
             {str(r["symbol"]) for r in r1_recent if r.get("paired_done_at") is None}
             | {str(r["symbol"]) for r in r2_recent if r.get("outcome_done_at") is None}
+            | {str(r["symbol"]) for r in r3_recent}
         )
         live_prices: dict[str, float] = {}
         if pending_syms:
@@ -469,6 +593,7 @@ async def read_library_rules(
         paired_row=dict(paired_row) if paired_row else None,
         r1_recent_rows=[dict(r) for r in r1_recent],
         r2_recent_rows=[dict(r) for r in r2_recent],
+        r3_recent_rows=[dict(r) for r in r3_recent],
         live_prices=live_prices,
         as_of=as_of,
     )

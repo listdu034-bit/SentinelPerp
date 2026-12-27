@@ -850,20 +850,27 @@ class M2Runtime:
         task = asyncio.current_task()
         self.running.add(task)
         try:
-            summary = await run_shadow_signals_tick(self.pool)
+            summary = await run_shadow_signals_tick(
+                self.pool,
+                r1_paper_enabled=bool(
+                    getattr(self.settings, "shadow_r1_paper_enabled", False)
+                ),
+            )
             if (
                 summary.get("signal_a_inserted")
                 or summary.get("signal_b_inserted")
+                or summary.get("signal_c_inserted")
                 or summary.get("outcomes_filled")
                 or summary.get("paired_closed")
             ):
                 log.info(
                     "long_rules latest_final=%s bars15_chunks=%d "
-                    "sig_a=%d sig_b=%d outcomes=%d paired=%d",
+                    "sig_a=%d sig_b=%d sig_c=%d outcomes=%d paired=%d",
                     summary.get("latest_final") or summary.get("mark"),
                     summary.get("bars15_chunks", 0),
                     summary.get("signal_a_inserted", 0),
                     summary.get("signal_b_inserted", 0),
+                    summary.get("signal_c_inserted", 0),
                     summary.get("outcomes_filled", 0),
                     summary.get("paired_closed", 0),
                 )

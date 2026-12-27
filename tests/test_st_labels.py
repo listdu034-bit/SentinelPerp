@@ -23,6 +23,7 @@ from backend.library.rules_registry import (
     LIBRARY_RULES_CACHE_TTL,
     R1_SPEC,
     R2_SPEC,
+    R3_SPEC,
 )
 from backend.library.st_labels import (
     FORCE_CUSTOM_PLAN_SQL,
@@ -657,8 +658,12 @@ def test_zero_live_leakage_and_unified_registry_names():
 
     assert R1_SPEC["label"] == "R1 空头拥挤点火"
     assert R2_SPEC["label"] == "R2 高位杀空结束"
+    assert R3_SPEC["key"] == "r3_premium_flip"
+    assert R3_SPEC["label"] == "R3 上涨中散户转空+新空单（溢价）"
+    assert R3_SPEC["note"] == "离场：动态离场设计中，暂只记录"
+    assert R3_SPEC["min_n"] == 40
     assert FORWARD_BADGE == "前瞻实测 · 2026-12-24 起"
-    assert LIBRARY_RULES_CACHE_KEY == "api:library:cycles:rules:v3"
+    assert LIBRARY_RULES_CACHE_KEY == "api:library:cycles:rules:v4"
 
 
 def test_migration_mirrored_verbatim_rollback_and_sql_casts():
@@ -1031,7 +1036,7 @@ async def test_finish_snapshot_backfill_rules_api_filters_and_rollback(db):
         assert rules_resp.status_code == 200
         rules_data = rules_resp.json()
         assert rules_data["badges"]["forward"] == FORWARD_BADGE
-        assert [r["code"] for r in rules_data["rules"]] == ["R1", "R2"]
+        assert [r["code"] for r in rules_data["rules"]] == ["R1", "R2", "R3"]
         assert "sections" not in rules_data
         assert rules_data["rules"][0]["triggers"]["count"] == 0
         assert rules_data["rules"][1]["triggers"]["count"] == 0

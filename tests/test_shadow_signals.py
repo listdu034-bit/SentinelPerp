@@ -265,6 +265,38 @@ def test_paired_long_trade_exits_and_signal_a_horizon72():
     assert h72["carry48h"] == pytest.approx(6 * 0.002)
     assert h72["tot72h"] == pytest.approx(0.09 + 9 * 0.002)
 
+    # 6) Stop-by-user exit at latest finished 1m close (same ret/carry/net math)
+    stop_rows = _bars({20: {"price_close": 108.0}}, n_mins=21)
+    res_stop = ss.compute_paired_stop_exit(
+        t,
+        100.0,
+        stop_rows,
+        latest_final=entry_t + 20 * MINUTE,
+    )
+    assert res_stop is not None and res_stop["done"] is True
+    assert res_stop["paired_exit_reason"] == "stopped_by_user"
+    assert res_stop["paired_exit_at"] == entry_t + 20 * MINUTE
+    assert res_stop["paired_exit_price"] == pytest.approx(108.0)
+    assert res_stop["paired_hold_minutes"] == 20
+    assert res_stop["paired_ret"] == pytest.approx(0.08)
+    assert res_stop["paired_carry"] == pytest.approx(0.002)
+    assert res_stop["paired_net"] == pytest.approx(0.08 + 0.002 - 0.003)
+
+    # Brief gap at latest_final falls back within FFILL_PRICE_MINS; empty returns None
+    res_ff = ss.compute_paired_stop_exit(
+        t,
+        100.0,
+        stop_rows,
+        latest_final=entry_t + 22 * MINUTE,
+    )
+    assert res_ff is not None
+    assert res_ff["paired_exit_at"] == entry_t + 20 * MINUTE
+    assert res_ff["paired_exit_price"] == pytest.approx(108.0)
+    assert (
+        ss.compute_paired_stop_exit(t, 100.0, [], latest_final=entry_t + 20 * MINUTE)
+        is None
+    )
+
 
 def test_status_gating_and_ffill_limits():
     t0 = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -447,20 +479,39 @@ def test_signal_b_outcome_returns_carry_missed_upside_and_shadow_exits():
     assert res["exit_trail8_tot"] > res["exit_trail15_tot"]
 
 
-async def test_feature_flag_default_binance_only():
+async def test_feature_flag_default_binance_only(monkeypatch):
     bn_settings = Settings(_env_file=None, venue="binance")
     assert bn_settings.shadow_signals_enabled is True
+    assert bn_settings.shadow_r1_paper_enabled is False
     okx_settings = Settings(_env_file=None, venue="okx")
 
+    monkeypatch.setenv("SHADOW_R1_PAPER_ENABLED", "true")
+    bn_on = Settings(_env_file=None, venue="binance")
+    assert bn_on.shadow_r1_paper_enabled is True
+    monkeypatch.delenv("SHADOW_R1_PAPER_ENABLED")
+
+    seen_flags: list[bool] = []
+
+    async def _fake_tick(_pool, *, r1_paper_enabled: bool = False):
+        seen_flags.append(r1_paper_enabled)
+        return {}
+
+    monkeypatch.setattr("backend.features.runtime.run_shadow_signals_tick", _fake_tick)
+
     rt_bn = M2Runtime(None, None, bn_settings)
+    rt_bn_on = M2Runtime(None, None, bn_on)
     rt_okx = M2Runtime(None, None, okx_settings)
     try:
         rt_bn.start()
         rt_okx.start()
         assert "shadow_signals" in {j.id for j in rt_bn.scheduler.get_jobs()}
         assert "shadow_signals" not in {j.id for j in rt_okx.scheduler.get_jobs()}
+        await rt_bn.shadow_signals_tick()
+        await rt_bn_on.shadow_signals_tick()
+        assert seen_flags == [False, True]
     finally:
         await rt_bn.close()
+        await rt_bn_on.close()
         await rt_okx.close()
 
 
@@ -487,6 +538,10 @@ async def shadow_db():
         if symbols:
             await conn.execute(
                 "DELETE FROM bn.library_cycles WHERE symbol = ANY($1::text[])",
+                symbols,
+            )
+            await conn.execute(
+                "DELETE FROM bn.shadow_r3_cooldown WHERE symbol = ANY($1::text[])",
                 symbols,
             )
             await conn.execute(
@@ -765,8 +820,10 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
         m1_rows,
     )
 
-    # 4) Run real-time tick -> appends tb_now, logs R1 (s_keg) + normal (s_norm) + R2
-    res1 = await ss.run_shadow_signals_tick(conn, now=mark + 2 * MINUTE)
+    # 4) Run real-time tick (flag on -> old paper-trade behaviour)
+    res1 = await ss.run_shadow_signals_tick(
+        conn, now=mark + 2 * MINUTE, r1_paper_enabled=True
+    )
     assert res1["bars15_chunks"] == 1
     assert res1["state_cache_hit"] is False
     assert res1["signal_a_inserted"] == 2
@@ -814,7 +871,9 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     assert ev_b["frh"] == pytest.approx(-0.30)
 
     # 5) Idempotent rerun at the same timestamp hits per-mark cache & inserts nothing
-    res2 = await ss.run_shadow_signals_tick(conn, now=mark + 2 * MINUTE)
+    res2 = await ss.run_shadow_signals_tick(
+        conn, now=mark + 2 * MINUTE, r1_paper_enabled=True
+    )
     assert res2["bars15_chunks"] == 0
     assert res2["state_cache_hit"] is True
     assert res2["signal_a_inserted"] == 0
@@ -908,7 +967,9 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
         """,
         dedupe_m1,
     )
-    res_dedupe = await ss.run_shadow_signals_tick(conn, now=mark2 + 2 * MINUTE)
+    res_dedupe = await ss.run_shadow_signals_tick(
+        conn, now=mark2 + 2 * MINUTE, r1_paper_enabled=True
+    )
     assert res_dedupe["bars15_chunks"] == 1
     assert res_dedupe["signal_a_inserted"] == 0
     assert res_dedupe["signal_b_inserted"] == 0
@@ -1040,7 +1101,10 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     )
     assert filled == 2
     paired_closed = await ss.run_paired_trades_pass(
-        conn, entry_a_t + 1442 * MINUTE, now=entry_a_t + 1445 * MINUTE
+        conn,
+        entry_a_t + 1442 * MINUTE,
+        now=entry_a_t + 1445 * MINUTE,
+        r1_paper_enabled=True,
     )
     assert paired_closed == 1
 
@@ -1064,15 +1128,17 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     assert ev_a_done["paired_carry"] == pytest.approx(0.0005)
     assert ev_a_done["paired_net"] == pytest.approx(0.10 + 0.0005 - 0.003)
 
-    # 6b) Library rules read model returns ONLY R1 & R2 (no old S/T/F or shadow copy)
+    # 6b) Library rules read model returns R1, R2, R3 (no old S/T/F or shadow copy)
     rules_payload = await rules_registry.read_library_rules(
         conn, now=entry_a_t + 1445 * MINUTE, venue="binance"
     )
     assert "sections" not in rules_payload
     assert "banner" not in rules_payload
     assert "shadow" not in json.dumps(rules_payload).lower()
-    assert [r["code"] for r in rules_payload["rules"]] == ["R1", "R2"]
-    r1_card, r2_card = rules_payload["rules"]
+    assert [r["code"] for r in rules_payload["rules"]] == ["R1", "R2", "R3"]
+    r1_card, r2_card, r3_card = rules_payload["rules"]
+    assert r3_card["key"] == "r3_premium_flip"
+    assert r3_card["min_n"] == 40
     assert r1_card["forward_badge"] == "前瞻实测 · 2026-12-24 起"
     assert r1_card["sample_insufficient"] is True
     assert r1_card["sample_badge"] == "样本不足"
@@ -1726,3 +1792,641 @@ async def test_db_sync_bars15_seed_and_incremental_append(shadow_db):
         )
         == 3
     )
+
+
+async def test_db_r1_paper_stopped_by_user_and_outcomes_untouched(shadow_db):
+    """Flag off: no new R1 paper trades; open trades close once as stopped_by_user."""
+    conn, symbols = shadow_db
+    tag = uuid4().hex[:6].upper()
+    s_open = f"STOPOPEN{tag}-USDT-SWAP"
+    s_new = f"STOPNEW{tag}-USDT-SWAP"
+    symbols.extend([s_open, s_new])
+
+    # mark = 08:15 UTC; latest_final = 08:14 UTC; 08:00 UTC is an 8h funding settlement.
+    mark = datetime(2026, 12, 22, 8, 15, tzinfo=UTC)
+    tb_now = mark - BAR15  # 08:00
+    latest_final = mark - MINUTE  # 08:14
+
+    for sym in (s_open, s_new):
+        await _insert_bn_symbol(conn, sym, now=mark)
+
+    # Seed 8 days of 15-min history for s_new so it qualifies as R1 short_keg.
+    bars_seed = []
+    for i in range(1, 8 * 96 + 1):
+        tb = tb_now - i * BAR15
+        acc = 1.0 + (i % 600) * 0.002
+        oic = 1000.0 if i >= 96 else 1100.0
+        bars_seed.append(
+            (s_new, tb, 100.0, 102.0, 98.0, 25_000.0, acc, -0.8, oic, 15),
+        )
+    bars_seed.append(
+        (s_new, tb_now - BAR15, 100.0, 101.0, 99.0, 25_000.0, 0.85, -1.0, 1100.0, 15)
+    )
+    await conn.executemany(
+        """
+        INSERT INTO bn.shadow_bars15 (
+            symbol, tb, c, h, l, vol_usd, acc, frh, oic, valid_mins
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        ON CONFLICT (symbol, tb) DO UPDATE
+        SET c = EXCLUDED.c, acc = EXCLUDED.acc, frh = EXCLUDED.frh,
+            oic = EXCLUDED.oic, valid_mins = EXCLUDED.valid_mins
+        """,
+        bars_seed,
+    )
+
+    # Existing open R1 paper trade on s_open: triggered at 07:45 -> entry_t = 07:47.
+    open_ev_t = mark - 30 * MINUTE  # 07:45
+    open_entry_t = open_ev_t + 2 * MINUTE  # 07:47
+    open_ev_id = await conn.fetchval(
+        ss.INSERT_EVENT_SQL,
+        "A",
+        "short_keg",
+        1,
+        s_open,
+        open_ev_t,
+        99.5,
+        2_000_000.0,
+        True,
+        False,
+        0.10,
+        -1.0,
+        0.85,
+        0.10,
+        0.10,
+        0.04,
+        0.50,
+        0.10,
+        json.dumps({"at_t": {"funding_interval_hours": 8}}),
+    )
+    await conn.execute(ss.UPDATE_PAIRED_ENTRY_SQL, open_ev_id, 100.0)
+
+    # Seed finalized 1m bars from 07:30 through 08:14 for both symbols.
+    m1_rows = []
+    start_1m = mark - 45 * MINUTE  # 07:30
+    for k in range(45):
+        ts = start_1m + k * MINUTE
+        # s_open holds at 107 until finished 08:14 close = 108.0; funding = -0.002
+        c_open = 108.0 if ts == latest_final else 107.0
+        m1_rows.append(
+            (
+                ts,
+                s_open,
+                c_open,
+                c_open + 0.5,
+                c_open - 0.5,
+                c_open,
+                1500.0,
+                "VALID",
+                1000.0 * c_open,
+                "VALID",
+                1.0,
+                "VALID",
+                -0.002,
+                "VALID",
+                8,
+                0.0,
+                0.0,
+                "NONE_OBSERVED",
+                0.0,
+                "VALID",
+                50_000.0,
+                50_000.0,
+                "VALID",
+            )
+        )
+        # s_new jumps +4.5% at 08:10 (mark - 5m), triggering a brand-new R1 event
+        c_new = 100.0 if ts < mark - 5 * MINUTE else 104.5
+        m1_rows.append(
+            (
+                ts,
+                s_new,
+                c_new,
+                c_new * 1.001,
+                c_new * 0.999,
+                c_new,
+                2000.0,
+                "VALID",
+                1100.0 * c_new,
+                "VALID",
+                0.85,
+                "VALID",
+                -0.0008,
+                "VALID",
+                8,
+                0.0,
+                0.0,
+                "NONE_OBSERVED",
+                0.0,
+                "VALID",
+                50_000.0,
+                50_000.0,
+                "VALID",
+            )
+        )
+    await conn.executemany(
+        """
+        INSERT INTO bn.market_features_1m (
+            time, symbol,
+            price_open, price_high, price_low, price_close,
+            volume_usd, trade_status,
+            oi_usd, oi_status,
+            account_ls_ratio, account_ls_status,
+            funding_rate, funding_status, funding_interval_hours,
+            short_liq_usd, long_liq_usd, liq_status,
+            obi_10bps, obi_10bps_status,
+            bid_depth_10bps_usd, ask_depth_10bps_usd, book_status,
+            coverage, quality, age_seconds, source_flags, is_final
+        ) VALUES (
+            $1, $2,
+            $3, $4, $5, $6,
+            $7, $8,
+            $9, $10,
+            $11, $12,
+            $13, $14, $15,
+            $16, $17, $18,
+            $19, $20,
+            $21, $22, $23,
+            1.0, 1.0, 0, 0, TRUE
+        )
+        """,
+        m1_rows,
+    )
+
+    # 1) Default tick (r1_paper_enabled=False): detects new R1, closes open paper trade
+    tick_now = mark + 2 * MINUTE
+    res1 = await ss.run_shadow_signals_tick(conn, now=tick_now)
+    assert res1["signal_a_inserted"] == 1
+    assert res1["paired_closed"] == 1
+
+    # Open trade closed once at latest_final (08:14) with stopped_by_user + 08:00 carry
+    closed_row = await conn.fetchrow(
+        "SELECT paired_entry_price, paired_exit_at, paired_exit_price, "
+        "paired_exit_reason, paired_hold_minutes, paired_ret, paired_carry, "
+        "paired_net, paired_done_at "
+        "FROM bn.shadow_signal_events WHERE id = $1",
+        open_ev_id,
+    )
+    assert closed_row is not None
+    assert closed_row["paired_entry_price"] == pytest.approx(100.0)
+    assert closed_row["paired_exit_at"] == latest_final
+    assert closed_row["paired_exit_price"] == pytest.approx(108.0)
+    assert closed_row["paired_exit_reason"] == "stopped_by_user"
+    assert closed_row["paired_hold_minutes"] == int(
+        (latest_final - open_entry_t).total_seconds() // 60
+    )
+    assert closed_row["paired_ret"] == pytest.approx(0.08)
+    assert closed_row["paired_carry"] == pytest.approx(0.002)
+    assert closed_row["paired_net"] == pytest.approx(0.08 + 0.002 - 0.003)
+    assert closed_row["paired_done_at"] is not None
+
+    # New R1 event has NO paper trade opened (all paired_* columns remain NULL)
+    new_row = await conn.fetchrow(
+        "SELECT id, t, paired_entry_price, paired_exit_at, paired_exit_price, "
+        "paired_exit_reason, paired_hold_minutes, paired_ret, paired_carry, "
+        "paired_net, paired_done_at "
+        "FROM bn.shadow_signal_events WHERE symbol = $1 AND signal = 'A'",
+        s_new,
+    )
+    assert new_row is not None
+    for col in (
+        "paired_entry_price",
+        "paired_exit_at",
+        "paired_exit_price",
+        "paired_exit_reason",
+        "paired_hold_minutes",
+        "paired_ret",
+        "paired_carry",
+        "paired_net",
+        "paired_done_at",
+    ):
+        assert new_row[col] is None, f"expected {col} to be NULL when flag is off"
+
+    # 2) Second tick (flag off): idempotent, does not re-close or open paper trades
+    res2 = await ss.run_shadow_signals_tick(conn, now=tick_now)
+    assert res2["paired_closed"] == 0
+    done_at_after = await conn.fetchval(
+        "SELECT paired_done_at FROM bn.shadow_signal_events WHERE id = $1", open_ev_id
+    )
+    assert done_at_after == closed_row["paired_done_at"]
+
+    # 3) 24h outcome pass STILL runs unchanged for the new R1 event
+    new_entry_t = new_row["t"] + 2 * MINUTE
+    out_24h_t = new_entry_t + 1439 * MINUTE
+    await conn.execute(
+        """
+        INSERT INTO bn.market_features_1m (
+            time, symbol, price_open, price_high, price_low, price_close,
+            volume_usd, trade_status, funding_rate, funding_status,
+            funding_interval_hours, coverage, quality, age_seconds,
+            source_flags, is_final
+        ) VALUES (
+            $1, $2, 115.0, 116.0, 114.0, 115.0,
+            1000.0, 'VALID', -0.0008, 'VALID',
+            8, 1.0, 1.0, 0, 0, TRUE
+        )
+        """,
+        out_24h_t,
+        s_new,
+    )
+    filled = await ss.run_outcomes_pass(
+        conn, new_entry_t + 1442 * MINUTE, now=new_entry_t + 1445 * MINUTE
+    )
+    assert filled >= 1
+    out_row = await conn.fetchrow(
+        "SELECT outcome_done_at, p24h, paired_entry_price, paired_done_at "
+        "FROM bn.shadow_signal_events WHERE id = $1",
+        new_row["id"],
+    )
+    assert out_row["outcome_done_at"] is not None
+    assert out_row["p24h"] == pytest.approx(115.0 / 104.5 - 1.0)
+    assert out_row["paired_entry_price"] is None
+    assert out_row["paired_done_at"] is None
+
+    # 4) EXPLAIN sanity on bounded PENDING_OPEN_PAIRED_SQL
+    plan = await conn.fetchval(
+        f"EXPLAIN (FORMAT JSON) {ss.PENDING_OPEN_PAIRED_SQL}",
+        latest_final,
+        ss.DEFAULT_OUTCOME_BATCH,
+    )
+    assert plan is not None
+
+
+def test_r3_premium_flip_detector_boundaries_and_cooldown():
+    """Unit tests on synthetic 15m bars for every frozen R3 boundary & cooldown."""
+    t0 = datetime(2026, 12, 26, 0, 0, tzinfo=UTC)
+
+    def _make_bars(
+        n: int,
+        *,
+        low_idx: int = 10,
+        low_px: float = 100.0,
+        low_acc: float = 2.0,
+        low_oic: float = 1000.0,
+        trig_idx: int = 14,
+        trig_close: float = 110.0,
+        trig_acc: float = 1.70,
+        trig_oic: float = 1030.0,
+        trig_fr: float | None = 0.0001,
+        trig_basis: float | None = 5.0,
+        vol_per_bar: float = 30_000.0,
+    ) -> list[dict]:
+        rows = []
+        for idx in range(n):
+            row = {
+                "tb": t0 + idx * BAR15,
+                "l": 105.0,
+                "c": 106.0,
+                "acc": 2.0,
+                "oic": 1000.0,
+                "fr": 0.0001,
+                "frh": 0.125,
+                "basis": 5.0,
+                "vol_usd": vol_per_bar,
+            }
+            if idx == low_idx:
+                row["l"] = low_px
+                row["c"] = low_px + 1.0
+                row["acc"] = low_acc
+                row["oic"] = low_oic
+            if idx == trig_idx:
+                row["c"] = trig_close
+                row["acc"] = trig_acc
+                row["oic"] = trig_oic
+                row["fr"] = trig_fr
+                row["basis"] = trig_basis
+            rows.append(row)
+        return rows
+
+    # 1) Exact threshold pass: i-j == 4, up == +10%, accch == -15%, oich == +3%,
+    #    fr > 0, basis > 0.
+    base = _make_bars(15, vol_per_bar=200_000.0)
+    trig, cd = ss.evaluate_r3_premium_flip_bar(base, target_tb=t0 + 14 * BAR15)
+    assert trig is not None
+    assert cd == t0 + 14 * BAR15
+    assert trig["t"] == t0 + 15 * BAR15
+    assert trig["low_time"] == t0 + 10 * BAR15
+    assert trig["low_price"] == pytest.approx(100.0)
+    assert trig["close"] == pytest.approx(110.0)
+    assert trig["up"] == pytest.approx(0.10)
+    assert trig["accch"] == pytest.approx(-0.15)
+    assert trig["oich"] == pytest.approx(0.03)
+    assert trig["funding"] == pytest.approx(0.0001)
+    assert trig["basis"] == pytest.approx(5.0)
+
+    # 2) i - j < 4 (low only 3 bars before) -> no trigger AND no cooldown latch
+    too_close = _make_bars(15, low_idx=11, trig_idx=14)
+    trig_close, cd_close = ss.evaluate_r3_premium_flip_bar(
+        too_close, target_tb=t0 + 14 * BAR15
+    )
+    assert trig_close is None and cd_close is None
+
+    # 3) up < 0.10 -> no trigger AND no cooldown latch
+    low_up = _make_bars(15, trig_close=109.9)
+    trig_up, cd_up = ss.evaluate_r3_premium_flip_bar(low_up, target_tb=t0 + 14 * BAR15)
+    assert trig_up is None and cd_up is None
+
+    # 4) accch > -0.15 -> no trigger, BUT cooldown latches on up/low breakout!
+    bad_acc = _make_bars(15, trig_acc=1.71)  # -14.5%
+    trig_acc, cd_acc = ss.evaluate_r3_premium_flip_bar(
+        bad_acc, target_tb=t0 + 14 * BAR15
+    )
+    assert trig_acc is None
+    assert cd_acc == t0 + 14 * BAR15
+
+    # 5) oich < +0.03 -> no trigger, cooldown latches
+    bad_oi = _make_bars(15, trig_oic=1029.0)  # +2.9%
+    trig_oi, cd_oi = ss.evaluate_r3_premium_flip_bar(bad_oi, target_tb=t0 + 14 * BAR15)
+    assert trig_oi is None
+    assert cd_oi == t0 + 14 * BAR15
+
+    # 6) funding <= 0 or NULL -> no trigger
+    for bad_fr in (0.0, -0.0001, None):
+        r, c = ss.evaluate_r3_premium_flip_bar(
+            _make_bars(15, trig_fr=bad_fr), target_tb=t0 + 14 * BAR15
+        )
+        assert r is None and c == t0 + 14 * BAR15
+
+    # 7) NULL basis or basis <= 0 -> no trigger
+    for bad_bas in (None, 0.0, -2.5):
+        r, c = ss.evaluate_r3_premium_flip_bar(
+            _make_bars(15, trig_basis=bad_bas), target_tb=t0 + 14 * BAR15
+        )
+        assert r is None and c == t0 + 14 * BAR15
+
+    # 8) acc & oic forward-fill <= 4 bars works; 5-bar gap blocks trigger
+    ff_ok = _make_bars(16, low_idx=10, trig_idx=15)
+    ff_ok[11]["acc"] = 1.65
+    ff_ok[11]["oic"] = 1040.0
+    for k in (12, 13, 14, 15):
+        ff_ok[k]["acc"] = None
+        ff_ok[k]["oic"] = None
+    trig_ff4, _ = ss.evaluate_r3_premium_flip_bar(ff_ok, target_tb=t0 + 15 * BAR15)
+    assert trig_ff4 is not None
+
+    ff_5gap = _make_bars(17, low_idx=10, trig_idx=16)
+    ff_5gap[11]["acc"] = 1.65
+    ff_5gap[11]["oic"] = 1040.0
+    for k in (12, 13, 14, 15, 16):
+        ff_5gap[k]["acc"] = None
+        ff_5gap[k]["oic"] = None
+    trig_ff5, _ = ss.evaluate_r3_premium_flip_bar(ff_5gap, target_tb=t0 + 16 * BAR15)
+    assert trig_ff5 is None
+
+    # 9) Cooldown in multi-bar series:
+    #    - bar 14 passes up/low ONLY (fails accch) -> latches cooldown for 96 bars!
+    #    - bar 15 passes EVERYTHING, but is only +1 bar after bar 14 -> SUPPRESSED!
+    #    - bar 110 (= 14 + 96) passes everything -> TRIGGERS with vol24/version_a!
+    series = []
+    for idx in range(115):
+        row = {
+            "tb": t0 + idx * BAR15,
+            "l": 105.0,
+            "c": 106.0,
+            "acc": 2.0,
+            "oic": 1000.0,
+            "fr": 0.0001,
+            "frh": 0.125,
+            "basis": 5.0,
+            "vol_usd": 30_000.0,  # 96 * 30k = 2.88M >= $2M -> version_a = True
+        }
+        if idx == 10:
+            row["l"] = 100.0
+        elif idx == 14:
+            # Passes up >= 10% (latches cooldown), fails accch (2.0 -> 1.95 = -2.5%)
+            row["c"] = 111.0
+            row["acc"] = 1.95
+            row["oic"] = 1050.0
+        elif idx == 15:
+            # Would pass every condition, but suppressed by bar 14 cooldown!
+            row["c"] = 112.0
+            row["acc"] = 1.60
+            row["oic"] = 1060.0
+        elif idx == 105:
+            row["l"] = 100.0
+        elif idx == 110:
+            # 110 - 14 == 96 -> cooldown expired, triggers!
+            row["c"] = 112.0
+            row["acc"] = 1.60
+            row["oic"] = 1060.0
+        series.append(row)
+
+    found_a = ss.scan_r3_premium_flip_series(series)
+    assert len(found_a) == 1
+    assert found_a[0]["bar_tb"] == t0 + 110 * BAR15
+    assert found_a[0]["vol24"] == pytest.approx(96 * 30_000.0)
+    assert found_a[0]["version_a"] is True
+
+    # Same series with low volume (< $2M) STILL triggers (no volume filter), version_a=F
+    low_vol_series = [{**r, "vol_usd": 5_000.0} for r in series]
+    found_b = ss.scan_r3_premium_flip_series(low_vol_series)
+    assert len(found_b) == 1
+    assert found_b[0]["vol24"] == pytest.approx(96 * 5_000.0)
+    assert found_b[0]["version_a"] is False
+
+
+async def test_db_r3_premium_flip_end_to_end_rules_and_btc_excluded(shadow_db):
+    """Real DB: R3 fires on altcoins (A & B), skips BTC & NULL basis, shows in rules."""
+    conn, symbols = shadow_db
+    tag = uuid4().hex[:6].upper()
+    s_a = f"R3VA{tag}-USDT-SWAP"
+    s_b = f"R3VB{tag}-USDT-SWAP"
+    s_null = f"R3NB{tag}-USDT-SWAP"
+    symbols.extend([s_a, s_b, s_null])
+
+    mark = datetime(2026, 12, 27, 6, 0, tzinfo=UTC)
+    tb_now = mark - BAR15  # 05:45
+
+    existing_btc = await conn.fetchval(
+        "SELECT 1 FROM public.bn_symbols WHERE symbol = 'BTC-USDT-SWAP'"
+    )
+    if not existing_btc:
+        symbols.append("BTC-USDT-SWAP")
+    for sym in ("BTC-USDT-SWAP", s_a, s_b, s_null):
+        await _insert_bn_symbol(conn, sym, now=mark)
+
+    # Seed 96 prior 15m bars (up to tb_now - 15m); low at tb_now - 6*15m
+    bars_seed = []
+    low_offset = 6
+    for sym, vol_bar in (
+        ("BTC-USDT-SWAP", 500_000.0),
+        (s_a, 30_000.0),  # 96 * 30k = 2.88M >= $2M -> version_a=True
+        (s_b, 5_000.0),  # 96 * 5k  = 480k  <  $2M -> version_a=False
+        (s_null, 30_000.0),
+    ):
+        for back in range(1, 96):
+            tb = tb_now - back * BAR15
+            lv = 100.0 if back == low_offset else 105.0
+            cv = 101.0 if back == low_offset else 106.0
+            bars_seed.append(
+                (
+                    sym,
+                    tb,
+                    cv,
+                    cv + 1.0,
+                    lv,
+                    vol_bar,
+                    2.0,
+                    0.125,
+                    1000.0,
+                    0.0001,
+                    5.0,
+                    15,
+                )
+            )
+    try:
+        await conn.executemany(
+            """
+            INSERT INTO bn.shadow_bars15 (
+                symbol, tb, c, h, l, vol_usd, acc, frh, oic, fr, basis, valid_mins
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            ON CONFLICT (symbol, tb) DO UPDATE
+            SET c = EXCLUDED.c, l = EXCLUDED.l, vol_usd = EXCLUDED.vol_usd,
+                acc = EXCLUDED.acc, oic = EXCLUDED.oic, fr = EXCLUDED.fr,
+                basis = EXCLUDED.basis
+            """,
+            bars_seed,
+        )
+
+        # Seed finalized 1m bars for finishing 15m bar [tb_now, mark) = [05:45, 06:00)
+        m1_rows = []
+        for sym, vol_min, basis_val, basis_st in (
+            ("BTC-USDT-SWAP", 35_000.0, 6.0, "VALID"),
+            (s_a, 2_000.0, 6.5, "VALID"),
+            (s_b, 300.0, 4.0, "VALID"),
+            (s_null, 2_000.0, None, "MISSING"),
+        ):
+            for m in range(15):
+                ts = tb_now + m * MINUTE
+                c_val = 112.0  # +12% above low=100 at tb_now - 6*15m
+                m1_rows.append(
+                    (
+                        ts,
+                        sym,
+                        c_val,
+                        c_val + 0.5,
+                        c_val - 0.5,
+                        c_val,
+                        vol_min,
+                        "VALID",
+                        1050.0 * c_val,  # oic = 1050 (+5% >= +3%)
+                        "VALID",
+                        1.60,  # acc = 1.60 (-20% <= -15%)
+                        "VALID",
+                        0.00015,  # fr > 0
+                        "VALID",
+                        8,
+                        basis_val,
+                        basis_st,
+                    )
+                )
+        await conn.executemany(
+            """
+            INSERT INTO bn.market_features_1m (
+                time, symbol,
+                price_open, price_high, price_low, price_close,
+                volume_usd, trade_status,
+                oi_usd, oi_status,
+                account_ls_ratio, account_ls_status,
+                funding_rate, funding_status, funding_interval_hours,
+                basis_mark_index_bps, basis_status,
+                coverage, quality, age_seconds, source_flags, is_final
+            ) VALUES (
+                $1, $2,
+                $3, $4, $5, $6,
+                $7, $8,
+                $9, $10,
+                $11, $12,
+                $13, $14, $15,
+                $16, $17,
+                1.0, 1.0, 0, 0, TRUE
+            )
+            """,
+            m1_rows,
+        )
+
+        res = await ss.run_shadow_signals_tick(conn, now=mark + 2 * MINUTE)
+        assert res["bars15_chunks"] == 1
+        assert res["signal_c_inserted"] == 2
+
+        rows = await conn.fetch(
+            "SELECT symbol, signal, signal_group, side, t, price_c, "
+            "paired_entry_price, paired_done_at, snapshot "
+            "FROM bn.shadow_signal_events "
+            "WHERE symbol = ANY($1::text[]) AND signal = 'C' "
+            "ORDER BY symbol",
+            ["BTC-USDT-SWAP", s_a, s_b, s_null],
+        )
+        by_sym = {str(r["symbol"]): r for r in rows}
+        assert set(by_sym) == {s_a, s_b}
+        assert "BTC-USDT-SWAP" not in by_sym
+        assert s_null not in by_sym
+
+        for sym, expected_va in ((s_a, True), (s_b, False)):
+            ev = by_sym[sym]
+            assert ev["signal_group"] == "premium_flip"
+            assert ev["side"] == 1
+            assert ev["t"] == mark
+            assert ev["price_c"] == pytest.approx(112.0)
+            assert ev["paired_entry_price"] is None
+            assert ev["paired_done_at"] is None
+            snap = json.loads(ev["snapshot"])
+            assert snap["version_a"] is expected_va
+            assert snap["up"] == pytest.approx(0.12)
+            assert snap["accch"] == pytest.approx(-0.20)
+            assert snap["oich"] == pytest.approx(0.05)
+            assert snap["funding"] == pytest.approx(0.00015)
+            assert snap["basis"] > 0.0
+            assert snap["low_price"] == pytest.approx(100.0)
+            assert snap["close"] == pytest.approx(112.0)
+            assert snap["low_time"] == (tb_now - low_offset * BAR15).isoformat()
+            assert (snap["vol24"] >= 2_000_000.0) is expected_va
+
+        # s_null still latched cooldown on up/low breakout despite NULL basis!
+        cd_null = await conn.fetchval(
+            "SELECT last_breakout_tb FROM bn.shadow_r3_cooldown WHERE symbol = $1",
+            s_null,
+        )
+        assert cd_null == tb_now
+
+        # Idempotent rerun inserts 0 duplicates
+        res2 = await ss.run_shadow_signals_tick(conn, now=mark + 2 * MINUTE)
+        assert res2["signal_c_inserted"] == 0
+
+        # Rules registry surfaces R3 alongside R1 & R2 with counts & recent triggers
+        payload = await rules_registry.read_library_rules(
+            conn, now=mark + 2 * MINUTE, venue="binance"
+        )
+        assert [r["code"] for r in payload["rules"]] == ["R1", "R2", "R3"]
+        r3 = payload["rules"][2]
+        assert r3["key"] == "r3_premium_flip"
+        assert r3["label"] == "R3 上涨中散户转空+新空单（溢价）"
+        assert r3["note"] == "离场：动态离场设计中，暂只记录"
+        assert r3["min_n"] == 40
+        assert r3["review_date"] == "2027-02-10"
+        assert r3["triggers"]["count"] >= 2
+        assert r3["version_counts"]["a"] >= 1
+        assert r3["version_counts"]["b"] >= 1
+        recent_syms = {item["symbol"] for item in r3["recent_triggers"]}
+        assert {s_a, s_b}.issubset(recent_syms)
+
+        # EXPLAIN sanity on bounded R3 queries
+        for sql, params in (
+            (ss.R3_WINDOW_BARS15_SQL, ([s_a, s_b], tb_now - 27 * BAR15, tb_now)),
+            (ss.R3_COOLDOWN_LOAD_SQL, ([s_a, s_b], tb_now - 96 * BAR15)),
+            (ss.R3_VOL24_SQL, ([s_a, s_b], tb_now)),
+        ):
+            plan = await conn.fetchval(f"EXPLAIN (FORMAT JSON) {sql}", *params)
+            assert plan is not None
+    finally:
+        await conn.execute(
+            "DELETE FROM bn.shadow_bars15 WHERE symbol = 'BTC-USDT-SWAP' "
+            "AND tb >= $1 AND tb <= $2",
+            tb_now - 96 * BAR15,
+            tb_now,
+        )
+        await conn.execute(
+            "DELETE FROM bn.market_features_1m WHERE symbol = 'BTC-USDT-SWAP' "
+            "AND time >= $1 AND time < $2",
+            tb_now,
+            mark,
+        )

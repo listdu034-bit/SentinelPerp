@@ -1001,14 +1001,17 @@ try {
         await page.goto(origin + '/library?tab=rules', { waitUntil: 'domcontentloaded' });
         await page.locator('.cycle-rule-card').first().waitFor();
         await paint(page);
-        if (await page.locator('.cycle-rule-card').count() !== 2) {
-          throw new Error('Expected 2 rule cards (R1 & R2) on /library?tab=rules');
+        if (await page.locator('.cycle-rule-card').count() !== 3) {
+          throw new Error('Expected 3 rule cards (R1, R2, R3) on /library?tab=rules');
         }
         await page.getByRole('heading', { name: 'R1 空头拥挤点火' }).waitFor();
         await page.getByRole('heading', { name: 'R2 高位杀空结束' }).waitFor();
+        await page.getByRole('heading', { name: 'R3 上涨中散户转空+新空单（溢价）' }).waitFor();
         await page.locator('.cycle-rule-card').first().getByText('前瞻实测 · 2026-12-24 起', { exact: true }).waitFor();
         await page.locator('.cycle-rule-card').first().getByText('样本不足 (n < 30)', { exact: true }).waitFor();
         await page.locator('.cycle-rule-card').nth(1).getByText('样本不足 (n < 25)', { exact: true }).waitFor();
+        await page.locator('.cycle-rule-card').nth(2).getByText('样本不足 (n < 40)', { exact: true }).waitFor();
+        await page.locator('.cycle-rule-card').nth(2).getByText('离场：动态离场设计中，暂只记录', { exact: true }).waitFor();
         if (await page.getByText('涨法 · S1–S5').count()) {
           throw new Error('Legacy S1-S5 section must not render on /library?tab=rules');
         }

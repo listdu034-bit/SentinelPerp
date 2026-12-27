@@ -24,7 +24,7 @@ const featuredSpecs = [
 const featuredTags = {
   BTW: ['cycle:主升', 'r1'],
   EDEN: ['cycle:见顶'],
-  NES: ['cycle:起涨'],
+  NES: ['cycle:起涨', 'r3'],
   MEME: ['cycle:回落', 'r2'],
 };
 
@@ -167,6 +167,22 @@ export const deskFixture = {
       hours_elapsed: 42.0,
       paper_status: 'closed',
       paper_exit_reason: 'r2_exit',
+    },
+    {
+      id: 9103,
+      rule: 'R3',
+      rule_label: 'R3 溢价转空',
+      symbol: symbol('STRK'),
+      triggered_at: stamp(-3 * 3_600_000),
+      trigger_price: 0.58,
+      current_price: 0.614,
+      now_pct: 0.614 / 0.58 - 1,
+      max_pct: 0.648 / 0.58 - 1,
+      min_pct: 0.572 / 0.58 - 1,
+      hours_elapsed: 3.0,
+      paper_status: null,
+      paper_exit_reason: null,
+      version_a: true,
     },
   ],
 };

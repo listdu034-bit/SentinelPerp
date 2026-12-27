@@ -176,23 +176,25 @@ export interface LongRuleTrigger {
   symbol: string;
   t: string;
   status: 'closed' | 'open' | 'pending';
-  exit_reason: 'r2_exit' | 'trail15' | 'timeout_72h' | null;
+  exit_reason: 'r2_exit' | 'trail15' | 'timeout_72h' | 'stopped_by_user' | null;
   outcome_ret: number | null;
   hold_hours: number | null;
   dn10_48h: boolean | null;
   p24h: number | null;
   p48h: number | null;
   p72h: number | null;
+  version_a?: boolean | null;
 }
 
 export interface LongRuleCard {
   key: string;
-  code: 'R1' | 'R2';
+  code: 'R1' | 'R2' | 'R3';
   label: string;
   role_badge: string;
-  role_tone: 'long' | 'exit';
+  role_tone: 'long' | 'exit' | 'r3';
   condition: string;
   role_detail: string;
+  note?: string | null;
   pass_rule: string;
   forward_badge: string;
   review_date: string;
@@ -205,12 +207,16 @@ export interface LongRuleCard {
     days: number;
     pending: number;
   };
+  version_counts?: {
+    a: number;
+    b: number;
+  } | null;
   horizon_vs_control: {
     control_label: string;
     h24: LongRuleHorizonBucket;
     h48: LongRuleHorizonBucket;
     h72: LongRuleHorizonBucket;
-  };
+  } | null;
   paired_trade: LongRulePairedTrade | null;
   exit_metrics: LongRuleExitMetrics | null;
   recent_triggers: LongRuleTrigger[];

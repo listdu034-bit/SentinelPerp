@@ -83,6 +83,7 @@ bootstrap() {
     migrate_bn_switch migrate_bn_history migrate_cycle_reviews
     migrate_cycle_review_claims migrate_open_rebound_gate
     migrate_cycle_feedback migrate_review_lessons migrate_shadow_signals
+    migrate_shadow_r1_paper_stop migrate_shadow_r3_premium_flip
     migrate_cycle_superseded_merge_next migrate_cycle_reports
     migrate_account_balance_snapshots
   )

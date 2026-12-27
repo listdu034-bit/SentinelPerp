@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     api_jwt_ttl_seconds: int = Field(86400, gt=0, description="JWT expiry seconds")
     m2_scheduler_enabled: bool = True
     shadow_signals_enabled: bool = True
+    shadow_r1_paper_enabled: bool = False
     report_backlog_enabled: bool = False
     report_backlog_daily_cap: int = Field(0, ge=0)
     repair_recent_interval_seconds: float = Field(300, gt=0)
