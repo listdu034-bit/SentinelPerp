@@ -265,6 +265,38 @@ def test_paired_long_trade_exits_and_signal_a_horizon72():
     assert h72["carry48h"] == pytest.approx(6 * 0.002)
     assert h72["tot72h"] == pytest.approx(0.09 + 9 * 0.002)
 
+    # 6) Stop-by-user exit at latest finished 1m close (same ret/carry/net math)
+    stop_rows = _bars({20: {"price_close": 108.0}}, n_mins=21)
+    res_stop = ss.compute_paired_stop_exit(
+        t,
+        100.0,
+        stop_rows,
+        latest_final=entry_t + 20 * MINUTE,
+    )
+    assert res_stop is not None and res_stop["done"] is True
+    assert res_stop["paired_exit_reason"] == "stopped_by_user"
+    assert res_stop["paired_exit_at"] == entry_t + 20 * MINUTE
+    assert res_stop["paired_exit_price"] == pytest.approx(108.0)
+    assert res_stop["paired_hold_minutes"] == 20
+    assert res_stop["paired_ret"] == pytest.approx(0.08)
+    assert res_stop["paired_carry"] == pytest.approx(0.002)
+    assert res_stop["paired_net"] == pytest.approx(0.08 + 0.002 - 0.003)
+
+    # Brief gap at latest_final falls back within FFILL_PRICE_MINS; empty returns None
+    res_ff = ss.compute_paired_stop_exit(
+        t,
+        100.0,
+        stop_rows,
+        latest_final=entry_t + 22 * MINUTE,
+    )
+    assert res_ff is not None
+    assert res_ff["paired_exit_at"] == entry_t + 20 * MINUTE
+    assert res_ff["paired_exit_price"] == pytest.approx(108.0)
+    assert (
+        ss.compute_paired_stop_exit(t, 100.0, [], latest_final=entry_t + 20 * MINUTE)
+        is None
+    )
+
 
 def test_status_gating_and_ffill_limits():
     t0 = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -447,20 +479,39 @@ def test_signal_b_outcome_returns_carry_missed_upside_and_shadow_exits():
     assert res["exit_trail8_tot"] > res["exit_trail15_tot"]
 
 
-async def test_feature_flag_default_binance_only():
+async def test_feature_flag_default_binance_only(monkeypatch):
     bn_settings = Settings(_env_file=None, venue="binance")
     assert bn_settings.shadow_signals_enabled is True
+    assert bn_settings.shadow_r1_paper_enabled is False
     okx_settings = Settings(_env_file=None, venue="okx")
 
+    monkeypatch.setenv("SHADOW_R1_PAPER_ENABLED", "true")
+    bn_on = Settings(_env_file=None, venue="binance")
+    assert bn_on.shadow_r1_paper_enabled is True
+    monkeypatch.delenv("SHADOW_R1_PAPER_ENABLED")
+
+    seen_flags: list[bool] = []
+
+    async def _fake_tick(_pool, *, r1_paper_enabled: bool = False):
+        seen_flags.append(r1_paper_enabled)
+        return {}
+
+    monkeypatch.setattr("backend.features.runtime.run_shadow_signals_tick", _fake_tick)
+
     rt_bn = M2Runtime(None, None, bn_settings)
+    rt_bn_on = M2Runtime(None, None, bn_on)
     rt_okx = M2Runtime(None, None, okx_settings)
     try:
         rt_bn.start()
         rt_okx.start()
         assert "shadow_signals" in {j.id for j in rt_bn.scheduler.get_jobs()}
         assert "shadow_signals" not in {j.id for j in rt_okx.scheduler.get_jobs()}
+        await rt_bn.shadow_signals_tick()
+        await rt_bn_on.shadow_signals_tick()
+        assert seen_flags == [False, True]
     finally:
         await rt_bn.close()
+        await rt_bn_on.close()
         await rt_okx.close()
 
 
@@ -765,8 +816,10 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
         m1_rows,
     )
 
-    # 4) Run real-time tick -> appends tb_now, logs R1 (s_keg) + normal (s_norm) + R2
-    res1 = await ss.run_shadow_signals_tick(conn, now=mark + 2 * MINUTE)
+    # 4) Run real-time tick (flag on -> old paper-trade behaviour)
+    res1 = await ss.run_shadow_signals_tick(
+        conn, now=mark + 2 * MINUTE, r1_paper_enabled=True
+    )
     assert res1["bars15_chunks"] == 1
     assert res1["state_cache_hit"] is False
     assert res1["signal_a_inserted"] == 2
@@ -814,7 +867,9 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     assert ev_b["frh"] == pytest.approx(-0.30)
 
     # 5) Idempotent rerun at the same timestamp hits per-mark cache & inserts nothing
-    res2 = await ss.run_shadow_signals_tick(conn, now=mark + 2 * MINUTE)
+    res2 = await ss.run_shadow_signals_tick(
+        conn, now=mark + 2 * MINUTE, r1_paper_enabled=True
+    )
     assert res2["bars15_chunks"] == 0
     assert res2["state_cache_hit"] is True
     assert res2["signal_a_inserted"] == 0
@@ -908,7 +963,9 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
         """,
         dedupe_m1,
     )
-    res_dedupe = await ss.run_shadow_signals_tick(conn, now=mark2 + 2 * MINUTE)
+    res_dedupe = await ss.run_shadow_signals_tick(
+        conn, now=mark2 + 2 * MINUTE, r1_paper_enabled=True
+    )
     assert res_dedupe["bars15_chunks"] == 1
     assert res_dedupe["signal_a_inserted"] == 0
     assert res_dedupe["signal_b_inserted"] == 0
@@ -1040,7 +1097,10 @@ async def test_db_shadow_signals_end_to_end_and_explain(shadow_db):
     )
     assert filled == 2
     paired_closed = await ss.run_paired_trades_pass(
-        conn, entry_a_t + 1442 * MINUTE, now=entry_a_t + 1445 * MINUTE
+        conn,
+        entry_a_t + 1442 * MINUTE,
+        now=entry_a_t + 1445 * MINUTE,
+        r1_paper_enabled=True,
     )
     assert paired_closed == 1
 
@@ -1726,3 +1786,260 @@ async def test_db_sync_bars15_seed_and_incremental_append(shadow_db):
         )
         == 3
     )
+
+
+async def test_db_r1_paper_stopped_by_user_and_outcomes_untouched(shadow_db):
+    """Flag off: no new R1 paper trades; open trades close once as stopped_by_user."""
+    conn, symbols = shadow_db
+    tag = uuid4().hex[:6].upper()
+    s_open = f"STOPOPEN{tag}-USDT-SWAP"
+    s_new = f"STOPNEW{tag}-USDT-SWAP"
+    symbols.extend([s_open, s_new])
+
+    # mark = 08:15 UTC; latest_final = 08:14 UTC; 08:00 UTC is an 8h funding settlement.
+    mark = datetime(2026, 12, 22, 8, 15, tzinfo=UTC)
+    tb_now = mark - BAR15  # 08:00
+    latest_final = mark - MINUTE  # 08:14
+
+    for sym in (s_open, s_new):
+        await _insert_bn_symbol(conn, sym, now=mark)
+
+    # Seed 8 days of 15-min history for s_new so it qualifies as R1 short_keg.
+    bars_seed = []
+    for i in range(1, 8 * 96 + 1):
+        tb = tb_now - i * BAR15
+        acc = 1.0 + (i % 600) * 0.002
+        oic = 1000.0 if i >= 96 else 1100.0
+        bars_seed.append(
+            (s_new, tb, 100.0, 102.0, 98.0, 25_000.0, acc, -0.8, oic, 15),
+        )
+    bars_seed.append(
+        (s_new, tb_now - BAR15, 100.0, 101.0, 99.0, 25_000.0, 0.85, -1.0, 1100.0, 15)
+    )
+    await conn.executemany(
+        """
+        INSERT INTO bn.shadow_bars15 (
+            symbol, tb, c, h, l, vol_usd, acc, frh, oic, valid_mins
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        ON CONFLICT (symbol, tb) DO UPDATE
+        SET c = EXCLUDED.c, acc = EXCLUDED.acc, frh = EXCLUDED.frh,
+            oic = EXCLUDED.oic, valid_mins = EXCLUDED.valid_mins
+        """,
+        bars_seed,
+    )
+
+    # Existing open R1 paper trade on s_open: triggered at 07:45 -> entry_t = 07:47.
+    open_ev_t = mark - 30 * MINUTE  # 07:45
+    open_entry_t = open_ev_t + 2 * MINUTE  # 07:47
+    open_ev_id = await conn.fetchval(
+        ss.INSERT_EVENT_SQL,
+        "A",
+        "short_keg",
+        1,
+        s_open,
+        open_ev_t,
+        99.5,
+        2_000_000.0,
+        True,
+        False,
+        0.10,
+        -1.0,
+        0.85,
+        0.10,
+        0.10,
+        0.04,
+        0.50,
+        0.10,
+        json.dumps({"at_t": {"funding_interval_hours": 8}}),
+    )
+    await conn.execute(ss.UPDATE_PAIRED_ENTRY_SQL, open_ev_id, 100.0)
+
+    # Seed finalized 1m bars from 07:30 through 08:14 for both symbols.
+    m1_rows = []
+    start_1m = mark - 45 * MINUTE  # 07:30
+    for k in range(45):
+        ts = start_1m + k * MINUTE
+        # s_open holds at 107 until finished 08:14 close = 108.0; funding = -0.002
+        c_open = 108.0 if ts == latest_final else 107.0
+        m1_rows.append(
+            (
+                ts,
+                s_open,
+                c_open,
+                c_open + 0.5,
+                c_open - 0.5,
+                c_open,
+                1500.0,
+                "VALID",
+                1000.0 * c_open,
+                "VALID",
+                1.0,
+                "VALID",
+                -0.002,
+                "VALID",
+                8,
+                0.0,
+                0.0,
+                "NONE_OBSERVED",
+                0.0,
+                "VALID",
+                50_000.0,
+                50_000.0,
+                "VALID",
+            )
+        )
+        # s_new jumps +4.5% at 08:10 (mark - 5m), triggering a brand-new R1 event
+        c_new = 100.0 if ts < mark - 5 * MINUTE else 104.5
+        m1_rows.append(
+            (
+                ts,
+                s_new,
+                c_new,
+                c_new * 1.001,
+                c_new * 0.999,
+                c_new,
+                2000.0,
+                "VALID",
+                1100.0 * c_new,
+                "VALID",
+                0.85,
+                "VALID",
+                -0.0008,
+                "VALID",
+                8,
+                0.0,
+                0.0,
+                "NONE_OBSERVED",
+                0.0,
+                "VALID",
+                50_000.0,
+                50_000.0,
+                "VALID",
+            )
+        )
+    await conn.executemany(
+        """
+        INSERT INTO bn.market_features_1m (
+            time, symbol,
+            price_open, price_high, price_low, price_close,
+            volume_usd, trade_status,
+            oi_usd, oi_status,
+            account_ls_ratio, account_ls_status,
+            funding_rate, funding_status, funding_interval_hours,
+            short_liq_usd, long_liq_usd, liq_status,
+            obi_10bps, obi_10bps_status,
+            bid_depth_10bps_usd, ask_depth_10bps_usd, book_status,
+            coverage, quality, age_seconds, source_flags, is_final
+        ) VALUES (
+            $1, $2,
+            $3, $4, $5, $6,
+            $7, $8,
+            $9, $10,
+            $11, $12,
+            $13, $14, $15,
+            $16, $17, $18,
+            $19, $20,
+            $21, $22, $23,
+            1.0, 1.0, 0, 0, TRUE
+        )
+        """,
+        m1_rows,
+    )
+
+    # 1) Default tick (r1_paper_enabled=False): detects new R1, closes open paper trade
+    tick_now = mark + 2 * MINUTE
+    res1 = await ss.run_shadow_signals_tick(conn, now=tick_now)
+    assert res1["signal_a_inserted"] == 1
+    assert res1["paired_closed"] == 1
+
+    # Open trade closed once at latest_final (08:14) with stopped_by_user + 08:00 carry
+    closed_row = await conn.fetchrow(
+        "SELECT paired_entry_price, paired_exit_at, paired_exit_price, "
+        "paired_exit_reason, paired_hold_minutes, paired_ret, paired_carry, "
+        "paired_net, paired_done_at "
+        "FROM bn.shadow_signal_events WHERE id = $1",
+        open_ev_id,
+    )
+    assert closed_row is not None
+    assert closed_row["paired_entry_price"] == pytest.approx(100.0)
+    assert closed_row["paired_exit_at"] == latest_final
+    assert closed_row["paired_exit_price"] == pytest.approx(108.0)
+    assert closed_row["paired_exit_reason"] == "stopped_by_user"
+    assert closed_row["paired_hold_minutes"] == int(
+        (latest_final - open_entry_t).total_seconds() // 60
+    )
+    assert closed_row["paired_ret"] == pytest.approx(0.08)
+    assert closed_row["paired_carry"] == pytest.approx(0.002)
+    assert closed_row["paired_net"] == pytest.approx(0.08 + 0.002 - 0.003)
+    assert closed_row["paired_done_at"] is not None
+
+    # New R1 event has NO paper trade opened (all paired_* columns remain NULL)
+    new_row = await conn.fetchrow(
+        "SELECT id, t, paired_entry_price, paired_exit_at, paired_exit_price, "
+        "paired_exit_reason, paired_hold_minutes, paired_ret, paired_carry, "
+        "paired_net, paired_done_at "
+        "FROM bn.shadow_signal_events WHERE symbol = $1 AND signal = 'A'",
+        s_new,
+    )
+    assert new_row is not None
+    for col in (
+        "paired_entry_price",
+        "paired_exit_at",
+        "paired_exit_price",
+        "paired_exit_reason",
+        "paired_hold_minutes",
+        "paired_ret",
+        "paired_carry",
+        "paired_net",
+        "paired_done_at",
+    ):
+        assert new_row[col] is None, f"expected {col} to be NULL when flag is off"
+
+    # 2) Second tick (flag off): idempotent, does not re-close or open paper trades
+    res2 = await ss.run_shadow_signals_tick(conn, now=tick_now)
+    assert res2["paired_closed"] == 0
+    done_at_after = await conn.fetchval(
+        "SELECT paired_done_at FROM bn.shadow_signal_events WHERE id = $1", open_ev_id
+    )
+    assert done_at_after == closed_row["paired_done_at"]
+
+    # 3) 24h outcome pass STILL runs unchanged for the new R1 event
+    new_entry_t = new_row["t"] + 2 * MINUTE
+    out_24h_t = new_entry_t + 1439 * MINUTE
+    await conn.execute(
+        """
+        INSERT INTO bn.market_features_1m (
+            time, symbol, price_open, price_high, price_low, price_close,
+            volume_usd, trade_status, funding_rate, funding_status,
+            funding_interval_hours, coverage, quality, age_seconds,
+            source_flags, is_final
+        ) VALUES (
+            $1, $2, 115.0, 116.0, 114.0, 115.0,
+            1000.0, 'VALID', -0.0008, 'VALID',
+            8, 1.0, 1.0, 0, 0, TRUE
+        )
+        """,
+        out_24h_t,
+        s_new,
+    )
+    filled = await ss.run_outcomes_pass(
+        conn, new_entry_t + 1442 * MINUTE, now=new_entry_t + 1445 * MINUTE
+    )
+    assert filled >= 1
+    out_row = await conn.fetchrow(
+        "SELECT outcome_done_at, p24h, paired_entry_price, paired_done_at "
+        "FROM bn.shadow_signal_events WHERE id = $1",
+        new_row["id"],
+    )
+    assert out_row["outcome_done_at"] is not None
+    assert out_row["p24h"] == pytest.approx(115.0 / 104.5 - 1.0)
+    assert out_row["paired_entry_price"] is None
+    assert out_row["paired_done_at"] is None
+
+    # 4) EXPLAIN sanity on bounded PENDING_OPEN_PAIRED_SQL
+    plan = await conn.fetchval(
+        f"EXPLAIN (FORMAT JSON) {ss.PENDING_OPEN_PAIRED_SQL}",
+        latest_final,
+        ss.DEFAULT_OUTCOME_BATCH,
+    )
+    assert plan is not None

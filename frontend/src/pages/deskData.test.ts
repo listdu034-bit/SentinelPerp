@@ -320,10 +320,12 @@ describe('desk neon data helpers', () => {
     ]);
 
     expect(formatSignalPaperStatus({ rule: 'R1', paper_status: 'open', paper_exit_reason: null })).toBe('持有中');
-    expect(formatSignalPaperStatus({ rule: 'R1', paper_status: 'pending', paper_exit_reason: null })).toBe('待入场');
+    expect(formatSignalPaperStatus({ rule: 'R1', paper_status: null, paper_exit_reason: null })).toBe('—');
+    expect(formatSignalPaperStatus({ rule: 'R1', paper_status: 'pending', paper_exit_reason: null })).toBe('—');
     expect(formatSignalPaperStatus({ rule: 'R1', paper_status: 'closed', paper_exit_reason: 'r2_exit' })).toBe('R2 离场');
     expect(formatSignalPaperStatus({ rule: 'R1', paper_status: 'closed', paper_exit_reason: 'trail15' })).toBe('15% 止损');
     expect(formatSignalPaperStatus({ rule: 'R1', paper_status: 'closed', paper_exit_reason: 'timeout_72h' })).toBe('72h 到期');
+    expect(formatSignalPaperStatus({ rule: 'R1', paper_status: 'closed', paper_exit_reason: 'stopped_by_user' })).toBe('模拟单已停');
     expect(formatSignalPaperStatus({ rule: 'R2', paper_status: null, paper_exit_reason: null })).toBe('—');
   });
 });

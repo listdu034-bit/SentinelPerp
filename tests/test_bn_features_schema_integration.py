@@ -242,4 +242,7 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
         shadow_mig = SCRIPTS / "migrate_shadow_signals.sql"
         if shadow_mig.exists():
             await conn.execute(shadow_mig.read_text())
+        shadow_stop_mig = SCRIPTS / "migrate_shadow_r1_paper_stop.sql"
+        if shadow_stop_mig.exists():
+            await conn.execute(shadow_stop_mig.read_text())
         await conn.close()

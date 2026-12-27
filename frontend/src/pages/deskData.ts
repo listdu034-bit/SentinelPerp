@@ -179,14 +179,14 @@ const SIGNAL_EXIT_REASON_LABELS: Record<string, string> = {
   r2_exit: 'R2 离场',
   trail15: '15% 止损',
   timeout_72h: '72h 到期',
+  stopped_by_user: '模拟单已停',
 };
 
 export function formatSignalPaperStatus(
   sig: Pick<SignalRecord, 'rule' | 'paper_status' | 'paper_exit_reason'>,
 ): string {
-  if (sig.rule !== 'R1' || !sig.paper_status) return '—';
+  if (sig.rule !== 'R1' || !sig.paper_status || sig.paper_status === 'pending') return '—';
   if (sig.paper_status === 'open') return '持有中';
-  if (sig.paper_status === 'pending') return '待入场';
   if (sig.paper_exit_reason) {
     return SIGNAL_EXIT_REASON_LABELS[sig.paper_exit_reason] ?? sig.paper_exit_reason;
   }
