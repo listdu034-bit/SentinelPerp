@@ -35,6 +35,7 @@ from backend.library.cycle_feedback import (
     wrap_user_note,
 )
 from backend.library.cycle_report_pack import (
+    FAMILY_KEYS,
     build_cycle_report_pack,
     format_pack_for_prompt,
 )
@@ -42,7 +43,8 @@ from backend.library.cycle_review import is_tempfail_response
 
 # Next reserved advisory lock after cycle_review.LOCK=420231.
 LOCK = 420232
-REPORT_PROMPT_VERSION = "cycle-report-v3"
+REPORT_PROMPT_VERSION = "cycle-report-v4"
+PHASE_FAMILY_KEYS: tuple[str, ...] = FAMILY_KEYS
 DEFAULT_WRITER_MODEL = "claude-opus-5-5"
 DEFAULT_AUDITOR_MODEL = "claude-sonnet-5-5"
 CLAIM_LEASE_DURATION = timedelta(minutes=30)
@@ -142,6 +144,7 @@ REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
                     "narrative",
                     "who_buys",
                     "who_sells",
+                    "family_signals",
                     "evidence",
                 ],
                 "properties": {
@@ -152,6 +155,14 @@ REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
                     "narrative": {"type": "string"},
                     "who_buys": {"type": "string"},
                     "who_sells": {"type": "string"},
+                    "family_signals": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": list(PHASE_FAMILY_KEYS),
+                        "properties": {
+                            k: {"type": "string"} for k in PHASE_FAMILY_KEYS
+                        },
+                    },
                     "evidence": {
                         "type": "array",
                         "items": {
@@ -239,6 +250,7 @@ REPORT_AUDITOR_JSON_SCHEMA: dict[str, Any] = {
                             "number_mismatch",
                             "tags_mismatch",
                             "volume",
+                            "family_signals",
                             "user_feedback_unaddressed",
                             "other",
                         ],
@@ -297,7 +309,21 @@ WRITER_SYSTEM_PROMPT = (
     "若 top_vs_peak_vol_2h_ratio < 0.5 必须明确写出「缩量新高」，"
     "若 > 1 必须明确写出「放量冲顶」。\n"
     "13. 若附带修正清单或用户意见，必须逐条落实，但绝不能在报告任何字段"
-    "（含 data_gaps_note）提及「上次复核」「上次审核」「复核发现」或改稿过程。\n\n"
+    "（含 data_gaps_note）提及「上次复核」「上次审核」「复核发现」或改稿过程。\n"
+    "14. 每个阶段必填 family_signals 对象，包含全部 9 个键："
+    "price_path（价格路径/振幅/高低点分钟）、"
+    "volume_trades（成交额/币量/笔数/单笔均额）、"
+    "taker_cvd（主动买卖/净买/买卖比/窗口累计净买 cum_delta）、"
+    "oi（持仓币数/变动%/OI成交比）、"
+    "funding（资金费率/周期切换/触及上下限）、basis_mark_index（基差均/极值与标指价）、"
+    "ratios_3（账户/大户持仓/大户账户三组多空比）、"
+    "liquidations（多空爆仓额/笔数/强度/偏度）、"
+    "orderbook（10bps 深度均/极小/OBI、前10档深度/OBI、价差均/极值）。"
+    "每个键必须为非空字符串：有信号须引用对应北京时间小时（MM-DD HH:00）与数据包数值，"
+    "无信号写「无明显信号」，该阶段未采集写「未采集」；"
+    "绝不得把数据包中的 '-'（未采集）写成 0。"
+    "若数据包「结构事件」包含新币上线、费率周期切换或触及上下限，"
+    "必须在对应阶段或正文说明。\n\n"
     "只返回符合 JSON Schema 的 JSON 对象。"
 )
 
@@ -331,7 +357,13 @@ AUDITOR_SYSTEM_PROMPT = (
     "起涨前 / 主升 / 冲顶 / 下跌，引用数字是否与数据包 2h 等宽成交额数值一致，"
     "且「缩量新高」（top_vs_peak_vol_2h_ratio < 0.5）/"
     "「放量冲顶」（top_vs_peak_vol_2h_ratio > 1）表述是否与数据包比值一致；"
-    "否则记录 category='volume' 故障。\n\n"
+    "否则记录 category='volume' 故障。\n"
+    "8. family_signals：核查每个阶段是否完整覆盖全部 9 个家族键"
+    "（price_path/volume_trades/taker_cvd/oi/funding/basis_mark_index/"
+    "ratios_3/liquidations/orderbook），标注「无明显信号」的家族是否确实无显著异动，"
+    "标注「未采集」的家族是否确实未采集（未把 '-' 误读为 0），"
+    "以及是否遗漏数据包「结构事件」中的费率周期切换或触及上下限；"
+    "否则记录 category='family_signals' 故障。\n\n"
     "没有实质性错误则 verdict='pass'（faults 为空数组）；"
     "存在任一实质性错误则 verdict='fail' 并在 faults 逐条列出位置和具体问题。\n"
     "只返回符合 JSON Schema 的 JSON 对象。"
@@ -369,9 +401,10 @@ _TIMESTAMP_RE = re.compile(
 _STRUCTURAL_RE = re.compile(
     r"\bP\d+\b"
     r"|第\s*\d+\s*(?:段|个|小时|天|次)"
-    r"|\b(?:10\s*bps?|2h|4h|8h|12h|24h|48h|72h)\b"
+    r"|\b(?:(?:5|10|25)\s*bps?|1h|2h|4h|8h|12h|24h|48h|72h)\b"
+    r"|前?\s*10\s*档"
     r"|(?:7|14|30)\s*[日天]"
-    r"|1\s*分钟"
+    r"|1\s*(?:分钟|小时)"
     r"|0\.005%|0\.01%"
     r"|(?<=[比于到至为<>=])\s*1(?:\.0)?"
     r"(?=\s*(?:以下|以上|附近|下方|上方|左右|。|，|；|）|\)|$))",
@@ -512,9 +545,17 @@ def _phase_has_liq(phase: Mapping[str, Any]) -> bool:
 
 
 def _phase_has_book(phase: Mapping[str, Any]) -> bool:
-    return (
-        phase.get("bid_depth_10bps_k") is not None
-        or phase.get("ask_depth_10bps_k") is not None
+    return any(
+        phase.get(k) is not None
+        for k in (
+            "bid_depth_10bps_k",
+            "ask_depth_10bps_k",
+            "obi_10bps_avg",
+            "bid_depth_10_k",
+            "ask_depth_10_k",
+            "obi_avg",
+            "spread_bps_avg",
+        )
     )
 
 
@@ -871,6 +912,36 @@ def lint_report(
                         ),
                     }
                 )
+            pid = str(p_pack["id"])
+            fs = p_rep.get("family_signals")
+            if not isinstance(fs, Mapping):
+                faults.append(
+                    {
+                        "category": "family_signals",
+                        "location": f"{pid}.family_signals",
+                        "detail": "缺少必填 family_signals（必须包含全部 9 个家族键）",
+                    }
+                )
+            else:
+                extra_keys = sorted(set(fs.keys()) - set(PHASE_FAMILY_KEYS))
+                if extra_keys:
+                    faults.append(
+                        {
+                            "category": "family_signals",
+                            "location": f"{pid}.family_signals",
+                            "detail": f"包含未知家族键：{', '.join(extra_keys)}",
+                        }
+                    )
+                for fk in PHASE_FAMILY_KEYS:
+                    fval = fs.get(fk)
+                    if not isinstance(fval, str) or not fval.strip():
+                        faults.append(
+                            {
+                                "category": "family_signals",
+                                "location": f"{pid}.family_signals.{fk}",
+                                "detail": f"缺少或为空：family_signals.{fk}",
+                            }
+                        )
 
     # 3) Fixed tag vocabulary validation
     tags = report.get("tags")
@@ -976,6 +1047,12 @@ def lint_report(
             for k in ("title", "narrative", "who_buys", "who_sells"):
                 if p_rep.get(k):
                     text_entries.append((f"{pid}.{k}", str(p_rep[k])))
+            fs = p_rep.get("family_signals")
+            if isinstance(fs, Mapping):
+                for fk in PHASE_FAMILY_KEYS:
+                    fval = fs.get(fk)
+                    if isinstance(fval, str) and fval.strip():
+                        text_entries.append((f"{pid}.family_signals.{fk}", fval))
             for idx, ev in enumerate(p_rep.get("evidence") or ()):
                 if isinstance(ev, Mapping) and ev.get("value"):
                     text_entries.append((f"{pid}.evidence[{idx}]", str(ev["value"])))
@@ -1135,6 +1212,15 @@ def render_report_markdown(
             body_parts.append(f"买方：{who_b}")
         if who_s:
             body_parts.append(f"卖方：{who_s}")
+        fs = ph.get("family_signals")
+        if isinstance(fs, Mapping):
+            sig_bits = [
+                f"{fk}:{str(fs[fk]).strip()}"
+                for fk in PHASE_FAMILY_KEYS
+                if isinstance(fs.get(fk), str) and str(fs[fk]).strip()
+            ]
+            if sig_bits:
+                body_parts.append("【全家族】" + "；".join(sig_bits))
         body_cell = " ".join(part for part in body_parts if part).replace("|", "｜")
         lines.append(
             f"| {title_cell} | {time_cell} | {px_cell} | {oi_cell} | {body_cell} |"
@@ -1259,6 +1345,11 @@ def build_api_report_payload(row: Mapping[str, Any] | None) -> dict[str, Any] | 
                 "narrative": ph.get("narrative"),
                 "who_buys": ph.get("who_buys"),
                 "who_sells": ph.get("who_sells"),
+                "family_signals": (
+                    dict(ph["family_signals"])
+                    if isinstance(ph.get("family_signals"), Mapping)
+                    else {}
+                ),
                 "evidence": ph.get("evidence") or [],
             }
         )

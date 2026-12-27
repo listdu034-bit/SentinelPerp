@@ -27,7 +27,72 @@ OI_FLIP_MIN_PCT = 0.05
 BIG_HOUR_MOVE_PCT = 0.15
 MAJOR_OI_SWING_PCT = 10.0
 MAX_PHASES = 16
-PACK_VERSION = 2
+PACK_VERSION = "2.1"
+
+FAMILY_KEYS: tuple[str, ...] = (
+    "price_path",
+    "volume_trades",
+    "taker_cvd",
+    "oi",
+    "funding",
+    "basis_mark_index",
+    "ratios_3",
+    "liquidations",
+    "orderbook",
+)
+
+HOURLY_COLUMN_ORDER: tuple[str, ...] = (
+    "bj",
+    "o",
+    "h",
+    "l",
+    "c",
+    "amp_pct",
+    "hi_m",
+    "lo_m",
+    "vol_m",
+    "vol_coin",
+    "trades",
+    "ats",
+    "buy_m",
+    "sell_m",
+    "delta_m",
+    "bs_ratio",
+    "cum_delta_m",
+    "oi_coin",
+    "oi_chg_pct",
+    "oi_vol",
+    "fr_pct",
+    "fr_iv",
+    "basis",
+    "basis_min",
+    "basis_max",
+    "mark",
+    "idx",
+    "acc_s",
+    "acc",
+    "tpos_s",
+    "tpos",
+    "tacc_s",
+    "tacc",
+    "lliq_k",
+    "sliq_k",
+    "liq_n",
+    "lliq_n",
+    "sliq_n",
+    "liq_int_pct",
+    "liq_imb",
+    "bid10_k",
+    "bid10_min_k",
+    "ask10_k",
+    "ask10_min_k",
+    "obi10",
+    "bid_t10_k",
+    "ask_t10_k",
+    "obi",
+    "spd",
+    "spd_max",
+)
 
 PACK_FACTS: tuple[str, ...] = (
     "0.005%/4h (=0.01%/8h) 资金费率是币安中性默认值（溢价消失、合约价贴近现货），"
@@ -59,63 +124,204 @@ SELECT
     (array_agg(price_close ORDER BY time DESC) FILTER (
         WHERE price_close > 0 AND price_close < 'Infinity'
     ))[1] AS close,
-    coalesce(sum(volume_usd) FILTER (
-        WHERE volume_usd >= 0 AND volume_usd < 'Infinity'
-    ), 0.0) AS volume_usd,
-    coalesce(sum(
-        CASE
-            WHEN buy_volume_usd IS NOT NULL AND sell_volume_usd IS NOT NULL
-                 AND buy_volume_usd >= 0 AND buy_volume_usd < 'Infinity'
-                 AND sell_volume_usd >= 0 AND sell_volume_usd < 'Infinity'
-                THEN buy_volume_usd - sell_volume_usd
-            WHEN delta_usd IS NOT NULL AND abs(delta_usd) < 'Infinity'
-                THEN delta_usd
-            ELSE 0.0
-        END
-    ), 0.0) AS delta_usd,
+    (array_agg(time ORDER BY coalesce(price_high, price_close) DESC, time ASC) FILTER (
+        WHERE coalesce(price_high, price_close) > 0
+          AND coalesce(price_high, price_close) < 'Infinity'
+    ))[1] AS high_minute,
+    (array_agg(time ORDER BY coalesce(price_low, price_close) ASC, time ASC) FILTER (
+        WHERE coalesce(price_low, price_close) > 0
+          AND coalesce(price_low, price_close) < 'Infinity'
+    ))[1] AS low_minute,
+    CASE
+        WHEN bool_and(trade_status = 'NOT_COLLECTED') THEN NULL
+        ELSE coalesce(sum(volume_usd) FILTER (
+            WHERE volume_usd >= 0 AND volume_usd < 'Infinity'
+              AND coalesce(trade_status, 'VALID') <> 'NOT_COLLECTED'
+        ), 0.0)
+    END AS volume_usd,
+    CASE
+        WHEN bool_and(trade_status = 'NOT_COLLECTED') THEN NULL
+        ELSE sum(volume) FILTER (
+            WHERE volume >= 0 AND volume < 'Infinity'
+              AND coalesce(trade_status, 'VALID') <> 'NOT_COLLECTED'
+        )
+    END AS volume_coin,
+    CASE
+        WHEN bool_and(trade_status = 'NOT_COLLECTED') THEN NULL
+        ELSE sum(trade_count) FILTER (
+            WHERE trade_count >= 0
+              AND coalesce(trade_status, 'VALID') <> 'NOT_COLLECTED'
+        )::bigint
+    END AS trade_count,
+    CASE
+        WHEN bool_and(trade_status = 'NOT_COLLECTED') THEN NULL
+        ELSE sum(buy_volume_usd) FILTER (
+            WHERE buy_volume_usd >= 0 AND buy_volume_usd < 'Infinity'
+              AND coalesce(trade_status, 'VALID') <> 'NOT_COLLECTED'
+        )
+    END AS buy_volume_usd,
+    CASE
+        WHEN bool_and(trade_status = 'NOT_COLLECTED') THEN NULL
+        ELSE sum(sell_volume_usd) FILTER (
+            WHERE sell_volume_usd >= 0 AND sell_volume_usd < 'Infinity'
+              AND coalesce(trade_status, 'VALID') <> 'NOT_COLLECTED'
+        )
+    END AS sell_volume_usd,
+    CASE
+        WHEN bool_and(trade_status = 'NOT_COLLECTED') THEN NULL
+        ELSE coalesce(sum(
+            CASE
+                WHEN coalesce(trade_status, 'VALID') = 'NOT_COLLECTED' THEN NULL
+                WHEN buy_volume_usd IS NOT NULL AND sell_volume_usd IS NOT NULL
+                     AND buy_volume_usd >= 0 AND buy_volume_usd < 'Infinity'
+                     AND sell_volume_usd >= 0 AND sell_volume_usd < 'Infinity'
+                    THEN buy_volume_usd - sell_volume_usd
+                WHEN delta_usd IS NOT NULL AND abs(delta_usd) < 'Infinity'
+                    THEN delta_usd
+                ELSE 0.0
+            END
+        ), 0.0)
+    END AS delta_usd,
     (array_agg(oi_usd / price_close ORDER BY time DESC) FILTER (
         WHERE oi_usd > 0 AND oi_usd < 'Infinity'
           AND price_close > 0 AND price_close < 'Infinity'
+          AND coalesce(oi_status, 'VALID') <> 'NOT_COLLECTED'
     ))[1] AS oi_coin,
     (array_agg(funding_rate ORDER BY time DESC) FILTER (
         WHERE funding_rate IS NOT NULL AND abs(funding_rate) < 'Infinity'
+          AND coalesce(funding_status, 'VALID') <> 'NOT_COLLECTED'
     ))[1] AS funding_rate,
     (array_agg(funding_interval_hours ORDER BY time DESC) FILTER (
         WHERE funding_interval_hours IS NOT NULL AND funding_interval_hours > 0
+          AND coalesce(funding_status, 'VALID') <> 'NOT_COLLECTED'
     ))[1] AS funding_interval_hours,
+    (array_agg(account_ls_ratio ORDER BY time ASC) FILTER (
+        WHERE account_ls_ratio > 0 AND account_ls_ratio < 'Infinity'
+          AND coalesce(account_ls_status, 'VALID') <> 'NOT_COLLECTED'
+    ))[1] AS account_ls_start,
     (array_agg(account_ls_ratio ORDER BY time DESC) FILTER (
         WHERE account_ls_ratio > 0 AND account_ls_ratio < 'Infinity'
+          AND coalesce(account_ls_status, 'VALID') <> 'NOT_COLLECTED'
     ))[1] AS account_ls,
+    (array_agg(top_position_ls_ratio ORDER BY time ASC) FILTER (
+        WHERE top_position_ls_ratio > 0 AND top_position_ls_ratio < 'Infinity'
+          AND coalesce(top_position_ls_status, 'VALID') <> 'NOT_COLLECTED'
+    ))[1] AS top_position_ls_start,
     (array_agg(top_position_ls_ratio ORDER BY time DESC) FILTER (
         WHERE top_position_ls_ratio > 0 AND top_position_ls_ratio < 'Infinity'
+          AND coalesce(top_position_ls_status, 'VALID') <> 'NOT_COLLECTED'
     ))[1] AS top_position_ls,
+    (array_agg(top_account_ls_ratio ORDER BY time ASC) FILTER (
+        WHERE top_account_ls_ratio > 0 AND top_account_ls_ratio < 'Infinity'
+          AND coalesce(top_account_ls_status, 'VALID') <> 'NOT_COLLECTED'
+    ))[1] AS top_account_ls_start,
     (array_agg(top_account_ls_ratio ORDER BY time DESC) FILTER (
         WHERE top_account_ls_ratio > 0 AND top_account_ls_ratio < 'Infinity'
+          AND coalesce(top_account_ls_status, 'VALID') <> 'NOT_COLLECTED'
     ))[1] AS top_account_ls,
     sum(long_liq_usd) FILTER (
         WHERE long_liq_usd >= 0 AND long_liq_usd < 'Infinity'
+          AND coalesce(liq_status, 'OBSERVED') <> 'NOT_COLLECTED'
     ) AS long_liq_usd,
     sum(short_liq_usd) FILTER (
         WHERE short_liq_usd >= 0 AND short_liq_usd < 'Infinity'
+          AND coalesce(liq_status, 'OBSERVED') <> 'NOT_COLLECTED'
     ) AS short_liq_usd,
+    sum(liq_count) FILTER (
+        WHERE liq_count >= 0
+          AND coalesce(liq_status, 'OBSERVED') <> 'NOT_COLLECTED'
+    )::bigint AS liq_count,
     count(*) FILTER (
         WHERE liq_status IN ('OBSERVED', 'NONE_OBSERVED')
-           OR (long_liq_usd IS NOT NULL AND long_liq_usd > 0)
-           OR (short_liq_usd IS NOT NULL AND short_liq_usd > 0)
+           OR (
+               liq_status IS NULL
+               AND (
+                   (long_liq_usd IS NOT NULL AND long_liq_usd > 0)
+                   OR (short_liq_usd IS NOT NULL AND short_liq_usd > 0)
+               )
+           )
     )::int AS liq_minutes,
     avg(bid_depth_10bps_usd) FILTER (
         WHERE bid_depth_10bps_usd > 0 AND bid_depth_10bps_usd < 'Infinity'
+          AND coalesce(book_status, 'VALID') <> 'NOT_COLLECTED'
     ) AS bid_depth_10bps_usd,
     avg(ask_depth_10bps_usd) FILTER (
         WHERE ask_depth_10bps_usd > 0 AND ask_depth_10bps_usd < 'Infinity'
+          AND coalesce(book_status, 'VALID') <> 'NOT_COLLECTED'
     ) AS ask_depth_10bps_usd,
-    avg(avg_trade_size_usd) FILTER (
-        WHERE avg_trade_size_usd > 0 AND avg_trade_size_usd < 'Infinity'
-    ) AS avg_trade_size_usd,
+    min(bid_depth_10bps_usd) FILTER (
+        WHERE bid_depth_10bps_usd > 0 AND bid_depth_10bps_usd < 'Infinity'
+          AND coalesce(book_status, 'VALID') <> 'NOT_COLLECTED'
+    ) AS bid_depth_10bps_usd_min,
+    min(ask_depth_10bps_usd) FILTER (
+        WHERE ask_depth_10bps_usd > 0 AND ask_depth_10bps_usd < 'Infinity'
+          AND coalesce(book_status, 'VALID') <> 'NOT_COLLECTED'
+    ) AS ask_depth_10bps_usd_min,
+    avg(obi_10bps) FILTER (
+        WHERE obi_10bps IS NOT NULL AND abs(obi_10bps) < 'Infinity'
+          AND coalesce(obi_10bps_status, 'VALID') IN ('VALID', 'ZERO')
+    ) AS obi_10bps_avg,
+    avg(bid_depth_10) FILTER (
+        WHERE bid_depth_10 > 0 AND bid_depth_10 < 'Infinity'
+          AND coalesce(book_status, 'VALID') <> 'NOT_COLLECTED'
+    ) AS bid_depth_10_avg,
+    avg(ask_depth_10) FILTER (
+        WHERE ask_depth_10 > 0 AND ask_depth_10 < 'Infinity'
+          AND coalesce(book_status, 'VALID') <> 'NOT_COLLECTED'
+    ) AS ask_depth_10_avg,
+    avg(obi) FILTER (
+        WHERE obi IS NOT NULL AND abs(obi) < 'Infinity'
+          AND coalesce(book_status, 'VALID') <> 'NOT_COLLECTED'
+    ) AS obi_avg,
+    avg(spread_bps) FILTER (
+        WHERE spread_bps >= 0 AND spread_bps < 'Infinity'
+          AND coalesce(book_status, 'VALID') <> 'NOT_COLLECTED'
+    ) AS spread_bps_avg,
+    max(spread_bps) FILTER (
+        WHERE spread_bps >= 0 AND spread_bps < 'Infinity'
+          AND coalesce(book_status, 'VALID') <> 'NOT_COLLECTED'
+    ) AS spread_bps_max,
+    CASE
+        WHEN bool_and(trade_status = 'NOT_COLLECTED') THEN NULL
+        WHEN sum(trade_count) FILTER (
+            WHERE trade_count > 0
+              AND coalesce(trade_status, 'VALID') <> 'NOT_COLLECTED'
+        ) > 0
+        THEN sum(volume_usd) FILTER (
+            WHERE volume_usd >= 0 AND volume_usd < 'Infinity'
+              AND coalesce(trade_status, 'VALID') <> 'NOT_COLLECTED'
+        ) / sum(trade_count) FILTER (
+            WHERE trade_count > 0
+              AND coalesce(trade_status, 'VALID') <> 'NOT_COLLECTED'
+        )
+        ELSE avg(avg_trade_size_usd) FILTER (
+            WHERE avg_trade_size_usd > 0 AND avg_trade_size_usd < 'Infinity'
+              AND coalesce(trade_status, 'VALID') <> 'NOT_COLLECTED'
+        )
+    END AS avg_trade_size_usd,
     avg(basis_mark_index_bps) FILTER (
         WHERE basis_mark_index_bps IS NOT NULL
           AND abs(basis_mark_index_bps) < 'Infinity'
+          AND coalesce(basis_status, 'VALID') <> 'NOT_COLLECTED'
     ) AS basis_bps,
+    min(basis_mark_index_bps) FILTER (
+        WHERE basis_mark_index_bps IS NOT NULL
+          AND abs(basis_mark_index_bps) < 'Infinity'
+          AND coalesce(basis_status, 'VALID') <> 'NOT_COLLECTED'
+    ) AS basis_bps_min,
+    max(basis_mark_index_bps) FILTER (
+        WHERE basis_mark_index_bps IS NOT NULL
+          AND abs(basis_mark_index_bps) < 'Infinity'
+          AND coalesce(basis_status, 'VALID') <> 'NOT_COLLECTED'
+    ) AS basis_bps_max,
+    (array_agg(mark_close ORDER BY time DESC) FILTER (
+        WHERE mark_close > 0 AND mark_close < 'Infinity'
+          AND coalesce(basis_status, 'VALID') <> 'NOT_COLLECTED'
+    ))[1] AS mark_close,
+    (array_agg(index_close ORDER BY time DESC) FILTER (
+        WHERE index_close > 0 AND index_close < 'Infinity'
+          AND coalesce(basis_status, 'VALID') <> 'NOT_COLLECTED'
+    ))[1] AS index_close,
     count(*)::int AS minutes
 FROM market_features_1m
 WHERE symbol = $1
@@ -132,7 +338,13 @@ SELECT
     high,
     low,
     close,
+    NULL::timestamptz AS high_minute,
+    NULL::timestamptz AS low_minute,
     coalesce(volume_usd, 0.0) AS volume_usd,
+    NULL::float8 AS volume_coin,
+    NULL::bigint AS trade_count,
+    NULL::float8 AS buy_volume_usd,
+    NULL::float8 AS sell_volume_usd,
     coalesce(delta_usd, 0.0) AS delta_usd,
     CASE
         WHEN oi_usd > 0 AND oi_usd < 'Infinity'
@@ -142,27 +354,68 @@ SELECT
     END AS oi_coin,
     coalesce(funding_last, funding_avg) AS funding_rate,
     NULL::int AS funding_interval_hours,
+    NULL::float8 AS account_ls_start,
     account_ls_last AS account_ls,
+    NULL::float8 AS top_position_ls_start,
     top_position_ls_last AS top_position_ls,
+    NULL::float8 AS top_account_ls_start,
     top_account_ls_last AS top_account_ls,
     long_liq_usd,
     short_liq_usd,
+    liq_count,
     CASE
         WHEN (long_liq_usd IS NOT NULL AND long_liq_usd > 0)
           OR (short_liq_usd IS NOT NULL AND short_liq_usd > 0)
+          OR (liq_count IS NOT NULL AND liq_count > 0)
         THEN 60
         ELSE 0
     END AS liq_minutes,
     NULL::float8 AS bid_depth_10bps_usd,
     NULL::float8 AS ask_depth_10bps_usd,
+    NULL::float8 AS bid_depth_10bps_usd_min,
+    NULL::float8 AS ask_depth_10bps_usd_min,
+    CASE WHEN coalesce(obi_minutes, 0) > 0 THEN obi_10bps_avg ELSE NULL END
+        AS obi_10bps_avg,
+    NULL::float8 AS bid_depth_10_avg,
+    NULL::float8 AS ask_depth_10_avg,
+    NULL::float8 AS obi_avg,
+    NULL::float8 AS spread_bps_avg,
+    NULL::float8 AS spread_bps_max,
     NULL::float8 AS avg_trade_size_usd,
     basis_avg AS basis_bps,
+    NULL::float8 AS basis_bps_min,
+    NULL::float8 AS basis_bps_max,
+    NULL::float8 AS mark_close,
+    NULL::float8 AS index_close,
     coalesce(minutes, 0)::int AS minutes
 FROM feature_hourly
 WHERE symbol = $1
   AND hour >= $2::timestamptz
   AND hour < $3::timestamptz
 ORDER BY hour ASC
+"""
+
+HOURLY_LIQ_SIDE_COUNTS_SQL = """
+SELECT
+    date_trunc('hour', time AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS hour,
+    count(*) FILTER (WHERE side = 'sell')::bigint AS long_liq_count,
+    count(*) FILTER (WHERE side = 'buy')::bigint AS short_liq_count
+FROM public.bn_liquidations
+WHERE symbol = $1
+  AND time >= $2::timestamptz
+  AND time < $3::timestamptz
+GROUP BY 1
+"""
+
+SYMBOL_META_SQL = """
+SELECT
+    funding_interval_hours,
+    funding_interval_changed_at,
+    funding_cap,
+    funding_floor,
+    onboard_at
+FROM public.bn_symbols
+WHERE symbol = $1
 """
 
 PRIOR_7D_VOL_SQL = """
@@ -267,6 +520,35 @@ def _fmt_bj(ts: datetime, *, end_of_hour: bool = False) -> str:
     return local.strftime("%m-%d %H:59" if end_of_hour else "%m-%d %H:00")
 
 
+def _fmt_bj_min(ts: datetime | str | None, *, time_only: bool = False) -> str | None:
+    if ts is None:
+        return None
+    local = _as_utc(ts).astimezone(SHANGHAI_TZ)
+    return local.strftime("%H:%M" if time_only else "%m-%d %H:%M")
+
+
+def _fmt_cell(val: Any) -> str:
+    """Render hourly/summary table cell: NOT_COLLECTED/None -> '-', never 0."""
+    if val is None:
+        return "-"
+    return str(val)
+
+
+def _row_has_book(row: Mapping[str, Any]) -> bool:
+    return any(
+        row.get(k) is not None
+        for k in (
+            "bid_depth_10bps_usd",
+            "ask_depth_10bps_usd",
+            "obi_10bps_avg",
+            "bid_depth_10_avg",
+            "ask_depth_10_avg",
+            "obi_avg",
+            "spread_bps_avg",
+        )
+    )
+
+
 def _finite(val: Any) -> float | None:
     if val is None:
         return None
@@ -316,7 +598,7 @@ def _choose_oi_unit(oi_values: Sequence[float]) -> tuple[str, float]:
 def _normalize_hourly_rows(
     rows: Sequence[Mapping[str, Any]],
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Normalize hourly rows and report whether top_account_ls has any non-null."""
+    """Normalize hourly rows across all 9 families and report top_account_ls."""
     out: list[dict[str, Any]] = []
     has_tacc = False
     for raw in rows:
@@ -329,24 +611,111 @@ def _normalize_hourly_rows(
         lo = _finite_pos(raw.get("low")) or min(o, close)
         hi = max(hi, o, close)
         lo = min(lo, o, close)
+        amp_pct = ((hi - lo) / lo * 100.0) if lo > 0 else None
+
+        vol_usd_raw = _finite(raw.get("volume_usd"))
+        vol_usd = max(0.0, vol_usd_raw) if vol_usd_raw is not None else None
+        vol_coin_raw = _finite(raw.get("volume_coin"))
+        vol_coin = max(0.0, vol_coin_raw) if vol_coin_raw is not None else None
+        tc_raw = raw.get("trade_count")
+        trade_count = int(tc_raw) if tc_raw is not None and int(tc_raw) >= 0 else None
+        buy_raw = _finite(raw.get("buy_volume_usd"))
+        sell_raw = _finite(raw.get("sell_volume_usd"))
+        buy_usd = max(0.0, buy_raw) if buy_raw is not None else None
+        sell_usd = max(0.0, sell_raw) if sell_raw is not None else None
+        delta_usd = _finite(raw.get("delta_usd"))
+        if delta_usd is None and buy_usd is not None and sell_usd is not None:
+            delta_usd = buy_usd - sell_usd
+        bs_ratio = (
+            buy_usd / sell_usd
+            if buy_usd is not None and sell_usd is not None and sell_usd > 0
+            else None
+        )
+
         oic = _finite_pos(raw.get("oi_coin"))
         if oic is None:
             oi_usd = _finite_pos(raw.get("oi_usd"))
             if oi_usd is not None:
                 oic = oi_usd / close
+        oi_vol_ratio: float | None = None
+        if oic is not None:
+            if vol_coin is not None and vol_coin > 0:
+                oi_vol_ratio = oic / vol_coin
+            elif vol_usd is not None and vol_usd > 0 and close > 0:
+                oi_vol_ratio = (oic * close) / vol_usd
+
         fr = _finite(raw.get("funding_rate"))
         fr_pct = fr * 100.0 if fr is not None else _finite(raw.get("funding_pct"))
         tacc = _finite_pos(raw.get("top_account_ls"))
-        if tacc is not None:
+        tacc_start = _finite_pos(raw.get("top_account_ls_start"))
+        if tacc is not None or tacc_start is not None:
             has_tacc = True
+
         long_liq = _finite(raw.get("long_liq_usd"))
         short_liq = _finite(raw.get("short_liq_usd"))
         liq_mins = int(raw.get("liq_minutes") or 0)
+        lc_raw = raw.get("liq_count")
         if liq_mins == 0 and (
             (long_liq is not None and long_liq > 0)
             or (short_liq is not None and short_liq > 0)
+            or (lc_raw is not None and int(lc_raw) > 0)
         ):
             liq_mins = 1
+
+        if liq_mins > 0:
+            lliq_usd: float | None = max(0.0, long_liq) if long_liq is not None else 0.0
+            sliq_usd: float | None = (
+                max(0.0, short_liq) if short_liq is not None else 0.0
+            )
+            lliq_cnt_raw = raw.get("long_liq_count")
+            sliq_cnt_raw = raw.get("short_liq_count")
+            lliq_cnt: int | None = (
+                int(lliq_cnt_raw) if lliq_cnt_raw is not None else None
+            )
+            sliq_cnt: int | None = (
+                int(sliq_cnt_raw) if sliq_cnt_raw is not None else None
+            )
+            if lc_raw is not None:
+                liq_count: int | None = max(0, int(lc_raw))
+            elif lliq_cnt is not None and sliq_cnt is not None:
+                liq_count = lliq_cnt + sliq_cnt
+            elif lliq_usd == 0.0 and sliq_usd == 0.0:
+                liq_count = 0
+            else:
+                liq_count = None
+            if lliq_cnt is None and sliq_cnt is None and liq_count is not None:
+                if liq_count == 0:
+                    lliq_cnt, sliq_cnt = 0, 0
+                elif lliq_usd > 0 and sliq_usd == 0.0:
+                    lliq_cnt, sliq_cnt = liq_count, 0
+                elif sliq_usd > 0 and lliq_usd == 0.0:
+                    lliq_cnt, sliq_cnt = 0, liq_count
+            tot_liq = lliq_usd + sliq_usd
+            liq_int_pct = (
+                (tot_liq / vol_usd * 100.0)
+                if vol_usd is not None and vol_usd > 0
+                else None
+            )
+            liq_imb = ((sliq_usd - lliq_usd) / tot_liq) if tot_liq > 0 else None
+        else:
+            lliq_usd = None
+            sliq_usd = None
+            liq_count = None
+            lliq_cnt = None
+            sliq_cnt = None
+            liq_int_pct = None
+            liq_imb = None
+
+        basis_avg = _finite(raw.get("basis_bps"))
+        basis_min = _finite(raw.get("basis_bps_min"))
+        basis_max = _finite(raw.get("basis_bps_max"))
+        spread_avg = _finite(raw.get("spread_bps_avg"))
+        if spread_avg is not None and spread_avg < 0:
+            spread_avg = None
+        spread_max = _finite(raw.get("spread_bps_max"))
+        if spread_max is not None and spread_max < 0:
+            spread_max = None
+
         entry: dict[str, Any] = {
             "hour": hour,
             "bj": _fmt_bj(hour),
@@ -354,28 +723,84 @@ def _normalize_hourly_rows(
             "high": hi,
             "low": lo,
             "close": close,
-            "volume_usd": max(0.0, _finite(raw.get("volume_usd")) or 0.0),
-            "delta_usd": _finite(raw.get("delta_usd")) or 0.0,
+            "amp_pct": amp_pct,
+            "high_minute": _as_utc(raw["high_minute"])
+            if raw.get("high_minute") is not None
+            else None,
+            "low_minute": _as_utc(raw["low_minute"])
+            if raw.get("low_minute") is not None
+            else None,
+            "high_minute_bj": _fmt_bj_min(raw.get("high_minute")),
+            "low_minute_bj": _fmt_bj_min(raw.get("low_minute")),
+            "high_minute_hm": _fmt_bj_min(raw.get("high_minute"), time_only=True),
+            "low_minute_hm": _fmt_bj_min(raw.get("low_minute"), time_only=True),
+            "volume_usd": vol_usd,
+            "volume_coin": vol_coin,
+            "trade_count": trade_count,
+            "buy_volume_usd": buy_usd,
+            "sell_volume_usd": sell_usd,
+            "delta_usd": delta_usd,
+            "buy_sell_ratio": bs_ratio,
+            "cum_delta_usd": None,
             "oi_coin": oic,
+            "oi_chg_pct": None,
+            "oi_vol_ratio": oi_vol_ratio,
             "funding_pct": fr_pct,
             "funding_interval_hours": (
                 int(raw["funding_interval_hours"])
                 if raw.get("funding_interval_hours")
                 else None
             ),
+            "account_ls_start": _finite_pos(raw.get("account_ls_start")),
             "account_ls": _finite_pos(raw.get("account_ls")),
+            "top_position_ls_start": _finite_pos(raw.get("top_position_ls_start")),
             "top_position_ls": _finite_pos(raw.get("top_position_ls")),
+            "top_account_ls_start": tacc_start,
             "top_account_ls": tacc,
-            "long_liq_usd": max(0.0, long_liq) if long_liq is not None else None,
-            "short_liq_usd": max(0.0, short_liq) if short_liq is not None else None,
+            "long_liq_usd": lliq_usd,
+            "short_liq_usd": sliq_usd,
+            "liq_count": liq_count,
+            "long_liq_count": lliq_cnt,
+            "short_liq_count": sliq_cnt,
+            "liq_intensity_pct": liq_int_pct,
+            "liq_imbalance": liq_imb,
             "liq_minutes": liq_mins,
             "bid_depth_10bps_usd": _finite_pos(raw.get("bid_depth_10bps_usd")),
             "ask_depth_10bps_usd": _finite_pos(raw.get("ask_depth_10bps_usd")),
+            "bid_depth_10bps_usd_min": _finite_pos(raw.get("bid_depth_10bps_usd_min")),
+            "ask_depth_10bps_usd_min": _finite_pos(raw.get("ask_depth_10bps_usd_min")),
+            "obi_10bps_avg": _finite(raw.get("obi_10bps_avg")),
+            "bid_depth_10_avg": _finite_pos(raw.get("bid_depth_10_avg")),
+            "ask_depth_10_avg": _finite_pos(raw.get("ask_depth_10_avg")),
+            "obi_avg": _finite(raw.get("obi_avg")),
+            "spread_bps_avg": spread_avg,
+            "spread_bps_max": spread_max,
             "avg_trade_size_usd": _finite_pos(raw.get("avg_trade_size_usd")),
-            "basis_bps": _finite(raw.get("basis_bps")),
+            "basis_bps": basis_avg,
+            "basis_bps_min": basis_min,
+            "basis_bps_max": basis_max,
+            "mark_close": _finite_pos(raw.get("mark_close")),
+            "index_close": _finite_pos(raw.get("index_close")),
         }
         out.append(entry)
+
     out.sort(key=lambda r: r["hour"])
+    # Continuous cumulative delta over window (never resets at 08:00 BJ) & OI Δ%
+    cum_delta = 0.0
+    has_delta_yet = False
+    prev_oic: float | None = None
+    for entry in out:
+        if entry["delta_usd"] is not None:
+            cum_delta += float(entry["delta_usd"])
+            has_delta_yet = True
+            entry["cum_delta_usd"] = cum_delta
+        elif has_delta_yet:
+            entry["cum_delta_usd"] = None
+        cur_oic = entry["oi_coin"]
+        if cur_oic is not None and prev_oic is not None and prev_oic > 0:
+            entry["oi_chg_pct"] = (float(cur_oic) / prev_oic - 1.0) * 100.0
+        if cur_oic is not None:
+            prev_oic = float(cur_oic)
     return out, has_tacc
 
 
@@ -614,6 +1039,11 @@ def _summarize_phase(
     px_chg = (px_end / px_start - 1.0) * 100.0 if px_start > 0 else 0.0
     hi_row = max(seg, key=lambda r: float(r["high"]))
     lo_row = min(seg, key=lambda r: float(r["low"]))
+    amp_pct = (
+        ((float(hi_row["high"]) - float(lo_row["low"])) / float(lo_row["low"]) * 100.0)
+        if float(lo_row["low"]) > 0
+        else None
+    )
 
     oic_vals = [(r["bj"], float(r["oi_coin"])) for r in seg if r["oi_coin"] is not None]
     prev_oic = (
@@ -629,10 +1059,46 @@ def _summarize_phase(
     )
     oic_max = max(oic_vals, key=lambda x: x[1]) if oic_vals else None
     oic_min = min(oic_vals, key=lambda x: x[1]) if oic_vals else None
+    oi_vol_vals = [
+        float(r["oi_vol_ratio"]) for r in seg if r.get("oi_vol_ratio") is not None
+    ]
 
-    vol_sum_m = sum(float(r["volume_usd"]) for r in seg) / 1e6
-    vol_max_row = max(seg, key=lambda r: float(r["volume_usd"]))
-    delta_sum_m = sum(float(r["delta_usd"]) for r in seg) / 1e6
+    vol_rows = [r for r in seg if r["volume_usd"] is not None]
+    vol_sum_usd = sum(float(r["volume_usd"]) for r in vol_rows)
+    vol_sum_m = vol_sum_usd / 1e6
+    vol_max_row = (
+        max(vol_rows, key=lambda r: float(r["volume_usd"])) if vol_rows else seg[0]
+    )
+    vol_coin_vals = [
+        float(r["volume_coin"]) for r in seg if r.get("volume_coin") is not None
+    ]
+    vol_coin_sum = sum(vol_coin_vals) if vol_coin_vals else None
+    tc_vals = [int(r["trade_count"]) for r in seg if r.get("trade_count") is not None]
+    tc_sum = sum(tc_vals) if tc_vals else None
+    buy_vals = [
+        float(r["buy_volume_usd"]) for r in seg if r.get("buy_volume_usd") is not None
+    ]
+    sell_vals = [
+        float(r["sell_volume_usd"]) for r in seg if r.get("sell_volume_usd") is not None
+    ]
+    buy_sum_usd = sum(buy_vals) if buy_vals else None
+    sell_sum_usd = sum(sell_vals) if sell_vals else None
+    bs_ratio_phase = (
+        (buy_sum_usd / sell_sum_usd)
+        if buy_sum_usd is not None and sell_sum_usd is not None and sell_sum_usd > 0
+        else None
+    )
+    delta_vals = [float(r["delta_usd"]) for r in seg if r["delta_usd"] is not None]
+    delta_sum_m = sum(delta_vals) / 1e6 if delta_vals else 0.0
+    cum_delta_vals = [
+        float(r["cum_delta_usd"]) for r in seg if r.get("cum_delta_usd") is not None
+    ]
+    cum_delta_start_m = (
+        float(prev["cum_delta_usd"]) / 1e6
+        if prev is not None and prev.get("cum_delta_usd") is not None
+        else (cum_delta_vals[0] / 1e6 if cum_delta_vals else None)
+    )
+    cum_delta_end_m = cum_delta_vals[-1] / 1e6 if cum_delta_vals else None
 
     fr_vals = [
         (r["bj"], float(r["funding_pct"])) for r in seg if r["funding_pct"] is not None
@@ -645,6 +1111,9 @@ def _summarize_phase(
     end_fr = fr_vals[-1][1] if fr_vals else None
     fr_max = max(fr_vals, key=lambda x: x[1]) if fr_vals else None
     fr_min = min(fr_vals, key=lambda x: x[1]) if fr_vals else None
+    fr_ivs = [
+        int(r["funding_interval_hours"]) for r in seg if r.get("funding_interval_hours")
+    ]
 
     acc_vals = [
         (r["bj"], float(r["account_ls"])) for r in seg if r["account_ls"] is not None
@@ -652,7 +1121,11 @@ def _summarize_phase(
     prev_acc = (
         float(prev["account_ls"])
         if prev is not None and prev["account_ls"] is not None
-        else (acc_vals[0][1] if acc_vals else None)
+        else (
+            float(seg[0]["account_ls_start"])
+            if seg[0].get("account_ls_start") is not None
+            else (acc_vals[0][1] if acc_vals else None)
+        )
     )
     end_acc = acc_vals[-1][1] if acc_vals else None
     acc_min = min(acc_vals, key=lambda x: x[1]) if acc_vals else None
@@ -666,7 +1139,11 @@ def _summarize_phase(
     prev_tpos = (
         float(prev["top_position_ls"])
         if prev is not None and prev["top_position_ls"] is not None
-        else (tpos_vals[0][1] if tpos_vals else None)
+        else (
+            float(seg[0]["top_position_ls_start"])
+            if seg[0].get("top_position_ls_start") is not None
+            else (tpos_vals[0][1] if tpos_vals else None)
+        )
     )
     end_tpos = tpos_vals[-1][1] if tpos_vals else None
     tpos_min = min(tpos_vals, key=lambda x: x[1]) if tpos_vals else None
@@ -677,7 +1154,32 @@ def _summarize_phase(
         for r in seg
         if r["avg_trade_size_usd"] is not None
     ]
-    basis_vals = [float(r["basis_bps"]) for r in seg if r["basis_bps"] is not None]
+    ats_phase = (
+        (vol_sum_usd / tc_sum)
+        if tc_sum and tc_sum > 0 and vol_rows
+        else (sum(ats_vals) / len(ats_vals) if ats_vals else None)
+    )
+    basis_avgs = [float(r["basis_bps"]) for r in seg if r["basis_bps"] is not None]
+    basis_mins = [
+        float(r["basis_bps_min"])
+        if r.get("basis_bps_min") is not None
+        else float(r["basis_bps"])
+        for r in seg
+        if r.get("basis_bps_min") is not None or r["basis_bps"] is not None
+    ]
+    basis_maxs = [
+        float(r["basis_bps_max"])
+        if r.get("basis_bps_max") is not None
+        else float(r["basis_bps"])
+        for r in seg
+        if r.get("basis_bps_max") is not None or r["basis_bps"] is not None
+    ]
+    mark_closes = [
+        float(r["mark_close"]) for r in seg if r.get("mark_close") is not None
+    ]
+    index_closes = [
+        float(r["index_close"]) for r in seg if r.get("index_close") is not None
+    ]
 
     phase: dict[str, Any] = {
         "id": phase_id,
@@ -690,10 +1192,13 @@ def _summarize_phase(
             "start": round(px_start, price_digits),
             "end": round(px_end, price_digits),
             "chg_pct": round(px_chg, 1),
+            "amp_pct": _round_opt(amp_pct, 1),
             "high": round(float(hi_row["high"]), price_digits),
             "high_at": hi_row["bj"],
+            "high_minute_bj": hi_row.get("high_minute_bj"),
             "low": round(float(lo_row["low"]), price_digits),
             "low_at": lo_row["bj"],
+            "low_minute_bj": lo_row.get("low_minute_bj"),
         },
         "oi_coin": {
             "unit": oi_unit,
@@ -704,12 +1209,29 @@ def _summarize_phase(
             "max_at": oic_max[0] if oic_max else None,
             "min": _round_opt(oic_min[1] / oi_div if oic_min else None, 2),
             "min_at": oic_min[0] if oic_min else None,
+            "oi_vol_ratio": _round_opt(
+                sum(oi_vol_vals) / len(oi_vol_vals) if oi_vol_vals else None, 2
+            ),
         },
         "volume_m": round(vol_sum_m, 2),
         "volume_per_h_m": round(vol_sum_m / len(seg), 2),
-        "volume_max_m": round(float(vol_max_row["volume_usd"]) / 1e6, 2),
+        "volume_max_m": round(float(vol_max_row["volume_usd"] or 0.0) / 1e6, 2),
         "volume_max_at": vol_max_row["bj"],
+        "volume_coin": _round_opt(
+            vol_coin_sum / oi_div if vol_coin_sum is not None else None, 2
+        ),
+        "volume_coin_unit": oi_unit,
+        "trade_count": tc_sum,
+        "buy_vol_m": _round_opt(
+            buy_sum_usd / 1e6 if buy_sum_usd is not None else None, 2
+        ),
+        "sell_vol_m": _round_opt(
+            sell_sum_usd / 1e6 if sell_sum_usd is not None else None, 2
+        ),
+        "buy_sell_ratio": _round_opt(bs_ratio_phase, 3),
         "delta_m": round(delta_sum_m, 2),
+        "cum_delta_start_m": _round_opt(cum_delta_start_m, 2),
+        "cum_delta_end_m": _round_opt(cum_delta_end_m, 2),
         "funding_pct": {
             "start": _round_opt(prev_fr, 4),
             "end": _round_opt(end_fr, 4),
@@ -717,6 +1239,7 @@ def _summarize_phase(
             "max_at": fr_max[0] if fr_max else None,
             "min": _round_opt(fr_min[1] if fr_min else None, 4),
             "min_at": fr_min[0] if fr_min else None,
+            "interval_h": fr_ivs[-1] if fr_ivs else None,
         },
         "account_ls": {
             "start": _round_opt(prev_acc, 3),
@@ -734,11 +1257,14 @@ def _summarize_phase(
             "max": _round_opt(tpos_max[1] if tpos_max else None, 3),
             "max_at": tpos_max[0] if tpos_max else None,
         },
-        "avg_trade_size_usd": _round_opt(
-            sum(ats_vals) / len(ats_vals) if ats_vals else None, 1
+        "avg_trade_size_usd": _round_opt(ats_phase, 1),
+        "basis_bps_avg": _round_opt(
+            sum(basis_avgs) / len(basis_avgs) if basis_avgs else None, 1
         ),
-        "basis_bps_min": _round_opt(min(basis_vals) if basis_vals else None, 1),
-        "basis_bps_max": _round_opt(max(basis_vals) if basis_vals else None, 1),
+        "basis_bps_min": _round_opt(min(basis_mins) if basis_mins else None, 1),
+        "basis_bps_max": _round_opt(max(basis_maxs) if basis_maxs else None, 1),
+        "mark_close": round(mark_closes[-1], price_digits) if mark_closes else None,
+        "index_close": round(index_closes[-1], price_digits) if index_closes else None,
     }
 
     if has_tacc:
@@ -750,7 +1276,11 @@ def _summarize_phase(
         prev_tacc = (
             float(prev["top_account_ls"])
             if prev is not None and prev["top_account_ls"] is not None
-            else (tacc_vals[0][1] if tacc_vals else None)
+            else (
+                float(seg[0]["top_account_ls_start"])
+                if seg[0].get("top_account_ls_start") is not None
+                else (tacc_vals[0][1] if tacc_vals else None)
+            )
         )
         phase["top_account_ls"] = {
             "start": _round_opt(prev_tacc, 3),
@@ -768,16 +1298,43 @@ def _summarize_phase(
         if liq_rows:
             lliq_usd = sum(float(r["long_liq_usd"] or 0.0) for r in liq_rows)
             sliq_usd = sum(float(r["short_liq_usd"] or 0.0) for r in liq_rows)
-            liq_vol_usd = sum(float(r["volume_usd"]) for r in liq_rows)
+            liq_vol_usd = sum(float(r["volume_usd"] or 0.0) for r in liq_rows)
             max_s = max(liq_rows, key=lambda r: float(r["short_liq_usd"] or 0.0))
             max_l = max(liq_rows, key=lambda r: float(r["long_liq_usd"] or 0.0))
+            lc_list = [
+                int(r["liq_count"]) for r in liq_rows if r.get("liq_count") is not None
+            ]
+            llc_list = [
+                int(r["long_liq_count"])
+                for r in liq_rows
+                if r.get("long_liq_count") is not None
+            ]
+            slc_list = [
+                int(r["short_liq_count"])
+                for r in liq_rows
+                if r.get("short_liq_count") is not None
+            ]
+            tot_liq = lliq_usd + sliq_usd
             phase["long_liq_k"] = round(lliq_usd / 1e3, 1)
             phase["short_liq_k"] = round(sliq_usd / 1e3, 1)
+            phase["liq_count"] = sum(lc_list) if lc_list else None
+            phase["long_liq_count"] = (
+                sum(llc_list) if len(llc_list) == len(liq_rows) else None
+            )
+            phase["short_liq_count"] = (
+                sum(slc_list) if len(slc_list) == len(liq_rows) else None
+            )
             phase["long_liq_vol_pct"] = (
                 round(lliq_usd / liq_vol_usd * 100.0, 2) if liq_vol_usd > 0 else None
             )
             phase["short_liq_vol_pct"] = (
                 round(sliq_usd / liq_vol_usd * 100.0, 2) if liq_vol_usd > 0 else None
+            )
+            phase["liq_intensity_pct"] = (
+                round(tot_liq / liq_vol_usd * 100.0, 2) if liq_vol_usd > 0 else None
+            )
+            phase["liq_imbalance"] = (
+                round((sliq_usd - lliq_usd) / tot_liq, 3) if tot_liq > 0 else None
             )
             phase["max_short_liq_k"] = round(
                 float(max_s["short_liq_usd"] or 0.0) / 1e3, 1
@@ -790,8 +1347,13 @@ def _summarize_phase(
         else:
             phase["long_liq_k"] = None
             phase["short_liq_k"] = None
+            phase["liq_count"] = None
+            phase["long_liq_count"] = None
+            phase["short_liq_count"] = None
             phase["long_liq_vol_pct"] = None
             phase["short_liq_vol_pct"] = None
+            phase["liq_intensity_pct"] = None
+            phase["liq_imbalance"] = None
             phase["max_short_liq_k"] = None
             phase["max_short_liq_at"] = None
             phase["max_long_liq_k"] = None
@@ -807,12 +1369,64 @@ def _summarize_phase(
             for r in seg
             if r["ask_depth_10bps_usd"] is not None
         ]
+        bids_min = [
+            float(r["bid_depth_10bps_usd_min"])
+            for r in seg
+            if r.get("bid_depth_10bps_usd_min") is not None
+        ]
+        asks_min = [
+            float(r["ask_depth_10bps_usd_min"])
+            for r in seg
+            if r.get("ask_depth_10bps_usd_min") is not None
+        ]
+        obi10s = [
+            float(r["obi_10bps_avg"]) for r in seg if r.get("obi_10bps_avg") is not None
+        ]
+        bid_t10 = [
+            float(r["bid_depth_10_avg"])
+            for r in seg
+            if r.get("bid_depth_10_avg") is not None
+        ]
+        ask_t10 = [
+            float(r["ask_depth_10_avg"])
+            for r in seg
+            if r.get("ask_depth_10_avg") is not None
+        ]
+        obis = [float(r["obi_avg"]) for r in seg if r.get("obi_avg") is not None]
+        spds = [
+            float(r["spread_bps_avg"])
+            for r in seg
+            if r.get("spread_bps_avg") is not None
+        ]
+        spd_maxs = [
+            float(r["spread_bps_max"])
+            for r in seg
+            if r.get("spread_bps_max") is not None
+        ]
         phase["bid_depth_10bps_k"] = _round_opt(
             (sum(bids) / len(bids)) / 1e3 if bids else None, 1
         )
         phase["ask_depth_10bps_k"] = _round_opt(
             (sum(asks) / len(asks)) / 1e3 if asks else None, 1
         )
+        phase["bid_depth_10bps_min_k"] = _round_opt(
+            min(bids_min) / 1e3 if bids_min else None, 1
+        )
+        phase["ask_depth_10bps_min_k"] = _round_opt(
+            min(asks_min) / 1e3 if asks_min else None, 1
+        )
+        phase["obi_10bps_avg"] = _round_opt(
+            sum(obi10s) / len(obi10s) if obi10s else None, 3
+        )
+        phase["bid_depth_10_k"] = _round_opt(
+            (sum(bid_t10) / len(bid_t10)) / 1e3 if bid_t10 else None, 1
+        )
+        phase["ask_depth_10_k"] = _round_opt(
+            (sum(ask_t10) / len(ask_t10)) / 1e3 if ask_t10 else None, 1
+        )
+        phase["obi_avg"] = _round_opt(sum(obis) / len(obis) if obis else None, 3)
+        phase["spread_bps_avg"] = _round_opt(sum(spds) / len(spds) if spds else None, 2)
+        phase["spread_bps_max"] = _round_opt(max(spd_maxs) if spd_maxs else None, 2)
 
     return phase
 
@@ -1008,14 +1622,155 @@ def _rolling_2h_windows(
     ``[end_hour - 1h, end_hour)`` and ``[end_hour, end_hour + 1h)`` both
     strictly within ``span_rows`` (no cross-boundary or unequal-width windows).
     """
-    vol_by_hour = {r["hour"]: float(r["volume_usd"]) for r in span_rows}
+    vol_by_hour = {
+        r["hour"]: float(r["volume_usd"])
+        for r in span_rows
+        if r["volume_usd"] is not None
+    }
     windows: list[tuple[datetime, float]] = []
     for r in span_rows:
         h = r["hour"]
         prev_h = h - HOUR
-        if prev_h in vol_by_hour:
+        if h in vol_by_hour and prev_h in vol_by_hour:
             windows.append((h, vol_by_hour[prev_h] + vol_by_hour[h]))
     return windows
+
+
+def _compute_structural_events(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    start_at: datetime,
+    interval_h: int,
+    symbol_meta: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Build structural events header: interval switches, cap/floor hits, onboard_at."""
+    meta = symbol_meta or {}
+    onboard_raw = meta.get("onboard_at")
+    onboard_utc = _as_utc(onboard_raw) if onboard_raw is not None else None
+    days_since_onboard = (
+        round((start_at - onboard_utc).total_seconds() / 86400.0, 1)
+        if onboard_utc is not None
+        else None
+    )
+
+    changed_raw = meta.get("funding_interval_changed_at")
+    changed_utc = _as_utc(changed_raw) if changed_raw is not None else None
+    win_lo = rows[0]["hour"] if rows else start_at
+    win_hi = (rows[-1]["hour"] + HOUR) if rows else start_at
+    changed_in_window = bool(
+        changed_utc is not None and win_lo <= changed_utc <= win_hi
+    )
+
+    transitions: list[dict[str, Any]] = []
+    prev_iv: int | None = None
+    for r in rows:
+        cur_iv = r.get("funding_interval_hours")
+        if cur_iv:
+            cur_iv_int = int(cur_iv)
+            if prev_iv is not None and cur_iv_int != prev_iv:
+                transitions.append(
+                    {"at_bj": r["bj"], "from_h": prev_iv, "to_h": cur_iv_int}
+                )
+            prev_iv = cur_iv_int
+
+    cap_raw = _finite(meta.get("funding_cap"))
+    floor_raw = _finite(meta.get("funding_floor"))
+    cap_pct = round(cap_raw * 100.0, 4) if cap_raw is not None else None
+    floor_pct = round(floor_raw * 100.0, 4) if floor_raw is not None else None
+
+    cap_hits: list[dict[str, Any]] = []
+    floor_hits: list[dict[str, Any]] = []
+    for r in rows:
+        fr_pct = r.get("funding_pct")
+        if fr_pct is None:
+            continue
+        fr_f = float(fr_pct)
+        if cap_pct is not None and cap_pct > 0 and fr_f >= cap_pct * 0.99:
+            cap_hits.append({"at_bj": r["bj"], "fr_pct": round(fr_f, 4)})
+        if floor_pct is not None and floor_pct < 0 and fr_f <= floor_pct * 0.99:
+            floor_hits.append({"at_bj": r["bj"], "fr_pct": round(fr_f, 4)})
+
+    return {
+        "onboard_at_bj": _fmt_bj_min(onboard_utc),
+        "days_since_onboard": days_since_onboard,
+        "funding_interval_hours": interval_h,
+        "funding_interval_changed_at_bj": _fmt_bj_min(changed_utc),
+        "funding_interval_changed_in_window": changed_in_window,
+        "funding_interval_transitions": transitions,
+        "funding_cap_pct": cap_pct,
+        "funding_floor_pct": floor_pct,
+        "funding_cap_hits": cap_hits[:12],
+        "funding_floor_hits": floor_hits[:12],
+    }
+
+
+def _compute_coverage(
+    rows: Sequence[Mapping[str, Any]],
+    hourly_full: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Compute per-family coverage & drop ONLY columns that are 100% NOT_COLLECTED."""
+    total = len(rows)
+
+    def _fam_stat(covered: int) -> dict[str, Any]:
+        if total == 0 or covered == 0:
+            status = "not_collected"
+        elif covered >= total:
+            status = "full"
+        else:
+            status = "partial"
+        return {"covered_hours": covered, "total_hours": total, "status": status}
+
+    families = {
+        "price_path": _fam_stat(sum(1 for r in rows if r.get("close") is not None)),
+        "volume_trades": _fam_stat(
+            sum(
+                1
+                for r in rows
+                if r.get("volume_usd") is not None or r.get("volume_coin") is not None
+            )
+        ),
+        "taker_cvd": _fam_stat(
+            sum(
+                1
+                for r in rows
+                if r.get("delta_usd") is not None or r.get("buy_volume_usd") is not None
+            )
+        ),
+        "oi": _fam_stat(sum(1 for r in rows if r.get("oi_coin") is not None)),
+        "funding": _fam_stat(sum(1 for r in rows if r.get("funding_pct") is not None)),
+        "basis_mark_index": _fam_stat(
+            sum(
+                1
+                for r in rows
+                if r.get("basis_bps") is not None or r.get("mark_close") is not None
+            )
+        ),
+        "ratios_3": _fam_stat(
+            sum(
+                1
+                for r in rows
+                if r.get("account_ls") is not None
+                or r.get("top_position_ls") is not None
+                or r.get("top_account_ls") is not None
+            )
+        ),
+        "liquidations": _fam_stat(sum(1 for r in rows if r.get("liq_minutes", 0) > 0)),
+        "orderbook": _fam_stat(sum(1 for r in rows if _row_has_book(r))),
+    }
+
+    kept: list[str] = []
+    dropped: list[str] = []
+    for col in HOURLY_COLUMN_ORDER:
+        if col == "bj" or any(item.get(col) is not None for item in hourly_full):
+            kept.append(col)
+        else:
+            dropped.append(col)
+
+    return {
+        "families": families,
+        "kept_columns": kept,
+        "dropped_columns": dropped,
+    }
 
 
 def _compute_2h_volume_metrics(
@@ -1049,9 +1804,13 @@ def _compute_2h_volume_metrics(
     top_push_2h_usd: float | None = None
     if top_rows:
         top_bar_hour = top_rows[-1]["hour"]
-        top_vol_map = {r["hour"]: float(r["volume_usd"]) for r in top_rows}
+        top_vol_map = {
+            r["hour"]: float(r["volume_usd"])
+            for r in top_rows
+            if r["volume_usd"] is not None
+        }
         prev_h = top_bar_hour - HOUR
-        if prev_h in top_vol_map:
+        if top_bar_hour in top_vol_map and prev_h in top_vol_map:
             top_push_2h_usd = top_vol_map[prev_h] + top_vol_map[top_bar_hour]
 
     top_vs_peak_ratio = (
@@ -1104,6 +1863,7 @@ def build_cycle_report_pack_from_rows(
     library_cohort: Sequence[Mapping[str, Any]] = (),
     has_1m: bool = True,
     funding_interval_hours: int | None = None,
+    symbol_meta: Mapping[str, Any] | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build complete deterministic report data pack from normalized hourly rows."""
@@ -1121,17 +1881,9 @@ def build_cycle_report_pack_from_rows(
         if r["hour"] >= start_at and (end_at is None or r["hour"] <= end_at)
     ] or rows
     liq_present = [r for r in cycle_rows if r["liq_minutes"] > 0]
-    book_present = [
-        r
-        for r in cycle_rows
-        if r["bid_depth_10bps_usd"] is not None or r["ask_depth_10bps_usd"] is not None
-    ]
+    book_present = [r for r in cycle_rows if _row_has_book(r)]
     liq_window = [r for r in rows if r["liq_minutes"] > 0]
-    book_window = [
-        r
-        for r in rows
-        if r["bid_depth_10bps_usd"] is not None or r["ask_depth_10bps_usd"] is not None
-    ]
+    book_window = [r for r in rows if _row_has_book(r)]
     liq_first_bj = liq_window[0]["bj"] if liq_window else None
     book_first_bj = book_window[0]["bj"] if book_window else None
     liq_partial = bool(liq_present) and (
@@ -1203,7 +1955,9 @@ def build_cycle_report_pack_from_rows(
     vol_7d_vals = [float(v) for v in prior_7d_vols if v is not None and v >= 0]
     vol_7d_mean_m = (sum(vol_7d_vals) / len(vol_7d_vals) / 1e6) if vol_7d_vals else None
     vol_7d_med_m = (median(vol_7d_vals) / 1e6) if vol_7d_vals else None
-    pre_48_vols = [float(r["volume_usd"]) for r in pre_rows]
+    pre_48_vols = [
+        float(r["volume_usd"]) for r in pre_rows if r["volume_usd"] is not None
+    ]
     pre_48_med_m = (median(pre_48_vols) / 1e6) if pre_48_vols else None
 
     oi_pre = float(pre_ref["oi_coin"]) if pre_ref and pre_ref["oi_coin"] else None
@@ -1248,7 +2002,10 @@ def build_cycle_report_pack_from_rows(
         float(r["funding_pct"]) for r in cycle_rows if r["funding_pct"] is not None
     ]
     peak_vol_usd = (
-        max((float(r["volume_usd"]) for r in cycle_rows), default=None)
+        max(
+            (float(r["volume_usd"]) for r in cycle_rows if r["volume_usd"] is not None),
+            default=None,
+        )
         if cycle_rows
         else None
     )
@@ -1258,11 +2015,7 @@ def build_cycle_report_pack_from_rows(
     )
 
     top_liq_rows = [r for r in top_rows if r["liq_minutes"] > 0]
-    top_book_rows = [
-        r
-        for r in top_rows
-        if r["bid_depth_10bps_usd"] is not None or r["ask_depth_10bps_usd"] is not None
-    ]
+    top_book_rows = [r for r in top_rows if _row_has_book(r)]
     start_to_top: dict[str, Any] = {
         "start_bj": _fmt_bj(start_at),
         "top_bj": _fmt_bj(top_at),
@@ -1280,8 +2033,12 @@ def build_cycle_report_pack_from_rows(
         "oi_coin_peak_ratio": _round_opt(
             peak_oic_cycle / oi_pre if oi_pre and peak_oic_cycle else None, 2
         ),
-        "vol_sum_m": round(sum(float(r["volume_usd"]) for r in top_rows) / 1e6, 2),
-        "delta_sum_m": round(sum(float(r["delta_usd"]) for r in top_rows) / 1e6, 2),
+        "vol_sum_m": round(
+            sum(float(r["volume_usd"] or 0.0) for r in top_rows) / 1e6, 2
+        ),
+        "delta_sum_m": round(
+            sum(float(r["delta_usd"] or 0.0) for r in top_rows) / 1e6, 2
+        ),
         **s2t_vol_2h,
         "has_liq": bool(top_liq_rows),
         "has_book": bool(top_book_rows),
@@ -1290,7 +2047,7 @@ def build_cycle_report_pack_from_rows(
         if top_liq_rows:
             s2t_sliq = sum(float(r["short_liq_usd"] or 0.0) for r in top_liq_rows)
             s2t_lliq = sum(float(r["long_liq_usd"] or 0.0) for r in top_liq_rows)
-            s2t_lvol = sum(float(r["volume_usd"]) for r in top_liq_rows)
+            s2t_lvol = sum(float(r["volume_usd"] or 0.0) for r in top_liq_rows)
             start_to_top["short_liq_k"] = round(s2t_sliq / 1e3, 1)
             start_to_top["long_liq_k"] = round(s2t_lliq / 1e3, 1)
             start_to_top["short_liq_vol_pct"] = (
@@ -1319,11 +2076,7 @@ def build_cycle_report_pack_from_rows(
     )
     post_top_px_end = float(post_top_rows[-1]["close"]) if post_top_rows else None
     post_liq_rows = [r for r in post_top_rows if r["liq_minutes"] > 0]
-    post_book_rows = [
-        r
-        for r in post_top_rows
-        if r["bid_depth_10bps_usd"] is not None or r["ask_depth_10bps_usd"] is not None
-    ]
+    post_book_rows = [r for r in post_top_rows if _row_has_book(r)]
     top_to_latest: dict[str, Any] = {
         "top_bj": _fmt_bj(top_at),
         "end_bj": _fmt_bj(post_top_rows[-1]["hour"], end_of_hour=True)
@@ -1349,9 +2102,11 @@ def build_cycle_report_pack_from_rows(
             else None,
             1,
         ),
-        "vol_sum_m": round(sum(float(r["volume_usd"]) for r in post_top_rows) / 1e6, 2),
+        "vol_sum_m": round(
+            sum(float(r["volume_usd"] or 0.0) for r in post_top_rows) / 1e6, 2
+        ),
         "delta_sum_m": round(
-            sum(float(r["delta_usd"]) for r in post_top_rows) / 1e6, 2
+            sum(float(r["delta_usd"] or 0.0) for r in post_top_rows) / 1e6, 2
         ),
         **fall_vol_2h,
         "has_liq": bool(post_liq_rows),
@@ -1361,7 +2116,7 @@ def build_cycle_report_pack_from_rows(
         if post_liq_rows:
             t2l_sliq = sum(float(r["short_liq_usd"] or 0.0) for r in post_liq_rows)
             t2l_lliq = sum(float(r["long_liq_usd"] or 0.0) for r in post_liq_rows)
-            t2l_lvol = sum(float(r["volume_usd"]) for r in post_liq_rows)
+            t2l_lvol = sum(float(r["volume_usd"] or 0.0) for r in post_liq_rows)
             top_to_latest["short_liq_k"] = round(t2l_sliq / 1e3, 1)
             top_to_latest["long_liq_k"] = round(t2l_lliq / 1e3, 1)
             top_to_latest["short_liq_vol_pct"] = (
@@ -1432,8 +2187,15 @@ def build_cycle_report_pack_from_rows(
         rows, oi_div=oi_div, oi_unit=oi_unit, include_liq_book=include_liq_book
     )
 
-    # Compact hourly table (omitting top_account_ls if all NULL, liq/book in light mode)
-    hourly_compact: list[dict[str, Any]] = []
+    structural_events = _compute_structural_events(
+        rows,
+        start_at=start_at,
+        interval_h=interval_h,
+        symbol_meta=symbol_meta,
+    )
+
+    # Full-family hourly table; drop ONLY columns that are 100% NOT_COLLECTED (None).
+    hourly_full: list[dict[str, Any]] = []
     for r in rows:
         item: dict[str, Any] = {
             "bj": r["bj"],
@@ -1441,43 +2203,131 @@ def build_cycle_report_pack_from_rows(
             "h": round(float(r["high"]), p_digits),
             "l": round(float(r["low"]), p_digits),
             "c": round(float(r["close"]), p_digits),
-            "vol_m": round(float(r["volume_usd"]) / 1e6, 2),
-            "delta_m": round(float(r["delta_usd"]) / 1e6, 2),
+            "amp_pct": _round_opt(r.get("amp_pct"), 1),
+            "hi_m": r.get("high_minute_hm"),
+            "lo_m": r.get("low_minute_hm"),
+            "vol_m": _round_opt(
+                float(r["volume_usd"]) / 1e6 if r["volume_usd"] is not None else None,
+                2,
+            ),
+            "vol_coin": _round_opt(
+                float(r["volume_coin"]) / oi_div
+                if r.get("volume_coin") is not None
+                else None,
+                2,
+            ),
+            "trades": r.get("trade_count"),
+            "ats": _round_opt(r["avg_trade_size_usd"], 1),
+            "buy_m": _round_opt(
+                float(r["buy_volume_usd"]) / 1e6
+                if r.get("buy_volume_usd") is not None
+                else None,
+                2,
+            ),
+            "sell_m": _round_opt(
+                float(r["sell_volume_usd"]) / 1e6
+                if r.get("sell_volume_usd") is not None
+                else None,
+                2,
+            ),
+            "delta_m": _round_opt(
+                float(r["delta_usd"]) / 1e6 if r["delta_usd"] is not None else None,
+                2,
+            ),
+            "bs_ratio": _round_opt(r.get("buy_sell_ratio"), 2),
+            "cum_delta_m": _round_opt(
+                float(r["cum_delta_usd"]) / 1e6
+                if r.get("cum_delta_usd") is not None
+                else None,
+                2,
+            ),
             "oi_coin": _round_opt(
                 float(r["oi_coin"]) / oi_div if r["oi_coin"] is not None else None, 2
             ),
+            "oi_chg_pct": _round_opt(r.get("oi_chg_pct"), 1),
+            "oi_vol": _round_opt(r.get("oi_vol_ratio"), 2),
             "fr_pct": _round_opt(r["funding_pct"], 4),
-            "acc": _round_opt(r["account_ls"], 3),
-            "tpos": _round_opt(r["top_position_ls"], 3),
-            "ats": _round_opt(r["avg_trade_size_usd"], 1),
+            "fr_iv": r.get("funding_interval_hours"),
             "basis": _round_opt(r["basis_bps"], 1),
-        }
-        if has_tacc:
-            item["tacc"] = _round_opt(r["top_account_ls"], 3)
-        if include_liq_book:
-            item["lliq_k"] = (
+            "basis_min": _round_opt(r.get("basis_bps_min"), 1),
+            "basis_max": _round_opt(r.get("basis_bps_max"), 1),
+            "mark": round(float(r["mark_close"]), p_digits)
+            if r.get("mark_close") is not None
+            else None,
+            "idx": round(float(r["index_close"]), p_digits)
+            if r.get("index_close") is not None
+            else None,
+            "acc_s": _round_opt(r.get("account_ls_start"), 3),
+            "acc": _round_opt(r["account_ls"], 3),
+            "tpos_s": _round_opt(r.get("top_position_ls_start"), 3),
+            "tpos": _round_opt(r["top_position_ls"], 3),
+            "tacc_s": _round_opt(r.get("top_account_ls_start"), 3),
+            "tacc": _round_opt(r["top_account_ls"], 3),
+            "lliq_k": (
                 round(float(r["long_liq_usd"] or 0.0) / 1e3, 1)
                 if r["liq_minutes"] > 0
                 else None
-            )
-            item["sliq_k"] = (
+            ),
+            "sliq_k": (
                 round(float(r["short_liq_usd"] or 0.0) / 1e3, 1)
                 if r["liq_minutes"] > 0
                 else None
-            )
-            item["bid10_k"] = _round_opt(
+            ),
+            "liq_n": r.get("liq_count") if r["liq_minutes"] > 0 else None,
+            "lliq_n": r.get("long_liq_count") if r["liq_minutes"] > 0 else None,
+            "sliq_n": r.get("short_liq_count") if r["liq_minutes"] > 0 else None,
+            "liq_int_pct": _round_opt(r.get("liq_intensity_pct"), 2)
+            if r["liq_minutes"] > 0
+            else None,
+            "liq_imb": _round_opt(r.get("liq_imbalance"), 2)
+            if r["liq_minutes"] > 0
+            else None,
+            "bid10_k": _round_opt(
                 float(r["bid_depth_10bps_usd"]) / 1e3
                 if r["bid_depth_10bps_usd"] is not None
                 else None,
                 1,
-            )
-            item["ask10_k"] = _round_opt(
+            ),
+            "bid10_min_k": _round_opt(
+                float(r["bid_depth_10bps_usd_min"]) / 1e3
+                if r.get("bid_depth_10bps_usd_min") is not None
+                else None,
+                1,
+            ),
+            "ask10_k": _round_opt(
                 float(r["ask_depth_10bps_usd"]) / 1e3
                 if r["ask_depth_10bps_usd"] is not None
                 else None,
                 1,
-            )
-        hourly_compact.append(item)
+            ),
+            "ask10_min_k": _round_opt(
+                float(r["ask_depth_10bps_usd_min"]) / 1e3
+                if r.get("ask_depth_10bps_usd_min") is not None
+                else None,
+                1,
+            ),
+            "obi10": _round_opt(r.get("obi_10bps_avg"), 3),
+            "bid_t10_k": _round_opt(
+                float(r["bid_depth_10_avg"]) / 1e3
+                if r.get("bid_depth_10_avg") is not None
+                else None,
+                1,
+            ),
+            "ask_t10_k": _round_opt(
+                float(r["ask_depth_10_avg"]) / 1e3
+                if r.get("ask_depth_10_avg") is not None
+                else None,
+                1,
+            ),
+            "obi": _round_opt(r.get("obi_avg"), 3),
+            "spd": _round_opt(r.get("spread_bps_avg"), 2),
+            "spd_max": _round_opt(r.get("spread_bps_max"), 2),
+        }
+        hourly_full.append(item)
+
+    coverage = _compute_coverage(rows, hourly_full)
+    kept_cols = coverage["kept_columns"]
+    hourly_compact = [{k: item.get(k) for k in kept_cols} for item in hourly_full]
 
     max_hi_row = max(cycle_rows, key=lambda r: float(r["high"])) if cycle_rows else None
     cycle_max_high = (
@@ -1515,6 +2365,8 @@ def build_cycle_report_pack_from_rows(
                 )
             ),
         },
+        "structural_events": structural_events,
+        "coverage": coverage,
         "data_quality": data_quality,
         "data_gaps": {
             "has_1m": has_1m,
@@ -1559,7 +2411,7 @@ async def build_cycle_report_pack(
     *,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Query bn.market_features_1m (+ fallback & library cohort) and build pack."""
+    """Query bn.market_features_1m (+ fallback, raw liq sides, symbol meta) & build."""
     as_of = _as_utc(now) if now is not None else datetime.now(timezone.utc)
     symbol = str(cycle["symbol"])
     start_at = _as_utc(cycle["start_at"])
@@ -1583,6 +2435,22 @@ async def build_cycle_report_pack(
         raw_rows = [dict(r) for r in rows_fh]
         has_1m = False
 
+    if raw_rows and await conn.fetchval(
+        "SELECT to_regclass('public.bn_liquidations') IS NOT NULL"
+    ):
+        liq_side_rows = await conn.fetch(
+            HOURLY_LIQ_SIDE_COUNTS_SQL, symbol, win_start, win_end
+        )
+        side_by_hour = {
+            _as_utc(r["hour"]): (int(r["long_liq_count"]), int(r["short_liq_count"]))
+            for r in liq_side_rows
+        }
+        if side_by_hour:
+            for row in raw_rows:
+                pair = side_by_hour.get(_as_utc(row["hour"]))
+                if pair is not None:
+                    row["long_liq_count"], row["short_liq_count"] = pair
+
     prior_vols = [
         float(r["volume_usd"])
         for r in await conn.fetch(
@@ -1594,13 +2462,14 @@ async def build_cycle_report_pack(
     ]
 
     funding_interval = None
+    symbol_meta: dict[str, Any] | None = None
     if await conn.fetchval("SELECT to_regclass('public.bn_symbols') IS NOT NULL"):
-        iv = await conn.fetchval(
-            "SELECT funding_interval_hours FROM public.bn_symbols WHERE symbol = $1",
-            symbol,
-        )
-        if iv is not None and int(iv) > 0:
-            funding_interval = int(iv)
+        meta_row = await conn.fetchrow(SYMBOL_META_SQL, symbol)
+        if meta_row is not None:
+            symbol_meta = dict(meta_row)
+            iv = symbol_meta.get("funding_interval_hours")
+            if iv is not None and int(iv) > 0:
+                funding_interval = int(iv)
 
     cohort_rows = [dict(r) for r in await conn.fetch(LIBRARY_COHORT_METRICS_SQL)]
 
@@ -1611,6 +2480,7 @@ async def build_cycle_report_pack(
         library_cohort=cohort_rows,
         has_1m=has_1m,
         funding_interval_hours=funding_interval,
+        symbol_meta=symbol_meta,
         now=as_of,
     )
 
@@ -1666,6 +2536,71 @@ def format_pack_for_prompt(pack: Mapping[str, Any]) -> str:
             f"{pack['aggregates']['start_to_top']['price_top']}，报告必须说明。"
         )
     lines.append("数据缺口：" + "；".join(gap_parts))
+
+    # Structural events header (funding interval switches, cap/floor hits, onboard_at)
+    sev = pack.get("structural_events") or {}
+    sev_parts: list[str] = []
+    if sev.get("onboard_at_bj"):
+        days_s = (
+            f"（起涨距上线 {sev['days_since_onboard']} 天）"
+            if sev.get("days_since_onboard") is not None
+            else ""
+        )
+        sev_parts.append(f"上线时间 {sev['onboard_at_bj']}{days_s}")
+    if sev.get("funding_interval_changed_at_bj"):
+        in_win = (
+            "（周期窗口内变更）"
+            if sev.get("funding_interval_changed_in_window")
+            else ""
+        )
+        sev_parts.append(
+            f"费率周期最近变更 {sev['funding_interval_changed_at_bj']}{in_win}"
+        )
+    if sev.get("funding_interval_transitions"):
+        tr_s = "；".join(
+            f"{t['at_bj']} {t['from_h']}h→{t['to_h']}h"
+            for t in sev["funding_interval_transitions"]
+        )
+        sev_parts.append(f"窗口内费率周期切换：{tr_s}")
+    if (
+        sev.get("funding_cap_pct") is not None
+        or sev.get("funding_floor_pct") is not None
+    ):
+        cap_s = _fmt_cell(sev.get("funding_cap_pct"))
+        flr_s = _fmt_cell(sev.get("funding_floor_pct"))
+        sev_parts.append(f"费率上下限 [{flr_s}%, +{cap_s}%]")
+    if sev.get("funding_cap_hits"):
+        hit_s = "、".join(
+            f"{h['at_bj']}({h['fr_pct']}%)" for h in sev["funding_cap_hits"][:5]
+        )
+        sev_parts.append(f"触及费率上限：{hit_s}")
+    if sev.get("funding_floor_hits"):
+        hit_s = "、".join(
+            f"{h['at_bj']}({h['fr_pct']}%)" for h in sev["funding_floor_hits"][:5]
+        )
+        sev_parts.append(f"触及费率下限：{hit_s}")
+    if sev_parts:
+        lines.append("\n## 结构事件")
+        for sp in sev_parts:
+            lines.append(f"- {sp}")
+
+    # Coverage banner (per-family coverage & dropped 100%-NOT_COLLECTED columns)
+    cov = pack.get("coverage") or {}
+    cov_fams = cov.get("families") or {}
+    if cov_fams:
+        lines.append("\n## 数据覆盖横幅（'-' 表示未采集/无值，绝非 0）")
+        fam_bits = [
+            f"{fk}={cov_fams[fk]['covered_hours']}/{cov_fams[fk]['total_hours']}"
+            f"({cov_fams[fk]['status']})"
+            for fk in FAMILY_KEYS
+            if fk in cov_fams
+        ]
+        lines.append("- 9大家族覆盖：" + " | ".join(fam_bits))
+        dropped = cov.get("dropped_columns") or []
+        if dropped:
+            lines.append("- 100% 未采集（已从逐小时表省略）：" + ", ".join(dropped))
+        else:
+            lines.append("- 100% 未采集列：无（全列已保留）")
 
     lines.append("\n## 硬事实（必须遵守）")
     for fact in pack.get("facts", ()):
@@ -1753,73 +2688,127 @@ def format_pack_for_prompt(pack: Mapping[str, Any]) -> str:
         f"基差 {_fmt_num(cur['basis_bps'], 'bp')}"
     )
 
-    lines.append("\n## 逐段汇总（时间严格连续，逐段一一对应，不得合并拆分或跳段）")
+    lines.append("\n## 逐段汇总（时间严格连续，逐段一一对应，覆盖全部9大家族）")
     for ph in pack["phases"]:
         px = ph["price"]
         oi = ph["oi_coin"]
         fr = ph["funding_pct"]
         acc = ph["account_ls"]
         tpos = ph["top_position_ls"]
+        hi_t = px.get("high_minute_bj") or px["high_at"]
+        lo_t = px.get("low_minute_bj") or px["low_at"]
+        amp_s = _fmt_cell(px.get("amp_pct"))
         lines.append(
             f"\n### {ph['id']} {ph['start_bj']}→{ph['end_bj']} ({ph['hours']}h)"
         )
         lines.append(
-            f"  px {px['start']}→{px['end']} ({px['chg_pct']:+.1f}%) "
-            f"hi {px['high']}@{px['high_at']} lo {px['low']}@{px['low_at']}"
+            f"  price_path: {px['start']}→{px['end']} ({px['chg_pct']:+.1f}%), "
+            f"amp {amp_s}%, hi {px['high']}@{hi_t}, lo {px['low']}@{lo_t}"
         )
+        vc_s = _fmt_cell(ph.get("volume_coin"))
+        vc_u = ph.get("volume_coin_unit") or unit
+        tc_s = _fmt_cell(ph.get("trade_count"))
+        ats_s = _fmt_cell(ph.get("avg_trade_size_usd"))
         lines.append(
-            f"  oi_coin {oi['start']}→{oi['end']}{oi['unit']} "
-            f"({_fmt_num(oi['chg_pct'], '%')}) "
-            f"max {_fmt_num(oi['max'])}@{_fmt_num(oi['max_at'])} "
-            f"min {_fmt_num(oi['min'])}@{_fmt_num(oi['min_at'])}"
+            f"  volume_trades: vol {ph['volume_m']}M (avg {ph['volume_per_h_m']}M/h, "
+            f"max {ph['volume_max_m']}M@{ph['volume_max_at']}), "
+            f"coin {vc_s}{vc_u}, trades {tc_s}, ats {ats_s}"
         )
-        vol_line = (
-            f"  vol {ph['volume_m']}M (avg {ph['volume_per_h_m']}M/h, "
-            f"max {ph['volume_max_m']}M@{ph['volume_max_at']}) "
-            f"delta {ph['delta_m']:+.2f}M"
+        buy_s = _fmt_cell(ph.get("buy_vol_m"))
+        sell_s = _fmt_cell(ph.get("sell_vol_m"))
+        bsr_s = _fmt_cell(ph.get("buy_sell_ratio"))
+        cd_s = _fmt_cell(ph.get("cum_delta_start_m"))
+        cd_e = _fmt_cell(ph.get("cum_delta_end_m"))
+        lines.append(
+            f"  taker_cvd: buy {buy_s}M, sell {sell_s}M, "
+            f"delta {ph['delta_m']:+.2f}M, bs_ratio {bsr_s}, "
+            f"cum_delta {cd_s}→{cd_e}M"
         )
-        if mode == "full":
-            if ph.get("short_liq_k") is not None:
-                ms_k = _fmt_num(ph.get("max_short_liq_k"), "k")
-                ms_at = _fmt_num(ph.get("max_short_liq_at"))
-                ml_k = _fmt_num(ph.get("max_long_liq_k"), "k")
-                ml_at = _fmt_num(ph.get("max_long_liq_at"))
-                l_pct = _fmt_num(ph.get("long_liq_vol_pct"), "%")
-                s_pct = _fmt_num(ph.get("short_liq_vol_pct"), "%")
-                vol_line += (
-                    f" lliq {ph['long_liq_k']}k({l_pct}) "
-                    f"sliq {ph['short_liq_k']}k({s_pct}) "
-                    f"(max s {ms_k}@{ms_at}, l {ml_k}@{ml_at})"
-                )
-            else:
-                vol_line += " 无爆仓数据"
-        lines.append(vol_line)
+        oiv_s = _fmt_cell(oi.get("oi_vol_ratio"))
+        lines.append(
+            f"  oi: {oi['start']}→{oi['end']}{oi['unit']} "
+            f"({_fmt_num(oi['chg_pct'], '%')}), "
+            f"max {_fmt_num(oi['max'])}@{_fmt_num(oi['max_at'])}, "
+            f"min {_fmt_num(oi['min'])}@{_fmt_num(oi['min_at'])}, "
+            f"oi/vol {oiv_s}"
+        )
+        fr_iv_s = _fmt_cell(fr.get("interval_h") or iv_h)
+        lines.append(
+            f"  funding: {_fmt_num(fr['start'])}→{_fmt_num(fr['end'])}% "
+            f"(iv {fr_iv_s}h, max {_fmt_num(fr['max'])}@{_fmt_num(fr['max_at'])}, "
+            f"min {_fmt_num(fr['min'])}@{_fmt_num(fr['min_at'])})"
+        )
+        b_avg = _fmt_cell(ph.get("basis_bps_avg"))
+        b_min = _fmt_cell(ph.get("basis_bps_min"))
+        b_max = _fmt_cell(ph.get("basis_bps_max"))
+        mk_s = _fmt_cell(ph.get("mark_close"))
+        ix_s = _fmt_cell(ph.get("index_close"))
+        lines.append(
+            f"  basis_mark_index: basis avg {b_avg}bp ({b_min}..{b_max}bp), "
+            f"mark {mk_s}, index {ix_s}"
+        )
         acc_min_s = f"{_fmt_num(acc['min'])}@{_fmt_num(acc['min_at'])}"
+        tacc = ph.get("top_account_ls")
+        if tacc:
+            tacc_s = (
+                f"tacc {_fmt_num(tacc['start'])}→{_fmt_num(tacc['end'])} "
+                f"(min {_fmt_num(tacc['min'])}, max {_fmt_num(tacc['max'])})"
+            )
+        else:
+            tacc_s = "tacc -"
         lines.append(
-            f"  fr {_fmt_num(fr['start'])}→{_fmt_num(fr['end'])}% "
-            f"(max {_fmt_num(fr['max'])}@{_fmt_num(fr['max_at'])}, "
-            f"min {_fmt_num(fr['min'])}@{_fmt_num(fr['min_at'])}) | "
-            f"acc {_fmt_num(acc['start'])}→{_fmt_num(acc['end'])} "
+            f"  ratios_3: acc {_fmt_num(acc['start'])}→{_fmt_num(acc['end'])} "
             f"(min {acc_min_s}, max {_fmt_num(acc['max'])}) | "
             f"tpos {_fmt_num(tpos['start'])}→{_fmt_num(tpos['end'])} "
-            f"(min {_fmt_num(tpos['min'])}, max {_fmt_num(tpos['max'])})"
+            f"(min {_fmt_num(tpos['min'])}, max {_fmt_num(tpos['max'])}) | {tacc_s}"
         )
-        extra = (
-            f"  ats {_fmt_num(ph['avg_trade_size_usd'])} "
-            f"basis {_fmt_num(ph['basis_bps_min'])}..{_fmt_num(ph['basis_bps_max'])}bp"
-        )
-        if mode == "full":
-            if (
-                ph.get("bid_depth_10bps_k") is not None
-                or ph.get("ask_depth_10bps_k") is not None
-            ):
-                extra += (
-                    f" bid10 {_fmt_num(ph.get('bid_depth_10bps_k'), 'k')} "
-                    f"ask10 {_fmt_num(ph.get('ask_depth_10bps_k'), 'k')}"
-                )
-            else:
-                extra += " 无盘口深度数据"
-        lines.append(extra)
+        if mode == "full" and ph.get("short_liq_k") is not None:
+            ms_k = _fmt_num(ph.get("max_short_liq_k"), "k")
+            ms_at = _fmt_num(ph.get("max_short_liq_at"))
+            ml_k = _fmt_num(ph.get("max_long_liq_k"), "k")
+            ml_at = _fmt_num(ph.get("max_long_liq_at"))
+            l_pct = _fmt_num(ph.get("long_liq_vol_pct"), "%")
+            s_pct = _fmt_num(ph.get("short_liq_vol_pct"), "%")
+            liq_cnt = _fmt_cell(ph.get("liq_count"))
+            ll_cnt = _fmt_cell(ph.get("long_liq_count"))
+            sl_cnt = _fmt_cell(ph.get("short_liq_count"))
+            l_int = _fmt_cell(ph.get("liq_intensity_pct"))
+            l_imb = _fmt_cell(ph.get("liq_imbalance"))
+            lines.append(
+                f"  liquidations: lliq {ph['long_liq_k']}k({l_pct}) "
+                f"sliq {ph['short_liq_k']}k({s_pct}), "
+                f"cnt {liq_cnt} (L:{ll_cnt}/S:{sl_cnt}), "
+                f"intensity {l_int}%, imb {l_imb}, "
+                f"max s {ms_k}@{ms_at}, l {ml_k}@{ml_at}"
+            )
+        else:
+            lines.append("  liquidations: -（未采集）")
+        if mode == "full" and any(
+            ph.get(k) is not None
+            for k in (
+                "bid_depth_10bps_k",
+                "ask_depth_10bps_k",
+                "obi_10bps_avg",
+                "bid_depth_10_k",
+                "ask_depth_10_k",
+                "obi_avg",
+                "spread_bps_avg",
+            )
+        ):
+            lines.append(
+                f"  orderbook: 10bps bid {_fmt_cell(ph.get('bid_depth_10bps_k'))}k"
+                f"(min {_fmt_cell(ph.get('bid_depth_10bps_min_k'))}k) / "
+                f"ask {_fmt_cell(ph.get('ask_depth_10bps_k'))}k"
+                f"(min {_fmt_cell(ph.get('ask_depth_10bps_min_k'))}k) "
+                f"obi10 {_fmt_cell(ph.get('obi_10bps_avg'))} | "
+                f"top10 bid {_fmt_cell(ph.get('bid_depth_10_k'))}k / "
+                f"ask {_fmt_cell(ph.get('ask_depth_10_k'))}k "
+                f"obi {_fmt_cell(ph.get('obi_avg'))} | "
+                f"spread {_fmt_cell(ph.get('spread_bps_avg'))}bp"
+                f"(max {_fmt_cell(ph.get('spread_bps_max'))}bp)"
+            )
+        else:
+            lines.append("  orderbook: -（未采集）")
 
     lc = pack["library_comparison"]
     reviewed_n = lc["reviewed_count"]
@@ -1862,5 +2851,15 @@ def format_pack_for_prompt(pack: Mapping[str, Any]) -> str:
                 "- 最大单小时多头爆仓："
                 + "；".join(f"{e['at_bj']} {e['long_liq_k']}k" for e in l_top)
             )
+
+    hourly_rows = pack.get("hourly") or []
+    kept_cols = cov.get("kept_columns") or (
+        list(hourly_rows[0].keys()) if hourly_rows else []
+    )
+    if hourly_rows and kept_cols:
+        lines.append("\n## 逐小时明细（CSV，北京时间，'-' 表示未采集/无值，非 0）")
+        lines.append(",".join(kept_cols))
+        for hrow in hourly_rows:
+            lines.append(",".join(_fmt_cell(hrow.get(c)) for c in kept_cols))
 
     return "\n".join(lines)

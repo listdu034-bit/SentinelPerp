@@ -87,6 +87,19 @@ ORDER BY (c.start_at >= '2026-12-21 16:00+00') DESC, c.start_at DESC;
 """
 
 
+def build_backlog_sql(prompt_version: str | None = None) -> str:
+    """Return backlog SQL, optionally targeting reports older than prompt_version."""
+    pv = (prompt_version or "").strip()
+    if not pv:
+        return BACKLOG_SQL
+    escaped = pv.replace("'", "''")
+    return BACKLOG_SQL.replace(
+        "AND coalesce(r.last_cycle_status, 'complete') <> 'open'",
+        "AND coalesce(r.last_cycle_status, 'complete') <> 'open'\n"
+        f"        AND coalesce(r.prompt_version, '') = '{escaped}'",
+    )
+
+
 class AdvisorBlockedError(RuntimeError):
     """Raised when the advisor agent stays blocked beyond the allowed window."""
 
@@ -279,6 +292,10 @@ def build_advisor_prompt(
         "For each input file, write ONE valid JSON object matching its "
         f"json_schema to {out_dir}/<cycle_id>.json "
         "(pure JSON only, no markdown fences). "
+        "Each phase MUST include family_signals with all 9 non-empty keys "
+        "(price_path, volume_trades, taker_cvd, oi, funding, basis_mark_index, "
+        "ratios_3, liquidations, orderbook): cite BJ hour + pack numbers, or "
+        "'无明显信号' or '未采集' (never turn '-' into 0). "
         "Write in simplified Chinese, plain words. Use only numbers present in "
         "the pack; never sum or invent numbers; no forward predictions. "
         "Do not run shell commands or touch any other path. "
@@ -347,7 +364,7 @@ class BackfillDriver:
             "-c",
             'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At',
         ]
-        res = _sh(cmd, BACKLOG_SQL)
+        res = _sh(cmd, build_backlog_sql(self.args.prompt_version))
         if res.returncode != 0:
             _log("backlog query failed:", format_export_stderr(res.stderr))
             return []
@@ -704,6 +721,11 @@ def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--auditor-model",
         default=os.environ.get("REPORT_AUDITOR_MODEL", DEFAULT_AUDITOR_MODEL),
+    )
+    parser.add_argument(
+        "--prompt-version",
+        default=os.environ.get("REPORT_PROMPT_VERSION_TARGET") or None,
+        help="Optional target prompt_version (e.g. cycle-report-v4) to rewrite older",
     )
     parser.add_argument(
         "--batch-size",

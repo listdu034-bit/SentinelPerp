@@ -62,6 +62,18 @@ VERDICT_JSON_SCHEMA: dict[str, Any] = {
     },
 }
 
+PHASE_FAMILY_KEYS: tuple[str, ...] = (
+    "price_path",
+    "volume_trades",
+    "taker_cvd",
+    "oi",
+    "funding",
+    "basis_mark_index",
+    "ratios_3",
+    "liquidations",
+    "orderbook",
+)
+
 REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
@@ -91,6 +103,7 @@ REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
                     "narrative",
                     "who_buys",
                     "who_sells",
+                    "family_signals",
                     "evidence",
                 ],
                 "properties": {
@@ -101,6 +114,14 @@ REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
                     "narrative": {"type": "string"},
                     "who_buys": {"type": "string"},
                     "who_sells": {"type": "string"},
+                    "family_signals": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": list(PHASE_FAMILY_KEYS),
+                        "properties": {
+                            k: {"type": "string"} for k in PHASE_FAMILY_KEYS
+                        },
+                    },
                     "evidence": {
                         "type": "array",
                         "items": {
@@ -221,6 +242,7 @@ REPORT_AUDITOR_JSON_SCHEMA: dict[str, Any] = {
                             "number_mismatch",
                             "tags_mismatch",
                             "volume",
+                            "family_signals",
                             "user_feedback_unaddressed",
                             "other",
                         ],

@@ -31,6 +31,7 @@ from backend.library.cycle_report_pack import (
 )
 from backend.library.cycle_reports import (
     AUDITOR_SYSTEM_PROMPT,
+    PHASE_FAMILY_KEYS,
     REPORT_AUDITOR_JSON_SCHEMA,
     REPORT_PROMPT_VERSION,
     REPORT_WRITER_JSON_SCHEMA,
@@ -128,6 +129,30 @@ def _valid_report_for_pack(pack: dict) -> dict:
         oi = ph["oi_coin"]
         oi_end = oi["end"]
         oi_str = f"{oi_end}{oi['unit']}" if oi_end is not None else "无"
+        has_liq = pack.get("mode") != "light" and ph.get("short_liq_k") is not None
+        has_book = pack.get("mode") != "light" and any(
+            ph.get(k) is not None
+            for k in (
+                "bid_depth_10bps_k",
+                "ask_depth_10bps_k",
+                "obi_10bps_avg",
+                "bid_depth_10_k",
+                "ask_depth_10_k",
+                "obi_avg",
+                "spread_bps_avg",
+            )
+        )
+        family_signals = {
+            "price_path": f"{ph['start_bj']} 价格从 {px['start']} 走到 {px['end']}",
+            "volume_trades": f"{ph['start_bj']} 成交额 {ph['volume_m']}M",
+            "taker_cvd": f"{ph['start_bj']} 主动净买 {ph['delta_m']}M",
+            "oi": f"{ph['start_bj']} 持仓至 {oi_str}",
+            "funding": "无明显信号",
+            "basis_mark_index": "无明显信号",
+            "ratios_3": "无明显信号",
+            "liquidations": "无明显信号" if has_liq else "未采集",
+            "orderbook": "无明显信号" if has_book else "未采集",
+        }
         phases_out.append(
             {
                 "id": ph["id"],
@@ -140,6 +165,7 @@ def _valid_report_for_pack(pack: dict) -> dict:
                 ),
                 "who_buys": "主动买盘承接",
                 "who_sells": "获利盘逢高兑现",
+                "family_signals": family_signals,
                 "evidence": [
                     {"ref": f"{ph['id']}.price.end", "value": str(px["end"])},
                     {"ref": f"{ph['id']}.volume_m", "value": f"{ph['volume_m']}M"},
@@ -701,16 +727,24 @@ def test_per_phase_liq_book_availability_cross_live_and_per_phase_lint():
 
 
 def test_meta_talk_lint_and_v2_prompts_and_auditor_schema():
-    """Items 2 & 6 & 7: prompt v3, meta-talk lint in all fields, auditor rules."""
-    assert REPORT_PROMPT_VERSION == "cycle-report-v3"
+    """Items 2 & 6 & 7 + v4: prompt v4, family_signals schema, meta-talk lint."""
+    assert REPORT_PROMPT_VERSION == "cycle-report-v4"
     aud_cats = REPORT_AUDITOR_JSON_SCHEMA["properties"]["faults"]["items"][
         "properties"
     ]["category"]["enum"]
     assert "tags_mismatch" in aud_cats
     assert "volume" in aud_cats
+    assert "family_signals" in aud_cats
     assert "volume" in REPORT_WRITER_JSON_SCHEMA["required"]
+    phase_item = REPORT_WRITER_JSON_SCHEMA["properties"]["phases"]["items"]
+    assert "family_signals" in phase_item["required"]
+    assert set(phase_item["properties"]["family_signals"]["required"]) == set(
+        PHASE_FAMILY_KEYS
+    )
     assert "tags_mismatch" in AUDITOR_SYSTEM_PROMPT
     assert "top_price" in AUDITOR_SYSTEM_PROMPT
+    assert "family_signals" in WRITER_SYSTEM_PROMPT
+    assert "family_signals" in AUDITOR_SYSTEM_PROMPT
     assert "缩量新高" in WRITER_SYSTEM_PROMPT
     assert "放量冲顶" in WRITER_SYSTEM_PROMPT
     assert "缩量新高" in AUDITOR_SYSTEM_PROMPT
@@ -2037,10 +2071,40 @@ def test_advisor_backfill_pure_pass_wait_fresh_outputs_and_safety(
     assert reasons[4] == "non_object_json"
     assert reasons[5] == "missing"
 
-    # Prompt explicitly names files & forbids shell/folder listing
+    # Prompt explicitly names files, forbids shell/folder listing, & mentions 9 families
     prompt = bf.build_advisor_prompt(["/in/2.json"], "/out")
     assert "/in/2.json" in prompt
     assert "do NOT run any shell" in prompt
+    assert "family_signals" in prompt
+    for fk in PHASE_FAMILY_KEYS:
+        assert fk in prompt
+
+    # Optional --prompt-version filters older reports for v4 rewrites
+    assert bf.build_backlog_sql(None) == bf.BACKLOG_SQL
+    v4_sql = bf.build_backlog_sql("cycle-report-v4")
+    assert "coalesce(r.prompt_version, '') = 'cycle-report-v4'" in v4_sql
+    a_pv = bf.arguments(["--prompt-version", "cycle-report-v4"])
+    assert a_pv.prompt_version == "cycle-report-v4"
+    assert bf.arguments([]).prompt_version is None
+
+    # collect_fresh_outputs accepts full v4 JSON with 9-key family_signals
+    v4_f = out_dir / "9.json"
+    v4_payload = {
+        "one_liner": "test",
+        "volume": "test",
+        "phases": [
+            {
+                "id": "P1",
+                "family_signals": {k: "无明显信号" for k in PHASE_FAMILY_KEYS},
+            }
+        ],
+    }
+    v4_f.write_text(json.dumps(v4_payload, ensure_ascii=False), encoding="utf-8")
+    os.utime(v4_f, (prompt_t + 10.0, prompt_t + 10.0))
+    v4_valid, v4_bad, _ = bf.collect_fresh_outputs(out_dir, [9], prompt_t)
+    assert v4_bad == [] and v4_valid[9]["phases"][0]["family_signals"] == {
+        k: "无明显信号" for k in PHASE_FAMILY_KEYS
+    }
 
     # Static safety checks: only alt+m submit key (never auto-answer dialogs),
     # release-claims wired, and .cycle_reports git-excluded
@@ -2353,3 +2417,493 @@ def test_report_volume_2h_pack_lint_prompts_and_old_report_compat():
     )
     assert api_new is not None
     assert api_new["volume"] == valid["volume"]
+
+
+def test_pack_v2_1_all_9_families_coverage_banner_structural_events_and_null_vs_zero():
+    """Pack v2.1 carries all 9 families per hour/phase, coverage banner, & NULL vs 0."""
+    # Window crosses UTC midnight (08:00 BJ) so cum_delta continuity is verified!
+    t0 = datetime(2026, 12, 23, 22, 0, tzinfo=UTC)  # 12-24 06:00 BJ
+    rows: list[dict] = []
+    for h in range(-2, 6):
+        ts = t0 + h * HOUR
+        px = 2.0 + 0.2 * max(0, h)
+        # h < 0: NOT_COLLECTED for liq & book; h == 0: NONE_OBSERVED liq + VALID book;
+        # h >= 1: OBSERVED liq (side counts) + VALID book; tacc always NULL (100% NC)
+        is_nc = h < 0
+        is_none_obs = h == 0
+        row = {
+            "hour": ts,
+            "open": px - 0.05,
+            "high": px + 0.15,
+            "low": px - 0.10,
+            "close": px,
+            "high_minute": ts + timedelta(minutes=23),
+            "low_minute": ts + timedelta(minutes=47),
+            "volume_usd": 4_000_000.0,
+            "volume_coin": 2_000_000.0,
+            "trade_count": 8_000,
+            "buy_volume_usd": 2_500_000.0,
+            "sell_volume_usd": 1_500_000.0,
+            "delta_usd": 1_000_000.0,
+            "avg_trade_size_usd": 500.0,
+            "oi_coin": 10_000_000.0 + h * 1_000_000.0,
+            "funding_rate": 0.02 if h == 3 else 0.0001,
+            "funding_interval_hours": 8 if h < 2 else 4,
+            "account_ls_start": 1.30,
+            "account_ls": 1.20,
+            "top_position_ls_start": 1.40,
+            "top_position_ls": 1.50,
+            "top_account_ls_start": None,
+            "top_account_ls": None,
+            "long_liq_usd": None if is_nc else (0.0 if is_none_obs else 20_000.0),
+            "short_liq_usd": None if is_nc else (0.0 if is_none_obs else 60_000.0),
+            "liq_count": None if is_nc else (0 if is_none_obs else 5),
+            "long_liq_count": None if is_nc else (0 if is_none_obs else 2),
+            "short_liq_count": None if is_nc else (0 if is_none_obs else 3),
+            "liq_minutes": 0 if is_nc else 60,
+            "bid_depth_10bps_usd": None if is_nc else 100_000.0,
+            "ask_depth_10bps_usd": None if is_nc else 90_000.0,
+            "bid_depth_10bps_usd_min": None if is_nc else 55_000.0,
+            "ask_depth_10bps_usd_min": None if is_nc else 48_000.0,
+            "obi_10bps_avg": None if is_nc else 0.12,
+            "bid_depth_10_avg": None if is_nc else 180_000.0,
+            "ask_depth_10_avg": None if is_nc else 160_000.0,
+            "obi_avg": None if is_nc else 0.08,
+            "spread_bps_avg": None if is_nc else 1.8,
+            "spread_bps_max": None if is_nc else 7.4,
+            "basis_bps": 12.0,
+            "basis_bps_min": -3.5,
+            "basis_bps_max": 28.0,
+            "mark_close": px + 0.002,
+            "index_close": px,
+            "minutes": 60,
+        }
+        rows.append(row)
+
+    cycle = {
+        "id": 888,
+        "symbol": "ALLFAM-USDT-SWAP",
+        "status": "complete",
+        "start_at": t0,
+        "start_price": 2.0,
+        "extreme_at": t0 + 3 * HOUR,
+        "extreme_price": 2.6,
+        "end_at": t0 + 5 * HOUR,
+    }
+    sym_meta = {
+        "funding_interval_hours": 4,
+        "funding_interval_changed_at": t0 + 2 * HOUR,
+        "funding_cap": 0.02,
+        "funding_floor": -0.02,
+        "onboard_at": t0 - timedelta(days=5),
+    }
+    pack = build_cycle_report_pack_from_rows(
+        cycle,
+        rows,
+        prior_7d_vols=[1_000_000.0],
+        library_cohort=[],
+        funding_interval_hours=4,
+        symbol_meta=sym_meta,
+        now=t0 + 6 * HOUR,
+    )
+
+    assert pack["pack_version"] == "2.1"
+    # 1) Coverage banner: 100%-NOT_COLLECTED (tacc_s, tacc) dropped; partial kept
+    cov = pack["coverage"]
+    assert "tacc" in cov["dropped_columns"]
+    assert "tacc_s" in cov["dropped_columns"]
+    assert "lliq_k" in cov["kept_columns"]
+    assert "bid10_min_k" in cov["kept_columns"]
+    assert "bid_t10_k" in cov["kept_columns"]
+    assert "cum_delta_m" in cov["kept_columns"]
+    assert cov["families"]["liquidations"]["status"] == "partial"
+    assert cov["families"]["orderbook"]["status"] == "partial"
+
+    # 2) Hourly rows: NULL vs 0 & continuous cum_delta across 08:00 BJ midnight
+    h_nc = pack["hourly"][0]  # h=-2 (NOT_COLLECTED for liq/book)
+    assert h_nc["lliq_k"] is None and h_nc["liq_n"] is None
+    assert h_nc["bid10_k"] is None and h_nc["spd_max"] is None
+    assert h_nc["hi_m"] is not None and h_nc["lo_m"] is not None
+    assert h_nc["amp_pct"] is not None and h_nc["vol_coin"] is not None
+    assert h_nc["trades"] == 8000 and h_nc["bs_ratio"] == pytest.approx(1.67)
+    assert h_nc["acc_s"] == pytest.approx(1.3) and h_nc["acc"] == pytest.approx(1.2)
+    assert h_nc["tpos_s"] == pytest.approx(1.4) and h_nc["tpos"] == pytest.approx(1.5)
+    assert h_nc["basis_min"] == pytest.approx(-3.5)
+    assert h_nc["basis_max"] == pytest.approx(28.0)
+
+    h_none = pack["hourly"][2]  # h=0 (NONE_OBSERVED -> 0, NOT None!)
+    assert h_none["lliq_k"] == 0.0 and h_none["sliq_k"] == 0.0
+    assert h_none["liq_n"] == 0 and h_none["lliq_n"] == 0 and h_none["sliq_n"] == 0
+    assert h_none["liq_int_pct"] == 0.0
+    assert h_none["bid10_min_k"] == pytest.approx(55.0)
+    assert h_none["bid_t10_k"] == pytest.approx(180.0)
+    assert h_none["spd_max"] == pytest.approx(7.4)
+
+    h_obs = pack["hourly"][3]  # h=1 (OBSERVED)
+    assert h_obs["lliq_k"] == pytest.approx(20.0)
+    assert h_obs["sliq_k"] == pytest.approx(60.0)
+    assert h_obs["liq_n"] == 5 and h_obs["lliq_n"] == 2 and h_obs["sliq_n"] == 3
+    assert h_obs["liq_int_pct"] == pytest.approx(2.0)
+    assert h_obs["liq_imb"] == pytest.approx(0.5)
+
+    # Continuous cum_delta_m across UTC 00:00 (08:00 BJ) = monotonic +1M/h (1..8M)
+    cum_deltas = [hr["cum_delta_m"] for hr in pack["hourly"]]
+    assert cum_deltas == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+
+    # 3) Structural events: onboard_at, interval switch 8h->4h, cap hit at h=3
+    sev = pack["structural_events"]
+    assert sev["days_since_onboard"] == pytest.approx(5.0)
+    assert sev["funding_interval_changed_in_window"] is True
+    assert len(sev["funding_interval_transitions"]) == 1
+    assert sev["funding_interval_transitions"][0]["from_h"] == 8
+    assert sev["funding_interval_transitions"][0]["to_h"] == 4
+    assert sev["funding_cap_pct"] == pytest.approx(2.0)
+    assert len(sev["funding_cap_hits"]) == 1
+
+    # 4) Prompt text includes ALL 9 families, coverage banner, structural events & '-'
+    prompt = format_pack_for_prompt(pack)
+    assert "## 结构事件" in prompt
+    assert "## 数据覆盖横幅" in prompt
+    assert "tacc" in prompt
+    assert "## 逐小时明细" in prompt
+    for fk in PHASE_FAMILY_KEYS:
+        assert fk in prompt
+    assert "8h→4h" in prompt
+    assert "触及费率上限" in prompt
+    # NOT_COLLECTED hour renders '-' in CSV (never 0)
+    csv_lines = prompt.split("## 逐小时明细")[1].strip().splitlines()
+    # header + rows after split on title line
+    assert len(csv_lines) == 1 + len(rows) + 1
+    assert ",-,-," in csv_lines[2]  # first data row (h=-2) has '-' for liq/book
+
+
+def test_lint_family_signals_all_9_keys_number_check_and_rewrite_compat():
+    """lint_report enforces all 9 family_signals keys, number check, & old compat."""
+    t0 = LIVE_HOURLY_START + 24 * HOUR
+    rows = [
+        _make_raw_row(
+            t0 + h * HOUR,
+            close=1.0 + 0.1 * max(0, h),
+            volume_usd=5_000_000.0,
+            delta_usd=500_000.0,
+            oi_coin=20_000_000.0,
+        )
+        for h in range(-2, 6)
+    ]
+    cycle = {
+        "id": 889,
+        "symbol": "FAMSIG-USDT-SWAP",
+        "status": "complete",
+        "start_at": t0,
+        "start_price": 1.0,
+        "extreme_at": t0 + 3 * HOUR,
+        "extreme_price": 1.3,
+        "end_at": t0 + 5 * HOUR,
+    }
+    pack = build_cycle_report_pack_from_rows(
+        cycle, rows, prior_7d_vols=[1_000_000.0], library_cohort=[], now=t0 + 6 * HOUR
+    )
+    valid = _valid_report_for_pack(pack)
+    # Top-10 / 10bps phrasing inside family_signals passes structural regex cleanly
+    valid["phases"][0]["family_signals"]["orderbook"] = (
+        f"{pack['phases'][0]['start_bj']} 10bps 买深 120k，前10档盘口稳定"
+    )
+    assert lint_report(pack, valid) == []
+
+    # 1) Missing entire family_signals object -> fault
+    no_fs = json.loads(json.dumps(valid))
+    no_fs["phases"][0].pop("family_signals")
+    assert any(
+        f["category"] == "family_signals" and f["location"] == "P1.family_signals"
+        for f in lint_report(pack, no_fs)
+    )
+
+    # 2) Missing one of the 9 keys -> fault on that exact key
+    missing_key = json.loads(json.dumps(valid))
+    missing_key["phases"][0]["family_signals"].pop("orderbook")
+    assert any(
+        f["category"] == "family_signals"
+        and f["location"] == "P1.family_signals.orderbook"
+        for f in lint_report(pack, missing_key)
+    )
+
+    # 3) Empty whitespace string -> fault
+    empty_key = json.loads(json.dumps(valid))
+    empty_key["phases"][0]["family_signals"]["funding"] = "   "
+    assert any(
+        f["category"] == "family_signals"
+        and f["location"] == "P1.family_signals.funding"
+        for f in lint_report(pack, empty_key)
+    )
+
+    # 4) Unknown extra key -> fault
+    extra_key = json.loads(json.dumps(valid))
+    extra_key["phases"][0]["family_signals"]["mystery"] = "无明显信号"
+    assert any(
+        f["category"] == "family_signals" and "mystery" in f["detail"]
+        for f in lint_report(pack, extra_key)
+    )
+
+    # 5) Existing number check catches fabricated numbers inside family_signals
+    bad_num = json.loads(json.dumps(valid))
+    bad_num["phases"][0]["family_signals"]["oi"] = (
+        f"{pack['phases'][0]['start_bj']} 持仓暴增 777.88M"
+    )
+    assert any(
+        f["category"] == "number_mismatch" and f["location"] == "P1.family_signals.oi"
+        for f in lint_report(pack, bad_num)
+    )
+
+    # 6) Old pre-v4 stored report without family_signals still renders cleanly
+    old_rep = json.loads(json.dumps(valid))
+    for ph in old_rep["phases"]:
+        ph.pop("family_signals", None)
+    api_old = build_api_report_payload(
+        {
+            "version": 1,
+            "status": "passed",
+            "mode": "full",
+            "updated_at": t0 + 6 * HOUR,
+            "pack": pack,
+            "report": old_rep,
+            "audit": {"verdict": "pass", "faults": [], "summary": "ok"},
+            "markdown": render_report_markdown(pack, old_rep),
+        }
+    )
+    assert api_old is not None
+    assert api_old["phases"][0]["family_signals"] == {}
+
+
+async def test_db_hourly_1m_agg_sql_all_families_null_vs_zero_and_raw_liq_sides(rep_db):
+    """Real DB: HOURLY_1M_AGG_SQL + raw bn_liquidations sides + bn_symbols + rewrite."""
+    conn, symbols = rep_db
+    sym = f"V21{uuid4().hex[:5].upper()}-USDT-SWAP"
+    symbols.append(sym)
+    # Use recent timestamp inside 7-day retention window of public.bn_liquidations
+    now_utc = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    t0 = now_utc - 6 * HOUR
+
+    await conn.execute(
+        "INSERT INTO public.bn_symbols "
+        "(symbol, binance_symbol, display_name, status, exchange_status, "
+        "onboard_at, first_seen_at, last_seen_at, funding_interval_hours, "
+        "funding_interval_changed_at, funding_cap, funding_floor, "
+        "ratio_tier, tier_since, updated_at) VALUES "
+        "($1, $2, 'V21', 'active', 'TRADING', $3, $3, $4, 4, $5, 0.02, -0.02, "
+        "'fast', $3, $4) ON CONFLICT (symbol) DO NOTHING",
+        sym,
+        sym.replace("-USDT-SWAP", "USDT"),
+        t0 - timedelta(days=10),
+        now_utc,
+        t0 + HOUR,
+    )
+
+    try:
+        # Hour 0 (t0): NOT_COLLECTED for liq & book & top_account
+        await conn.execute(
+            """
+            INSERT INTO bn.market_features_1m (
+                time, symbol, price_open, price_high, price_low, price_close,
+                volume, volume_usd, buy_volume_usd, sell_volume_usd, delta_usd,
+                trade_count, trade_status, oi_usd, oi_status,
+                funding_rate, funding_interval_hours, funding_status,
+                basis_mark_index_bps, mark_close, index_close, basis_status,
+                account_ls_ratio, account_ls_status,
+                top_position_ls_ratio, top_position_ls_status,
+                top_account_ls_status,
+                liq_status, book_status, obi_10bps_status,
+                coverage, quality, age_seconds, source_flags, is_final
+            ) VALUES (
+                $1, $2, 1.0, 1.05, 0.98, 1.02,
+                500000.0, 500000.0, 300000.0, 200000.0, 100000.0,
+                1000, 'VALID', 10200000.0, 'VALID',
+                0.0001, 8, 'VALID',
+                5.0, 1.021, 1.02, 'VALID',
+                1.2, 'VALID', 1.3, 'VALID', 'NOT_COLLECTED',
+                'NOT_COLLECTED', 'NOT_COLLECTED', 'NOT_COLLECTED',
+                1.0, 1.0, 0, 0, TRUE
+            )
+            """,
+            t0,
+            sym,
+        )
+
+        # Hour 1 (t0 + 1h): 2 minutes with NONE_OBSERVED liq, VALID book/top10/ratios
+        for idx, (m_off, hi, lo, basis, bid10, spd, acc, tpos, tacc) in enumerate(
+            [
+                (10, 1.25, 1.05, -2.0, 80_000.0, 1.5, 1.15, 1.40, 1.25),
+                (40, 1.18, 1.01, 14.0, 45_000.0, 6.5, 1.05, 1.55, 1.35),
+            ]
+        ):
+            await conn.execute(
+                """
+                INSERT INTO bn.market_features_1m (
+                    time, symbol, price_open, price_high, price_low, price_close,
+                    volume, volume_usd, buy_volume_usd, sell_volume_usd, delta_usd,
+                    trade_count, trade_status, oi_usd, oi_status,
+                    funding_rate, funding_interval_hours, funding_status,
+                    basis_mark_index_bps, mark_close, index_close, basis_status,
+                    account_ls_ratio, account_ls_status,
+                    top_position_ls_ratio, top_position_ls_status,
+                    top_account_ls_ratio, top_account_ls_status,
+                    long_liq_usd, short_liq_usd, liq_count, liq_status,
+                    bid_depth_10, ask_depth_10, obi,
+                    bid_depth_10bps_usd, ask_depth_10bps_usd,
+                    obi_10bps, obi_10bps_status, spread_bps, book_status,
+                    coverage, quality, age_seconds, source_flags, is_final
+                ) VALUES (
+                    $1, $2, 1.02, $3, $4, 1.15,
+                    400000.0, 460000.0, 260000.0, 200000.0, 60000.0,
+                    920, 'VALID', 13800000.0, 'VALID',
+                    0.02, 4, 'VALID',
+                    $5, 1.152, 1.150, 'VALID',
+                    $6, 'VALID', $7, 'VALID', $8, 'VALID',
+                    0.0, 0.0, 0, 'NONE_OBSERVED',
+                    150000.0, 140000.0, 0.035,
+                    $9, 70000.0, 0.10, 'VALID', $10, 'VALID',
+                    1.0, 1.0, 0, 31, TRUE
+                )
+                """,
+                t0 + HOUR + timedelta(minutes=m_off),
+                sym,
+                hi,
+                lo,
+                basis,
+                acc,
+                tpos,
+                tacc,
+                bid10,
+                spd,
+            )
+
+        # Hour 2 (t0 + 2h): OBSERVED liq + raw bn_liquidations (2 long, 1 short)
+        h2 = t0 + 2 * HOUR
+        await conn.execute(
+            """
+            INSERT INTO bn.market_features_1m (
+                time, symbol, price_open, price_high, price_low, price_close,
+                volume, volume_usd, buy_volume_usd, sell_volume_usd, delta_usd,
+                trade_count, trade_status, oi_usd, oi_status,
+                funding_rate, funding_interval_hours, funding_status,
+                basis_mark_index_bps, mark_close, index_close, basis_status,
+                account_ls_ratio, account_ls_status,
+                top_position_ls_ratio, top_position_ls_status,
+                top_account_ls_ratio, top_account_ls_status,
+                long_liq_usd, short_liq_usd, liq_count, liq_status,
+                bid_depth_10, ask_depth_10, obi,
+                bid_depth_10bps_usd, ask_depth_10bps_usd,
+                obi_10bps, obi_10bps_status, spread_bps, book_status,
+                coverage, quality, age_seconds, source_flags, is_final
+            ) VALUES (
+                $1, $2, 1.15, 1.30, 1.10, 1.25,
+                800000.0, 1000000.0, 600000.0, 400000.0, 200000.0,
+                2000, 'VALID', 15000000.0, 'VALID',
+                0.0005, 4, 'VALID',
+                8.0, 1.251, 1.250, 'VALID',
+                1.0, 'VALID', 1.6, 'VALID', 1.4, 'VALID',
+                30000.0, 50000.0, 3, 'OBSERVED',
+                160000.0, 150000.0, 0.03,
+                90000.0, 85000.0, 0.05, 'VALID', 2.0, 'VALID',
+                1.0, 1.0, 0, 31, TRUE
+            )
+            """,
+            h2 + timedelta(minutes=5),
+            sym,
+        )
+        await conn.execute(
+            """
+            INSERT INTO public.bn_liquidations
+                (time, symbol, side, quantity, price, receipt_timestamp)
+            VALUES
+                ($1, $4, 'sell', 10000, 1.2, $1),
+                ($2, $4, 'sell', 15000, 1.2, $2),
+                ($3, $4, 'buy', 40000, 1.25, $3)
+            """,
+            h2 + timedelta(minutes=5, seconds=10),
+            h2 + timedelta(minutes=5, seconds=20),
+            h2 + timedelta(minutes=5, seconds=30),
+            sym,
+        )
+
+        cycle = {
+            "id": 9901,
+            "symbol": sym,
+            "status": "complete",
+            "start_at": t0,
+            "start_price": 1.0,
+            "extreme_at": h2,
+            "extreme_price": 1.30,
+            "end_at": h2,
+        }
+        pack = await build_cycle_report_pack(conn, cycle, now=now_utc)
+        assert len(pack["hourly"]) == 3
+
+        hr0, hr1, hr2 = pack["hourly"]
+        # hr0: NOT_COLLECTED -> None (never 0)
+        assert hr0["lliq_k"] is None and hr0["liq_n"] is None
+        assert hr0["bid10_k"] is None and hr0["bid_t10_k"] is None
+        # hr1: NONE_OBSERVED -> 0; hi @ +10m, lo @ +40m; ratios start/end
+        assert hr1["lliq_k"] == 0.0 and hr1["liq_n"] == 0
+        assert hr1["lliq_n"] == 0 and hr1["sliq_n"] == 0
+        assert hr1["hi_m"].endswith(":10") and hr1["lo_m"].endswith(":40")
+        assert hr1["basis_min"] == pytest.approx(-2.0)
+        assert hr1["basis_max"] == pytest.approx(14.0)
+        assert hr1["acc_s"] == pytest.approx(1.15) and hr1["acc"] == pytest.approx(1.05)
+        assert hr1["tpos_s"] == pytest.approx(1.4)
+        assert hr1["tpos"] == pytest.approx(1.55)
+        assert hr1["tacc_s"] == pytest.approx(1.25)
+        assert hr1["tacc"] == pytest.approx(1.35)
+        assert hr1["bid10_min_k"] == pytest.approx(45.0)
+        assert hr1["spd_max"] == pytest.approx(6.5)
+        assert hr1["bid_t10_k"] == pytest.approx(150.0)
+        # hr2: raw bn_liquidations side counts (sell=long=2, buy=short=1)
+        assert hr2["liq_n"] == 3 and hr2["lliq_n"] == 2 and hr2["sliq_n"] == 1
+        assert hr2["liq_int_pct"] == pytest.approx(8.0)
+        assert hr2["liq_imb"] == pytest.approx(0.25)
+        # Structural events from bn_symbols
+        sev = pack["structural_events"]
+        assert sev["funding_interval_changed_in_window"] is True
+        assert len(sev["funding_cap_hits"]) == 1
+        assert sev["days_since_onboard"] == pytest.approx(10.0)
+
+        # Existing rewrite loop triggers when family_signals is incomplete
+        cyc_row = await _insert_reviewed_cycle(
+            conn,
+            sym,
+            start_at=t0,
+            extreme_at=h2,
+            end_at=h2,
+            extreme_price=1.30,
+            low_price=1.10,
+        )
+        cid = cyc_row["id"]
+        tasks = await export_report_tasks(
+            conn, 1, cycle_ids=[cid], stage="write", now=now_utc
+        )
+        assert len(tasks) == 1
+        # Re-build valid report directly from the exported stored pack, then drop 1 key
+        stored_pack = json.loads(
+            await conn.fetchval(
+                "SELECT pack::text FROM bn.library_cycle_reports WHERE cycle_id = $1",
+                cid,
+            )
+        )
+        incomplete = _valid_report_for_pack(stored_pack)
+        incomplete["phases"][0]["family_signals"].pop("orderbook")
+        res = await apply_report_responses(
+            conn,
+            [
+                {
+                    "cycle_id": cid,
+                    "task_type": "report_write",
+                    "model": "test-writer",
+                    "prompt_version": REPORT_PROMPT_VERSION,
+                    "response": incomplete,
+                }
+            ],
+            now=now_utc + timedelta(seconds=10),
+        )
+        assert res["requeued_rewrite"] == 1
+    finally:
+        await conn.execute("DELETE FROM public.bn_liquidations WHERE symbol = $1", sym)
+        await conn.execute("DELETE FROM public.bn_symbols WHERE symbol = $1", sym)
