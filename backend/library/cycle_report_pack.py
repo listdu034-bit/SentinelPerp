@@ -999,6 +999,103 @@ def _collect_major_events(
     return events
 
 
+def _rolling_2h_windows(
+    span_rows: Sequence[Mapping[str, Any]],
+) -> list[tuple[datetime, float]]:
+    """Return equal-width 2h rolling volume_usd sums inside ``span_rows``.
+
+    Each window ``(end_hour, sum_usd)`` sums two consecutive 1-hour bars
+    ``[end_hour - 1h, end_hour)`` and ``[end_hour, end_hour + 1h)`` both
+    strictly within ``span_rows`` (no cross-boundary or unequal-width windows).
+    """
+    vol_by_hour = {r["hour"]: float(r["volume_usd"]) for r in span_rows}
+    windows: list[tuple[datetime, float]] = []
+    for r in span_rows:
+        h = r["hour"]
+        prev_h = h - HOUR
+        if prev_h in vol_by_hour:
+            windows.append((h, vol_by_hour[prev_h] + vol_by_hour[h]))
+    return windows
+
+
+def _compute_2h_volume_metrics(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    start_at: datetime,
+    top_at: datetime,
+    end_at: datetime | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Compute equal-width 2h volume figures for start_to_top and fall aggregates."""
+    pre_24h_lo = start_at - timedelta(hours=24)
+    pre_24h_rows = [r for r in rows if pre_24h_lo <= r["hour"] < start_at]
+    top_rows = [r for r in rows if start_at <= r["hour"] <= top_at]
+    fall_rows = [
+        r
+        for r in rows
+        if r["hour"] > top_at and (end_at is None or r["hour"] <= end_at)
+    ]
+
+    pre_windows = _rolling_2h_windows(pre_24h_rows)
+    pre_2h_usd = median(v for _, v in pre_windows) if pre_windows else None
+
+    rise_windows = _rolling_2h_windows(top_rows)
+    if rise_windows:
+        peak_hour, peak_2h_usd = max(rise_windows, key=lambda pair: pair[1])
+        peak_2h_at_bj: str | None = _fmt_bj(peak_hour, end_of_hour=True)
+    else:
+        peak_2h_usd = None
+        peak_2h_at_bj = None
+
+    top_push_2h_usd: float | None = None
+    if top_rows:
+        top_bar_hour = top_rows[-1]["hour"]
+        top_vol_map = {r["hour"]: float(r["volume_usd"]) for r in top_rows}
+        prev_h = top_bar_hour - HOUR
+        if prev_h in top_vol_map:
+            top_push_2h_usd = top_vol_map[prev_h] + top_vol_map[top_bar_hour]
+
+    top_vs_peak_ratio = (
+        round(top_push_2h_usd / peak_2h_usd, 2)
+        if top_push_2h_usd is not None and peak_2h_usd and peak_2h_usd > 0
+        else None
+    )
+    pre_to_peak_x = (
+        round(peak_2h_usd / pre_2h_usd, 1)
+        if peak_2h_usd is not None and pre_2h_usd and pre_2h_usd > 0
+        else None
+    )
+
+    fall_windows = _rolling_2h_windows(fall_rows)
+    fall_2h_usd = median(v for _, v in fall_windows) if fall_windows else None
+    fall_vs_peak_ratio = (
+        round(fall_2h_usd / peak_2h_usd, 2)
+        if fall_2h_usd is not None and peak_2h_usd and peak_2h_usd > 0
+        else None
+    )
+
+    s2t_vol = {
+        "pre_rise_vol_2h_m": _round_opt(
+            pre_2h_usd / 1e6 if pre_2h_usd is not None else None, 2
+        ),
+        "peak_vol_2h_m": _round_opt(
+            peak_2h_usd / 1e6 if peak_2h_usd is not None else None, 2
+        ),
+        "peak_vol_2h_at_bj": peak_2h_at_bj,
+        "pre_to_peak_vol_x": pre_to_peak_x,
+        "top_push_vol_2h_m": _round_opt(
+            top_push_2h_usd / 1e6 if top_push_2h_usd is not None else None, 2
+        ),
+        "top_vs_peak_vol_2h_ratio": top_vs_peak_ratio,
+    }
+    fall_vol = {
+        "fall_vol_2h_median_m": _round_opt(
+            fall_2h_usd / 1e6 if fall_2h_usd is not None else None, 2
+        ),
+        "fall_vs_peak_vol_ratio": fall_vs_peak_ratio,
+    }
+    return s2t_vol, fall_vol
+
+
 def build_cycle_report_pack_from_rows(
     cycle: Mapping[str, Any],
     raw_hourly_rows: Sequence[Mapping[str, Any]],
@@ -1156,6 +1253,10 @@ def build_cycle_report_pack_from_rows(
         else None
     )
 
+    s2t_vol_2h, fall_vol_2h = _compute_2h_volume_metrics(
+        rows, start_at=start_at, top_at=top_at, end_at=end_at
+    )
+
     top_liq_rows = [r for r in top_rows if r["liq_minutes"] > 0]
     top_book_rows = [
         r
@@ -1181,6 +1282,7 @@ def build_cycle_report_pack_from_rows(
         ),
         "vol_sum_m": round(sum(float(r["volume_usd"]) for r in top_rows) / 1e6, 2),
         "delta_sum_m": round(sum(float(r["delta_usd"]) for r in top_rows) / 1e6, 2),
+        **s2t_vol_2h,
         "has_liq": bool(top_liq_rows),
         "has_book": bool(top_book_rows),
     }
@@ -1251,6 +1353,7 @@ def build_cycle_report_pack_from_rows(
         "delta_sum_m": round(
             sum(float(r["delta_usd"]) for r in post_top_rows) / 1e6, 2
         ),
+        **fall_vol_2h,
         "has_liq": bool(post_liq_rows),
         "has_book": bool(post_book_rows),
     }
@@ -1604,6 +1707,15 @@ def format_pack_for_prompt(pack: Mapping[str, Any]) -> str:
         f"持仓(币) {s2t_oi_s}→{s2t_oi_t} ({s2t_oi_chg}，峰值倍数 {s2t_oi_ratio})；"
         f"成交 {s2t['vol_sum_m']}M，主动净买 {s2t['delta_sum_m']:+.2f}M{s2t_liq_note}"
     )
+    lines.append(
+        "- 2h 等宽成交额对比（起涨前/主升/冲顶）："
+        f"起涨前24h中位 {_fmt_num(s2t.get('pre_rise_vol_2h_m'), 'M')}；"
+        f"主升峰值2h {_fmt_num(s2t.get('peak_vol_2h_m'), 'M')}"
+        f"（截止 {_fmt_num(s2t.get('peak_vol_2h_at_bj'))}，"
+        f"起涨前 {_fmt_num(s2t.get('pre_to_peak_vol_x'), 'x')}）；"
+        f"冲顶2h {_fmt_num(s2t.get('top_push_vol_2h_m'), 'M')}"
+        f"（冲顶/峰值比 {_fmt_num(s2t.get('top_vs_peak_vol_2h_ratio'))}）"
+    )
     t2l_px_e = _fmt_num(t2l["price_end"])
     t2l_px_chg = _fmt_num(t2l["price_chg_pct"], "%")
     t2l_oi_t = _fmt_num(t2l["oi_coin_top"], unit)
@@ -1624,7 +1736,9 @@ def format_pack_for_prompt(pack: Mapping[str, Any]) -> str:
         f"- 见顶→最新/结束（{t2l['top_bj']}→{_fmt_num(t2l['end_bj'])}）："
         f"价格 {t2l['price_top']}→{t2l_px_e} ({t2l_px_chg})；"
         f"持仓(币) {t2l_oi_t}→{t2l_oi_e} ({t2l_oi_chg})；"
-        f"成交 {t2l['vol_sum_m']}M，主动净买 {t2l['delta_sum_m']:+.2f}M{t2l_liq_note}"
+        f"成交 {t2l['vol_sum_m']}M，主动净买 {t2l['delta_sum_m']:+.2f}M{t2l_liq_note}；"
+        f"下跌期2h成交中位 {_fmt_num(t2l.get('fall_vol_2h_median_m'), 'M')}"
+        f"（下跌/峰值比 {_fmt_num(t2l.get('fall_vs_peak_vol_ratio'))}）"
     )
     cur_vs_s = _fmt_num(cur["vs_start_pct"], "%")
     cur_vs_t = _fmt_num(cur["vs_top_pct"], "%")

@@ -179,6 +179,13 @@ export function DeepReportView({
         <p className="cycle-report-oneliner">{report.one_liner}</p>
       </div>
 
+      {report.volume && (
+        <div className="cycle-report-block">
+          <h3>成交额</h3>
+          <p className="cycle-report-oneliner">{report.volume}</p>
+        </div>
+      )}
+
       <div className="cycle-report-block">
         <h3>逐段走势（时间连续，不跳段）</h3>
         <div className="lib-table cycle-report-table" tabIndex={0}>

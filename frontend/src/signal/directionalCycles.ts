@@ -379,6 +379,7 @@ export interface DeepReport {
   data_gaps?: Record<string, unknown>;
   reviewed_cohort_count?: number | null;
   one_liner: string;
+  volume?: string | null;
   phases: DeepReportPhase[];
   anomalies: DeepReportAnomaly[];
   tags: DeepReportTags;

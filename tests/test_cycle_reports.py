@@ -36,6 +36,7 @@ from backend.library.cycle_reports import (
     REPORT_WRITER_JSON_SCHEMA,
     WRITER_SYSTEM_PROMPT,
     apply_report_responses,
+    build_api_report_payload,
     diagnose_unexported_cycles,
     export_report_tasks,
     lint_report,
@@ -157,11 +158,46 @@ def _valid_report_for_pack(pack: dict) -> dict:
     if "hourly_only" in dq:
         gap_bits.append("仅小时线数据（无 1 分钟特征）")
 
+    vol_parts: list[str] = []
+    if s2t.get("pre_rise_vol_2h_m") is not None:
+        vol_parts.append(f"起涨前24h内2h成交中位 {s2t['pre_rise_vol_2h_m']}M")
+    if s2t.get("peak_vol_2h_m") is not None:
+        x_note = (
+            f"（为起涨前 {s2t['pre_to_peak_vol_x']}x）"
+            if s2t.get("pre_to_peak_vol_x") is not None
+            else ""
+        )
+        vol_parts.append(
+            f"主升2h峰值 {s2t['peak_vol_2h_m']}M"
+            f"（截止 {s2t['peak_vol_2h_at_bj']}）{x_note}"
+        )
+    if s2t.get("top_push_vol_2h_m") is not None:
+        ratio = s2t.get("top_vs_peak_vol_2h_ratio")
+        tag_s = ""
+        if ratio is not None and float(ratio) < 0.5:
+            tag_s = "，属缩量新高"
+        elif ratio is not None and float(ratio) > 1.0:
+            tag_s = "，属放量冲顶"
+        vol_parts.append(
+            f"冲顶2h成交 {s2t['top_push_vol_2h_m']}M（占峰值比 {ratio}{tag_s}）"
+        )
+    if t2l.get("fall_vol_2h_median_m") is not None:
+        vol_parts.append(
+            f"下跌期2h成交中位 {t2l['fall_vol_2h_median_m']}M"
+            f"（占峰值比 {t2l.get('fall_vs_peak_vol_ratio')}）"
+        )
+    vol_para = (
+        "；".join(vol_parts) + "。"
+        if vol_parts
+        else f"起涨成交 {s2t['vol_sum_m']}M，回落成交 {t2l['vol_sum_m']}M。"
+    )
+
     return {
         "one_liner": (
             f"价格从 {s2t['price_start']} 涨至 {s2t['price_top']}，"
             f"随后回落至 {t2l['price_end']}，当前价 {cur['price']}。"
         ),
+        "volume": vol_para,
         "phases": phases_out,
         "anomalies": [
             {
@@ -665,14 +701,19 @@ def test_per_phase_liq_book_availability_cross_live_and_per_phase_lint():
 
 
 def test_meta_talk_lint_and_v2_prompts_and_auditor_schema():
-    """Items 2 & 6 & 7: prompt v2, meta-talk lint in all fields, auditor rules."""
-    assert REPORT_PROMPT_VERSION == "cycle-report-v2"
+    """Items 2 & 6 & 7: prompt v3, meta-talk lint in all fields, auditor rules."""
+    assert REPORT_PROMPT_VERSION == "cycle-report-v3"
     aud_cats = REPORT_AUDITOR_JSON_SCHEMA["properties"]["faults"]["items"][
         "properties"
     ]["category"]["enum"]
     assert "tags_mismatch" in aud_cats
+    assert "volume" in aud_cats
+    assert "volume" in REPORT_WRITER_JSON_SCHEMA["required"]
     assert "tags_mismatch" in AUDITOR_SYSTEM_PROMPT
     assert "top_price" in AUDITOR_SYSTEM_PROMPT
+    assert "缩量新高" in WRITER_SYSTEM_PROMPT
+    assert "放量冲顶" in WRITER_SYSTEM_PROMPT
+    assert "缩量新高" in AUDITOR_SYSTEM_PROMPT
     assert "上次复核" in WRITER_SYSTEM_PROMPT
 
     t0 = LIVE_HOURLY_START + 24 * HOUR
@@ -2134,3 +2175,181 @@ async def test_db_release_report_claims_and_unexported_diagnostics(rep_db):
     assert by_id[c_future["id"]].startswith("next_at_future(")
     assert by_id[c_unrev["id"]] == "unreviewed"
     assert by_id[999999] == "not_found"
+
+
+def test_report_volume_2h_pack_lint_prompts_and_old_report_compat():
+    """Doc 87 A2: equal-width 2h volume pack figures, lint/auditor rules, old compat."""
+    # Start at 2026-12-22 00:00 UTC (= 08:00 BJ); top at +7h; end at +11h.
+    t0 = LIVE_HOURLY_START + 48 * HOUR
+    rows: list[dict] = []
+
+    # Hours -30..-25 (outside 24h before start) have huge noise volume that MUST NOT
+    # contaminate pre_rise_vol_2h_m (strictly 24h before start!).
+    for h in range(-30, -24):
+        rows.append(_make_raw_row(t0 + h * HOUR, close=1.0, volume_usd=500_000_000.0))
+
+    # 24h before start (-24..-1): uniform $2M/h -> every 2h window = $4.0M -> median 4.0
+    for h in range(-24, 0):
+        rows.append(_make_raw_row(t0 + h * HOUR, close=1.0, volume_usd=2_000_000.0))
+
+    # Rise 0..7 (8 hourly bars):
+    #   h0=10M, h1=20M, h2=40M, h3=49M (peak 2h = 89.0M at h3=03:59 UTC / 11:59 BJ)
+    #   h4=15M, h5=12M, h6=14M, h7=14M (top_push 2h = 28.0M -> ratio 28/89 = 0.31)
+    rise_vols = [10e6, 20e6, 40e6, 49e6, 15e6, 12e6, 14e6, 14e6]
+    for h, v in enumerate(rise_vols):
+        px = 1.0 + (h + 1) * 0.15
+        rows.append(
+            _make_raw_row(
+                t0 + h * HOUR,
+                close=px,
+                high=px * 1.01,
+                low=px * 0.99,
+                volume_usd=v,
+            )
+        )
+
+    # Fall 8..11 (4 hourly bars): 10M, 10M, 6M, 6M -> equal-width 2h windows:
+    #   [20M, 16M, 12M] -> median = 16.0M -> fall/peak = round(16/89, 2) = 0.18
+    for idx, v in enumerate([10e6, 10e6, 6e6, 6e6], start=8):
+        px = 2.2 - (idx - 7) * 0.2
+        rows.append(_make_raw_row(t0 + idx * HOUR, close=px, volume_usd=v))
+
+    cycle = {
+        "id": 525,
+        "symbol": "RESOLV-USDT-SWAP",
+        "status": "complete",
+        "start_at": t0,
+        "start_price": 1.0,
+        "extreme_at": t0 + 7 * HOUR,
+        "extreme_price": 2.2,
+        "end_at": t0 + 11 * HOUR,
+    }
+    pack = build_cycle_report_pack_from_rows(
+        cycle, rows, prior_7d_vols=[2_000_000.0], library_cohort=[], now=t0 + 12 * HOUR
+    )
+
+    s2t = pack["aggregates"]["start_to_top"]
+    t2l = pack["aggregates"]["top_to_latest"]
+    assert s2t["pre_rise_vol_2h_m"] == pytest.approx(4.0)
+    assert s2t["peak_vol_2h_m"] == pytest.approx(89.0)
+    assert s2t["peak_vol_2h_at_bj"] == (
+        (t0 + 3 * HOUR).astimezone(timezone(timedelta(hours=8))).strftime("%m-%d %H:59")
+    )
+    assert s2t["pre_to_peak_vol_x"] == pytest.approx(round(89.0 / 4.0, 1))
+    assert s2t["top_push_vol_2h_m"] == pytest.approx(28.0)
+    assert s2t["top_vs_peak_vol_2h_ratio"] == pytest.approx(0.31)
+    assert t2l["fall_vol_2h_median_m"] == pytest.approx(16.0)
+    assert t2l["fall_vs_peak_vol_ratio"] == pytest.approx(0.18)
+
+    # Prompt includes verbatim 2h volume figures
+    prompt_txt = format_pack_for_prompt(pack)
+    for token in ("89.0M", "28.0M", "0.31", "4.0M", "22.2x", "16.0M", "0.18"):
+        assert token in prompt_txt
+
+    # Equal-width guard: missing hour before top yields top_push_vol_2h_m = None
+    gapped_rows = [r for r in rows if r["hour"] != t0 + 6 * HOUR]
+    gapped_pack = build_cycle_report_pack_from_rows(
+        cycle,
+        gapped_rows,
+        prior_7d_vols=[2_000_000.0],
+        library_cohort=[],
+        now=t0 + 12 * HOUR,
+    )
+    assert gapped_pack["aggregates"]["start_to_top"]["top_push_vol_2h_m"] is None
+    assert gapped_pack["aggregates"]["start_to_top"]["top_vs_peak_vol_2h_ratio"] is None
+
+    # Valid report passes lint & renders ## 成交额 in markdown
+    valid = _valid_report_for_pack(pack)
+    assert "缩量新高" in valid["volume"]
+    assert lint_report(pack, valid) == []
+    md = render_report_markdown(pack, valid)
+    assert "## 成交额" in md and "缩量新高" in md
+
+    # Lint catches missing/empty volume and ratio wording mismatches
+    no_vol = dict(valid)
+    no_vol.pop("volume")
+    assert any(
+        f["category"] == "volume" and f["location"] == "volume"
+        for f in lint_report(pack, no_vol)
+    )
+
+    empty_vol = {**valid, "volume": "   "}
+    assert any(
+        f["category"] == "volume" and f["location"] == "volume"
+        for f in lint_report(pack, empty_vol)
+    )
+
+    missing_shrink = {
+        **valid,
+        "volume": (
+            "起涨前2h中位 4.0M，主升峰值 89.0M，冲顶 28.0M（比值 0.31），"
+            "下跌期中位 16.0M。"
+        ),
+    }
+    assert any(
+        f["category"] == "volume" and "缩量新高" in f["detail"]
+        for f in lint_report(pack, missing_shrink)
+    )
+
+    wrong_expand = {
+        **valid,
+        "volume": valid["volume"] + " 属于放量冲顶。",
+    }
+    assert any(
+        f["category"] == "volume" and "放量冲顶" in f["detail"]
+        for f in lint_report(pack, wrong_expand)
+    )
+
+    # Synthetic ratio >= 0.5 forbids 缩量新高; ratio > 1 requires 放量冲顶
+    pack_gt1 = json.loads(json.dumps(pack))
+    pack_gt1["aggregates"]["start_to_top"]["top_vs_peak_vol_2h_ratio"] = 1.25
+    bad_gt1_shrink = {
+        **valid,
+        "volume": "主升峰值 89.0M，冲顶比值 1.25，属于缩量新高。",
+    }
+    faults_gt1 = lint_report(pack_gt1, bad_gt1_shrink)
+    vol_details_gt1 = [f["detail"] for f in faults_gt1 if f["category"] == "volume"]
+    assert any("缩量新高" in d for d in vol_details_gt1)
+    assert any("放量冲顶" in d for d in vol_details_gt1)
+    ok_gt1 = {
+        **valid,
+        "volume": (
+            "起涨前2h中位 4.0M，主升峰值 89.0M，冲顶比值 1.25，属放量冲顶，"
+            "下跌期中位 16.0M。"
+        ),
+    }
+    assert lint_report(pack_gt1, ok_gt1) == []
+
+    # Old report JSON without `volume` remains readable in API payload & markdown
+    old_report = dict(valid)
+    old_report.pop("volume")
+    api_old = build_api_report_payload(
+        {
+            "version": 1,
+            "status": "passed",
+            "mode": "full",
+            "updated_at": t0 + 12 * HOUR,
+            "pack": pack,
+            "report": old_report,
+            "audit": {"verdict": "pass", "faults": [], "summary": "ok"},
+            "markdown": render_report_markdown(pack, old_report),
+        }
+    )
+    assert api_old is not None
+    assert api_old["volume"] is None
+    assert "## 成交额" not in api_old["markdown"]
+
+    api_new = build_api_report_payload(
+        {
+            "version": 1,
+            "status": "passed",
+            "mode": "full",
+            "updated_at": t0 + 12 * HOUR,
+            "pack": pack,
+            "report": valid,
+            "audit": {"verdict": "pass", "faults": [], "summary": "ok"},
+            "markdown": md,
+        }
+    )
+    assert api_new is not None
+    assert api_new["volume"] == valid["volume"]
