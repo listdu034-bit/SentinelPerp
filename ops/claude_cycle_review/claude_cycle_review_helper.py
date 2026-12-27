@@ -86,6 +86,7 @@ REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
         "hypotheses",
         "watch",
         "data_gaps_note",
+        "patch_notes",
     ],
     "properties": {
         "one_liner": {"type": "string"},
@@ -213,6 +214,20 @@ REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
         "hypotheses": {"type": "array", "items": {"type": "string"}},
         "watch": {"type": "array", "items": {"type": "string"}},
         "data_gaps_note": {"type": "string"},
+        "patch_notes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["location", "old", "new", "reason"],
+                "properties": {
+                    "location": {"type": "string"},
+                    "old": {"type": "string"},
+                    "new": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+            },
+        },
     },
 }
 
@@ -243,6 +258,7 @@ REPORT_AUDITOR_JSON_SCHEMA: dict[str, Any] = {
                             "tags_mismatch",
                             "volume",
                             "family_signals",
+                            "patch_notes",
                             "user_feedback_unaddressed",
                             "other",
                         ],
@@ -527,6 +543,8 @@ async def run_one(
             out_item["task_type"] = str(task_type)
         if prompt_version:
             out_item["prompt_version"] = str(prompt_version)
+        if item.get("patch"):
+            out_item["patch"] = True
         return out_item, False
 
     # Only scan stderr, an explicit is_error envelope message, or plain non-JSON
@@ -558,6 +576,7 @@ async def run_one(
         "model": model_label,
         **({"task_type": str(task_type)} if task_type else {}),
         **({"prompt_version": str(prompt_version)} if prompt_version else {}),
+        **({"patch": True} if item.get("patch") else {}),
     }, False
 
 

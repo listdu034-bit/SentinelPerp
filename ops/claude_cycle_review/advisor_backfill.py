@@ -45,6 +45,7 @@ DEFAULT_SUBMIT_DELAY_SECONDS = 4.0
 DEFAULT_ADVISOR_MODEL = "gemini (advisor agy)"
 DEFAULT_WRITER_MODEL = "claude-opus-5-5"
 DEFAULT_AUDITOR_MODEL = "claude-sonnet-5-5"
+DEFAULT_PATCH_PROMPT_VERSION = "cycle-report-v4"
 DEFAULT_BATCH_SIZE = 3
 DEFAULT_MAX_PASSES = 3
 DEFAULT_IDLE_REQUIRED_SECONDS = 30.0
@@ -87,9 +88,49 @@ ORDER BY (c.start_at >= '2026-12-21 16:00+00') DESC, c.start_at DESC;
 """
 
 
-def build_backlog_sql(prompt_version: str | None = None) -> str:
-    """Return backlog SQL, optionally targeting reports older than prompt_version."""
+PATCH_BACKLOG_SQL_TEMPLATE = """
+SELECT c.id
+FROM bn.library_cycles c
+JOIN bn.library_cycle_reports r ON r.cycle_id = c.id
+WHERE c.status = 'complete'
+  AND c.direction = 'up'
+  AND c.end_at IS NOT NULL
+  AND coalesce(c.end_reason, '') <> 'unverified'
+  AND EXISTS (
+      SELECT 1 FROM bn.library_cycle_reviews rev
+      WHERE rev.cycle_id = c.id
+        AND rev.applied IS TRUE
+        AND (
+            rev.verdict IN ('keep', 'adjust')
+            OR (
+                rev.verdict = 'merge_next'
+                AND (rev.new_bounds->>'end_at') IS NOT NULL
+            )
+        )
+  )
+  AND r.report IS NOT NULL
+  AND r.status IN ('passed', 'flagged')
+  AND coalesce(r.last_cycle_status, 'complete') <> 'open'
+  AND coalesce(r.prompt_version, '') <> '{pv}'
+  AND NOT (
+      coalesce(r.audit->'patch_state'->>'target_prompt_version', '') = '{pv}'
+      AND coalesce(r.audit->'patch_state'->>'stage', '') IN ('flagged', 'failed')
+  )
+ORDER BY (c.start_at >= '2026-12-21 16:00+00') DESC, c.start_at DESC;
+"""
+
+
+def build_backlog_sql(
+    prompt_version: str | None = None,
+    *,
+    patch: bool = False,
+) -> str:
+    """Return backlog SQL for fresh/rewrite runs or --patch upgrades."""
     pv = (prompt_version or "").strip()
+    if patch:
+        target_pv = pv or DEFAULT_PATCH_PROMPT_VERSION
+        escaped = target_pv.replace("'", "''")
+        return PATCH_BACKLOG_SQL_TEMPLATE.format(pv=escaped)
     if not pv:
         return BACKLOG_SQL
     escaped = pv.replace("'", "''")
@@ -98,6 +139,28 @@ def build_backlog_sql(prompt_version: str | None = None) -> str:
         "AND coalesce(r.last_cycle_status, 'complete') <> 'open'\n"
         f"        AND coalesce(r.prompt_version, '') = '{escaped}'",
     )
+
+
+def build_export_cmd(
+    reports_cmd: Sequence[str],
+    ids: Sequence[int],
+    *,
+    pending_only: bool,
+    patch: bool = False,
+) -> list[str]:
+    """Build container CLI command for exporting a batch of report tasks."""
+    cmd = [
+        *reports_cmd,
+        "--report-export",
+        str(len(ids)),
+        "--cycle-ids",
+        ",".join(str(x) for x in ids),
+    ]
+    if pending_only:
+        cmd.append("--pending-only")
+    if patch:
+        cmd.append("--patch")
+    return cmd
 
 
 class AdvisorBlockedError(RuntimeError):
@@ -280,11 +343,20 @@ def format_export_stderr(stderr_text: str) -> str:
 def build_advisor_prompt(
     input_paths: Sequence[str],
     out_dir: str,
+    *,
+    patch: bool = False,
 ) -> str:
     """Build explicit file-scoped advisor prompt (no folder listing or shell)."""
     in_list = " ".join(input_paths)
+    mode_lead = (
+        "Report-patching task (NOT a rewrite from scratch; patch the existing "
+        "report included in user_prompt while preserving valid conclusions and "
+        "listing every contradiction fix in top-level patch_notes). "
+        if patch
+        else "Report-writing task (not a review). "
+    )
     return (
-        "Report-writing task (not a review). "
+        f"{mode_lead}"
         "Read ONLY these files (do NOT list any folder, do NOT run any shell "
         f"command): {in_list} . "
         "Each file contains system_prompt (your rules — follow them strictly), "
@@ -296,6 +368,8 @@ def build_advisor_prompt(
         "(price_path, volume_trades, taker_cvd, oi, funding, basis_mark_index, "
         "ratios_3, liquidations, orderbook): cite BJ hour + pack numbers, or "
         "'无明显信号' or '未采集' (never turn '-' into 0). "
+        "Include top-level patch_notes (list of {location, old, new, reason}; "
+        "empty [] if no corrections). "
         "Write in simplified Chinese, plain words. Use only numbers present in "
         "the pack; never sum or invent numbers; no forward predictions. "
         "Do not run shell commands or touch any other path. "
@@ -364,7 +438,10 @@ class BackfillDriver:
             "-c",
             'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At',
         ]
-        res = _sh(cmd, build_backlog_sql(self.args.prompt_version))
+        res = _sh(
+            cmd,
+            build_backlog_sql(self.args.prompt_version, patch=bool(self.args.patch)),
+        )
         if res.returncode != 0:
             _log("backlog query failed:", format_export_stderr(res.stderr))
             return []
@@ -394,15 +471,12 @@ class BackfillDriver:
     def export_batch(
         self, ids: Sequence[int], *, pending_only: bool
     ) -> tuple[list[dict[str, Any]], str]:
-        cmd = [
-            *self.reports_cmd,
-            "--report-export",
-            str(len(ids)),
-            "--cycle-ids",
-            ",".join(str(x) for x in ids),
-        ]
-        if pending_only:
-            cmd.append("--pending-only")
+        cmd = build_export_cmd(
+            self.reports_cmd,
+            ids,
+            pending_only=pending_only,
+            patch=bool(self.args.patch),
+        )
         res = _sh(cmd)
         err_note = format_export_stderr(res.stderr)
         if err_note:
@@ -458,7 +532,9 @@ class BackfillDriver:
             input_paths.append(str(in_file))
 
         prompt_sent_at = time.time()
-        msg = build_advisor_prompt(input_paths, str(out_dir))
+        msg = build_advisor_prompt(
+            input_paths, str(out_dir), patch=bool(self.args.patch)
+        )
         prompted = False
         for attempt in range(1, 4):
             res = _sh(["herdr", "agent", "prompt", self.args.advisor_agent, msg])
@@ -551,15 +627,16 @@ class BackfillDriver:
             cid = int(task["cycle_id"])
             if cid not in valid_by_id:
                 continue
-            responses.append(
-                {
-                    "cycle_id": cid,
-                    "response": valid_by_id[cid],
-                    "model": self.args.advisor_model,
-                    "task_type": task["task_type"],
-                    "prompt_version": task["prompt_version"],
-                }
-            )
+            resp_item: dict[str, Any] = {
+                "cycle_id": cid,
+                "response": valid_by_id[cid],
+                "model": self.args.advisor_model,
+                "task_type": task["task_type"],
+                "prompt_version": task["prompt_version"],
+            }
+            if task.get("patch"):
+                resp_item["patch"] = True
+            responses.append(resp_item)
         return responses
 
     def claude_audit(self, tasks: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -605,6 +682,7 @@ class BackfillDriver:
             f"start agent={self.args.advisor_agent} pane={self.args.pane} "
             f"shard={self.args.shard}/{self.args.nshard} "
             f"model={self.args.advisor_model!r} run_tag={self.run_tag} "
+            f"patch={self.args.patch} "
             f"batch={self.args.batch_size} max_passes={self.args.max_passes} "
             f"root={self.root}"
         )
@@ -726,6 +804,11 @@ def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--prompt-version",
         default=os.environ.get("REPORT_PROMPT_VERSION_TARGET") or None,
         help="Optional target prompt_version (e.g. cycle-report-v4) to rewrite older",
+    )
+    parser.add_argument(
+        "--patch",
+        action="store_true",
+        help="Patch existing passed/flagged reports with v2.1 pack (--patch)",
     )
     parser.add_argument(
         "--batch-size",

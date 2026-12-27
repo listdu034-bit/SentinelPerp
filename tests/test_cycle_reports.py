@@ -38,6 +38,8 @@ from backend.library.cycle_reports import (
     WRITER_SYSTEM_PROMPT,
     apply_report_responses,
     build_api_report_payload,
+    build_auditor_prompt,
+    build_writer_prompt,
     diagnose_unexported_cycles,
     export_report_tasks,
     lint_report,
@@ -2907,3 +2909,548 @@ async def test_db_hourly_1m_agg_sql_all_families_null_vs_zero_and_raw_liq_sides(
     finally:
         await conn.execute("DELETE FROM public.bn_liquidations WHERE symbol = $1", sym)
         await conn.execute("DELETE FROM public.bn_symbols WHERE symbol = $1", sym)
+
+
+def test_patch_mode_prompts_schema_lint_markdown_api_and_advisor_backfill():
+    """Unit tests: patch prompts, patch_notes schema/lint/render/API, backfill flag."""
+    # 1) CLI flags & schema parity
+    cli_args = report_cli_arguments(["--report-export", "5", "--patch"])
+    assert cli_args.patch is True
+    assert "patch_notes" in REPORT_WRITER_JSON_SCHEMA["required"]
+    pn_item = REPORT_WRITER_JSON_SCHEMA["properties"]["patch_notes"]["items"]
+    assert pn_item["required"] == ["location", "old", "new", "reason"]
+    aud_cats = REPORT_AUDITOR_JSON_SCHEMA["properties"]["faults"]["items"][
+        "properties"
+    ]["category"]["enum"]
+    assert "patch_notes" in aud_cats
+    assert "patch_notes" in AUDITOR_SYSTEM_PROMPT
+
+    helper = _load_helper_module()
+    assert helper.REPORT_WRITER_JSON_SCHEMA == REPORT_WRITER_JSON_SCHEMA
+    assert helper.REPORT_AUDITOR_JSON_SCHEMA == REPORT_AUDITOR_JSON_SCHEMA
+
+    # 2) Build synthetic pack + old report and verify writer/auditor patch prompts
+    t0 = datetime(2026, 12, 22, 0, 0, tzinfo=UTC)
+    rows = [
+        _make_raw_row(t0 + i * HOUR, open_p=1.0 + i * 0.08, close=1.08 + i * 0.08)
+        for i in range(6)
+    ]
+    cycle = {
+        "id": 7701,
+        "symbol": "PATCHU-USDT-SWAP",
+        "status": "complete",
+        "start_at": t0,
+        "start_price": 1.0,
+        "extreme_at": t0 + 3 * HOUR,
+        "extreme_price": 1.32,
+        "end_at": t0 + 5 * HOUR,
+    }
+    pack = build_cycle_report_pack_from_rows(
+        cycle,
+        rows,
+        prior_7d_vols=[1_000_000.0],
+        library_cohort=[],
+        has_1m=True,
+        now=t0 + 6 * HOUR,
+    )
+    old_report = _valid_report_for_pack(pack)
+    old_report["one_liner"] = "旧版报告一句话总结：主升段几乎无爆仓。"
+    for ph in old_report["phases"]:
+        ph.pop("family_signals", None)
+
+    w_prompt = build_writer_prompt(pack, old_report=old_report)
+    assert "## 原报告（在此基础上修补）" in w_prompt
+    assert old_report["one_liner"] in w_prompt
+    assert "patch_notes" in w_prompt
+    assert "family_signals" in w_prompt
+
+    patched = _valid_report_for_pack(pack)
+    p0_start = pack["phases"][0]["start_bj"]
+    vol_m = pack["hourly"][0]["vol_m"]
+    patched["patch_notes"] = [
+        {
+            "location": "P1.volume_trades",
+            "old": "原报告误写该小时成交额为 777.77M",
+            "new": f"{p0_start} 成交额为 {vol_m}M",
+            "reason": "v2.1 小时表核实，原值 777.77M 与数据包不符",
+        }
+    ]
+    a_prompt = build_auditor_prompt(pack, patched, old_report=old_report)
+    assert "## 原报告（修补前，仅用于对照核查）" in a_prompt
+    assert old_report["one_liner"] in a_prompt
+    assert "patch_notes" in a_prompt
+
+    # 3) Lint checks on patch_notes (old wrong numbers allowed; new numbers checked!)
+    assert lint_report(pack, patched, is_patch=True) == []
+
+    empty_pn = {**patched, "patch_notes": []}
+    assert lint_report(pack, empty_pn, is_patch=True) == []
+
+    missing_pn = {k: v for k, v in patched.items() if k != "patch_notes"}
+    assert lint_report(pack, missing_pn, is_patch=False) == []
+    assert any(
+        f["category"] == "patch_notes" and f["location"] == "patch_notes"
+        for f in lint_report(pack, missing_pn, is_patch=True)
+    )
+
+    bad_new_num = json.loads(json.dumps(patched))
+    bad_new_num["patch_notes"][0]["new"] = f"{p0_start} 成交额飙升至 987.65M"
+    assert any(
+        f["category"] == "number_mismatch" and f["location"] == "patch_notes[0].new"
+        for f in lint_report(pack, bad_new_num, is_patch=True)
+    )
+
+    bad_empty = json.loads(json.dumps(patched))
+    bad_empty["patch_notes"][0]["reason"] = "  "
+    assert any(
+        f["category"] == "patch_notes" and f["location"] == "patch_notes[0].reason"
+        for f in lint_report(pack, bad_empty, is_patch=True)
+    )
+
+    bad_extra = json.loads(json.dumps(patched))
+    bad_extra["patch_notes"][0]["extra"] = "x"
+    assert any(
+        f["category"] == "patch_notes" and "extra" in f["detail"]
+        for f in lint_report(pack, bad_extra, is_patch=True)
+    )
+
+    # 4) Markdown & API payload include patch_notes when present
+    md_patched = render_report_markdown(pack, patched)
+    assert "## 修补记录" in md_patched
+    assert "P1.volume_trades" in md_patched
+    md_empty = render_report_markdown(pack, empty_pn)
+    assert "## 修补记录" not in md_empty
+
+    api_patched = build_api_report_payload(
+        {
+            "version": 2,
+            "status": "passed",
+            "mode": "full",
+            "updated_at": t0 + 6 * HOUR,
+            "pack": pack,
+            "report": patched,
+            "audit": {"verdict": "pass", "faults": [], "summary": "ok"},
+            "markdown": md_patched,
+        }
+    )
+    assert api_patched is not None
+    assert api_patched["patch_notes"] == patched["patch_notes"]
+
+    api_old = build_api_report_payload(
+        {
+            "version": 1,
+            "status": "passed",
+            "mode": "full",
+            "updated_at": t0 + 6 * HOUR,
+            "pack": pack,
+            "report": old_report,
+            "audit": {"verdict": "pass", "faults": [], "summary": "ok"},
+            "markdown": "",
+        }
+    )
+    assert api_old is not None
+    assert api_old["patch_notes"] == []
+
+    # 5) advisor_backfill.py --patch flag & SQL/cmd/prompt passthrough
+    spec = importlib.util.spec_from_file_location("advisor_backfill_p", BACKFILL_PATH)
+    assert spec is not None and spec.loader is not None
+    bf = importlib.util.module_from_spec(spec)
+    sys.modules["advisor_backfill_p"] = bf
+    spec.loader.exec_module(bf)
+
+    assert bf.DEFAULT_PATCH_PROMPT_VERSION == REPORT_PROMPT_VERSION
+    bf_args = bf.arguments(["--patch"])
+    assert bf_args.patch is True
+    bf_default = bf.arguments([])
+    assert bf_default.patch is False
+
+    cmd_patch = bf.build_export_cmd(
+        ["python", "-m", "backend.library.cycle_reports"],
+        [101, 102],
+        pending_only=False,
+        patch=True,
+    )
+    assert "--patch" in cmd_patch
+    assert "--pending-only" not in cmd_patch
+    cmd_plain = bf.build_export_cmd(
+        ["python", "-m", "backend.library.cycle_reports"],
+        [101],
+        pending_only=True,
+        patch=False,
+    )
+    assert "--patch" not in cmd_plain
+    assert "--pending-only" in cmd_plain
+
+    patch_sql = bf.build_backlog_sql(patch=True)
+    assert "r.status IN ('passed', 'flagged')" in patch_sql
+    assert f"coalesce(r.prompt_version, '') <> '{REPORT_PROMPT_VERSION}'" in patch_sql
+    assert "patch_state" in patch_sql
+
+    adv_prompt = bf.build_advisor_prompt(["/tmp/101.json"], "/tmp/out", patch=True)
+    assert "Report-patching task" in adv_prompt
+    assert "patch_notes" in adv_prompt
+
+
+async def test_db_patch_mode_non_destructive_lifecycle_and_release_restores_status(
+    rep_db,
+):
+    """DB: --patch keeps old report untouched until pass; release restores status."""
+    conn, symbols = rep_db
+    syms = [f"PTCH{i}{uuid4().hex[:5].upper()}-USDT-SWAP" for i in range(4)]
+    symbols.extend(syms)
+    now = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
+    t0 = datetime(2026, 12, 22, 0, 0, tzinfo=UTC)
+
+    cycles = []
+    for sym in syms:
+        await _write_1m_hours(conn, sym, t0, range(-2, 12), with_liq_book=True)
+        cyc = await _insert_reviewed_cycle(
+            conn, sym, start_at=t0, extreme_at=t0 + 5 * HOUR, end_at=t0 + 10 * HOUR
+        )
+        cycles.append(cyc)
+    c_pass, c_fail, c_v4, c_rel = cycles
+
+    # Seed old v2 passed on c_pass, v2 flagged on c_fail, v4 passed on c_v4,
+    # and v2 passed on c_rel (to test release_report_claims in normal & patch modes)
+    old_pack = await build_cycle_report_pack(conn, c_pass, now=now)
+    old_rep_pass = _valid_report_for_pack(old_pack)
+    old_rep_pass["one_liner"] = "旧版已通过报告，修补完成前必须持续可见。"
+    for ph in old_rep_pass["phases"]:
+        ph.pop("family_signals", None)
+
+    old_rep_fail = _valid_report_for_pack(old_pack)
+    old_rep_fail["one_liner"] = "旧版已告警报告，修补失败时必须原样保留。"
+    for ph in old_rep_fail["phases"]:
+        ph.pop("family_signals", None)
+
+    old_audit_pass = {
+        "stage": "claude_auditor",
+        "verdict": "pass",
+        "faults": [],
+        "summary": "v2 ok",
+    }
+    old_audit_fail = {
+        "stage": "claude_auditor",
+        "verdict": "fail",
+        "faults": [{"category": "other", "location": "P1", "detail": "v2 old fault"}],
+        "summary": "v2 flagged",
+    }
+
+    v4_rep = _valid_report_for_pack(old_pack)
+    for cyc, status, pv, rep, aud, md in (
+        (
+            c_pass,
+            "passed",
+            "cycle-report-v2",
+            old_rep_pass,
+            old_audit_pass,
+            "# old pass",
+        ),
+        (
+            c_fail,
+            "flagged",
+            "cycle-report-v2",
+            old_rep_fail,
+            old_audit_fail,
+            "# old fail",
+        ),
+        (c_v4, "passed", REPORT_PROMPT_VERSION, v4_rep, old_audit_pass, "# v4"),
+        (
+            c_rel,
+            "passed",
+            "cycle-report-v2",
+            old_rep_pass,
+            old_audit_pass,
+            "# old rel",
+        ),
+    ):
+        await conn.execute(
+            """
+            INSERT INTO bn.library_cycle_reports (
+                cycle_id, version, status, mode, pack, report, markdown, audit,
+                writer_model, auditor_model, prompt_version, last_cycle_status,
+                created_at, updated_at
+            ) VALUES (
+                $1, 1, $2, 'full', $3::jsonb, $4::jsonb, $5, $6::jsonb,
+                'old-writer', 'old-auditor', $7, 'complete', $8, $8
+            )
+            """,
+            cyc["id"],
+            status,
+            json.dumps(old_pack),
+            json.dumps(rep, ensure_ascii=False),
+            md,
+            json.dumps(aud, ensure_ascii=False),
+            pv,
+            now - HOUR,
+        )
+
+    # 1) Normal targeted export on c_rel -> status='running' with prior_status
+    #    Then release_report_claims MUST restore status='passed' (not 'pending'!)
+    norm_tasks = await export_report_tasks(
+        conn, 1, cycle_ids=[c_rel["id"]], patch=False, now=now
+    )
+    assert [t["cycle_id"] for t in norm_tasks] == [c_rel["id"]]
+    r_rel_mid = await conn.fetchrow(
+        "SELECT status, audit FROM bn.library_cycle_reports WHERE cycle_id = $1",
+        c_rel["id"],
+    )
+    assert r_rel_mid["status"] == "running"
+    assert json.loads(r_rel_mid["audit"])["prior_status"] == "passed"
+
+    rel_norm = await release_report_claims(
+        conn, [c_rel["id"]], now=now + timedelta(seconds=5)
+    )
+    assert rel_norm == {"released": 1, "cycle_ids": [c_rel["id"]]}
+    r_rel_after = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1",
+        c_rel["id"],
+    )
+    assert r_rel_after["status"] == "passed"
+    assert r_rel_after["claimed_until"] is None
+    assert "prior_status" not in json.loads(r_rel_after["audit"])
+    # Old report stays visible after release!
+    assert build_api_report_payload(dict(r_rel_after)) is not None
+
+    # Set c_rel to v4 so patch backlog focuses on c_pass & c_fail
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports SET prompt_version = $2 WHERE cycle_id = $1",
+        c_rel["id"],
+        REPORT_PROMPT_VERSION,
+    )
+
+    # 2) Patch backlog export picks ONLY c_pass and c_fail (skips c_v4 and c_rel!)
+    patch_tasks = await export_report_tasks(conn, 10, patch=True, now=now)
+    assert {t["cycle_id"] for t in patch_tasks} == {c_pass["id"], c_fail["id"]}
+    for task in patch_tasks:
+        assert task["task_type"] == "report_write"
+        assert task["patch"] is True
+        assert "## 原报告（在此基础上修补）" in task["user_prompt"]
+    by_cid = {t["cycle_id"]: t for t in patch_tasks}
+    assert old_rep_pass["one_liner"] in by_cid[c_pass["id"]]["user_prompt"]
+    assert old_rep_fail["one_liner"] in by_cid[c_fail["id"]]["user_prompt"]
+
+    # While patch is running: old rows MUST remain untouched and visible!
+    for cyc, exp_status, exp_md, exp_ol in (
+        (c_pass, "passed", "# old pass", old_rep_pass["one_liner"]),
+        (c_fail, "flagged", "# old fail", old_rep_fail["one_liner"]),
+    ):
+        row = await conn.fetchrow(
+            "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1",
+            cyc["id"],
+        )
+        assert row["status"] == exp_status
+        assert row["prompt_version"] == "cycle-report-v2"
+        assert row["version"] == 1
+        assert row["markdown"] == exp_md
+        assert json.loads(row["report"])["one_liner"] == exp_ol
+        assert row["claimed_until"] is not None
+        assert json.loads(row["audit"])["patch_state"]["stage"] == "running_write"
+        api_live = build_api_report_payload(dict(row))
+        assert api_live is not None and api_live["one_liner"] == exp_ol
+
+    # 3) Release-claims on patch running row preserves status='passed' & resets stage
+    rel_patch = await release_report_claims(
+        conn, [c_pass["id"]], now=now + timedelta(seconds=10)
+    )
+    assert rel_patch == {"released": 1, "cycle_ids": [c_pass["id"]]}
+    row_p_rel = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1",
+        c_pass["id"],
+    )
+    assert row_p_rel["status"] == "passed"
+    assert row_p_rel["prompt_version"] == "cycle-report-v2"
+    assert row_p_rel["claimed_until"] is None
+    assert json.loads(row_p_rel["audit"])["patch_state"]["stage"] == "pending"
+    api_p_rel = build_api_report_payload(dict(row_p_rel))
+    assert api_p_rel is not None
+    assert api_p_rel["one_liner"] == old_rep_pass["one_liner"]
+
+    # Re-export c_pass via --patch -> succeeds cleanly
+    re_tasks = await export_report_tasks(
+        conn, 1, cycle_ids=[c_pass["id"]], patch=True, now=now + timedelta(seconds=15)
+    )
+    assert [t["cycle_id"] for t in re_tasks] == [c_pass["id"]]
+
+    # 4) c_pass happy path: writer passes lint -> old row untouched until audit pass!
+    ps_pass = json.loads(
+        await conn.fetchval(
+            "SELECT audit::text FROM bn.library_cycle_reports WHERE cycle_id = $1",
+            c_pass["id"],
+        )
+    )["patch_state"]
+    patched_pass = _valid_report_for_pack(ps_pass["pack"])
+    patched_pass["one_liner"] = (
+        f"修补后一句话：{ps_pass['pack']['phases'][0]['start_bj']} 放量上攻。"
+    )
+    patched_pass["patch_notes"] = [
+        {
+            "location": "one_liner",
+            "old": "旧版已通过报告，修补完成前必须持续可见。",
+            "new": patched_pass["one_liner"],
+            "reason": "补充 v2.1 成交与全家族证据",
+        }
+    ]
+    res_pw = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c_pass["id"],
+                "task_type": "report_write",
+                "model": "patch-writer",
+                "response": patched_pass,
+            }
+        ],
+        now=now + timedelta(seconds=20),
+    )
+    assert res_pw["written"] == 1
+    row_p_written = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1",
+        c_pass["id"],
+    )
+    # Still old v2 report live until auditor approves!
+    assert row_p_written["status"] == "passed"
+    assert row_p_written["prompt_version"] == "cycle-report-v2"
+    assert json.loads(row_p_written["report"])["one_liner"] == old_rep_pass["one_liner"]
+    assert json.loads(row_p_written["audit"])["patch_state"]["stage"] == "written"
+
+    # Export patch audit -> contains old report for comparison
+    aud_tasks = await export_report_tasks(
+        conn,
+        2,
+        cycle_ids=[c_pass["id"]],
+        stage="auto",
+        patch=True,
+        now=now + timedelta(seconds=25),
+    )
+    assert len(aud_tasks) == 1
+    assert aud_tasks[0]["task_type"] == "report_audit"
+    assert aud_tasks[0]["patch"] is True
+    assert "## 原报告（修补前，仅用于对照核查）" in aud_tasks[0]["user_prompt"]
+    assert old_rep_pass["one_liner"] in aud_tasks[0]["user_prompt"]
+
+    # Release audit claim -> stays 'passed', patch_state reverts to 'written'
+    await release_report_claims(conn, [c_pass["id"]], now=now + timedelta(seconds=26))
+    assert (
+        json.loads(
+            await conn.fetchval(
+                "SELECT audit::text FROM bn.library_cycle_reports WHERE cycle_id = $1",
+                c_pass["id"],
+            )
+        )["patch_state"]["stage"]
+        == "written"
+    )
+    aud_tasks2 = await export_report_tasks(
+        conn,
+        2,
+        cycle_ids=[c_pass["id"]],
+        stage="audit",
+        patch=True,
+        now=now + timedelta(seconds=27),
+    )
+    assert len(aud_tasks2) == 1
+
+    # Auditor passes -> promotes patched report to v4!
+    res_pa = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c_pass["id"],
+                "task_type": "report_audit",
+                "model": "patch-auditor",
+                "response": {"verdict": "pass", "faults": [], "summary": "patch ok"},
+            }
+        ],
+        now=now + timedelta(seconds=30),
+    )
+    assert res_pa["passed"] == 1
+    row_p_done = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1",
+        c_pass["id"],
+    )
+    assert row_p_done["status"] == "passed"
+    assert row_p_done["prompt_version"] == REPORT_PROMPT_VERSION
+    assert row_p_done["version"] == 2
+    assert row_p_done["writer_model"] == "patch-writer"
+    assert row_p_done["auditor_model"] == "patch-auditor"
+    assert "## 修补记录" in row_p_done["markdown"]
+    assert "patch_state" not in json.loads(row_p_done["audit"])
+    api_promoted = build_api_report_payload(dict(row_p_done))
+    assert api_promoted is not None
+    assert api_promoted["one_liner"] == patched_pass["one_liner"]
+    assert api_promoted["patch_notes"] == patched_pass["patch_notes"]
+
+    # 5) c_fail fail/flag path: fails lint twice -> old flagged v2 stays untouched
+    bad_patch = _valid_report_for_pack(old_pack)
+    bad_patch.pop("patch_notes", None)
+    r_f1 = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c_fail["id"],
+                "task_type": "report_write",
+                "model": "patch-writer",
+                "response": bad_patch,
+            }
+        ],
+        now=now + timedelta(seconds=35),
+    )
+    assert r_f1["requeued_rewrite"] == 1
+    # Re-export rewrite for c_fail
+    rw_tasks = await export_report_tasks(
+        conn,
+        2,
+        cycle_ids=[c_fail["id"]],
+        only_incomplete=True,
+        patch=True,
+        now=now + timedelta(seconds=40),
+    )
+    assert len(rw_tasks) == 1
+    assert "上次复核发现的问题" in rw_tasks[0]["user_prompt"]
+    assert "## 原报告（在此基础上修补）" in rw_tasks[0]["user_prompt"]
+
+    r_f2 = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c_fail["id"],
+                "task_type": "report_write",
+                "model": "patch-writer",
+                "response": bad_patch,
+            }
+        ],
+        now=now + timedelta(seconds=45),
+    )
+    assert r_f2["flagged"] == 1
+
+    row_f_after = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1",
+        c_fail["id"],
+    )
+    # Old flagged v2 report is 100% preserved!
+    assert row_f_after["status"] == "flagged"
+    assert row_f_after["prompt_version"] == "cycle-report-v2"
+    assert row_f_after["version"] == 1
+    assert row_f_after["markdown"] == "# old fail"
+    assert json.loads(row_f_after["report"])["one_liner"] == old_rep_fail["one_liner"]
+    aud_f = json.loads(row_f_after["audit"])
+    assert aud_f["faults"] == old_audit_fail["faults"]
+    assert aud_f["patch_state"]["stage"] == "flagged"
+    assert len(aud_f["patch_history"]) == 1
+    assert aud_f["patch_history"][0]["outcome"] == "flagged_lint"
+
+    # Patch backlog is now empty (c_pass is v4, c_fail is terminal flagged for v4)
+    empty_patch = await export_report_tasks(
+        conn, 10, patch=True, now=now + timedelta(seconds=50)
+    )
+    assert empty_patch == []
+    diag = await diagnose_unexported_cycles(
+        conn,
+        [c_pass["id"], c_fail["id"]],
+        only_incomplete=True,
+        patch=True,
+        now=now + timedelta(seconds=50),
+    )
+    diag_map = {d["cycle_id"]: d["reason"] for d in diag}
+    assert diag_map[c_pass["id"]].startswith("already_upgraded")
+    assert diag_map[c_fail["id"]].startswith("patch_terminal")

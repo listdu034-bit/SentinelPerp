@@ -51,6 +51,11 @@ CLAIM_LEASE_DURATION = timedelta(minutes=30)
 MAX_REPORT_ATTEMPTS = 3
 MIN_LIQ_VOL_SHARE_PCT = 1.0
 NEUTRAL_FUNDING_CLAMP_PCT = 0.005
+PATCH_NOTE_KEYS: tuple[str, ...] = ("location", "old", "new", "reason")
+_RESTORABLE_STATUSES: frozenset[str] = frozenset(
+    {"pending", "written", "passed", "flagged", "failed"}
+)
+_MAX_PATCH_HISTORY = 5
 
 RISE_DRIVER_TAGS: frozenset[str] = frozenset(
     {
@@ -127,6 +132,7 @@ REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
         "hypotheses",
         "watch",
         "data_gaps_note",
+        "patch_notes",
     ],
     "properties": {
         "one_liner": {"type": "string"},
@@ -221,6 +227,20 @@ REPORT_WRITER_JSON_SCHEMA: dict[str, Any] = {
         "hypotheses": {"type": "array", "items": {"type": "string"}},
         "watch": {"type": "array", "items": {"type": "string"}},
         "data_gaps_note": {"type": "string"},
+        "patch_notes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["location", "old", "new", "reason"],
+                "properties": {
+                    "location": {"type": "string"},
+                    "old": {"type": "string"},
+                    "new": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+            },
+        },
     },
 }
 
@@ -251,6 +271,7 @@ REPORT_AUDITOR_JSON_SCHEMA: dict[str, Any] = {
                             "tags_mismatch",
                             "volume",
                             "family_signals",
+                            "patch_notes",
                             "user_feedback_unaddressed",
                             "other",
                         ],
@@ -323,7 +344,10 @@ WRITER_SYSTEM_PROMPT = (
     "无信号写「无明显信号」，该阶段未采集写「未采集」；"
     "绝不得把数据包中的 '-'（未采集）写成 0。"
     "若数据包「结构事件」包含新币上线、费率周期切换或触及上下限，"
-    "必须在对应阶段或正文说明。\n\n"
+    "必须在对应阶段或正文说明。\n"
+    "15. 顶层必填 patch_notes 数组：全新撰写的报告输出空数组 []；"
+    "修补模式若修正了原报告与新数据包矛盾的表述，"
+    "须逐条记录 {location, old, new, reason}。\n\n"
     "只返回符合 JSON Schema 的 JSON 对象。"
 )
 
@@ -363,7 +387,12 @@ AUDITOR_SYSTEM_PROMPT = (
     "ratios_3/liquidations/orderbook），标注「无明显信号」的家族是否确实无显著异动，"
     "标注「未采集」的家族是否确实未采集（未把 '-' 误读为 0），"
     "以及是否遗漏数据包「结构事件」中的费率周期切换或触及上下限；"
-    "否则记录 category='family_signals' 故障。\n\n"
+    "否则记录 category='family_signals' 故障。\n"
+    "9. patch_notes（修补模式）：若附带「原报告（修补前）」，须额外核查：\n"
+    "   - 待审报告 patch_notes 中每条修正是否确有数据包数字支撑"
+    "（location/old/new/reason 准确无误），不存在无依据修改或漏记实质修正；\n"
+    "   - 原报告中符合新数据包的正确结论、关键细节与买卖方判断未被无故删减；\n"
+    "   - 否则记录 category='patch_notes' 故障。\n\n"
     "没有实质性错误则 verdict='pass'（faults 为空数组）；"
     "存在任一实质性错误则 verdict='fail' 并在 faults 逐条列出位置和具体问题。\n"
     "只返回符合 JSON Schema 的 JSON 对象。"
@@ -766,6 +795,8 @@ def _lint_tags_against_pack(
 def lint_report(
     pack: Mapping[str, Any],
     report: Any,
+    *,
+    is_patch: bool = False,
 ) -> list[dict[str, str]]:
     """Deterministic free code-lint checks before independent Claude audit."""
     faults: list[dict[str, str]] = []
@@ -1069,8 +1100,73 @@ def lint_report(
         if h:
             text_entries.append((f"hypotheses[{idx}]", str(h)))
 
+    # 4b) patch_notes validation (required in patch mode; validated whenever present)
+    patch_reason_entries: list[tuple[str, str]] = []
+    if is_patch and "patch_notes" not in report:
+        faults.append(
+            {
+                "category": "patch_notes",
+                "location": "patch_notes",
+                "detail": "修补模式缺少必填字段 patch_notes（无修正须输出空数组 []）",
+            }
+        )
+    elif "patch_notes" in report:
+        raw_pnotes = report.get("patch_notes")
+        if not isinstance(raw_pnotes, list):
+            faults.append(
+                {
+                    "category": "patch_notes",
+                    "location": "patch_notes",
+                    "detail": "patch_notes 必须是数组",
+                }
+            )
+        else:
+            for idx, note in enumerate(raw_pnotes):
+                if not isinstance(note, Mapping):
+                    faults.append(
+                        {
+                            "category": "patch_notes",
+                            "location": f"patch_notes[{idx}]",
+                            "detail": "patch_notes 项必须是对象",
+                        }
+                    )
+                    continue
+                extra_pn = sorted(set(note.keys()) - set(PATCH_NOTE_KEYS))
+                if extra_pn:
+                    faults.append(
+                        {
+                            "category": "patch_notes",
+                            "location": f"patch_notes[{idx}]",
+                            "detail": (
+                                f"patch_notes 包含未知字段：{', '.join(extra_pn)}"
+                            ),
+                        }
+                    )
+                for pk in PATCH_NOTE_KEYS:
+                    pval = note.get(pk)
+                    if not isinstance(pval, str) or not pval.strip():
+                        faults.append(
+                            {
+                                "category": "patch_notes",
+                                "location": f"patch_notes[{idx}].{pk}",
+                                "detail": f"patch_notes.{pk} 不能为空",
+                            }
+                        )
+                new_val = note.get("new")
+                if isinstance(new_val, str) and new_val.strip():
+                    text_entries.append((f"patch_notes[{idx}].new", new_val))
+                reason_val = note.get("reason")
+                if isinstance(reason_val, str) and reason_val.strip():
+                    patch_reason_entries.append(
+                        (f"patch_notes[{idx}].reason", reason_val)
+                    )
+
     # Meta-talk forbidden in EVERY report text field (including data_gaps_note)
-    all_meta_entries = [*text_entries, ("data_gaps_note", gaps_note)]
+    all_meta_entries = [
+        *text_entries,
+        *patch_reason_entries,
+        ("data_gaps_note", gaps_note),
+    ]
     for loc, txt in all_meta_entries:
         for meta_phrase in _META_TALK_PHRASES:
             if meta_phrase in txt:
@@ -1079,6 +1175,16 @@ def lint_report(
                         "category": "other",
                         "location": loc,
                         "detail": f"正文不得泄露审稿过程（包含「{meta_phrase}」）",
+                    }
+                )
+    for loc, txt in patch_reason_entries:
+        for phrase, cat in _FORBIDDEN_PHRASES:
+            if phrase in txt:
+                faults.append(
+                    {
+                        "category": cat,
+                        "location": loc,
+                        "detail": f"包含禁用表述「{phrase}」",
                     }
                 )
 
@@ -1260,6 +1366,18 @@ def render_report_markdown(
         for w in watch:
             lines.append(f"- {w}")
 
+    patch_notes = [
+        n for n in (report.get("patch_notes") or ()) if isinstance(n, Mapping)
+    ]
+    if patch_notes:
+        lines.extend(["", "## 修补记录"])
+        for n in patch_notes:
+            loc = str(n.get("location") or "").strip()
+            old_s = str(n.get("old") or "").strip()
+            new_s = str(n.get("new") or "").strip()
+            reason_s = str(n.get("reason") or "").strip()
+            lines.append(f"- **{loc}**：原「{old_s}」→ 现「{new_s}」（{reason_s}）")
+
     return "\n".join(lines) + "\n"
 
 
@@ -1268,9 +1386,33 @@ def build_writer_prompt(
     *,
     prior_faults: Sequence[Mapping[str, Any]] = (),
     user_feedback_note: str | None = None,
+    old_report: Mapping[str, Any] | None = None,
 ) -> str:
-    """Build user prompt for Claude report writer (initial, rewrite, or feedback)."""
+    """Build user prompt for Claude report writer (initial, patch, or rewrite)."""
     sections = [format_pack_for_prompt(pack)]
+    if isinstance(old_report, Mapping):
+        sections.append(
+            "## 原报告（在此基础上修补）\n```json\n"
+            + json.dumps(old_report, ensure_ascii=False, indent=2)
+            + "\n```"
+        )
+        sections.append(
+            "## 修补要求（不是推倒重写，而是在原报告基础上修补）\n"
+            "1. 保留原报告中已被新数据包支持的阶段内容、narrative、"
+            "who_buys/who_sells 与核心结论，不要为了改写而无故换措辞。\n"
+            "2. 为每个阶段补全 family_signals（全部 9 个键），"
+            "并补充原报告未覆盖的数据家族观察：成交笔数与单笔均额"
+            "（trade_count/ats）、窗口累计净买（cum_delta）、OI/成交额比、"
+            "小时振幅与高低点分钟（amp_pct/hi_m/lo_m）、基差均/极值与标指价、"
+            "三组多空比（已采集时含 top_account_ls）、爆仓笔数/强度/偏度、"
+            "盘口前10档与10bps深度/极小深度/OBI/价差均极值、"
+            "以及结构性资金费率事件（费率周期切换/触及上下限/新币上线）。\n"
+            "3. 凡新数据包与原报告相矛盾的表述必须修正，并在顶层 patch_notes "
+            "数组中逐条列出：{location, old, new, reason}"
+            "（无实质矛盾则 patch_notes 输出 []）。\n"
+            "4. 输出完整 v4 JSON Schema（含 volume、每阶段 9 键 "
+            "family_signals 与顶层 patch_notes；阶段边界须与新数据包一致）。"
+        )
     if user_feedback_note:
         wrapped = wrap_user_note(user_feedback_note)
         fb_hdr = (
@@ -1294,6 +1436,7 @@ def build_auditor_prompt(
     report: Mapping[str, Any],
     *,
     user_feedback_note: str | None = None,
+    old_report: Mapping[str, Any] | None = None,
 ) -> str:
     """Build read-only user prompt for independent Claude auditor."""
     sections = [
@@ -1302,6 +1445,16 @@ def build_auditor_prompt(
         + json.dumps(report, ensure_ascii=False, indent=2)
         + "\n```",
     ]
+    if isinstance(old_report, Mapping):
+        sections.append(
+            "## 原报告（修补前，仅用于对照核查）\n"
+            "请额外核查：\n"
+            "1. 待审报告 patch_notes 每条修正是否均有数据包数字支撑，无漏记或瞎改；\n"
+            "2. 原报告中已被新数据包支持的正确判断与结论没有被无故删掉。\n"
+            "```json\n"
+            + json.dumps(old_report, ensure_ascii=False, indent=2)
+            + "\n```"
+        )
     if user_feedback_note:
         note_text = wrap_user_note(user_feedback_note) or sanitize_user_note(
             user_feedback_note
@@ -1355,6 +1508,17 @@ def build_api_report_payload(row: Mapping[str, Any] | None) -> dict[str, Any] | 
         )
 
     tags_raw = report.get("tags") or {}
+    raw_patch_notes = report.get("patch_notes")
+    patch_notes_out = [
+        {
+            "location": str(n.get("location") or ""),
+            "old": str(n.get("old") or ""),
+            "new": str(n.get("new") or ""),
+            "reason": str(n.get("reason") or ""),
+        }
+        for n in (raw_patch_notes if isinstance(raw_patch_notes, list) else ())
+        if isinstance(n, Mapping)
+    ]
     updated_at = row.get("updated_at")
     display_status = (
         status
@@ -1396,6 +1560,7 @@ def build_api_report_payload(row: Mapping[str, Any] | None) -> dict[str, Any] | 
         "hypotheses": list(report.get("hypotheses") or ()),
         "watch": list(report.get("watch") or ()),
         "data_gaps_note": report.get("data_gaps_note") or "",
+        "patch_notes": patch_notes_out,
         "audit_faults": list(audit.get("faults") or ()),
         "audit_summary": audit.get("summary"),
         "markdown": row.get("markdown") or "",
@@ -1532,6 +1697,294 @@ WHERE created_at >= $1::timestamptz - interval '24 hours'
   AND (user_feedback IS NULL OR (user_feedback->>'resolved_at') IS NOT NULL)
 """
 
+ELIGIBLE_PATCH_AUDIT_SQL = """
+SELECT r.*, c.symbol, c.status AS cycle_status,
+       c.start_at, c.extreme_price, c.low_price
+FROM library_cycle_reports r
+JOIN library_cycles c ON c.id = r.cycle_id
+WHERE r.status IN ('passed', 'flagged')
+  AND r.report IS NOT NULL
+  AND c.status = 'complete'
+  AND c.end_at IS NOT NULL
+  AND coalesce(r.last_cycle_status, 'complete') <> 'open'
+  AND coalesce(r.audit->'patch_state'->>'target_prompt_version', '') = $4
+  AND coalesce(r.audit->'patch_state'->>'stage', '') IN (
+      'written', 'running_audit'
+  )
+  AND (r.claimed_until IS NULL OR r.claimed_until <= $1::timestamptz)
+  AND ($2::bigint[] IS NULL OR r.cycle_id = ANY($2::bigint[]))
+ORDER BY r.updated_at ASC, r.id ASC
+LIMIT $3
+"""
+
+ELIGIBLE_PATCH_WRITE_SQL = """
+WITH eligible AS (
+    SELECT
+        c.*,
+        r.id AS report_id,
+        r.version AS report_version,
+        r.status AS report_status,
+        r.pack AS report_pack,
+        r.report AS report_json,
+        r.prompt_version AS report_prompt_version,
+        r.audit AS report_audit,
+        r.user_feedback AS report_user_feedback,
+        (
+            coalesce(r.audit->'patch_state'->>'stage', '') = 'pending_rewrite'
+            AND coalesce(
+                r.audit->'patch_state'->>'target_prompt_version', ''
+            ) = $4
+        ) AS is_patch_rewrite,
+        (c.start_at >= $3::timestamptz) AS is_live_era
+    FROM library_cycles c
+    JOIN library_cycle_reports r ON r.cycle_id = c.id
+    WHERE c.direction = 'up'
+      AND c.status = 'complete'
+      AND c.end_at IS NOT NULL
+      AND coalesce(c.end_reason, '') <> 'unverified'
+      AND EXISTS (
+          SELECT 1 FROM library_cycle_reviews rev
+          WHERE rev.cycle_id = c.id
+            AND rev.applied IS TRUE
+            AND (
+                rev.verdict IN ('keep', 'adjust')
+                OR (
+                    rev.verdict = 'merge_next'
+                    AND (rev.new_bounds->>'end_at') IS NOT NULL
+                )
+            )
+      )
+      AND r.report IS NOT NULL
+      AND r.status IN ('passed', 'flagged')
+      AND coalesce(r.last_cycle_status, 'complete') <> 'open'
+      AND (r.claimed_until IS NULL OR r.claimed_until <= $1::timestamptz)
+      AND (
+          (r.audit->'patch_state'->>'next_at') IS NULL
+          OR (r.audit->'patch_state'->>'next_at')::timestamptz <= $1::timestamptz
+      )
+      AND NOT (
+          coalesce(r.audit->'patch_state'->>'target_prompt_version', '') = $4
+          AND coalesce(r.audit->'patch_state'->>'stage', '') IN (
+              'written', 'running_audit'
+          )
+      )
+      AND (
+          (
+              $2::bigint[] IS NOT NULL
+              AND c.id = ANY($2::bigint[])
+              AND (
+                  $6::boolean IS FALSE
+                  OR (
+                      coalesce(r.prompt_version, '') <> $4
+                      AND NOT (
+                          coalesce(
+                              r.audit->'patch_state'->>'target_prompt_version',
+                              ''
+                          ) = $4
+                          AND coalesce(
+                              r.audit->'patch_state'->>'stage', ''
+                          ) IN ('flagged', 'failed')
+                      )
+                  )
+              )
+          )
+          OR (
+              $2::bigint[] IS NULL
+              AND coalesce(r.prompt_version, '') <> $4
+              AND NOT (
+                  coalesce(
+                      r.audit->'patch_state'->>'target_prompt_version', ''
+                  ) = $4
+                  AND coalesce(
+                      r.audit->'patch_state'->>'stage', ''
+                  ) IN ('flagged', 'failed')
+              )
+          )
+      )
+)
+SELECT *
+FROM eligible
+ORDER BY
+    is_patch_rewrite DESC,
+    is_live_era DESC,
+    trigger_at DESC,
+    id DESC
+LIMIT $5
+"""
+
+
+async def _export_patch_tasks(
+    conn: Any,
+    limit: int,
+    *,
+    target_ids: list[int] | None,
+    stage: str,
+    only_incomplete: bool,
+    now_utc: datetime,
+    lease_until: datetime,
+) -> list[dict[str, Any]]:
+    """Export non-destructive patch write/audit tasks without hiding old reports."""
+    exported: list[dict[str, Any]] = []
+    if stage in ("auto", "audit"):
+        audit_rows = await conn.fetch(
+            ELIGIBLE_PATCH_AUDIT_SQL,
+            now_utc,
+            target_ids,
+            limit,
+            REPORT_PROMPT_VERSION,
+        )
+        for row in audit_rows:
+            existing_audit = dict(_decode_json(row["audit"]) or {})
+            ps = existing_audit.get("patch_state")
+            if not isinstance(ps, Mapping):
+                continue
+            patch_pack = ps.get("pack")
+            draft_report = ps.get("draft_report")
+            old_report = _decode_json(row["report"])
+            if not isinstance(patch_pack, Mapping) or not isinstance(
+                draft_report, Mapping
+            ):
+                continue
+            new_ps = {
+                **dict(ps),
+                "stage": "running_audit",
+                "updated_at": now_utc.isoformat(),
+            }
+            existing_audit["patch_state"] = new_ps
+            await conn.execute(
+                "UPDATE library_cycle_reports "
+                "SET claimed_until = $2, audit = $3::jsonb "
+                "WHERE id = $1",
+                row["id"],
+                lease_until,
+                json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+            )
+            user_fb = _decode_json(row["user_feedback"])
+            fb_note = (
+                str(user_fb.get("note") or "")
+                if isinstance(user_fb, Mapping) and user_fb.get("resolved_at") is None
+                else None
+            )
+            exported.append(
+                {
+                    "task_type": "report_audit",
+                    "model_role": "auditor",
+                    "patch": True,
+                    "cycle_id": int(row["cycle_id"]),
+                    "symbol": str(row["symbol"]),
+                    "system_prompt": AUDITOR_SYSTEM_PROMPT,
+                    "user_prompt": build_auditor_prompt(
+                        patch_pack,
+                        draft_report,
+                        user_feedback_note=fb_note,
+                        old_report=(
+                            old_report if isinstance(old_report, Mapping) else None
+                        ),
+                    ),
+                    "json_schema": REPORT_AUDITOR_JSON_SCHEMA,
+                    "prompt_version": REPORT_PROMPT_VERSION,
+                    "rewrite_count": int(new_ps.get("rewrite_count") or 0),
+                }
+            )
+        if stage == "audit" or exported:
+            return exported
+
+    rows = await conn.fetch(
+        ELIGIBLE_PATCH_WRITE_SQL,
+        now_utc,
+        target_ids,
+        LIVE_HOURLY_START,
+        REPORT_PROMPT_VERSION,
+        limit,
+        bool(only_incomplete),
+    )
+    for row in rows:
+        old_report = _decode_json(row["report_json"])
+        if not isinstance(old_report, Mapping):
+            continue
+        existing_audit = dict(_decode_json(row["report_audit"]) or {})
+        raw_ps = existing_audit.get("patch_state")
+        prev_ps = dict(raw_ps) if isinstance(raw_ps, Mapping) else {}
+        same_target = (
+            str(prev_ps.get("target_prompt_version") or "") == REPORT_PROMPT_VERSION
+        )
+        prev_stage = str(prev_ps.get("stage") or "")
+        is_resume = same_target and prev_stage in (
+            "pending",
+            "pending_rewrite",
+            "running_write",
+        )
+        is_rewrite = is_resume and int(prev_ps.get("rewrite_count") or 0) > 0
+        stored_patch_pack = prev_ps.get("pack") if is_resume else None
+        cycle = dict(row)
+        if (
+            is_resume
+            and isinstance(stored_patch_pack, Mapping)
+            and stored_patch_pack.get("phases")
+        ):
+            pack = dict(stored_patch_pack)
+        else:
+            pack = await build_cycle_report_pack(conn, cycle, now=now_utc)
+        prior_faults = (
+            list(prev_ps.get("last_faults") or ()) if is_rewrite else []
+        )
+        rewrite_count = int(prev_ps.get("rewrite_count") or 0) if is_resume else 0
+        attempts = int(prev_ps.get("attempts") or 0) if is_resume else 0
+        new_ps: dict[str, Any] = {
+            "stage": "running_write",
+            "target_prompt_version": REPORT_PROMPT_VERSION,
+            "pack": pack,
+            "draft_report": None,
+            "writer_model": prev_ps.get("writer_model") if is_resume else None,
+            "auditor_model": prev_ps.get("auditor_model") if is_resume else None,
+            "rewrite_count": rewrite_count,
+            "attempts": attempts,
+            "next_at": None,
+            "last_faults": prior_faults,
+            "last_error": None,
+            "started_at": (
+                prev_ps.get("started_at") if is_resume else now_utc.isoformat()
+            ),
+            "updated_at": now_utc.isoformat(),
+        }
+        existing_audit["patch_state"] = new_ps
+        # Keep status, prompt_version, report, markdown, pack, version untouched!
+        await conn.execute(
+            "UPDATE library_cycle_reports "
+            "SET claimed_until = $2, audit = $3::jsonb "
+            "WHERE id = $1",
+            row["report_id"],
+            lease_until,
+            json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+        )
+        user_fb = _decode_json(row["report_user_feedback"])
+        fb_note = (
+            str(user_fb.get("note") or "")
+            if isinstance(user_fb, Mapping) and user_fb.get("resolved_at") is None
+            else None
+        )
+        exported.append(
+            {
+                "task_type": "report_write",
+                "model_role": "writer",
+                "patch": True,
+                "cycle_id": int(cycle["id"]),
+                "symbol": str(cycle["symbol"]),
+                "mode": pack["mode"],
+                "system_prompt": WRITER_SYSTEM_PROMPT,
+                "user_prompt": build_writer_prompt(
+                    pack,
+                    prior_faults=prior_faults,
+                    user_feedback_note=fb_note,
+                    old_report=old_report,
+                ),
+                "json_schema": REPORT_WRITER_JSON_SCHEMA,
+                "prompt_version": REPORT_PROMPT_VERSION,
+                "rewrite_count": rewrite_count,
+            }
+        )
+    return exported
+
 
 async def export_report_tasks(
     db: Any,
@@ -1540,6 +1993,7 @@ async def export_report_tasks(
     cycle_ids: Sequence[int] | None = None,
     stage: str = "auto",
     only_incomplete: bool = False,
+    patch: bool = False,
     backlog_enabled: bool | None = None,
     daily_cap: int | None = None,
     now: datetime | None = None,
@@ -1567,6 +2021,17 @@ async def export_report_tasks(
     async with _acquire(db) as conn:
         async with conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+
+            if patch:
+                return await _export_patch_tasks(
+                    conn,
+                    limit,
+                    target_ids=target_ids,
+                    stage=stage,
+                    only_incomplete=only_incomplete,
+                    now_utc=now_utc,
+                    lease_until=lease_until,
+                )
 
             if stage in ("auto", "audit"):
                 audit_rows = await conn.fetch(
@@ -1702,6 +2167,18 @@ async def export_report_tasks(
                                 THEN 0
                             ELSE library_cycle_reports.attempts
                         END,
+                        audit = CASE
+                            WHEN library_cycle_reports.status <> 'running' THEN
+                                jsonb_set(
+                                    coalesce(
+                                        library_cycle_reports.audit, '{}'::jsonb
+                                    ),
+                                    '{prior_status}',
+                                    to_jsonb(library_cycle_reports.status),
+                                    true
+                                )
+                            ELSE library_cycle_reports.audit
+                        END,
                         claimed_until = EXCLUDED.claimed_until,
                         last_cycle_extreme_price = EXCLUDED.last_cycle_extreme_price,
                         last_cycle_low_price = EXCLUDED.last_cycle_low_price,
@@ -1757,6 +2234,326 @@ def _resolve_user_feedback_json(
     return json.dumps(updated, ensure_ascii=False, allow_nan=False)
 
 
+def _append_patch_history(
+    audit_dict: dict[str, Any], entry: dict[str, Any]
+) -> list[dict[str, Any]]:
+    raw_hist = audit_dict.get("patch_history")
+    hist = list(raw_hist) if isinstance(raw_hist, list) else []
+    hist.append(entry)
+    return hist[-_MAX_PATCH_HISTORY:]
+
+
+def _prior_status_from_audit(audit_obj: Any) -> str:
+    if isinstance(audit_obj, Mapping):
+        prior = str(audit_obj.get("prior_status") or "")
+        if prior in _RESTORABLE_STATUSES:
+            return prior
+    return "pending"
+
+
+async def _apply_patch_response(
+    conn: Any,
+    row: Mapping[str, Any],
+    item: Mapping[str, Any],
+    *,
+    task_type: str,
+    item_model: str,
+    now_utc: datetime,
+    writer_model: str,
+) -> tuple[str, dict[str, Any]]:
+    """Apply a writer/auditor response for an in-flight non-destructive patch.
+
+    Old report columns (status, prompt_version, report, markdown, pack, version)
+    stay completely untouched until the patched report passes audit.
+    Returns (counter_key, detail_dict).
+    """
+    cycle_id = int(row["cycle_id"])
+    existing_audit = dict(_decode_json(row["audit"]) or {})
+    raw_ps = existing_audit.get("patch_state")
+    ps = dict(raw_ps) if isinstance(raw_ps, Mapping) else {}
+    patch_pack = ps.get("pack")
+    p_rewrite_count = int(ps.get("rewrite_count") or 0)
+    p_attempts = int(ps.get("attempts") or 0)
+    target_pv = str(ps.get("target_prompt_version") or REPORT_PROMPT_VERSION)
+
+    if item.get("response") is None and is_tempfail_response(item):
+        err_msg = str(item.get("error") or "rate_limited")[:300]
+        restore_stage = (
+            "written"
+            if task_type == "report_audit"
+            else ("pending_rewrite" if p_rewrite_count > 0 else "pending")
+        )
+        ps["stage"] = restore_stage
+        ps["updated_at"] = now_utc.isoformat()
+        existing_audit["patch_state"] = ps
+        await conn.execute(
+            "UPDATE library_cycle_reports "
+            "SET claimed_until = NULL, audit = $2::jsonb "
+            "WHERE id = $1",
+            row["id"],
+            json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+        )
+        return "tempfail", {
+            "cycle_id": cycle_id,
+            "action": "patch_tempfail",
+            "stage": restore_stage,
+            "error": err_msg,
+        }
+
+    if item.get("error") and item.get("response") is None:
+        err_msg = str(item["error"])[:300]
+        next_attempts = p_attempts + 1
+        if next_attempts >= MAX_REPORT_ATTEMPTS:
+            existing_audit["patch_history"] = _append_patch_history(
+                existing_audit,
+                {
+                    "at": now_utc.isoformat(),
+                    "target_prompt_version": target_pv,
+                    "outcome": "failed",
+                    "stage": task_type,
+                    "error": err_msg,
+                    "faults": [],
+                    "writer_model": ps.get("writer_model"),
+                    "auditor_model": ps.get("auditor_model"),
+                },
+            )
+            existing_audit["patch_state"] = {
+                "stage": "failed",
+                "target_prompt_version": target_pv,
+                "finished_at": now_utc.isoformat(),
+                "last_error": err_msg,
+            }
+            await conn.execute(
+                "UPDATE library_cycle_reports "
+                "SET claimed_until = NULL, audit = $2::jsonb "
+                "WHERE id = $1",
+                row["id"],
+                json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+            )
+            return "failed", {
+                "cycle_id": cycle_id,
+                "action": "patch_error",
+                "stage": "failed",
+                "error": err_msg,
+            }
+        backoff = timedelta(minutes=2**next_attempts)
+        restore_stage = (
+            "written"
+            if task_type == "report_audit"
+            else ("pending_rewrite" if p_rewrite_count > 0 else "pending")
+        )
+        ps["stage"] = restore_stage
+        ps["attempts"] = next_attempts
+        ps["last_error"] = err_msg
+        ps["next_at"] = (now_utc + backoff).isoformat()
+        ps["updated_at"] = now_utc.isoformat()
+        existing_audit["patch_state"] = ps
+        await conn.execute(
+            "UPDATE library_cycle_reports "
+            "SET claimed_until = NULL, audit = $2::jsonb "
+            "WHERE id = $1",
+            row["id"],
+            json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+        )
+        return "none", {
+            "cycle_id": cycle_id,
+            "action": "patch_error",
+            "stage": restore_stage,
+            "error": err_msg,
+        }
+
+    resp = item.get("response")
+    if task_type == "report_write":
+        lint_faults = lint_report(
+            patch_pack if isinstance(patch_pack, Mapping) else {},
+            resp,
+            is_patch=True,
+        )
+        if lint_faults:
+            if p_rewrite_count < 1:
+                ps["stage"] = "pending_rewrite"
+                ps["rewrite_count"] = 1
+                ps["last_faults"] = lint_faults
+                ps["writer_model"] = item_model
+                ps["next_at"] = None
+                ps["updated_at"] = now_utc.isoformat()
+                existing_audit["patch_state"] = ps
+                await conn.execute(
+                    "UPDATE library_cycle_reports "
+                    "SET claimed_until = NULL, audit = $2::jsonb "
+                    "WHERE id = $1",
+                    row["id"],
+                    json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+                )
+                return "requeued_rewrite", {
+                    "cycle_id": cycle_id,
+                    "action": "patch_requeue_rewrite_lint",
+                    "fault_count": len(lint_faults),
+                }
+            existing_audit["patch_history"] = _append_patch_history(
+                existing_audit,
+                {
+                    "at": now_utc.isoformat(),
+                    "target_prompt_version": target_pv,
+                    "outcome": "flagged_lint",
+                    "writer_model": item_model,
+                    "faults": lint_faults,
+                    "summary": f"代码校验发现 {len(lint_faults)} 处问题",
+                    "draft_report": resp if isinstance(resp, Mapping) else None,
+                },
+            )
+            existing_audit["patch_state"] = {
+                "stage": "flagged",
+                "target_prompt_version": target_pv,
+                "finished_at": now_utc.isoformat(),
+                "fault_count": len(lint_faults),
+            }
+            await conn.execute(
+                "UPDATE library_cycle_reports "
+                "SET claimed_until = NULL, audit = $2::jsonb "
+                "WHERE id = $1",
+                row["id"],
+                json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+            )
+            return "flagged", {
+                "cycle_id": cycle_id,
+                "action": "patch_flagged_lint",
+                "fault_count": len(lint_faults),
+            }
+
+        ps["stage"] = "written"
+        ps["draft_report"] = resp
+        ps["writer_model"] = item_model
+        ps["attempts"] = 0
+        ps["last_faults"] = []
+        ps["last_error"] = None
+        ps["next_at"] = None
+        ps["updated_at"] = now_utc.isoformat()
+        existing_audit["patch_state"] = ps
+        await conn.execute(
+            "UPDATE library_cycle_reports "
+            "SET claimed_until = NULL, audit = $2::jsonb "
+            "WHERE id = $1",
+            row["id"],
+            json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+        )
+        return "written", {"cycle_id": cycle_id, "action": "patch_written"}
+
+    if task_type == "report_audit":
+        if not isinstance(resp, Mapping) or resp.get("verdict") not in (
+            "pass",
+            "fail",
+        ):
+            return "skipped", {
+                "cycle_id": cycle_id,
+                "action": "invalid_audit_payload",
+            }
+        verdict = str(resp["verdict"])
+        faults = list(resp.get("faults") or ())
+        summary = str(resp.get("summary") or "")
+        draft_report = ps.get("draft_report")
+        if verdict == "pass":
+            if not isinstance(patch_pack, Mapping) or not isinstance(
+                draft_report, Mapping
+            ):
+                return "skipped", {
+                    "cycle_id": cycle_id,
+                    "action": "patch_missing_draft",
+                }
+            md = render_report_markdown(patch_pack, draft_report)
+            new_audit: dict[str, Any] = {
+                "stage": "claude_auditor",
+                "verdict": "pass",
+                "faults": [],
+                "summary": summary,
+            }
+            if isinstance(existing_audit.get("patch_history"), list):
+                new_audit["patch_history"] = existing_audit["patch_history"]
+            resolved_fb = _resolve_user_feedback_json(row["user_feedback"], now_utc)
+            new_version = int(row["version"] or 1) + 1
+            await conn.execute(
+                "UPDATE library_cycle_reports "
+                "SET version = $2, status = 'passed', mode = $3, "
+                "    pack = $4::jsonb, report = $5::jsonb, markdown = $6, "
+                "    audit = $7::jsonb, writer_model = $8, auditor_model = $9, "
+                "    prompt_version = $10, attempts = 0, rewrite_count = 0, "
+                "    claimed_until = NULL, "
+                "    user_feedback = coalesce($11::jsonb, user_feedback), "
+                "    updated_at = $12 "
+                "WHERE id = $1",
+                row["id"],
+                new_version,
+                str(patch_pack.get("mode") or row["mode"] or "full"),
+                json.dumps(patch_pack, ensure_ascii=False, allow_nan=False),
+                json.dumps(draft_report, ensure_ascii=False, allow_nan=False),
+                md,
+                json.dumps(new_audit, ensure_ascii=False, allow_nan=False),
+                str(ps.get("writer_model") or writer_model),
+                item_model,
+                target_pv,
+                resolved_fb,
+                now_utc,
+            )
+            return "passed", {"cycle_id": cycle_id, "action": "patch_passed"}
+
+        if p_rewrite_count < 1:
+            ps["stage"] = "pending_rewrite"
+            ps["rewrite_count"] = 1
+            ps["last_faults"] = faults
+            ps["auditor_model"] = item_model
+            ps["next_at"] = None
+            ps["updated_at"] = now_utc.isoformat()
+            existing_audit["patch_state"] = ps
+            await conn.execute(
+                "UPDATE library_cycle_reports "
+                "SET claimed_until = NULL, audit = $2::jsonb "
+                "WHERE id = $1",
+                row["id"],
+                json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+            )
+            return "requeued_rewrite", {
+                "cycle_id": cycle_id,
+                "action": "patch_requeue_rewrite_audit",
+                "fault_count": len(faults),
+            }
+
+        existing_audit["patch_history"] = _append_patch_history(
+            existing_audit,
+            {
+                "at": now_utc.isoformat(),
+                "target_prompt_version": target_pv,
+                "outcome": "flagged_audit",
+                "writer_model": ps.get("writer_model"),
+                "auditor_model": item_model,
+                "faults": faults,
+                "summary": summary,
+                "draft_report": (
+                    draft_report if isinstance(draft_report, Mapping) else None
+                ),
+            },
+        )
+        existing_audit["patch_state"] = {
+            "stage": "flagged",
+            "target_prompt_version": target_pv,
+            "finished_at": now_utc.isoformat(),
+            "fault_count": len(faults),
+        }
+        await conn.execute(
+            "UPDATE library_cycle_reports "
+            "SET claimed_until = NULL, audit = $2::jsonb "
+            "WHERE id = $1",
+            row["id"],
+            json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+        )
+        return "flagged", {
+            "cycle_id": cycle_id,
+            "action": "patch_flagged_audit",
+            "fault_count": len(faults),
+        }
+
+    return "skipped", {"cycle_id": cycle_id, "action": "patch_unknown_task"}
+
+
 async def apply_report_responses(
     db: Any,
     items: Sequence[Mapping[str, Any]],
@@ -1800,21 +2597,85 @@ async def apply_report_responses(
                     continue
 
                 pack = _decode_json(row["pack"])
+                existing_audit = _decode_json(row["audit"])
+                ps_obj = (
+                    existing_audit.get("patch_state")
+                    if isinstance(existing_audit, Mapping)
+                    else None
+                )
+                ps_stage = (
+                    str(ps_obj.get("stage") or "")
+                    if isinstance(ps_obj, Mapping)
+                    else ""
+                )
+                is_active_patch = row["status"] in ("passed", "flagged") and (
+                    ps_stage in ("running_write", "running_audit")
+                    or (
+                        bool(item.get("patch"))
+                        and isinstance(ps_obj, Mapping)
+                        and ps_stage in ("pending", "pending_rewrite", "written")
+                    )
+                )
+                if is_active_patch:
+                    counter, detail = await _apply_patch_response(
+                        conn,
+                        row,
+                        item,
+                        task_type=task_type,
+                        item_model=item_model,
+                        now_utc=now_utc,
+                        writer_model=writer_model,
+                    )
+                    if counter == "written":
+                        written += 1
+                    elif counter == "passed":
+                        passed += 1
+                    elif counter == "flagged":
+                        flagged += 1
+                    elif counter == "requeued_rewrite":
+                        requeued_rewrite += 1
+                    elif counter == "tempfail":
+                        tempfail += 1
+                    elif counter == "failed":
+                        failed += 1
+                    elif counter == "skipped":
+                        skipped += 1
+                    details.append(detail)
+                    continue
+
                 rewrite_count = int(row["rewrite_count"] or 0)
                 attempts = int(row["attempts"] or 0)
 
                 if item.get("response") is None and is_tempfail_response(item):
                     err_msg = str(item.get("error") or "rate_limited")[:300]
                     restore_status = (
-                        "written" if task_type == "report_audit" else "pending"
+                        "written"
+                        if task_type == "report_audit"
+                        else _prior_status_from_audit(existing_audit)
+                    )
+                    cleaned_audit = (
+                        {
+                            k: v
+                            for k, v in existing_audit.items()
+                            if k != "prior_status"
+                        }
+                        if isinstance(existing_audit, Mapping)
+                        else None
                     )
                     await conn.execute(
                         "UPDATE library_cycle_reports "
                         "SET status = $2, claimed_until = NULL, "
-                        "    next_at = $3, updated_at = $3 "
+                        "    audit = $3::jsonb, next_at = $4, updated_at = $4 "
                         "WHERE id = $1",
                         row["id"],
                         restore_status,
+                        (
+                            json.dumps(
+                                cleaned_audit, ensure_ascii=False, allow_nan=False
+                            )
+                            if cleaned_audit is not None
+                            else None
+                        ),
                         now_utc,
                     )
                     tempfail += 1
@@ -2121,32 +2982,83 @@ async def release_report_claims(
     *,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Release running/claimed report rows back to pending (or written) safely.
+    """Release running/claimed report rows, restoring their prior status safely.
 
-    Leaves attempts, rewrite_count, pack, and audit untouched.
+    For normal running rows, restores prior_status saved in audit (fallback
+    'pending') so passed/flagged reports are never hidden by a claim release.
+    For in-flight patch rows, keeps status untouched and resets patch_state.stage.
+    Leaves attempts, rewrite_count, pack, and audit findings untouched.
     """
     now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
     target_ids = [int(cid) for cid in cycle_ids] if cycle_ids else None
+    released: list[int] = []
     async with _acquire(db) as conn:
         async with conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
             rows = await conn.fetch(
                 """
-                UPDATE library_cycle_reports
-                SET status = CASE
-                        WHEN status = 'running' THEN 'pending'
-                        ELSE status
-                    END,
-                    claimed_until = NULL,
-                    updated_at = $2
+                SELECT id, cycle_id, status, audit
+                FROM library_cycle_reports
                 WHERE ($1::bigint[] IS NULL OR cycle_id = ANY($1::bigint[]))
                   AND (status = 'running' OR claimed_until IS NOT NULL)
-                RETURNING cycle_id, status
+                FOR UPDATE
                 """,
                 target_ids,
-                now_utc,
             )
-    released = [int(r["cycle_id"]) for r in rows]
+            for row in rows:
+                cur_status = str(row["status"])
+                raw_audit = _decode_json(row["audit"])
+                audit_dict = (
+                    dict(raw_audit) if isinstance(raw_audit, Mapping) else None
+                )
+                audit_changed = False
+                new_status = cur_status
+                if cur_status == "running":
+                    new_status = _prior_status_from_audit(audit_dict)
+                    if audit_dict is not None and "prior_status" in audit_dict:
+                        audit_dict.pop("prior_status", None)
+                        audit_changed = True
+                if audit_dict is not None and isinstance(
+                    audit_dict.get("patch_state"), Mapping
+                ):
+                    ps = dict(audit_dict["patch_state"])
+                    p_stage = str(ps.get("stage") or "")
+                    if p_stage == "running_write":
+                        ps["stage"] = (
+                            "pending_rewrite"
+                            if int(ps.get("rewrite_count") or 0) > 0
+                            else "pending"
+                        )
+                        ps["updated_at"] = now_utc.isoformat()
+                        audit_dict["patch_state"] = ps
+                        audit_changed = True
+                    elif p_stage == "running_audit":
+                        ps["stage"] = "written"
+                        ps["updated_at"] = now_utc.isoformat()
+                        audit_dict["patch_state"] = ps
+                        audit_changed = True
+
+                if audit_changed:
+                    await conn.execute(
+                        "UPDATE library_cycle_reports "
+                        "SET status = $2, claimed_until = NULL, "
+                        "    audit = $3::jsonb, updated_at = $4 "
+                        "WHERE id = $1",
+                        row["id"],
+                        new_status,
+                        json.dumps(audit_dict, ensure_ascii=False, allow_nan=False),
+                        now_utc,
+                    )
+                else:
+                    await conn.execute(
+                        "UPDATE library_cycle_reports "
+                        "SET status = $2, claimed_until = NULL, updated_at = $3 "
+                        "WHERE id = $1",
+                        row["id"],
+                        new_status,
+                        now_utc,
+                    )
+                released.append(int(row["cycle_id"]))
     return {
         "released": len(released),
         "cycle_ids": released,
@@ -2158,6 +3070,7 @@ async def diagnose_unexported_cycles(
     cycle_ids: Sequence[int],
     *,
     only_incomplete: bool = False,
+    patch: bool = False,
     now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Explain why targeted cycle IDs were not exported (for stderr logging)."""
@@ -2187,6 +3100,10 @@ async def diagnose_unexported_cycles(
                       )
                 ) AS is_reviewed,
                 r.status AS report_status,
+                r.report IS NOT NULL AS has_report,
+                r.prompt_version AS report_prompt_version,
+                r.audit->'patch_state'->>'stage' AS patch_stage,
+                r.audit->'patch_state'->>'target_prompt_version' AS patch_target,
                 r.attempts,
                 r.claimed_until,
                 r.next_at,
@@ -2212,6 +3129,22 @@ async def diagnose_unexported_cycles(
         elif r["claimed_until"] is not None and r["claimed_until"] > now_utc:
             until_s = r["claimed_until"].astimezone(timezone.utc).isoformat()
             reason = f"claimed(status={r['report_status']},until={until_s})"
+        elif patch:
+            if not r["has_report"] or r["report_status"] not in ("passed", "flagged"):
+                reason = f"not_patchable(status={r['report_status']})"
+            elif (
+                only_incomplete
+                and (r["report_prompt_version"] or "") == REPORT_PROMPT_VERSION
+            ):
+                reason = f"already_upgraded(prompt_version={REPORT_PROMPT_VERSION})"
+            elif (
+                only_incomplete
+                and (r["patch_target"] or "") == REPORT_PROMPT_VERSION
+                and (r["patch_stage"] or "") in ("flagged", "failed")
+            ):
+                reason = f"patch_terminal(stage={r['patch_stage']})"
+            else:
+                reason = f"skipped_patch(stage={r['patch_stage']})"
         elif r["report_status"] == "failed":
             reason = f"attempts_exhausted(attempts={r['attempts']})"
         elif (
@@ -2284,6 +3217,14 @@ def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="with --cycle-ids, skip cycles already in passed/flagged status",
     )
     parser.add_argument(
+        "--patch",
+        action="store_true",
+        help=(
+            "patch existing passed/flagged reports with v2.1 pack without "
+            "replacing the old report until the patched version passes audit"
+        ),
+    )
+    parser.add_argument(
         "--apply-responses",
         action="store_true",
         help="read JSONL writer/auditor responses from stdin, lint, and apply",
@@ -2320,13 +3261,17 @@ async def main(argv: Sequence[str] | None = None) -> int:
                 cycle_ids=target_ids,
                 stage=args.stage,
                 only_incomplete=args.pending_only,
+                patch=args.patch,
             )
             exported_ids = {int(t["cycle_id"]) for t in tasks}
             if target_ids:
                 missing_ids = [cid for cid in target_ids if cid not in exported_ids]
                 if missing_ids:
                     reasons = await diagnose_unexported_cycles(
-                        pool, missing_ids, only_incomplete=args.pending_only
+                        pool,
+                        missing_ids,
+                        only_incomplete=args.pending_only,
+                        patch=args.patch,
                     )
                     summary = ", ".join(
                         f"{d['cycle_id']}={d['reason']}" for d in reasons
