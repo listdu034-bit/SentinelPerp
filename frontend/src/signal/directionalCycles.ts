@@ -362,6 +362,13 @@ export interface DeepReportAuditFault {
   detail: string;
 }
 
+export interface DeepReportPatchNote {
+  location: string;
+  old: string;
+  new: string;
+  reason: string;
+}
+
 export interface DeepReportTags {
   rise_driver: string[];
   top_signal: string[];
@@ -389,6 +396,7 @@ export interface DeepReport {
   hypotheses: string[];
   watch: string[];
   data_gaps_note: string;
+  patch_notes?: DeepReportPatchNote[];
   audit_faults: DeepReportAuditFault[];
   audit_summary?: string | null;
   markdown?: string;

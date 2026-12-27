@@ -1055,8 +1055,9 @@ it('renders DeepReportView (passed & flagged) and submits report-feedback', asyn
 
   mountDetail();
   await screen.findByText(sampleReport.one_liner);
-  // Old reports without `volume` stay readable and do not render an empty 成交额 block
+  // Old reports without `volume` or `patch_notes` stay readable and hide empty blocks
   expect(screen.queryByRole('heading', { name: '成交额' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: '修补记录' })).toBeNull();
   const table = screen.getByRole('table', { name: '逐段走势' });
   expect(within(table).getByText('P1 放量拉升')).toBeTruthy();
   expect(screen.getByText('主动追买')).toBeTruthy();
@@ -1089,6 +1090,14 @@ it('renders DeepReportView (passed & flagged) and submits report-feedback', asyn
     deep_report: {
       ...sampleReport,
       volume: '起涨前2h中位 4.0M，主升峰值 89.0M，冲顶 28.0M（比值 0.31），属缩量新高。',
+      patch_notes: [
+        {
+          location: 'P1.liquidations',
+          old: '原报告称主升段几乎无爆仓',
+          new: '12-04 10:00 空头爆仓 180k（12 笔）',
+          reason: 'v2.1 小时数据包补齐原始爆仓笔数与强度',
+        },
+      ],
       status: 'flagged',
       feedback_pending: true,
       audit_faults: [
@@ -1103,6 +1112,9 @@ it('renders DeepReportView (passed & flagged) and submits report-feedback', asyn
   ).toBeTruthy();
   expect(screen.getByRole('heading', { name: '成交额' })).toBeTruthy();
   expect(screen.getByText(/属缩量新高/)).toBeTruthy();
+  expect(screen.getByRole('heading', { name: '修补记录' })).toBeTruthy();
+  expect(screen.getByText(/P1\.liquidations/)).toBeTruthy();
+  expect(screen.getByText(/12-04 10:00 空头爆仓 180k/)).toBeTruthy();
   expect(screen.getByText(/持仓下降未结合 delta/)).toBeTruthy();
   expect(screen.getByText('已反馈，等待重写')).toBeTruthy();
 

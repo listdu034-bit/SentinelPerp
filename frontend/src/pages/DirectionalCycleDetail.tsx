@@ -306,6 +306,21 @@ export function DeepReportView({
           </ul>
         </div>
       )}
+
+      {report.patch_notes && report.patch_notes.length > 0 && (
+        <div className="cycle-report-block">
+          <h3>修补记录</h3>
+          <ul className="cycle-report-list">
+            {report.patch_notes.map((note, idx) => (
+              <li key={`${note.location}-${idx}`}>
+                <strong>{note.location}：</strong>
+                <span>原「{note.old}」→ 现「{note.new}」</span>
+                {note.reason && <span>（{note.reason}）</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
