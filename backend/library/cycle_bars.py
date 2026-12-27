@@ -63,6 +63,9 @@ SELECT
     CASE WHEN top_position_ls_status = 'VALID' AND top_position_ls_ratio IS NOT NULL
          THEN top_position_ls_ratio ELSE NULL END
         AS top_position_ls,
+    CASE WHEN top_account_ls_status = 'VALID' AND top_account_ls_ratio IS NOT NULL
+         THEN top_account_ls_ratio ELSE NULL END
+        AS top_account_ls,
     CASE WHEN liq_status IN ('OBSERVED', 'NONE_OBSERVED', 'VALID')
          THEN coalesce(long_liq_usd, 0.0) ELSE NULL END
         AS long_liq_usd,
@@ -107,6 +110,12 @@ SELECT
               AND top_position_ls_ratio IS NOT NULL
         ))[1]
         AS top_position_ls,
+    (array_agg(top_account_ls_ratio ORDER BY time DESC)
+        FILTER (
+            WHERE top_account_ls_status = 'VALID'
+              AND top_account_ls_ratio IS NOT NULL
+        ))[1]
+        AS top_account_ls,
     CASE
         WHEN bool_or(liq_status IN ('OBSERVED', 'NONE_OBSERVED', 'VALID'))
              AND NOT bool_or(liq_status = 'NOT_COLLECTED')
@@ -152,6 +161,8 @@ FROM (
         account_ls_status,
         top_position_ls_ratio,
         top_position_ls_status,
+        top_account_ls_ratio,
+        top_account_ls_status,
         long_liq_usd,
         short_liq_usd,
         liq_status,
@@ -184,6 +195,7 @@ COLUMN_NAMES_1M = (
     "funding_bps",
     "account_ls",
     "top_position_ls",
+    "top_account_ls",
     "long_liq_usd",
     "short_liq_usd",
 )
@@ -201,6 +213,7 @@ COLUMN_NAMES = (
     "funding_bps",
     "account_ls",
     "top_position_ls",
+    "top_account_ls",
     "long_liq_usd",
     "short_liq_usd",
     "is_final",
@@ -314,6 +327,7 @@ def _pack_bars_1m(rows: list[Any]) -> dict[str, list[Any]]:
     fund_col = cols["funding_bps"]
     acc_col = cols["account_ls"]
     top_col = cols["top_position_ls"]
+    tacc_col = cols["top_account_ls"]
     lliq_col = cols["long_liq_usd"]
     sliq_col = cols["short_liq_usd"]
 
@@ -328,6 +342,7 @@ def _pack_bars_1m(rows: list[Any]) -> dict[str, list[Any]]:
         fund_col.append(_round_dec(row["funding_bps"]))
         acc_col.append(_round_dec(row["account_ls"]))
         top_col.append(_round_dec(row["top_position_ls"]))
+        tacc_col.append(_round_dec(row.get("top_account_ls")))
         lliq_col.append(round_usd(row["long_liq_usd"]))
         sliq_col.append(round_usd(row["short_liq_usd"]))
     return cols
@@ -347,6 +362,7 @@ def _pack_bars(rows: list[Any]) -> dict[str, list[Any]]:
     fund_col = cols["funding_bps"]
     acc_col = cols["account_ls"]
     top_col = cols["top_position_ls"]
+    tacc_col = cols["top_account_ls"]
     lliq_col = cols["long_liq_usd"]
     sliq_col = cols["short_liq_usd"]
     fin_col = cols["is_final"]
@@ -364,6 +380,7 @@ def _pack_bars(rows: list[Any]) -> dict[str, list[Any]]:
         fund_col.append(_finite_float(row["funding_bps"]))
         acc_col.append(_finite_float(row["account_ls"]))
         top_col.append(_finite_float(row["top_position_ls"]))
+        tacc_col.append(_finite_float(row.get("top_account_ls")))
         lliq_col.append(_finite_float(row["long_liq_usd"]))
         sliq_col.append(_finite_float(row["short_liq_usd"]))
         fin_col.append(bool(row["is_final"]))

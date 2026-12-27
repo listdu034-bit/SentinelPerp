@@ -947,6 +947,12 @@ async def test_collection_modes_candles_only_switch_resume_klines_and_query_fail
         collector._symbol_map = {
             w.binance_symbol: w.symbol for w in collector._symbol_windows
         }
+        # Pin both coins in the hot lane so ratio polling exercises candles_only
+        # exclusion even on hot coins at both 05:05 and 05:10 slots.
+        collector.ratio_collector._hot_symbols_provider = lambda: (
+            "BTC-USDT-SWAP",
+            "ETH-USDT-SWAP",
+        )
 
         def _kline(sym: str, minute: datetime):
             t_ms = int(minute.timestamp() * 1000)

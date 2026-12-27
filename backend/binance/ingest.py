@@ -125,7 +125,11 @@ class Book1mRow:
     asks: list[list[str]]
 
 
-RATIO_METRICS: tuple[str, ...] = ("global_account", "top_position")
+RATIO_METRICS: tuple[str, ...] = (
+    "global_account",
+    "top_position",
+    "top_account",
+)
 
 StreamRow = (
     Kline1mRow

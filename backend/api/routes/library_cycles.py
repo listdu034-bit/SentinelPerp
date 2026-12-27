@@ -151,7 +151,8 @@ LEFT JOIN LATERAL (
 SERIES = """
 SELECT hour, open, high, low, close, volume_usd, oi_usd,
        funding_avg * 10000 AS funding_bps,
-       account_ls_last, top_position_ls_last, long_liq_usd, short_liq_usd
+       account_ls_last, top_position_ls_last, top_account_ls_last,
+       long_liq_usd, short_liq_usd
 FROM feature_hourly
 WHERE symbol=$1 AND hour BETWEEN $2 AND $3 ORDER BY hour
 """

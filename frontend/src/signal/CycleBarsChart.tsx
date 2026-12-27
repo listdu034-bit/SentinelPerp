@@ -38,6 +38,8 @@ const UP_COLOR = '#34b798';
 const DOWN_COLOR = '#ef7a78';
 const CYAN_COLOR = '#59a8ee';
 const VIOLET_COLOR = '#aa91ee';
+const AMBER_COLOR = '#e4bd70';
+const TOP_ACCOUNT_LIVE_START_SEC = Date.UTC(2026, 11, 27, 9, 0, 0) / 1000;
 
 const PHASE_COLORS: Record<Phase, string> = {
   pre: '#8393aa',
@@ -155,6 +157,7 @@ function buildFallbackBars(cycle: CycleDetail): CycleBarsResponse | null {
     funding_bps: [],
     account_ls: [],
     top_position_ls: [],
+    top_account_ls: [],
     long_liq_usd: [],
     short_liq_usd: [],
   };
@@ -171,6 +174,7 @@ function buildFallbackBars(cycle: CycleDetail): CycleBarsResponse | null {
     bars.funding_bps.push(row.funding_bps);
     bars.account_ls.push(row.account_ls_last);
     bars.top_position_ls.push(row.top_position_ls_last);
+    bars.top_account_ls?.push(row.top_account_ls_last ?? null);
     bars.long_liq_usd.push(row.long_liq_usd);
     bars.short_liq_usd.push(row.short_liq_usd);
   }
@@ -215,6 +219,7 @@ interface ChartBundle {
   funding: ISeriesApi<'Histogram'>;
   accountLs: ISeriesApi<'Line'>;
   topLs: ISeriesApi<'Line'>;
+  topAccountLs: ISeriesApi<'Line'>;
   longLiq: ISeriesApi<'Histogram'>;
   shortLiq: ISeriesApi<'Histogram'>;
 }
@@ -400,6 +405,13 @@ export default function CycleBarsChart({ cycle }: { cycle: CycleDetail }) {
       lastValueVisible: false,
       priceLineVisible: false,
     });
+    const topAccountLs = lsChart.addLineSeries({
+      color: AMBER_COLOR,
+      lineWidth: 2,
+      priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+      lastValueVisible: false,
+      priceLineVisible: false,
+    });
 
     const longLiq = liqChart.addHistogramSeries({
       color: DOWN_COLOR,
@@ -425,6 +437,7 @@ export default function CycleBarsChart({ cycle }: { cycle: CycleDetail }) {
       funding,
       accountLs,
       topLs,
+      topAccountLs,
       longLiq,
       shortLiq,
     };
@@ -455,7 +468,14 @@ export default function CycleBarsChart({ cycle }: { cycle: CycleDetail }) {
       if (paneIdx === 0) return cur.c[barIdx] ?? 0;
       if (paneIdx === 1) return cur.oi_usd[barIdx] ?? 0;
       if (paneIdx === 2) return cur.funding_bps[barIdx] ?? 0;
-      if (paneIdx === 3) return cur.account_ls[barIdx] ?? cur.top_position_ls[barIdx] ?? 0;
+      if (paneIdx === 3) {
+        return (
+          cur.account_ls[barIdx]
+          ?? cur.top_position_ls[barIdx]
+          ?? cur.top_account_ls?.[barIdx]
+          ?? 0
+        );
+      }
       return cur.long_liq_usd[barIdx] ?? -(cur.short_liq_usd[barIdx] ?? 0);
     };
 
@@ -533,6 +553,7 @@ export default function CycleBarsChart({ cycle }: { cycle: CycleDetail }) {
       bundle.funding.setData([]);
       bundle.accountLs.setData([]);
       bundle.topLs.setData([]);
+      bundle.topAccountLs.setData([]);
       bundle.longLiq.setData([]);
       bundle.shortLiq.setData([]);
       return;
@@ -546,6 +567,7 @@ export default function CycleBarsChart({ cycle }: { cycle: CycleDetail }) {
     const fundingData: (HistogramData<Time> | WhitespaceData<Time>)[] = new Array(n);
     const accountData: (LineData<Time> | WhitespaceData<Time>)[] = new Array(n);
     const topData: (LineData<Time> | WhitespaceData<Time>)[] = new Array(n);
+    const topAccountData: (LineData<Time> | WhitespaceData<Time>)[] = new Array(n);
     const longLiqData: (HistogramData<Time> | WhitespaceData<Time>)[] = new Array(n);
     const shortLiqData: (HistogramData<Time> | WhitespaceData<Time>)[] = new Array(n);
 
@@ -588,6 +610,9 @@ export default function CycleBarsChart({ cycle }: { cycle: CycleDetail }) {
       const topVal = bars.top_position_ls[i];
       topData[i] = isFiniteNumber(topVal) ? { time, value: topVal } : { time };
 
+      const topAccVal = bars.top_account_ls?.[i];
+      topAccountData[i] = isFiniteNumber(topAccVal) ? { time, value: topAccVal } : { time };
+
       const lliq = bars.long_liq_usd[i];
       longLiqData[i] = isFiniteNumber(lliq)
         ? { time, value: lliq, color: DOWN_COLOR }
@@ -606,6 +631,7 @@ export default function CycleBarsChart({ cycle }: { cycle: CycleDetail }) {
     bundle.funding.setData(fundingData);
     bundle.accountLs.setData(accountData);
     bundle.topLs.setData(topData);
+    bundle.topAccountLs.setData(topAccountData);
     bundle.longLiq.setData(longLiqData);
     bundle.shortLiq.setData(shortLiqData);
 
@@ -668,6 +694,11 @@ export default function CycleBarsChart({ cycle }: { cycle: CycleDetail }) {
     return (
       bars.long_liq_usd.some(isFiniteNumber) || bars.short_liq_usd.some(isFiniteNumber)
     );
+  }, [bars]);
+
+  const hasTopAccountLs = useMemo(() => {
+    if (!bars || !bars.top_account_ls?.length) return false;
+    return bars.top_account_ls.some(isFiniteNumber);
   }, [bars]);
 
   const showPreLiveLiqNote = Boolean(
@@ -736,6 +767,13 @@ export default function CycleBarsChart({ cycle }: { cycle: CycleDetail }) {
           <span>散户多空比 {number(bars.account_ls[activeIdx], 2)}</span>
           <span>大户持仓比 {number(bars.top_position_ls[activeIdx], 2)}</span>
           <span>
+            大户账户多空比 {isFiniteNumber(bars.top_account_ls?.[activeIdx])
+              ? number(bars.top_account_ls?.[activeIdx], 2)
+              : (!hasTopAccountLs || bars.t[activeIdx] < TOP_ACCOUNT_LIVE_START_SEC)
+                ? '未采集'
+                : '—'}
+          </span>
+          <span>
             强平 多 {moneyFmt(bars.long_liq_usd[activeIdx])} / 空 {moneyFmt(bars.short_liq_usd[activeIdx])}
           </span>
         </div>
@@ -788,10 +826,12 @@ export default function CycleBarsChart({ cycle }: { cycle: CycleDetail }) {
 
         <div className="cycle-bars-pane">
           <div className="cycle-bars-pane-head">
-            <span>散户多空比 / 大户持仓比</span>
+            <span>散户多空比 / 大户持仓比 / 大户账户多空比</span>
             <span className="cycle-bars-marks-key">
               <i style={{ background: CYAN_COLOR }} />散户多空比
               <i style={{ background: VIOLET_COLOR }} />大户持仓比
+              <i style={{ background: AMBER_COLOR }} />大户账户多空比
+              {!hasTopAccountLs && <span className="cycle-bars-pane-note">未采集</span>}
             </span>
           </div>
           <div
@@ -799,7 +839,7 @@ export default function CycleBarsChart({ cycle }: { cycle: CycleDetail }) {
             className="cycle-bars-canvas"
             style={{ height: SUB_HEIGHT }}
             role="img"
-            aria-label="散户多空比与大户持仓比"
+            aria-label="散户多空比、大户持仓比与大户账户多空比"
           />
         </div>
 

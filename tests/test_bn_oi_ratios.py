@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import zlib
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -18,6 +17,7 @@ import pytest
 
 from backend.binance import oi_ratios as oi_mod
 from backend.binance.ingest import (
+    RATIO_METRICS,
     OpenInterestRow,
     Ratio5mRow,
     parse_open_interest,
@@ -25,6 +25,9 @@ from backend.binance.ingest import (
 )
 from backend.binance.main import BinanceCollector
 from backend.binance.oi_ratios import (
+    HOT_LANE_LIMIT,
+    HOT_LANE_REFRESH_SECONDS,
+    RATIO_CONCURRENCY,
     RATIO_HARD_STOP_SECONDS,
     RATIO_MAX_LIMIT,
     RATIO_MAX_REQUESTS,
@@ -32,6 +35,7 @@ from backend.binance.oi_ratios import (
     OpenInterestCollector,
     Ratio5mCollector,
     floor_5m,
+    plan_ratio_slot,
     seconds_until_5m_offset,
 )
 from backend.binance.refill import SymbolWindow
@@ -65,8 +69,13 @@ class _MemWriter:
 
 
 class _RatioPool:
-    def __init__(self, latest: dict[tuple[str, str], datetime] | None = None):
+    def __init__(
+        self,
+        latest: dict[tuple[str, str], datetime] | None = None,
+        hot_symbols: list[str] | None = None,
+    ):
         self.latest = dict(latest or {})
+        self.hot_symbols = list(hot_symbols or [])
         self.queries: list[tuple[str, tuple[Any, ...]]] = []
 
     @asynccontextmanager
@@ -76,6 +85,8 @@ class _RatioPool:
         class _Conn:
             async def fetch(self, sql: str, *args: Any):
                 pool.queries.append((sql, args))
+                if "bn.shadow_signal_events" in sql:
+                    return [{"symbol": sym} for sym in pool.hot_symbols]
                 symbols, metrics, since = args
                 return [
                     {
@@ -155,6 +166,11 @@ async def test_ccxt_open_interest_no_retry_and_data_endpoints():
         with pytest.raises(ccxt.BaseError):
             await data.top_long_short_position_ratio("BTCUSDT", limit=12)
         assert "/futures/data/topLongShortPositionRatio" in calls[-1]
+
+        outcomes.append(json_response(200, []))
+        assert await data.top_long_short_account_ratio("BTCUSDT", limit=12) == []
+        assert "/futures/data/topLongShortAccountRatio" in calls[-1]
+        assert "period=5m" in calls[-1] and "limit=12" in calls[-1]
 
         # Tripping latch on live latches backfill AND data
         outcomes.append(
@@ -447,17 +463,23 @@ async def test_oi_round_overlap_guard_single_fail_latch_skip_and_age():
         await live.close()
 
 
-async def test_ratio_round_tier_split_cap_950_late_skip_and_db_first_limit(monkeypatch):
-    # 2 fast + 6 slow coins -> every slow coin covered once per two 5m marks
-    fast_wins = [_win("AAA-USDT-SWAP", tier="fast"), _win("BBB-USDT-SWAP", tier="fast")]
-    slow_wins = [_win(f"SLOW{i:02d}-USDT-SWAP", tier="slow") for i in range(6)]
-    all_wins = [*fast_wins, *slow_wins]
+async def test_ratio_round_tier_split_cap_900_late_skip_and_db_first_limit(monkeypatch):
+    assert RATIO_METRICS == ("global_account", "top_position", "top_account")
+    assert RATIO_MAX_REQUESTS == 900
+    assert RATIO_CONCURRENCY == 8
+    assert RATIO_STEADY_LIMIT == 12
+
+    # 2 hot/fast coins + 2 base fast + 8 slow coins
+    hot_wins = [_win("AAA-USDT-SWAP", tier="fast"), _win("BBB-USDT-SWAP", tier="fast")]
+    base_fast = [_win("CCC-USDT-SWAP", tier="fast"), _win("DDD-USDT-SWAP", tier="fast")]
+    slow_wins = [_win(f"SLOW{i:02d}-USDT-SWAP", tier="slow") for i in range(8)]
+    all_wins = [*hot_wins, *base_fast, *slow_wins]
 
     # Seed DB watermark for AAA global_account (20 min ago -> 4 points -> limit=6)
     mark0 = T0
-    mark1 = T0 + timedelta(minutes=5)
     pool = _RatioPool(
-        latest={("AAA-USDT-SWAP", "global_account"): mark0 - timedelta(minutes=20)}
+        latest={("AAA-USDT-SWAP", "global_account"): mark0 - timedelta(minutes=20)},
+        hot_symbols=["AAA-USDT-SWAP", "BBB-USDT-SWAP"],
     )
 
     seen_reqs: list[tuple[str, str, int]] = []
@@ -466,9 +488,14 @@ async def test_ratio_round_tier_split_cap_950_late_skip_and_db_first_limit(monke
 
     async def handler(method: str, url: str, kwargs: dict[str, Any]):
         qs = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
-        metric = (
-            "global_account" if "globalLongShortAccountRatio" in url else "top_position"
-        )
+        if "globalLongShortAccountRatio" in url:
+            metric = "global_account"
+        elif "topLongShortPositionRatio" in url:
+            metric = "top_position"
+        elif "topLongShortAccountRatio" in url:
+            metric = "top_account"
+        else:
+            raise AssertionError(f"Unexpected ratio url: {url}")
         sym = qs["symbol"]
         limit = int(qs["limit"])
         seen_reqs.append((sym, metric, limit))
@@ -527,57 +554,71 @@ async def test_ratio_round_tier_split_cap_950_late_skip_and_db_first_limit(monke
         assert collector.stats["skipped_rounds"] == 1
         assert seen_reqs == []
 
-        # 2) Mark 0 round: all fast first, then parity-0 slow; DB limits applied
+        # 2) Mark 0 round: hot first (deduped from base), then base fast (% 2),
+        # then slow (% 4), all 3 metrics each.
         await collector.poll_round(now=mark0 + timedelta(seconds=185))
-        p0 = (int(mark0.timestamp()) // 300) % 2
+        slot0 = int(mark0.timestamp()) // 300
         expected_slow_0 = [
             w.binance_symbol
-            for w in slow_wins
-            if (zlib.crc32(w.symbol.encode()) % 2) == p0
+            for idx, w in enumerate(sorted(slow_wins, key=lambda w: w.symbol))
+            if idx % 4 == slot0 % 4
         ]
-        # Fast coins came strictly before slow coins
+        assert len(expected_slow_0) == 2
+        # Hot coins came strictly before slow coins, and each polled 3 metrics
         first_slow_idx = next(
             i for i, (s, _, _) in enumerate(seen_reqs) if s.startswith("SLOW")
         )
-        assert all(
-            s in ("AAAUSDT", "BBBUSDT") for s, _, _ in seen_reqs[:first_slow_idx]
-        )
+        assert seen_reqs[:6] == [
+            ("AAAUSDT", "global_account", 6),
+            ("AAAUSDT", "top_position", RATIO_MAX_LIMIT),
+            ("AAAUSDT", "top_account", RATIO_MAX_LIMIT),
+            ("BBBUSDT", "global_account", RATIO_MAX_LIMIT),
+            ("BBBUSDT", "top_position", RATIO_MAX_LIMIT),
+            ("BBBUSDT", "top_account", RATIO_MAX_LIMIT),
+        ]
+        assert first_slow_idx >= 6
         assert {s for s, _, _ in seen_reqs if s.startswith("SLOW")} == set(
             expected_slow_0
         )
 
-        # First-request limits: AAA global=6 (DB 20m ago + 2), AAA top=500 (empty DB)
-        limits_r0 = {(s, m): lim for s, m, lim in seen_reqs}
-        assert limits_r0[("AAAUSDT", "global_account")] == 6
-        assert limits_r0[("AAAUSDT", "top_position")] == RATIO_MAX_LIMIT
-        assert limits_r0[("BBBUSDT", "top_position")] == RATIO_MAX_LIMIT
         assert collector.failed_last_round == 1
+        assert collector.hot_last_round == 2
+        assert collector.capped_last_round == 0
         # Both AAA (missing mark0) and BBB (failed top_position) lacked full mark0
         assert collector.missing_current_mark_last_round == 2
 
-        # 3) Mark 1 round: parity-1 slow covers remaining slow coins; initialized->12,
-        # failed BBB top_position still uninitialized->500!
-        seen_reqs.clear()
-        cur_mark[0] = mark1
-        await collector.poll_round(now=mark1 + timedelta(seconds=185))
-        slow_1 = {s for s, _, _ in seen_reqs if s.startswith("SLOW")}
-        assert set(expected_slow_0).isdisjoint(slow_1)
-        assert set(expected_slow_0) | slow_1 == {w.binance_symbol for w in slow_wins}
-        limits_r1 = {(s, m): lim for s, m, lim in seen_reqs}
-        assert limits_r1[("AAAUSDT", "global_account")] == RATIO_STEADY_LIMIT
-        assert limits_r1[("AAAUSDT", "top_position")] == RATIO_STEADY_LIMIT
-        assert limits_r1[("BBBUSDT", "global_account")] == RATIO_STEADY_LIMIT
-        assert limits_r1[("BBBUSDT", "top_position")] == RATIO_MAX_LIMIT
+        # 3) Over 4 consecutive slots, all 8 slow coins covered evenly (2 per slot);
+        # initialized pairs use RATIO_STEADY_LIMIT (12), failed BBB top_position -> 500
+        seen_slow_slots = [set(expected_slow_0)]
+        for step in range(1, 4):
+            seen_reqs.clear()
+            cur_mark[0] = mark0 + timedelta(minutes=5 * step)
+            clock[0] += 300.0
+            await collector.poll_round(now=cur_mark[0] + timedelta(seconds=185))
+            slot_slow = {s for s, _, _ in seen_reqs if s.startswith("SLOW")}
+            assert len(slot_slow) == 2
+            seen_slow_slots.append(slot_slow)
+            if step == 1:
+                limits_r1 = {(s, m): lim for s, m, lim in seen_reqs}
+                assert limits_r1[("AAAUSDT", "global_account")] == RATIO_STEADY_LIMIT
+                assert limits_r1[("AAAUSDT", "top_position")] == RATIO_STEADY_LIMIT
+                assert limits_r1[("AAAUSDT", "top_account")] == RATIO_STEADY_LIMIT
+                assert limits_r1[("BBBUSDT", "global_account")] == RATIO_STEADY_LIMIT
+                assert limits_r1[("BBBUSDT", "top_position")] == RATIO_MAX_LIMIT
+                assert limits_r1[("BBBUSDT", "top_account")] == RATIO_STEADY_LIMIT
+        assert set().union(*seen_slow_slots) == {w.binance_symbol for w in slow_wins}
+        assert sum(len(s) for s in seen_slow_slots) == len(slow_wins)
 
-        # 4) Cap 950 leaves out slow coins and logs a warning
+        # 4) Cap 900 leaves out lowest-priority base coins and logs a warning
         fake_log = MagicMock()
         monkeypatch.setattr(oi_mod, "log", fake_log)
-        many_fast = [_win(f"F{i:03d}-USDT-SWAP", tier="fast") for i in range(400)]
-        # Build 200 slow coins so ~100 match parity -> 400 + ~100 > 475 max coins
+        # 50 hot + 600 base fast (~300 due) + 200 slow (50 due) > 300 coin cap (900 req)
+        many_fast = [_win(f"F{i:03d}-USDT-SWAP", tier="fast") for i in range(600)]
         many_slow = [_win(f"S{i:03d}-USDT-SWAP", tier="slow") for i in range(200)]
         cap_wins = [*many_fast, *many_slow]
+        hot_50 = [f"F{i:03d}-USDT-SWAP" for i in range(50)]
         cap_collector = Ratio5mCollector(
-            pool,
+            _RatioPool(hot_symbols=hot_50),
             data,
             writer,
             lambda: cap_wins,
@@ -589,19 +630,26 @@ async def test_ratio_round_tier_split_cap_950_late_skip_and_db_first_limit(monke
         seen_reqs.clear()
         cur_mark[0] = mark0
         await cap_collector.poll_round(now=mark0 + timedelta(seconds=185))
+        assert cap_collector.planned_last_round == RATIO_MAX_REQUESTS
         assert cap_collector.requests_last_round == RATIO_MAX_REQUESTS
+        assert cap_collector.hot_last_round == 50
         assert cap_collector.left_out_last_round > 0
+        assert (
+            cap_collector.capped_last_round
+            == cap_collector.left_out_last_round * len(RATIO_METRICS)
+        )
         fake_log.warning.assert_any_call(
             "binance_ratio_round_capped",
             mark=mark0.isoformat(),
             cap=RATIO_MAX_REQUESTS,
             left_out=cap_collector.left_out_last_round,
+            capped_requests=cap_collector.capped_last_round,
         )
 
         # 5) Backpressure wait hitting hard stop leaves coin uninitialized; latch skips
         bp_writer = _MemWriter(max_depth=10, qsize=6)
         bp_collector = Ratio5mCollector(
-            pool,
+            _RatioPool(hot_symbols=["NEW-USDT-SWAP"]),
             data,
             bp_writer,
             lambda: [_win("NEW-USDT-SWAP", tier="fast")],
@@ -627,6 +675,184 @@ async def test_ratio_round_tier_split_cap_950_late_skip_and_db_first_limit(monke
         data.latch.latched_until = clock[0] + 60.0
         assert await bp_collector.poll_round(now=mark0 + timedelta(seconds=185)) == 0
         assert bp_collector.stats["skipped_rounds"] == 1
+    finally:
+        await data.close()
+
+
+def test_plan_ratio_slot_round_robin_even_split_dedupe_and_cap_900():
+    fast = [_win(f"F{i:03d}-USDT-SWAP", tier="fast") for i in range(101)]
+    slow = [_win(f"S{i:03d}-USDT-SWAP", tier="slow") for i in range(43)]
+    windows = [*fast, *slow]
+
+    # 1) Base fast covers every coin evenly across 2 consecutive 5m slots (10m cadence)
+    f_slots = []
+    for k in range(2):
+        p = plan_ratio_slot(windows, mark=T0 + timedelta(minutes=5 * k))
+        f_slots.append([w.symbol for w in p.fast])
+    assert abs(len(f_slots[0]) - len(f_slots[1])) <= 1
+    assert set(f_slots[0]).isdisjoint(f_slots[1])
+    assert set(f_slots[0]) | set(f_slots[1]) == {w.symbol for w in fast}
+
+    # 2) Base slow covers every coin evenly across 4 consecutive 5m slots (20m cadence)
+    s_slots = []
+    for k in range(4):
+        p = plan_ratio_slot(windows, mark=T0 + timedelta(minutes=5 * k))
+        s_slots.append([w.symbol for w in p.slow])
+    counts = [len(s) for s in s_slots]
+    assert max(counts) - min(counts) <= 1
+    assert sum(counts) == len(slow)
+    assert set().union(*s_slots) == {w.symbol for w in slow}
+
+    # 3) Hot lane <= 50 deduplicates hot ∩ base without shifting other coins' slots
+    hot_syms = [
+        "F000-USDT-SWAP",
+        "F001-USDT-SWAP",
+        "S000-USDT-SWAP",
+        "F000-USDT-SWAP",  # duplicate ignored
+        "UNKNOWN-USDT-SWAP",  # unknown ignored
+    ]
+    base_only = plan_ratio_slot(windows, mark=T0)
+    with_hot = plan_ratio_slot(windows, mark=T0, hot_symbols=hot_syms)
+    assert [w.symbol for w in with_hot.hot] == [
+        "F000-USDT-SWAP",
+        "F001-USDT-SWAP",
+        "S000-USDT-SWAP",
+    ]
+    selected_syms = [w.symbol for w in with_hot.selected]
+    assert len(selected_syms) == len(set(selected_syms))  # zero duplicates
+    assert [w.symbol for w in with_hot.fast] == [
+        w.symbol for w in base_only.fast if w.symbol not in set(hot_syms)
+    ]
+    assert [w.symbol for w in with_hot.slow] == [
+        w.symbol for w in base_only.slow if w.symbol not in set(hot_syms)
+    ]
+
+    # Hot lane capped at HOT_LANE_LIMIT (50) even when 80 symbols supplied
+    too_many_hot = [f"F{i:03d}-USDT-SWAP" for i in range(80)]
+    hot_capped = plan_ratio_slot(windows, mark=T0, hot_symbols=too_many_hot)
+    assert len(hot_capped.hot) == HOT_LANE_LIMIT
+
+    # 4) Hard budget cap 900 drops lowest-priority slow coins first & defers to next
+    big_fast = [_win(f"F{i:03d}-USDT-SWAP", tier="fast") for i in range(520)]
+    big_slow = [_win(f"S{i:03d}-USDT-SWAP", tier="slow") for i in range(200)]
+    big_wins = [*big_fast, *big_slow]
+    hot_50 = [f"F{i:03d}-USDT-SWAP" for i in range(50)]
+    p0 = plan_ratio_slot(big_wins, mark=T0, hot_symbols=hot_50)
+    assert p0.planned_requests <= RATIO_MAX_REQUESTS
+    assert p0.planned_requests == 900
+    assert len(p0.hot) == 50
+    assert p0.capped_coins > 0
+    assert p0.capped_requests == p0.capped_coins * len(RATIO_METRICS)
+    # Slow coins are dropped before fast coins
+    assert all(s.startswith("S") for s in p0.deferred_next[: len(p0.deferred_next)])
+
+    # Next slot prioritizes deferred coins ahead of newly due slow coins, never > 900
+    p1 = plan_ratio_slot(
+        big_wins,
+        mark=T0 + timedelta(minutes=5),
+        hot_symbols=hot_50,
+        deferred_symbols=p0.deferred_next,
+    )
+    assert p1.planned_requests <= RATIO_MAX_REQUESTS
+    assert p0.deferred_next[0] in {w.symbol for w in p1.selected}
+
+
+async def test_ratio_hot_lane_cache_and_status_summary():
+    from tests.test_bn_main import (
+        _fake_writers,
+        _FakeFeedManager,
+        _FakePool,
+        _FakeRedisClient,
+    )
+
+    clock = [1000.0]
+    hot_pool = _RatioPool(hot_symbols=["AAA-USDT-SWAP"])
+    wins = [_win("AAA-USDT-SWAP", tier="fast"), _win("BBB-USDT-SWAP", tier="slow")]
+
+    async def handler(method: str, url: str, kwargs: dict[str, Any]):
+        sym = parse_qs(urlparse(url).query)["symbol"][0]
+        return json_response(
+            200,
+            [
+                {
+                    "symbol": sym,
+                    "longShortRatio": "1.1",
+                    "longAccount": "0.52",
+                    "shortAccount": "0.48",
+                    "timestamp": T0_MS,
+                }
+            ],
+        )
+
+    data = BinanceRestClient(
+        "https://fapi.binance.com",
+        rate_limit_ms=100,
+        max_retries_on_failure=0,
+        session=FakeHttpSession(handler),
+        clock=lambda: clock[0],
+    )
+    data.exchange.enableRateLimit = False
+    rc = Ratio5mCollector(
+        hot_pool,
+        data,
+        _MemWriter(),
+        lambda: wins,
+        clock=lambda: clock[0],
+        wall_clock=lambda: T0 + timedelta(seconds=185),
+        concurrency=2,
+    )
+    try:
+        # First round queries hot lane once
+        await rc.poll_round(now=T0 + timedelta(seconds=185))
+        hot_queries = [q for q in hot_pool.queries if "bn.shadow_signal_events" in q[0]]
+        assert len(hot_queries) == 1
+        assert rc.hot_last_round == 1
+        assert rc.capped_last_round == 0
+        assert rc.planned_last_round == rc.requests_last_round
+
+        # Within 5m cache TTL -> hot query is NOT re-run
+        clock[0] += HOT_LANE_REFRESH_SECONDS - 10.0
+        await rc.poll_round(now=T0 + timedelta(seconds=185))
+        hot_queries = [q for q in hot_pool.queries if "bn.shadow_signal_events" in q[0]]
+        assert len(hot_queries) == 1
+
+        # After 5m cache TTL -> hot query refreshes
+        clock[0] += 15.0
+        hot_pool.hot_symbols = ["AAA-USDT-SWAP", "BBB-USDT-SWAP"]
+        await rc.poll_round(now=T0 + timedelta(seconds=185))
+        hot_queries = [q for q in hot_pool.queries if "bn.shadow_signal_events" in q[0]]
+        assert len(hot_queries) == 2
+        assert rc.hot_last_round == 2
+        assert rc.planned_last_round == 6
+        assert rc.requests_last_round == 6
+
+        # Status + binance_status summary expose requests/planned/hot/capped
+        client = SimpleNamespace(used_weight_1m=0, latched_until=0.0)
+        collector = BinanceCollector(
+            Settings(_env_file=None),
+            _FakePool([]),
+            _FakeRedisClient(),
+            client,
+            client,
+            None,
+            data_client=data,
+            writers=_fake_writers(),
+            feed_manager=_FakeFeedManager(),
+            ratio_collector=rc,
+            wall_clock=lambda: T0,
+        )
+        status = collector.build_status()
+        ds_ratios = status["datasets"]["ratios"]
+        assert ds_ratios["requests_last_round"] == 6
+        assert ds_ratios["planned_last_round"] == 6
+        assert ds_ratios["hot_last_round"] == 2
+        assert ds_ratios["capped_last_round"] == 0
+        summary = collector.build_status_summary(status)
+        s_ratios = summary["datasets"]["ratios"]
+        assert s_ratios["requests"] == 6
+        assert s_ratios["planned"] == 6
+        assert s_ratios["hot"] == 2
+        assert s_ratios["capped"] == 0
     finally:
         await data.close()
 
@@ -738,6 +964,7 @@ async def test_ratio_deadline_anchored_before_load_latest_and_rechecks():
             data,
             writer,
             lambda: wins,
+            hot_symbols_provider=lambda: ("AAA-USDT-SWAP", "BBB-USDT-SWAP"),
             clock=lambda: clock[0],
             wall_clock=lambda: mark0 + timedelta(seconds=185),
             concurrency=1,
@@ -755,6 +982,7 @@ async def test_ratio_deadline_anchored_before_load_latest_and_rechecks():
             data,
             writer,
             lambda: wins,
+            hot_symbols_provider=lambda: ("AAA-USDT-SWAP", "BBB-USDT-SWAP"),
             clock=lambda: clock[0],
             wall_clock=lambda: mark0 + timedelta(seconds=185),
             concurrency=1,
@@ -772,6 +1000,7 @@ async def test_ratio_deadline_anchored_before_load_latest_and_rechecks():
             data,
             writer,
             lambda: wins,
+            hot_symbols_provider=lambda: ("AAA-USDT-SWAP", "BBB-USDT-SWAP"),
             clock=lambda: clock[0],
             wall_clock=lambda: mark0 + timedelta(seconds=185),
             concurrency=1,
@@ -834,7 +1063,7 @@ async def test_skipped_and_aborted_rounds_reset_counters_and_count_unpolled():
         concurrency=1,
     )
     rc = Ratio5mCollector(
-        _RatioPool(),
+        _RatioPool(hot_symbols=["AAA-USDT-SWAP", "BBB-USDT-SWAP"]),
         data,
         r_writer,
         lambda: wins,
@@ -855,7 +1084,7 @@ async def test_skipped_and_aborted_rounds_reset_counters_and_count_unpolled():
         # Healthy ratio round -> aborted round counts unpolled -> skipped resets all
         live.latch.latched_until = 0.0
         await rc.poll_round(now=ratio_now)
-        assert rc.requests_last_round == 4
+        assert rc.requests_last_round == 6
         assert rc.left_out_last_round == 0
         assert rc.missing_current_mark_last_round == 0
 
@@ -863,7 +1092,7 @@ async def test_skipped_and_aborted_rounds_reset_counters_and_count_unpolled():
         await rc.poll_round(now=ratio_now)
         assert rc.requests_last_round == 1
         assert rc.left_out_last_round == 1  # BBB unpolled
-        assert rc.missing_current_mark_last_round == 1  # AAA missing top_position
+        assert rc.missing_current_mark_last_round == 1  # AAA missing other metrics
 
         # Skipped ratio round resets requests/failed/missing_mark and sets left_out
         assert await rc.poll_round(now=T0 + timedelta(seconds=200)) == 0
@@ -931,7 +1160,7 @@ async def test_unexpected_exception_counts_failure_logs_once_and_finishes_siblin
         live, oi_w, lambda: wins, wall_clock=lambda: oi_now, concurrency=3
     )
     rc = Ratio5mCollector(
-        _RatioPool(),
+        _RatioPool(hot_symbols=["BAD1-USDT-SWAP", "BAD2-USDT-SWAP", "GOOD-USDT-SWAP"]),
         data,
         r_w,
         lambda: wins,
@@ -951,9 +1180,9 @@ async def test_unexpected_exception_counts_failure_logs_once_and_finishes_siblin
         ]
         assert len(oi_warns) == 1
 
-        # Ratios: 4 unexpected errors (2 coins x 2 metrics) logged ONCE; GOOD completes
-        assert await rc.poll_round(now=ratio_now) == 2
-        assert rc.failed_last_round == 4
+        # Ratios: 6 unexpected errors (2 coins x 3 metrics) logged ONCE; GOOD completes
+        assert await rc.poll_round(now=ratio_now) == 3
+        assert rc.failed_last_round == 6
         assert {r.symbol for r in r_w.rows} == {"GOOD-USDT-SWAP"}
         assert ("BAD1-USDT-SWAP", "global_account") not in rc._initialized
         assert ("GOOD-USDT-SWAP", "global_account") in rc._initialized
@@ -980,7 +1209,8 @@ async def test_ratio_load_latest_bounds_lateral_query_and_preserves_limit():
             # which produces the exact same RATIO_MAX_LIMIT (500) cap as NULL.
             ("STALE-USDT-SWAP", "global_account"): expected_since
             - timedelta(minutes=5),
-        }
+        },
+        hot_symbols=["RECENT-USDT-SWAP", "STALE-USDT-SWAP"],
     )
     wins = [
         _win("RECENT-USDT-SWAP", tier="fast"),
@@ -990,9 +1220,12 @@ async def test_ratio_load_latest_bounds_lateral_query_and_preserves_limit():
 
     async def handler(method: str, url: str, kwargs: dict[str, Any]):
         qs = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
-        metric = (
-            "global_account" if "globalLongShortAccountRatio" in url else "top_position"
-        )
+        if "globalLongShortAccountRatio" in url:
+            metric = "global_account"
+        elif "topLongShortPositionRatio" in url:
+            metric = "top_position"
+        else:
+            metric = "top_account"
         seen_limits[(qs["symbol"], metric)] = int(qs["limit"])
         return json_response(200, [])
 
@@ -1014,19 +1247,22 @@ async def test_ratio_load_latest_bounds_lateral_query_and_preserves_limit():
     )
     try:
         await rc.poll_round(now=ratio_now)
-        assert len(pool.queries) == 1
-        sql, args = pool.queries[0]
+        latest_queries = [q for q in pool.queries if "bn_ratios_5m" in q[0]]
+        assert len(latest_queries) == 1
+        sql, args = latest_queries[0]
         assert "AND time >= $3" in sql
         assert args[0] == ["RECENT-USDT-SWAP", "STALE-USDT-SWAP"]
         assert args[2] == expected_since
         assert seen_limits[("RECENTUSDT", "global_account")] == 6
         assert seen_limits[("STALEUSDT", "global_account")] == RATIO_MAX_LIMIT
         assert seen_limits[("STALEUSDT", "top_position")] == RATIO_MAX_LIMIT
+        assert seen_limits[("STALEUSDT", "top_account")] == RATIO_MAX_LIMIT
 
         # Direct _load_latest caller without `since` still passes a bounded cutoff
         await rc._load_latest(["EXTRA-USDT-SWAP"])
-        assert len(pool.queries) == 2
-        direct_sql, direct_args = pool.queries[1]
+        latest_queries = [q for q in pool.queries if "bn_ratios_5m" in q[0]]
+        assert len(latest_queries) == 2
+        direct_sql, direct_args = latest_queries[1]
         assert "AND time >= $3" in direct_sql
         assert direct_args[0] == ["EXTRA-USDT-SWAP"]
         assert direct_args[2] == ratio_now - timedelta(minutes=5 * RATIO_MAX_LIMIT)

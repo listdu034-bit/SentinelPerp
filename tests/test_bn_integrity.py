@@ -60,6 +60,7 @@ MIGRATIONS = (
     "migrate_bn_oi_ratios.sql",
     "migrate_bn_book.sql",
     "migrate_bn_features.sql",
+    "migrate_bn_top_account_ratio.sql",
 )
 
 NOW = datetime(2026, 12, 22, 12, 2, 15, tzinfo=timezone.utc)
@@ -367,7 +368,7 @@ async def test_missing_ratio_source_gaps_recorded_logged_and_backward_compatible
     seen_detail_args: list[tuple[Any, ...]] = []
 
     def fetch_handler(sql: str, args: tuple[Any, ...]):
-        return [{"symbol": "SUN-USDT-SWAP", "cnt": 21}]
+        return [{"symbol": "SUN-USDT-SWAP", "cnt": 20}]
 
     def fetchrow_handler(sql: str, args: tuple[Any, ...]):
         seen_detail_args.append(args)
@@ -391,9 +392,9 @@ async def test_missing_ratio_source_gaps_recorded_logged_and_backward_compatible
     # Backward-compatible call without meta returns None (no violation)
     assert await _check_missing_ratio(pool, scope, timeout_seconds=5.0) is None
     assert len(seen_detail_args) == 1
-    # $5 is last_slot (11:40) and $6 is last_slot + 60m (12:40)
-    assert seen_detail_args[0][4] == datetime(2026, 12, 22, 11, 40, tzinfo=timezone.utc)
-    assert seen_detail_args[0][5] == datetime(2026, 12, 22, 12, 40, tzinfo=timezone.utc)
+    # $5 is last_slot (11:35 with 25m lag) and $6 is last_slot + 60m (12:35)
+    assert seen_detail_args[0][4] == datetime(2026, 12, 22, 11, 35, tzinfo=timezone.utc)
+    assert seen_detail_args[0][5] == datetime(2026, 12, 22, 12, 35, tzinfo=timezone.utc)
 
     # Call with meta records source_gaps
     meta: dict[str, Any] = {}
@@ -620,7 +621,7 @@ def _real_sources(
     *,
     ratio_tier: str,
     tier_since: datetime | None,
-    ratio_age_seconds: int | None = 660,
+    ratio_age_seconds: int | None = 1000,
     account_ratio: float = 1.25,
     top_position_ratio: float = 1.35,
     close_price: float = 100.0,
@@ -1051,7 +1052,7 @@ async def test_recompute_metadata_asof_funding_tier_and_collection_mode(monkeypa
             minute,
             ratio_tier="fast",
             tier_since=old_tier_since,
-            ratio_age_seconds=800,  # > 720s fast limit -> STALE, <= 1020s slow -> VALID
+            ratio_age_seconds=1000,  # > 900s fast -> STALE, <= 1620s slow -> VALID
         ),
         is_final=True,
     )
@@ -1060,7 +1061,7 @@ async def test_recompute_metadata_asof_funding_tier_and_collection_mode(monkeypa
         minute,
         ratio_tier="slow",
         tier_since=demote_time,
-        ratio_age_seconds=800,
+        ratio_age_seconds=1000,
     )
     tier_fail = {
         "count": 1,
@@ -1098,7 +1099,7 @@ async def test_recompute_metadata_asof_funding_tier_and_collection_mode(monkeypa
             minute,
             ratio_tier="slow",
             tier_since=old_tier_since,
-            ratio_age_seconds=800,
+            ratio_age_seconds=1000,
         ),
         tier_change_symbols=[],
     )
@@ -1588,10 +1589,10 @@ async def _seeded_binance_integrity_db():
                 recompute_min - timedelta(minutes=1),
             )
 
-            # 5m ratios (both metrics) for s_main across [09:55, 11:40]
+            # 5m ratios (all 3 metrics) for s_main across [09:55, 11:40]
             first_5m = start + timedelta(minutes=(5 - start.minute % 5) % 5)
             last_5m = today + timedelta(hours=11, minutes=40)
-            for metric in ("global_account", "top_position"):
+            for metric in ("global_account", "top_position", "top_account"):
                 await conn.execute(
                     "INSERT INTO public.bn_ratios_5m ("
                     "time, symbol, metric, ratio, long_share, short_share, "
@@ -1674,7 +1675,7 @@ async def test_db_integration_all_eight_checks_clean_and_violating(check: str):
         recompute_min = env["recompute_min"]
         s_main = env["s_main"]
         target_min = recompute_min + timedelta(minutes=15)  # 11:45 (< 11:52 & != 11:30)
-        ratio_target = recompute_min + timedelta(minutes=10)  # 11:40 (< 11:42)
+        ratio_target = recompute_min + timedelta(minutes=5)  # 11:35 (< 11:37, 25m lag)
 
         # Clean baseline: 0 failures, 0 errors, schema-valid record
         redis = _FakeRedis()
@@ -1758,7 +1759,7 @@ async def test_db_integration_all_eight_checks_clean_and_violating(check: str):
                 expected_min = ratio_target
                 await pool.execute(
                     "DELETE FROM public.bn_ratios_5m "
-                    "WHERE symbol = $1 AND time = $2::timestamptz "
+                    "WHERE symbol = $1 AND time >= $2::timestamptz "
                     "AND metric = 'top_position'",
                     s_main,
                     ratio_target,
@@ -1811,13 +1812,14 @@ async def test_db_integration_recompute_tier_change_tolerance():
         recompute_min = env["recompute_min"]
         s_main = env["s_main"]
 
-        # Delay receipt_timestamp on 11:25 and 11:30 ratios past end (11:31) so all
-        # 5m slots stay present (missing_ratio clean) while the latest visible ratio
-        # at 11:30 is 11:20 (660s old: STALE under fast 600s, VALID under slow 1020s).
+        # Delay receipt_timestamp on 11:20, 11:25 and 11:30 ratios past end (11:31) so
+        # all 5m slots stay present (missing_ratio clean) while the latest visible ratio
+        # at 11:30 is 11:15 (960s old: STALE under fast 900s, VALID under slow 1620s).
         await pool.execute(
             "UPDATE public.bn_ratios_5m "
             "SET receipt_timestamp = $2::timestamptz + interval '2 minutes' "
             "WHERE symbol = $1 AND time IN ("
+            "$2::timestamptz - interval '10 minutes', "
             "$2::timestamptz - interval '5 minutes', $2::timestamptz)",
             s_main,
             recompute_min,
@@ -1943,8 +1945,8 @@ async def test_db_integration_missing_ratio_source_gaps_vs_violations():
 
         slot_1115 = recompute_min - timedelta(minutes=15)  # 11:15
         slot_1125 = recompute_min - timedelta(minutes=5)  # 11:25
-        slot_1140 = recompute_min + timedelta(minutes=10)  # 11:40 (last slot)
-        slot_1145 = recompute_min + timedelta(minutes=15)  # 11:45 (> ratio_end 11:42)
+        slot_1135 = recompute_min + timedelta(minutes=5)  # 11:35 (last slot, 25m lag)
+        slot_1140 = recompute_min + timedelta(minutes=10)  # 11:40 (> ratio_end 11:37)
 
         # 1) Interior hole (both metrics missing at 11:25 while 11:30 exists)
         # -> NO violation, source_gaps count == 1 with matching example.
@@ -1990,10 +1992,10 @@ async def test_db_integration_missing_ratio_source_gaps_vs_violations():
             ],
         }
 
-        # Restore 11:15 and 11:25 before testing pure trailing hole at 11:40
+        # Restore 11:15 and 11:25 before testing pure trailing hole at 11:35
         for slot_ts, metrics in (
             (slot_1115, ("top_position",)),
-            (slot_1125, ("global_account", "top_position")),
+            (slot_1125, ("global_account", "top_position", "top_account")),
         ):
             for metric in metrics:
                 await pool.execute(
@@ -2007,13 +2009,13 @@ async def test_db_integration_missing_ratio_source_gaps_vs_violations():
                     metric,
                 )
 
-        # 2) Trailing hole at 11:40 (older than _RATIO_LAG, no later point in
-        # (11:40, 12:40]) -> still a real violation, source_gaps count == 0.
+        # 2) Trailing hole at 11:35 (older than 25m _RATIO_LAG, no later point in
+        # (11:35, 12:35]) -> still a real violation, source_gaps count == 0.
         await pool.execute(
             "DELETE FROM public.bn_ratios_5m "
-            "WHERE symbol = $1 AND time = $2::timestamptz",
+            "WHERE symbol = $1 AND time >= $2::timestamptz",
             s_main,
-            slot_1140,
+            slot_1135,
         )
         trailing = await run_binance_integrity(pool, now=now, seed=1)
         assert trailing["errors"] == {}
@@ -2022,25 +2024,28 @@ async def test_db_integration_missing_ratio_source_gaps_vs_violations():
                 "count": 1,
                 "minute_count": 1,
                 "symbols": [s_main],
-                "minutes": [slot_1140.isoformat()],
+                "minutes": [slot_1135.isoformat()],
             }
         }
         assert trailing["source_gaps"] == {"count": 0, "examples": []}
 
         # 3) Mixed slot + pure source-gap slot:
-        # - At 11:40, global_account has a later point at 11:45 (> ratio_end 11:42,
-        #   inside (11:40, 12:40]), while top_position has NO later point -> 11:40
-        #   remains a real violation and is NOT counted in source_gaps.
-        # - At 11:25, both metrics are missing with 11:30 present -> counted in
+        # - At 11:35, global_account + top_account have later points at 11:40
+        #   (> ratio_end 11:37, inside (11:35, 12:35]), while top_position has NO
+        #   later point -> 11:35 remains a real violation and is NOT in source_gaps.
+        # - At 11:25, all metrics are missing with 11:30 present -> counted in
         #   source_gaps only, NOT in failures.
-        await pool.execute(
-            "INSERT INTO public.bn_ratios_5m ("
-            "time, symbol, metric, ratio, long_share, short_share, receipt_timestamp"
-            ") VALUES ($1::timestamptz, $2, 'global_account', 1.2, 0.545, 0.455, "
-            "$1::timestamptz + interval '20 seconds')",
-            slot_1145,
-            s_main,
-        )
+        for metric in ("global_account", "top_account"):
+            await pool.execute(
+                "INSERT INTO public.bn_ratios_5m ("
+                "time, symbol, metric, ratio, long_share, short_share, "
+                "receipt_timestamp"
+                ") VALUES ($1::timestamptz, $2, $3, 1.2, 0.545, 0.455, "
+                "$1::timestamptz + interval '20 seconds')",
+                slot_1140,
+                s_main,
+                metric,
+            )
         await pool.execute(
             "DELETE FROM public.bn_ratios_5m "
             "WHERE symbol = $1 AND time = $2::timestamptz",
@@ -2054,7 +2059,7 @@ async def test_db_integration_missing_ratio_source_gaps_vs_violations():
                 "count": 1,
                 "minute_count": 1,
                 "symbols": [s_main],
-                "minutes": [slot_1140.isoformat()],
+                "minutes": [slot_1135.isoformat()],
             }
         }
         assert mixed_slots["source_gaps"] == {
@@ -2062,14 +2067,14 @@ async def test_db_integration_missing_ratio_source_gaps_vs_violations():
             "examples": [{"symbol": s_main, "time": slot_1125.isoformat()}],
         }
 
-        # 4) Once top_position also gets a later point at 11:45, both 11:25 and 11:40
+        # 4) Once top_position also gets a later point at 11:40, both 11:25 and 11:35
         # become Binance source gaps (verifies $6 = last_slot + 60m lookahead).
         await pool.execute(
             "INSERT INTO public.bn_ratios_5m ("
             "time, symbol, metric, ratio, long_share, short_share, receipt_timestamp"
             ") VALUES ($1::timestamptz, $2, 'top_position', 1.2, 0.545, 0.455, "
             "$1::timestamptz + interval '20 seconds')",
-            slot_1145,
+            slot_1140,
             s_main,
         )
         all_source_gaps = await run_binance_integrity(pool, now=now, seed=1)
@@ -2079,9 +2084,85 @@ async def test_db_integration_missing_ratio_source_gaps_vs_violations():
             "count": 2,
             "examples": [
                 {"symbol": s_main, "time": slot_1125.isoformat()},
-                {"symbol": s_main, "time": slot_1140.isoformat()},
+                {"symbol": s_main, "time": slot_1135.isoformat()},
             ],
         }
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_DATABASE_URL"), reason="Requires disposable TimescaleDB"
+)
+async def test_db_integration_missing_ratio_top_account_live_start_gating_and_25m_lag():
+    """Verify 3-metric check applies at/after TOP_ACCOUNT_LIVE_START and 25m lag."""
+    async with _seeded_binance_integrity_db() as env:
+        pool = env["pool"]
+        now = env["now"]  # 12:02
+        recompute_min = env["recompute_min"]  # 11:30
+        s_main = env["s_main"]
+        slot_1130 = recompute_min  # 11:30
+        slot_1135 = recompute_min + timedelta(minutes=5)  # 11:35 (<= 11:37)
+        slot_1140 = recompute_min + timedelta(minutes=10)  # 11:40 (inside 25m lag)
+
+        # 1) Deleting 11:40 (22m before 12:02, inside trailing 25m) is NOT a violation
+        await pool.execute(
+            "DELETE FROM public.bn_ratios_5m "
+            "WHERE symbol = $1 AND time = $2::timestamptz",
+            s_main,
+            slot_1140,
+        )
+        res_lag = await run_binance_integrity(pool, now=now, seed=1)
+        assert res_lag["errors"] == {}
+        assert res_lag["failures"] == {}
+
+        # Remove top_account across all slots and refresh stored 11:30 row
+        await pool.execute(
+            "DELETE FROM public.bn_ratios_5m "
+            "WHERE symbol = $1 AND metric = 'top_account'",
+            s_main,
+        )
+        await compute_and_store_minute(pool, slot_1130, final=True, symbols=[s_main])
+
+        # 2a) Before TOP_ACCOUNT_LIVE_START (cutoff = now): 2 metrics pass cleanly
+        res_pre = await run_binance_integrity(
+            pool, now=now, seed=1, top_account_live_start=now
+        )
+        assert res_pre["errors"] == {}
+        assert res_pre["failures"] == {}
+
+        # 2b) Straddling TOP_ACCOUNT_LIVE_START = 11:30:
+        #     slots < 11:30 only require 2 metrics; slots >= 11:30 (11:30, 11:35)
+        #     require top_account too -> missing_ratio flags 11:30 and 11:35.
+        res_missing_ta = await run_binance_integrity(
+            pool, now=now, seed=1, top_account_live_start=slot_1130
+        )
+        assert res_missing_ta["errors"] == {}
+        assert res_missing_ta["failures"] == {
+            "missing_ratio": {
+                "count": 2,
+                "minute_count": 2,
+                "symbols": [s_main],
+                "minutes": [slot_1130.isoformat(), slot_1135.isoformat()],
+            }
+        }
+
+        # 3) Adding top_account for 11:30 and 11:35 (and updating stored 11:30 row
+        #    so recompute sees the same VALID top_account_ls) makes the window pass.
+        for slot_ts in (slot_1130, slot_1135):
+            await pool.execute(
+                "INSERT INTO public.bn_ratios_5m ("
+                "time, symbol, metric, ratio, long_share, short_share, "
+                "receipt_timestamp"
+                ") VALUES ($1::timestamptz, $2, 'top_account', 1.3, 0.565, 0.435, "
+                "$1::timestamptz + interval '20 seconds')",
+                slot_ts,
+                s_main,
+            )
+        await compute_and_store_minute(pool, slot_1130, final=True, symbols=[s_main])
+        res_clean = await run_binance_integrity(
+            pool, now=now, seed=1, top_account_live_start=slot_1130
+        )
+        assert res_clean["errors"] == {}
+        assert res_clean["failures"] == {}
 
 
 @pytest.mark.skipif(

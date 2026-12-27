@@ -200,8 +200,8 @@ async def test_loader_all_sources_edges_and_upsert_revision_idempotence():
             )
 
             # 7) bn_ratios_5m:
-            #    - s_full: on-time 00:00 + LATE 00:05 (receipt > end -> NOT visible!)
-            #    - s_miss (slow tier): 960s-old ratio (<= 1020s -> VALID)
+            #    - s_full: on-time 00:00 (all 3 metrics) + LATE 00:05 (receipt > end!)
+            #    - s_miss (slow tier): 1500s-old ratio (<= 1620s -> VALID, within 45m)
             await conn.execute(
                 "INSERT INTO public.bn_ratios_5m "
                 "(time, symbol, metric, ratio, long_share, short_share, "
@@ -209,15 +209,17 @@ async def test_loader_all_sources_edges_and_upsert_revision_idempotence():
                 "($1,$2,'global_account',1.15,0.535,0.465,$3), "
                 "($4,$2,'global_account',9.99,0.909,0.091,$5), "
                 "($1,$2,'top_position',1.35,0.574,0.426,$3), "
+                "($1,$2,'top_account',1.55,0.608,0.392,$3), "
+                "($4,$2,'top_account',8.88,0.899,0.101,$5), "
                 "($6,$7,'global_account',1.50,0.600,0.400,$8)",
                 today,
                 s_full,
                 today + timedelta(minutes=2),
                 minute,
                 end + timedelta(seconds=30),
-                minute - timedelta(minutes=15),  # 960s before end -> VALID for slow
+                minute - timedelta(minutes=25),  # 1560s before end -> VALID for slow
                 s_miss,
-                minute - timedelta(minutes=14),
+                minute - timedelta(minutes=24),
             )
 
         # Verify raw loader snapshot
@@ -257,7 +259,9 @@ async def test_loader_all_sources_edges_and_upsert_revision_idempotence():
         assert rf["liq_imbalance"] == pytest.approx((200.0 - 500.0) / 700.0)
         assert rf["account_ls_status"] == "VALID"
         assert rf["account_ls_ratio"] == pytest.approx(1.15)  # late 9.99 hidden!
-        assert rf["top_account_ls_status"] == "NOT_COLLECTED"
+        assert rf["top_account_ls_status"] == "VALID"
+        assert rf["top_account_ls_ratio"] == pytest.approx(1.55)  # late 8.88 hidden!
+        assert rf["top_account_ls_time"] == today
         assert rf["top_position_ls_ratio"] == pytest.approx(1.35)
         assert rf["funding_interval_hours"] == 8
         assert rf["data_source"] == "live"

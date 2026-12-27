@@ -949,6 +949,21 @@ it('renders CycleBarsChart timeframe buttons, switches tf, and displays the Beij
       mock.history.get.filter(r => r.url === '/library/cycles/1/bars').at(-1)?.params,
     ).toEqual({ tf: '1m' });
   });
+  // Pre-live bars without top_account_ls display "大户账户多空比 未采集"
+  expect(screen.getByLabelText('当前读数').textContent).toContain('大户账户多空比 未采集');
+});
+
+it('displays 大户账户多空比 numeric value in CycleBarsChart when data exists', async () => {
+  mock.onGet('/library/cycles/1').reply(200, { ...detail, venue: 'binance' });
+  const liveResp = makeBarsResponse({ tf: '1h' });
+  liveResp.bars.top_account_ls = [null, null, 1.32, 1.41, 1.48];
+  mock.onGet('/library/cycles/1/bars').reply(200, liveResp);
+
+  mountDetail();
+
+  const readout = await screen.findByLabelText('当前读数');
+  expect(readout.textContent).toContain('大户账户多空比 1.48');
+  expect(readout.textContent).not.toContain('大户账户多空比 未采集');
 });
 
 it('renders DeepReportView (passed & flagged) and submits report-feedback', async () => {

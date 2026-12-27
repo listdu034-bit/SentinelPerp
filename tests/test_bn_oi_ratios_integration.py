@@ -20,7 +20,13 @@ from backend.binance.ingest import (
     OpenInterestRow,
     Ratio5mRow,
 )
-from backend.binance.oi_ratios import Ratio5mCollector
+from backend.binance.oi_ratios import (
+    HOT_LANE_LIMIT,
+    HOT_MOVERS_LIMIT,
+    HOT_SIGNAL_LOOKBACK,
+    HOT_SYMBOLS_SQL,
+    Ratio5mCollector,
+)
 from backend.binance.rest import BinanceRestClient
 from tests.bn_http_fake import FakeHttpSession, json_response
 
@@ -203,3 +209,158 @@ async def test_bn_oi_ratios_writers_conflicts_and_lateral_probe():
             assert rc._db_latest == {("BTC-USDT-SWAP", "global_account"): T0}
         finally:
             await client.close()
+
+
+async def test_bn_top_account_ratio_migration_view_and_rollback():
+    """Verify top_account CHECK, bn.long_short_ratios mapping, and safe rollback."""
+    dsn = os.environ["TEST_DATABASE_URL"]
+    conn = await asyncpg.connect(dsn)
+    mig = (SCRIPTS / "migrate_bn_top_account_ratio.sql").read_text()
+    rb = (SCRIPTS / "rollback_bn_top_account_ratio.sql").read_text()
+    sym = f"TA{uuid4().hex[:8].upper()}-USDT-SWAP"
+    try:
+        await conn.execute(mig)
+        await conn.execute(mig)  # idempotent
+
+        await conn.execute(
+            "INSERT INTO public.bn_ratios_5m "
+            "(time, symbol, metric, ratio, long_share, short_share, receipt_timestamp) "
+            "VALUES ($1, $2, 'top_account', 1.42, 0.587, 0.413, $3)",
+            T0,
+            sym,
+            RECEIPT,
+        )
+        view_row = await conn.fetchrow(
+            "SELECT metric, ratio FROM bn.long_short_ratios "
+            "WHERE symbol = $1 AND time = $2",
+            sym,
+            T0,
+        )
+        assert view_row is not None
+        assert view_row["metric"] == "top_accounts"
+        assert view_row["ratio"] == Decimal("1.42")
+
+        # Safe rollback preserves existing top_account row (NOT VALID CHECK)
+        await conn.execute(rb)
+        preserved = await conn.fetchval(
+            "SELECT count(*) FROM public.bn_ratios_5m "
+            "WHERE symbol = $1 AND metric = 'top_account'",
+            sym,
+        )
+        assert preserved == 1
+
+        # New top_account inserts are rejected while rolled back
+        with pytest.raises(asyncpg.CheckViolationError):
+            await conn.execute(
+                "INSERT INTO public.bn_ratios_5m "
+                "(time, symbol, metric, ratio, long_share, short_share, "
+                "receipt_timestamp) VALUES "
+                "($1, $2, 'top_account', 1.1, 0.52, 0.48, $3)",
+                T0 + timedelta(minutes=5),
+                sym,
+                RECEIPT + timedelta(minutes=5),
+            )
+
+        # Clean remigrate restores 3-metric CHECK and view mapping
+        await conn.execute(mig)
+        view_after = await conn.fetchrow(
+            "SELECT metric, ratio FROM bn.long_short_ratios "
+            "WHERE symbol = $1 AND time = $2",
+            sym,
+            T0,
+        )
+        assert view_after is not None
+        assert view_after["metric"] == "top_accounts"
+    finally:
+        await conn.execute(mig)
+        await conn.execute("DELETE FROM public.bn_ratios_5m WHERE symbol = $1", sym)
+        await conn.close()
+
+
+async def test_hot_symbols_sql_priority_dedupe_and_cap():
+    """Verify HOT_SYMBOLS_SQL orders R1/R2/R3 -> open cycles -> top-20 24h movers."""
+    dsn = os.environ["TEST_DATABASE_URL"]
+    conn = await asyncpg.connect(dsn)
+    tag = uuid4().hex[:6].upper()
+    now = datetime(2026, 12, 27, 10, 0, tzinfo=timezone.utc)
+    sig_r1 = f"HR1{tag}-USDT-SWAP"
+    sig_r3 = f"HR3{tag}-USDT-SWAP"
+    sig_old = f"HOLD{tag}-USDT-SWAP"
+    cyc_sym = f"HCYC{tag}-USDT-SWAP"
+    mover_syms = [f"HMV{i:02d}{tag}-USDT-SWAP" for i in range(25)]
+    all_syms = [sig_r1, sig_r3, sig_old, cyc_sym, *mover_syms]
+    try:
+        # 1) R1/R2/R3 within 72h (priority 1), plus an expired 80h trigger ignored
+        await conn.execute(
+            "INSERT INTO bn.shadow_signal_events "
+            "(signal, signal_group, side, symbol, t) VALUES "
+            "('A', 'short_keg', 1, $1, $4), "
+            "('C', 'premium_flip', 1, $2, $5), "
+            "('B', 'crowded', -1, $3, $6)",
+            sig_r1,
+            sig_r3,
+            sig_old,
+            now - timedelta(hours=2),
+            now - timedelta(hours=1),
+            now - timedelta(hours=80),
+        )
+        # 2) Open cycle (priority 2); also add sig_r1 to test cross-tier dedupe
+        await conn.execute(
+            "INSERT INTO bn.library_cycles "
+            "(symbol, direction, kind, status, start_at, trigger_at, extreme_at, "
+            "sources) VALUES "
+            "($1, 'up', 'fast', 'open', $3, $3, $4, ARRAY['detector']::text[]), "
+            "($2, 'up', 'fast', 'open', $3, $3, $4, ARRAY['detector']::text[])",
+            cyc_sym,
+            sig_r1,
+            now - timedelta(hours=10),
+            now - timedelta(hours=1),
+        )
+        # 3) 25 movers on bn.feature_hourly (only top 20 should enter priority 3)
+        h_prev = now - timedelta(hours=24)
+        h_cur = now - timedelta(hours=1)
+        for idx, sym in enumerate(mover_syms):
+            # idx=0 has largest 24h move (25%), idx=24 has smallest (1%)
+            cur_close = 100.0 * (1.0 + (25 - idx) * 0.01)
+            await conn.execute(
+                "INSERT INTO bn.feature_hourly ("
+                "symbol, hour, close, long_liq_usd, short_liq_usd, minutes, "
+                "final_minutes, trade_minutes, oi_minutes, funding_minutes, "
+                "basis_minutes, obi_minutes"
+                ") VALUES "
+                "($1, $2, 100.0, 0, 0, 60, 60, 60, 60, 60, 60, 60), "
+                "($1, $3, $4, 0, 0, 60, 60, 60, 60, 60, 60, 60)",
+                sym,
+                h_prev,
+                h_cur,
+                cur_close,
+            )
+
+        rows = await conn.fetch(
+            HOT_SYMBOLS_SQL,
+            now - HOT_SIGNAL_LOOKBACK,
+            now,
+            HOT_MOVERS_LIMIT,
+            HOT_LANE_LIMIT,
+        )
+        got = [r["symbol"] for r in rows if r["symbol"] in set(all_syms)]
+        # Deduplicated: sig_r3 (more recent) & sig_r1 first, then open cyc, then top 20
+        assert got[:3] == [sig_r3, sig_r1, cyc_sym]
+        assert sig_old not in got
+        assert len(got) == 3 + HOT_MOVERS_LIMIT
+        assert got[3:] == mover_syms[:HOT_MOVERS_LIMIT]
+        assert len(rows) <= HOT_LANE_LIMIT
+    finally:
+        await conn.execute(
+            "DELETE FROM bn.shadow_signal_events WHERE symbol = ANY($1::text[])",
+            all_syms,
+        )
+        await conn.execute(
+            "DELETE FROM bn.library_cycles WHERE symbol = ANY($1::text[])",
+            all_syms,
+        )
+        await conn.execute(
+            "DELETE FROM bn.feature_hourly WHERE symbol = ANY($1::text[])",
+            all_syms,
+        )
+        await conn.close()

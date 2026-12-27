@@ -383,6 +383,14 @@ class BinanceRestClient:
             {"symbol": symbol, "period": period, "limit": limit},
         )
 
+    async def top_long_short_account_ratio(
+        self, symbol: str, *, period: str = "5m", limit: int = 12
+    ) -> Any:
+        return await self.call(
+            "fapiDataGetTopLongShortAccountRatio",
+            {"symbol": symbol, "period": period, "limit": limit},
+        )
+
     async def depth(self, symbol: str, *, limit: int = 50) -> Any:
         return await self.call("fapiPublicGetDepth", {"symbol": symbol, "limit": limit})
 

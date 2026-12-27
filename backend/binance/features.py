@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -22,6 +23,20 @@ from backend.storage.collection_modes import (
 MINUTE = timedelta(minutes=1)
 LIVE_MINUTE_START = datetime(2026, 12, 21, 8, 42, tzinfo=timezone.utc)
 LIVE_HOURLY_START = datetime(2026, 12, 21, 9, 0, tzinfo=timezone.utc)
+TOP_ACCOUNT_LIVE_START = datetime(2026, 12, 27, 9, 0, tzinfo=timezone.utc)
+
+
+def get_top_account_live_start() -> datetime:
+    """Return the UTC cutoff when live top_account ratio collection started."""
+    raw = os.getenv("BINANCE_TOP_ACCOUNT_LIVE_START", "").strip()
+    if raw:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return (
+            dt.replace(tzinfo=timezone.utc)
+            if dt.tzinfo is None
+            else dt.astimezone(timezone.utc)
+        )
+    return TOP_ACCOUNT_LIVE_START
 
 
 def is_pre_live_cycle(start_at: datetime | None, *, venue: str = "okx") -> bool:
@@ -31,8 +46,10 @@ def is_pre_live_cycle(start_at: datetime | None, *, venue: str = "okx") -> bool:
 
 BN_FEATURES_LOCK = 420301
 BN_HOURLY_LOCK = 420302
-FAST_LS_MAX_AGE = ACCOUNT_LS_MAX_AGE_SECONDS
-SLOW_LS_MAX_AGE = 1020
+HOT_LS_MAX_AGE = ACCOUNT_LS_MAX_AGE_SECONDS
+FAST_LS_MAX_AGE = 900
+SLOW_LS_MAX_AGE = 1620
+RATIO_LOOKBACK = timedelta(minutes=45)
 FAST_TIER_GRACE = timedelta(minutes=15)
 OI_EVENT_STALE_SECONDS = 300
 
@@ -64,7 +81,11 @@ _CO_MODES_SQL = (
     MODES_QUERY.replace("FROM collection_modes", "FROM public.collection_modes")
     + " WHERE mode = 'candles_only'"
 )
-_RATIO_METRIC_MAP = {"global_account": "all_accounts", "top_position": "top_positions"}
+_RATIO_METRIC_MAP = {
+    "global_account": "all_accounts",
+    "top_position": "top_positions",
+    "top_account": "top_accounts",
+}
 _EMPTY_LIQ = {"time": None, "liq_count": 0, "long_notional": 0, "short_notional": 0}
 
 _SYMBOLS_SQL = (
@@ -111,7 +132,7 @@ _LIQ_SQL = (
 _RATIOS_SQL = (
     "SELECT DISTINCT ON (symbol, metric) symbol, metric, time, ratio, "
     "receipt_timestamp FROM public.bn_ratios_5m WHERE symbol = ANY($1::text[]) "
-    "AND metric IN ('global_account', 'top_position') "
+    "AND metric IN ('global_account', 'top_position', 'top_account') "
     "AND time <= $2 AND time > $3 AND receipt_timestamp <= $2 "
     "ORDER BY symbol, metric, time DESC, receipt_timestamp DESC"
 )
@@ -226,9 +247,7 @@ async def load_minute(
             for r in await conn.fetch(_LIQ_SQL, active, minute, end)
         }
         ratio_by_sym: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
-        for r in await conn.fetch(
-            _RATIOS_SQL, active, end, end - timedelta(minutes=30)
-        ):
+        for r in await conn.fetch(_RATIOS_SQL, active, end, end - RATIO_LOOKBACK):
             ratio_by_sym[str(r["symbol"])][_RATIO_METRIC_MAP[str(r["metric"])]] = dict(
                 r
             )
@@ -299,6 +318,8 @@ async def load_minute(
 
 
 def _ls_max_age(minute: datetime, sources: Mapping[str, Any]) -> int:
+    if sources.get("is_hot"):
+        return HOT_LS_MAX_AGE
     tier_since = sources.get("tier_since")
     if sources.get("ratio_tier") == "fast" and tier_since is not None:
         m_utc = (
@@ -326,9 +347,18 @@ def build_feature_row(
     """Compute one bn.market_features_1m row using calculate_features unchanged."""
     ls_max_age = _ls_max_age(minute, sources)
     feature = calculate_features(symbol, minute, sources, 1, ls_max_age=ls_max_age)
-    feature.top_account_ls_status = "NOT_COLLECTED"
-    feature.top_account_ls_ratio = None
-    feature.top_account_ls_time = None
+    m_utc = (
+        minute.replace(tzinfo=timezone.utc)
+        if minute.tzinfo is None
+        else minute.astimezone(timezone.utc)
+    )
+    if (
+        feature.top_account_ls_status == "MISSING"
+        and m_utc < get_top_account_live_start()
+    ):
+        feature.top_account_ls_status = "NOT_COLLECTED"
+        feature.top_account_ls_ratio = None
+        feature.top_account_ls_time = None
     feature.is_final = is_final
     return {
         **feature.model_dump(),

@@ -289,6 +289,7 @@ export interface Hour {
   funding_bps: number | null;
   account_ls_last: number | null;
   top_position_ls_last: number | null;
+  top_account_ls_last?: number | null;
   long_liq_usd: number | null;
   short_liq_usd: number | null;
 }
@@ -308,6 +309,7 @@ export interface CycleBarsColumns {
   funding_bps: (number | null)[];
   account_ls: (number | null)[];
   top_position_ls: (number | null)[];
+  top_account_ls?: (number | null)[];
   long_liq_usd: (number | null)[];
   short_liq_usd: (number | null)[];
   is_final?: boolean[];

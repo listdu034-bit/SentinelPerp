@@ -85,7 +85,7 @@ bootstrap() {
     migrate_cycle_feedback migrate_review_lessons migrate_shadow_signals
     migrate_shadow_r1_paper_stop migrate_shadow_r3_premium_flip
     migrate_cycle_superseded_merge_next migrate_cycle_reports
-    migrate_account_balance_snapshots
+    migrate_account_balance_snapshots migrate_bn_top_account_ratio
   )
   local -A applied=()
   for script in "${ordered[@]}"; do

@@ -541,6 +541,13 @@ class BinanceCollector:
                 "ratios": _ds(
                     "ratios",
                     requests_last_round=self.ratio_collector.requests_last_round,
+                    planned_last_round=getattr(
+                        self.ratio_collector, "planned_last_round", 0
+                    ),
+                    hot_last_round=getattr(self.ratio_collector, "hot_last_round", 0),
+                    capped_last_round=getattr(
+                        self.ratio_collector, "capped_last_round", 0
+                    ),
                     failed_last_round=self.ratio_collector.failed_last_round,
                     skipped_rounds=self.ratio_collector.stats["skipped_rounds"],
                     left_out=self.ratio_collector.left_out_last_round,
@@ -599,6 +606,12 @@ class BinanceCollector:
                 entry["refill_rows"] = ds["refill_rows"]
             if "requests_last_round" in ds:
                 entry["requests"] = ds["requests_last_round"]
+            if "planned_last_round" in ds:
+                entry["planned"] = ds["planned_last_round"]
+            if "hot_last_round" in ds:
+                entry["hot"] = ds["hot_last_round"]
+            if "capped_last_round" in ds:
+                entry["capped"] = ds["capped_last_round"]
             if "failed_last_round" in ds:
                 entry["failed"] = ds["failed_last_round"]
             if "skipped_rounds" in ds:

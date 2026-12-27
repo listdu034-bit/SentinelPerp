@@ -14,8 +14,11 @@ from backend.binance.features import (
     EXTRA_COLUMNS,
     FAST_LS_MAX_AGE,
     FAST_TIER_GRACE,
+    HOT_LS_MAX_AGE,
     MODEL_COLUMNS,
+    RATIO_LOOKBACK,
     SLOW_LS_MAX_AGE,
+    TOP_ACCOUNT_LIVE_START,
     UPSERT_SQL,
     VALUE_COLUMNS,
     build_feature_row,
@@ -116,10 +119,12 @@ def _sample_sources(
 
 
 def test_okx_default_calculate_features_bit_identical_and_ls_max_age():
-    assert FAST_LS_MAX_AGE == ACCOUNT_LS_MAX_AGE_SECONDS == 600
-    assert SLOW_LS_MAX_AGE == 1020
+    assert HOT_LS_MAX_AGE == ACCOUNT_LS_MAX_AGE_SECONDS == 600
+    assert FAST_LS_MAX_AGE == 900
+    assert SLOW_LS_MAX_AGE == 1620
+    assert RATIO_LOOKBACK == timedelta(minutes=45)
 
-    # Age 601s: STALE under OKX default (600s), VALID under slow tier (1020s)
+    # Age 601s: STALE under OKX default (600s), VALID under fast (900s) & slow (1620s)
     src_601 = _sample_sources(T0, ratio_age_seconds=601, ratio_tier="slow")
     default_feat = calculate_features("BTC-USDT-SWAP", T0, src_601, 1)
     explicit_600 = calculate_features(
@@ -138,39 +143,47 @@ def test_okx_default_calculate_features_bit_identical_and_ls_max_age():
     assert slow_feat.account_ls_ratio == pytest.approx(1.25)
     assert slow_feat.top_position_ls_ratio == pytest.approx(1.40)
 
-    # Boundary checks: 1020s exact VALID for slow, 1021s STALE for slow
-    src_1020 = _sample_sources(T0, ratio_age_seconds=SLOW_LS_MAX_AGE, ratio_tier="slow")
-    row_1020 = build_feature_row("BTC-USDT-SWAP", T0, src_1020, is_final=True)
-    assert row_1020["account_ls_status"] == "VALID"
-    assert row_1020["top_position_ls_status"] == "VALID"
+    # Boundary checks: 1620s exact VALID for slow, 1621s STALE for slow
+    src_1620 = _sample_sources(T0, ratio_age_seconds=SLOW_LS_MAX_AGE, ratio_tier="slow")
+    row_1620 = build_feature_row("BTC-USDT-SWAP", T0, src_1620, is_final=True)
+    assert row_1620["account_ls_status"] == "VALID"
+    assert row_1620["top_position_ls_status"] == "VALID"
 
-    src_1021 = _sample_sources(T0, ratio_age_seconds=1021, ratio_tier="slow")
-    row_1021 = build_feature_row("BTC-USDT-SWAP", T0, src_1021, is_final=True)
-    assert row_1021["account_ls_status"] == "STALE"
-    assert row_1021["top_position_ls_status"] == "STALE"
+    src_1621 = _sample_sources(T0, ratio_age_seconds=1621, ratio_tier="slow")
+    row_1621 = build_feature_row("BTC-USDT-SWAP", T0, src_1621, is_final=True)
+    assert row_1621["account_ls_status"] == "STALE"
+    assert row_1621["top_position_ls_status"] == "STALE"
 
-    # Boundary checks: 600s exact VALID for fast, 601s STALE for fast
-    src_600 = _sample_sources(T0, ratio_age_seconds=FAST_LS_MAX_AGE, ratio_tier="fast")
-    row_600 = build_feature_row("BTC-USDT-SWAP", T0, src_600, is_final=True)
-    assert row_600["account_ls_status"] == "VALID"
-    assert row_600["top_position_ls_status"] == "VALID"
+    # Boundary checks: 900s exact VALID for fast, 901s STALE for fast
+    src_900 = _sample_sources(T0, ratio_age_seconds=FAST_LS_MAX_AGE, ratio_tier="fast")
+    row_900 = build_feature_row("BTC-USDT-SWAP", T0, src_900, is_final=True)
+    assert row_900["account_ls_status"] == "VALID"
+    assert row_900["top_position_ls_status"] == "VALID"
 
-    src_601_fast = _sample_sources(T0, ratio_age_seconds=601, ratio_tier="fast")
-    row_601_fast = build_feature_row("BTC-USDT-SWAP", T0, src_601_fast, is_final=True)
-    assert row_601_fast["account_ls_status"] == "STALE"
+    src_901_fast = _sample_sources(T0, ratio_age_seconds=901, ratio_tier="fast")
+    row_901_fast = build_feature_row("BTC-USDT-SWAP", T0, src_901_fast, is_final=True)
+    assert row_901_fast["account_ls_status"] == "STALE"
+
+    # Optional hot coin keeps 600s staleness window
+    src_601_hot = {
+        **_sample_sources(T0, ratio_age_seconds=601, ratio_tier="fast"),
+        "is_hot": True,
+    }
+    row_601_hot = build_feature_row("BTC-USDT-SWAP", T0, src_601_hot, is_final=True)
+    assert row_601_hot["account_ls_status"] == "STALE"
 
 
 def test_ratio_tier_since_grace_window_and_null_fallback():
     assert FAST_TIER_GRACE == timedelta(minutes=15)
     promo = T0
 
-    # 1) Minute before promotion with a value 700s old -> VALID (slow limit)
+    # 1) Minute before promotion with a value 1000s old -> VALID (slow limit 1620s)
     m_before = promo - timedelta(minutes=5)
     row_before = build_feature_row(
         "XNY-USDT-SWAP",
         m_before,
         _sample_sources(
-            m_before, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+            m_before, ratio_age_seconds=1000, ratio_tier="fast", tier_since=promo
         ),
         is_final=True,
     )
@@ -179,26 +192,26 @@ def test_ratio_tier_since_grace_window_and_null_fallback():
     assert row_before["account_ls_ratio"] == pytest.approx(1.25)
     assert row_before["top_position_ls_ratio"] == pytest.approx(1.40)
 
-    # 2) 5 minutes after promotion, 700s old -> VALID (still in 15m grace)
+    # 2) 5 minutes after promotion, 1000s old -> VALID (still in 15m grace)
     m_after_5 = promo + timedelta(minutes=5)
     row_after_5 = build_feature_row(
         "XNY-USDT-SWAP",
         m_after_5,
         _sample_sources(
-            m_after_5, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+            m_after_5, ratio_age_seconds=1000, ratio_tier="fast", tier_since=promo
         ),
         is_final=True,
     )
     assert row_after_5["account_ls_status"] == "VALID"
     assert row_after_5["top_position_ls_status"] == "VALID"
 
-    # Exact grace boundary: 14m after -> VALID; 15m after -> STALE
+    # Exact grace boundary: 14m after -> VALID; 15m after -> STALE (fast 900s)
     m_after_14 = promo + timedelta(minutes=14)
     row_after_14 = build_feature_row(
         "XNY-USDT-SWAP",
         m_after_14,
         _sample_sources(
-            m_after_14, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+            m_after_14, ratio_age_seconds=1000, ratio_tier="fast", tier_since=promo
         ),
         is_final=True,
     )
@@ -209,19 +222,19 @@ def test_ratio_tier_since_grace_window_and_null_fallback():
         "XNY-USDT-SWAP",
         m_after_15,
         _sample_sources(
-            m_after_15, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+            m_after_15, ratio_age_seconds=1000, ratio_tier="fast", tier_since=promo
         ),
         is_final=True,
     )
     assert row_after_15["account_ls_status"] == "STALE"
 
-    # 3) 20 minutes after promotion, 700s old -> STALE (fast limit applies)
+    # 3) 20 minutes after promotion, 1000s old -> STALE (fast limit applies)
     m_after_20 = promo + timedelta(minutes=20)
     row_after_20 = build_feature_row(
         "XNY-USDT-SWAP",
         m_after_20,
         _sample_sources(
-            m_after_20, ratio_age_seconds=700, ratio_tier="fast", tier_since=promo
+            m_after_20, ratio_age_seconds=1000, ratio_tier="fast", tier_since=promo
         ),
         is_final=True,
     )
@@ -230,24 +243,24 @@ def test_ratio_tier_since_grace_window_and_null_fallback():
     assert row_after_20["account_ls_ratio"] is None
     assert row_after_20["top_position_ls_ratio"] is None
 
-    # 4) Slow coin, 1,100s old -> STALE (exceeds SLOW_LS_MAX_AGE=1020s)
-    row_slow_1100 = build_feature_row(
+    # 4) Slow coin, 1,700s old -> STALE (exceeds SLOW_LS_MAX_AGE=1620s)
+    row_slow_1700 = build_feature_row(
         "SLOW-USDT-SWAP",
         m_after_20,
         _sample_sources(
-            m_after_20, ratio_age_seconds=1100, ratio_tier="slow", tier_since=promo
+            m_after_20, ratio_age_seconds=1700, ratio_tier="slow", tier_since=promo
         ),
         is_final=True,
     )
-    assert row_slow_1100["account_ls_status"] == "STALE"
-    assert row_slow_1100["top_position_ls_status"] == "STALE"
+    assert row_slow_1700["account_ls_status"] == "STALE"
+    assert row_slow_1700["top_position_ls_status"] == "STALE"
 
-    # 5) tier_since is None with ratio_tier='fast', 700s old -> VALID (slow limit)
+    # 5) tier_since is None with ratio_tier='fast', 1000s old -> VALID (slow limit)
     row_null_tier_since = build_feature_row(
         "NULL-USDT-SWAP",
         m_after_20,
         _sample_sources(
-            m_after_20, ratio_age_seconds=700, ratio_tier="fast", tier_since=None
+            m_after_20, ratio_age_seconds=1000, ratio_tier="fast", tier_since=None
         ),
         is_final=True,
     )
@@ -307,20 +320,53 @@ async def test_compute_and_store_minute_explicit_final_flag(monkeypatch):
         await compute_and_store_minute(None, T0)
 
 
-def test_top_account_ls_not_collected_preserves_flags_coverage_quality():
-    src = _sample_sources(T0, ratio_age_seconds=120, ratio_tier="fast")
-    base = calculate_features("BTC-USDT-SWAP", T0, src, 1)
+def test_top_account_ls_causal_fill_and_pre_live_not_collected():
+    # Pre-live minute (< TOP_ACCOUNT_LIVE_START) without top_accounts -> NOT_COLLECTED
+    src_pre = _sample_sources(T0, ratio_age_seconds=120, ratio_tier="fast")
+    base = calculate_features("BTC-USDT-SWAP", T0, src_pre, 1)
     assert base.top_account_ls_status == "MISSING"
 
-    row = build_feature_row("BTC-USDT-SWAP", T0, src, is_final=True)
-    assert row["top_account_ls_status"] == "NOT_COLLECTED"
-    assert row["top_account_ls_ratio"] is None
-    assert row["top_account_ls_time"] is None
-    assert row["source_flags"] == base.source_flags
-    assert row["coverage"] == base.coverage
-    assert row["quality"] == base.quality
-    assert row["age_seconds"] == base.age_seconds
-    assert row["is_final"] is True
+    row_pre = build_feature_row("BTC-USDT-SWAP", T0, src_pre, is_final=True)
+    assert row_pre["top_account_ls_status"] == "NOT_COLLECTED"
+    assert row_pre["top_account_ls_ratio"] is None
+    assert row_pre["top_account_ls_time"] is None
+    assert row_pre["source_flags"] == base.source_flags
+    assert row_pre["coverage"] == base.coverage
+    assert row_pre["quality"] == base.quality
+    assert row_pre["age_seconds"] == base.age_seconds
+    assert row_pre["is_final"] is True
+
+    # Live minute (>= TOP_ACCOUNT_LIVE_START): missing -> MISSING (never NOT_COLLECTED)
+    t_live = TOP_ACCOUNT_LIVE_START + timedelta(minutes=10)
+    src_missing = _sample_sources(t_live, ratio_age_seconds=120, ratio_tier="fast")
+    row_missing = build_feature_row("BTC-USDT-SWAP", t_live, src_missing, is_final=True)
+    assert row_missing["top_account_ls_status"] == "MISSING"
+    assert row_missing["top_account_ls_ratio"] is None
+    assert row_missing["top_account_ls_time"] is None
+
+    # Live minute with fresh top_accounts -> VALID with ratio and timestamp
+    ratio_ts = t_live + timedelta(minutes=1) - timedelta(seconds=300)
+    src_valid = _sample_sources(t_live, ratio_age_seconds=300, ratio_tier="fast")
+    src_valid["long_short"]["top_accounts"] = {
+        "time": ratio_ts,
+        "ratio": Decimal("1.65"),
+    }
+    row_valid = build_feature_row("BTC-USDT-SWAP", t_live, src_valid, is_final=True)
+    assert row_valid["top_account_ls_status"] == "VALID"
+    assert row_valid["top_account_ls_ratio"] == pytest.approx(1.65)
+    assert row_valid["top_account_ls_time"] == ratio_ts
+
+    # Live minute with stale top_accounts (> FAST_LS_MAX_AGE=900s) -> STALE + None ratio
+    stale_ts = t_live + timedelta(minutes=1) - timedelta(seconds=901)
+    src_stale = _sample_sources(t_live, ratio_age_seconds=901, ratio_tier="fast")
+    src_stale["long_short"]["top_accounts"] = {
+        "time": stale_ts,
+        "ratio": Decimal("1.65"),
+    }
+    row_stale = build_feature_row("BTC-USDT-SWAP", t_live, src_stale, is_final=True)
+    assert row_stale["top_account_ls_status"] == "STALE"
+    assert row_stale["top_account_ls_ratio"] is None
+    assert row_stale["top_account_ls_time"] == stale_ts
 
 
 def test_liquidation_side_convention_sell_is_long_buy_is_short():

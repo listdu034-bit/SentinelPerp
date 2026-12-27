@@ -8,13 +8,17 @@ const up = '#34b798';
 const down = '#ef7a78';
 const cyan = '#59a8ee';
 const violet = '#aa91ee';
+const amber = '#e4bd70';
+const TOP_ACCOUNT_LIVE_START_MS = Date.UTC(2026, 11, 27, 9, 0, 0);
 const panels: { title: string; traces: Trace[]; bars?: boolean }[] = [
   { title: '价格', traces: [['close', '收盘价', cyan]] },
   { title: '成交额 (USD)', traces: [['volume_usd', '成交额 (USD)', cyan]], bars: true },
   { title: 'OI (USD)', traces: [['oi_usd', 'OI (USD)', cyan]] },
   { title: '资金费 (bps)', traces: [['funding_bps', '资金费 (bps)', violet]] },
-  { title: '散户多空比 / 大户持仓比', traces: [
-    ['account_ls_last', '散户多空比', cyan], ['top_position_ls_last', '大户持仓比', violet],
+  { title: '散户多空比 / 大户持仓比 / 大户账户多空比', traces: [
+    ['account_ls_last', '散户多空比', cyan],
+    ['top_position_ls_last', '大户持仓比', violet],
+    ['top_account_ls_last', '大户账户多空比', amber],
   ] },
   { title: '多 / 空强平 (USD)', traces: [
     ['long_liq_usd', '多头强平 (USD)', down], ['short_liq_usd', '空头强平 (USD)', up],
@@ -136,8 +140,9 @@ export default function CycleChart({
           ['open', '开盘价', cyan], ['high', '最高价', cyan], ['low', '最低价', cyan],
           ...panels.flatMap(panel => panel.traces),
         ] as Trace[]).map(([metric, label]) =>
-          <div key={metric}><dt>{label}</dt><dd>{number(selected.row[metric],
-            ['open', 'high', 'low', 'close'].includes(metric) ? 8 : 3)}</dd></div>)}</dl>
+          <div key={metric}><dt>{label}</dt><dd>{metric === 'top_account_ls_last' && selected.row[metric] == null && selected.time < TOP_ACCOUNT_LIVE_START_MS
+            ? '未采集'
+            : number(selected.row[metric], ['open', 'high', 'low', 'close'].includes(metric) ? 8 : 3)}</dd></div>)}</dl>
       </div>}
     </div>
   </section>;
