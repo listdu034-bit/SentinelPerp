@@ -176,8 +176,10 @@ def plan_ratio_slot(
     - Base fast / slow lanes: list-position-independent **due by age**. A non-hot base
       coin is due when ``(mark - last_polled[sym]) >= cadence`` (10 min fast, 20 min
       slow) or it has no recent poll mark, ordered oldest-first and paced by a per-slot
-      quota of ``ceil(n_fast / 2)`` fast and ``ceil(n_slow / 4)`` slow. Tier churn
-      (promotions/demotions/new listings) never flips parity for unrelated coins.
+      quota of ``ceil(n_fast / 2) + ceil(0.05 * n_fast)`` fast and
+      ``ceil(n_slow / 4) + ceil(0.05 * n_slow)`` slow (5% slack absorbs promotions,
+      new listings, and retries without pushing due coins 5 min late). Tier churn
+      never flips parity for unrelated coins.
     - Hard cap ``max_requests`` drops lowest-priority scheduled coins (slow tail, then
       fast tail) and returns them in ``deferred_next`` for the next slot.
     """
@@ -210,8 +212,10 @@ def plan_ratio_slot(
     slow_pool = [
         w for w in ordered if w.ratio_tier != "fast" and w.symbol not in hot_set
     ]
-    fast_quota = (len(fast_pool) + 1) // 2
-    slow_quota = (len(slow_pool) + 3) // 4
+    n_fast = len(fast_pool)
+    n_slow = len(slow_pool)
+    fast_quota = (n_fast + 1) // 2 + (n_fast + 19) // 20
+    slow_quota = (n_slow + 3) // 4 + (n_slow + 19) // 20
 
     def _select_due(
         pool: list[SymbolWindow], cadence: timedelta, quota: int

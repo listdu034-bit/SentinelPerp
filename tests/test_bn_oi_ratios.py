@@ -567,12 +567,12 @@ async def test_ratio_round_tier_split_cap_900_late_skip_and_db_first_limit(monke
         assert seen_reqs == []
 
         # 2) Mark 0 round: hot first (deduped from base), then due-by-age base fast
-        # (ceil(n/2)) and slow (ceil(n/4)), all 3 metrics each.
+        # (ceil(n/2)+ceil(0.05n)) and slow (ceil(n/4)+ceil(0.05n)), all 3 metrics each.
         await collector.poll_round(now=mark0 + timedelta(seconds=185))
         expected_slow_0 = [
-            w.binance_symbol for w in sorted(slow_wins, key=lambda w: w.symbol)[:2]
+            w.binance_symbol for w in sorted(slow_wins, key=lambda w: w.symbol)[:3]
         ]
-        assert len(expected_slow_0) == 2
+        assert len(expected_slow_0) == 3
         # Hot coins came strictly before slow coins, and each polled 3 metrics
         first_slow_idx = next(
             i for i, (s, _, _) in enumerate(seen_reqs) if s.startswith("SLOW")
@@ -596,8 +596,8 @@ async def test_ratio_round_tier_split_cap_900_late_skip_and_db_first_limit(monke
         # Both AAA (missing mark0) and BBB (failed top_position) lacked full mark0
         assert collector.missing_current_mark_last_round == 2
 
-        # 3) Over 4 consecutive slots, all 8 slow coins covered evenly (2 per slot);
-        # initialized pairs use RATIO_STEADY_LIMIT (12), failed BBB top_position -> 500
+        # 3) Over 4 consecutive slots, all 8 slow coins covered (<=3 per slot with 5%
+        # slack); initialized pairs use RATIO_STEADY_LIMIT (12), failed BBB -> 500
         seen_slow_slots = [set(expected_slow_0)]
         for step in range(1, 4):
             seen_reqs.clear()
@@ -605,7 +605,7 @@ async def test_ratio_round_tier_split_cap_900_late_skip_and_db_first_limit(monke
             clock[0] += 300.0
             await collector.poll_round(now=cur_mark[0] + timedelta(seconds=185))
             slot_slow = {s for s, _, _ in seen_reqs if s.startswith("SLOW")}
-            assert len(slot_slow) == 2
+            assert len(slot_slow) <= 3
             seen_slow_slots.append(slot_slow)
             if step == 1:
                 limits_r1 = {(s, m): lim for s, m, lim in seen_reqs}
@@ -693,22 +693,24 @@ def test_plan_ratio_slot_round_robin_even_split_dedupe_and_cap_900():
     slow = [_win(f"S{i:03d}-USDT-SWAP", tier="slow") for i in range(43)]
     windows = [*fast, *slow]
 
-    # 1) Base fast covers every coin evenly across 2 consecutive 5m slots (10m cadence)
+    # 1) Base fast covers every coin across 2 consecutive 5m slots (10m cadence)
     f_slots = []
     polled_f: dict[str, datetime] = {}
+    fast_cap = (len(fast) + 1) // 2 + (len(fast) + 19) // 20
     for k in range(2):
         m = T0 + timedelta(minutes=5 * k)
         p = plan_ratio_slot(windows, mark=m, last_polled=polled_f)
         f_slots.append([w.symbol for w in p.fast])
         for w in p.selected:
             polled_f[w.symbol] = m
-    assert abs(len(f_slots[0]) - len(f_slots[1])) <= 1
+    assert len(f_slots[0]) == fast_cap
     assert set(f_slots[0]).isdisjoint(f_slots[1])
     assert set(f_slots[0]) | set(f_slots[1]) == {w.symbol for w in fast}
 
-    # 2) Base slow covers every coin evenly across 4 consecutive 5m slots (20m cadence)
+    # 2) Base slow covers every coin across 4 consecutive 5m slots (20m cadence)
     s_slots = []
     polled_s: dict[str, datetime] = {}
+    slow_cap = (len(slow) + 3) // 4 + (len(slow) + 19) // 20
     for k in range(4):
         m = T0 + timedelta(minutes=5 * k)
         p = plan_ratio_slot(windows, mark=m, last_polled=polled_s)
@@ -716,7 +718,7 @@ def test_plan_ratio_slot_round_robin_even_split_dedupe_and_cap_900():
         for w in p.selected:
             polled_s[w.symbol] = m
     counts = [len(s) for s in s_slots]
-    assert max(counts) - min(counts) <= 1
+    assert max(counts) <= slow_cap
     assert sum(counts) == len(slow)
     assert set().union(*s_slots) == {w.symbol for w in slow}
 
@@ -763,7 +765,7 @@ def test_plan_ratio_slot_round_robin_even_split_dedupe_and_cap_900():
     assert len(hot_capped.hot) == HOT_LANE_LIMIT
 
     # 4) Hard budget cap 900 drops lowest-priority slow coins first & defers to next
-    big_fast = [_win(f"F{i:03d}-USDT-SWAP", tier="fast") for i in range(520)]
+    big_fast = [_win(f"F{i:03d}-USDT-SWAP", tier="fast") for i in range(480)]
     big_slow = [_win(f"S{i:03d}-USDT-SWAP", tier="slow") for i in range(200)]
     big_wins = [*big_fast, *big_slow]
     hot_50 = [f"F{i:03d}-USDT-SWAP" for i in range(50)]
@@ -1529,15 +1531,14 @@ async def test_deadline_truncated_slow_tail_deferred_and_polled_next_slot(monkey
         await data.close()
 
 
-def test_due_by_age_tier_churn_no_parity_flip_and_balanced_load():
-    """Promotions/demotions/new listings never flip parity or exceed cadence + 5m."""
+def test_single_promotion_mid_run_no_coin_gap_exceeds_cadence():
+    """One promotion mid-run must NEVER push any coin past its cadence (zero STALE)."""
     base_mark = datetime(2026, 12, 27, 10, 0, 0, tzinfo=timezone.utc)
 
     for label, use_hot in [("no_hot", False), ("static_hot_50", True)]:
-        wins = [
-            *[_win(f"F{i:03d}-USDT-SWAP", tier="fast") for i in range(377)],
-            *[_win(f"S{i:03d}-USDT-SWAP", tier="slow") for i in range(140)],
-        ]
+        fast_wins = [_win(f"F{i:03d}-USDT-SWAP", tier="fast") for i in range(377)]
+        slow_wins = [_win(f"S{i:03d}-USDT-SWAP", tier="slow") for i in range(140)]
+        wins = [*fast_wins, *slow_wins]
         hot_syms = (
             [
                 *[f"F{i:03d}-USDT-SWAP" for i in range(45)],
@@ -1547,11 +1548,108 @@ def test_due_by_age_tier_churn_no_parity_flip_and_balanced_load():
             else []
         )
         hot_set = set(hot_syms)
+        # Seed realistic steady-state 50/50 fast and 25/25/25/25 slow marks
         last_polled: dict[str, datetime] = {}
         last_tier: dict[str, str] = {}
+        for idx, w in enumerate(fast_wins):
+            last_polled[w.symbol] = base_mark - timedelta(
+                minutes=10 if idx % 2 == 0 else 5
+            )
+            last_tier[w.symbol] = "fast"
+        for idx, w in enumerate(slow_wins):
+            last_polled[w.symbol] = base_mark - timedelta(
+                minutes=20 if idx % 4 == 0 else 5 * (idx % 4)
+            )
+            last_tier[w.symbol] = "slow"
+
+        deferred: tuple[str, ...] = ()
+        for k in range(16):
+            mark = base_mark + timedelta(minutes=5 * k)
+            # Slot 4: exact live incident (+1 promotion, fast 377 -> 378)
+            if k == 4:
+                wins = [
+                    _win(w.symbol, tier="fast") if w.symbol == "S010-USDT-SWAP" else w
+                    for w in wins
+                ]
+            plan = plan_ratio_slot(
+                wins,
+                mark=mark,
+                hot_symbols=hot_syms,
+                deferred_symbols=deferred,
+                last_polled=last_polled,
+            )
+            deferred = plan.deferred_next
+            assert plan.planned_requests <= RATIO_MAX_REQUESTS, (label, k)
+            assert plan.capped_requests == 0, (label, k)
+            n_fast = sum(
+                1 for w in wins if w.ratio_tier == "fast" and w.symbol not in hot_set
+            )
+            n_slow = sum(
+                1 for w in wins if w.ratio_tier != "fast" and w.symbol not in hot_set
+            )
+            base_total = len(plan.hot) + (n_fast + 1) // 2 + (n_slow + 3) // 4
+            assert abs(len(plan.selected) - base_total) <= base_total * 0.05, (
+                label,
+                k,
+                len(plan.selected),
+                base_total,
+            )
+            for w in plan.selected:
+                prev = last_polled[w.symbol]
+                gap = mark - prev
+                prev_t = last_tier[w.symbol]
+                if prev_t == "fast" and w.ratio_tier == "fast":
+                    assert gap <= FAST_CADENCE, (label, k, w.symbol, gap)
+                elif prev_t == "slow" and w.ratio_tier == "slow":
+                    assert gap <= SLOW_CADENCE, (label, k, w.symbol, gap)
+                last_polled[w.symbol] = mark
+                last_tier[w.symbol] = w.ratio_tier
+
+            # Also verify no unpolled coin is sitting overdue past cadence
+            for w in wins:
+                if last_tier[w.symbol] == w.ratio_tier:
+                    cad = FAST_CADENCE if w.ratio_tier == "fast" else SLOW_CADENCE
+                    assert (mark - last_polled[w.symbol]) < cad, (
+                        label,
+                        k,
+                        w.symbol,
+                        mark - last_polled[w.symbol],
+                    )
+
+
+def test_due_by_age_tier_churn_no_parity_flip_and_balanced_load():
+    """Promotions/demotions/new listings never flip parity or exceed cadence."""
+    base_mark = datetime(2026, 12, 27, 10, 0, 0, tzinfo=timezone.utc)
+
+    for label, use_hot in [("no_hot", False), ("static_hot_50", True)]:
+        fast_wins = [_win(f"F{i:03d}-USDT-SWAP", tier="fast") for i in range(377)]
+        slow_wins = [_win(f"S{i:03d}-USDT-SWAP", tier="slow") for i in range(140)]
+        wins = [*fast_wins, *slow_wins]
+        hot_syms = (
+            [
+                *[f"F{i:03d}-USDT-SWAP" for i in range(45)],
+                *[f"S{i:03d}-USDT-SWAP" for i in range(5)],
+            ]
+            if use_hot
+            else []
+        )
+        hot_set = set(hot_syms)
+        # Seed steady-state 50/50 fast and 25/25/25/25 slow marks
+        last_polled: dict[str, datetime] = {}
+        last_tier: dict[str, str] = {}
+        for idx, w in enumerate(fast_wins):
+            last_polled[w.symbol] = base_mark - timedelta(
+                minutes=10 if idx % 2 == 0 else 5
+            )
+            last_tier[w.symbol] = "fast"
+        for idx, w in enumerate(slow_wins):
+            last_polled[w.symbol] = base_mark - timedelta(
+                minutes=20 if idx % 4 == 0 else 5 * (idx % 4)
+            )
+            last_tier[w.symbol] = "slow"
+
         deferred: tuple[str, ...] = ()
         listed_at: dict[str, datetime] = {}
-        promo_slot_15m_count = 0
 
         for k in range(32):
             mark = base_mark + timedelta(minutes=5 * k)
@@ -1599,55 +1697,38 @@ def test_due_by_age_tier_churn_no_parity_flip_and_balanced_load():
             assert plan.planned_requests <= RATIO_MAX_REQUESTS, (label, k)
             assert plan.capped_requests == 0, (label, k)
 
-            # Check load balance after initial 4-slot warmup: within +/-5% of quota
-            if k >= 4:
-                n_fast = sum(
-                    1
-                    for w in wins
-                    if w.ratio_tier == "fast" and w.symbol not in hot_set
-                )
-                n_slow = sum(
-                    1
-                    for w in wins
-                    if w.ratio_tier != "fast" and w.symbol not in hot_set
-                )
-                fast_quota = (n_fast + 1) // 2
-                slow_quota = (n_slow + 3) // 4
-                total_quota = len(plan.hot) + fast_quota + slow_quota
-                assert abs(len(plan.selected) - total_quota) <= total_quota * 0.05, (
-                    label,
-                    k,
-                    len(plan.selected),
-                    total_quota,
-                )
-                assert abs(len(plan.fast) - fast_quota) <= fast_quota * 0.05, (
-                    label,
-                    k,
-                    len(plan.fast),
-                    fast_quota,
-                )
+            # Load stays within +/-5% of base steady-state quota (and <= slack cap)
+            n_fast = sum(
+                1 for w in wins if w.ratio_tier == "fast" and w.symbol not in hot_set
+            )
+            n_slow = sum(
+                1 for w in wins if w.ratio_tier != "fast" and w.symbol not in hot_set
+            )
+            fast_base_q = (n_fast + 1) // 2
+            slow_base_q = (n_slow + 3) // 4
+            total_base_q = len(plan.hot) + fast_base_q + slow_base_q
+            assert abs(len(plan.selected) - total_base_q) <= total_base_q * 0.05, (
+                label,
+                k,
+                len(plan.selected),
+                total_base_q,
+            )
+            assert abs(len(plan.fast) - fast_base_q) <= fast_base_q * 0.05, (
+                label,
+                k,
+                len(plan.fast),
+                fast_base_q,
+            )
 
             for w in plan.selected:
                 prev = last_polled.get(w.symbol)
-                if prev is not None and k >= 4:
+                if prev is not None:
                     gap = mark - prev
                     prev_t = last_tier.get(w.symbol, w.ratio_tier)
                     if prev_t == "fast" and w.ratio_tier == "fast":
-                        assert gap <= FAST_CADENCE + timedelta(minutes=5), (
-                            label,
-                            k,
-                            w.symbol,
-                            gap,
-                        )
-                        if k in (8, 9) and gap > FAST_CADENCE:
-                            promo_slot_15m_count += 1
+                        assert gap <= FAST_CADENCE, (label, k, w.symbol, gap)
                     elif prev_t == "slow" and w.ratio_tier == "slow":
-                        assert gap <= SLOW_CADENCE + timedelta(minutes=5), (
-                            label,
-                            k,
-                            w.symbol,
-                            gap,
-                        )
+                        assert gap <= SLOW_CADENCE, (label, k, w.symbol, gap)
                 elif w.symbol in listed_at:
                     # Newly listed coin polled immediately (within <= 5m)
                     assert (mark - listed_at[w.symbol]) <= timedelta(minutes=5), (
@@ -1657,14 +1738,12 @@ def test_due_by_age_tier_churn_no_parity_flip_and_balanced_load():
                 last_polled[w.symbol] = mark
                 last_tier[w.symbol] = w.ratio_tier
 
-        # Single promotion at slot 8 affects at most 1 fast coin (not ~150!)
-        assert promo_slot_15m_count <= 1, (label, promo_slot_15m_count)
-        # Every coin (including newly listed ALLO) was polled within cadence+5m of end
+        # Every coin (including newly listed ALLO) was polled within cadence of end
         end_mark = base_mark + timedelta(minutes=5 * 31)
         for w in wins:
             assert w.symbol in last_polled, (label, w.symbol)
             cadence = FAST_CADENCE if w.ratio_tier == "fast" else SLOW_CADENCE
-            assert (end_mark - last_polled[w.symbol]) <= cadence, (
+            assert (end_mark - last_polled[w.symbol]) < cadence, (
                 label,
                 w.symbol,
                 end_mark - last_polled[w.symbol],
