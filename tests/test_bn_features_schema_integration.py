@@ -129,7 +129,7 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
                 "WHERE hypertable_schema = 'bn'"
             )
         }
-        assert hypertables == {"market_features_1m"}
+        assert hypertables == {"market_features_1m", "market_features_5m"}
         chunk_interval = await conn.fetchval(
             "SELECT time_interval FROM timescaledb_information.dimensions "
             "WHERE hypertable_schema = 'bn' "

@@ -538,9 +538,10 @@ async def test_5m_aggregation_ratio_end_alignment_no_ffill_two_pass_and_late_rer
                 "INSERT INTO public.bn_ratios_5m "
                 "(time, symbol, metric, ratio, long_share, short_share, "
                 "receipt_timestamp) VALUES "
-                "($1, $2, 'global_account', 9.99, 0.9, 0.1, $1 + interval '3 minutes')",
+                "($1, $2, 'global_account', 9.99, 0.9, 0.1, $3)",
                 ratio_start,
                 sym,
+                ratio_start + timedelta(minutes=3),
             )
 
         # 1) Pass 1 at bucket + 7m30s: aggregates bucket [12:00..12:04], NO ffill!
@@ -758,6 +759,15 @@ async def test_5m_backfill_day_archive_overlap_and_idempotence(tmp_path):
                 sym,
                 live_receipt,
             )
+            rows_1m_before = [
+                dict(x)
+                for x in await conn.fetch(
+                    "SELECT time, price_close, revision_count, "
+                    "account_ls_ratio, top_account_ls_ratio "
+                    "FROM bn.market_features_1m WHERE symbol = $1 ORDER BY time",
+                    sym,
+                )
+            ]
 
         async with ArchiveDownloader(tmp_path, fetcher=fake_fetcher) as dl:
             rep = await backfill_5m_range(
@@ -788,11 +798,15 @@ async def test_5m_backfill_day_archive_overlap_and_idempotence(tmp_path):
                     sym,
                     bucket,
                 )
-                rev_1m = await conn.fetchval(
-                    "SELECT max(revision_count) FROM bn.market_features_1m "
-                    "WHERE symbol = $1",
-                    sym,
-                )
+                rows_1m_after = [
+                    dict(x)
+                    for x in await conn.fetch(
+                        "SELECT time, price_close, revision_count, "
+                        "account_ls_ratio, top_account_ls_ratio "
+                        "FROM bn.market_features_1m WHERE symbol = $1 ORDER BY time",
+                        sym,
+                    )
+                ]
             assert r is not None
             assert r["account_ls_ratio"] == pytest.approx(1.25)
             assert r["account_ls_source"] == "live"
@@ -805,7 +819,8 @@ async def test_5m_backfill_day_archive_overlap_and_idempotence(tmp_path):
             assert r["top_account_ls_source"] == "archive"
             assert r["top_account_ls_known_at"] == ratio_end + ARCHIVE_RATIO_DELAY
             assert r["ratios_complete"] is True
-            assert rev_1m == 0  # 1m rows NEVER touched
+            assert len(rows_1m_before) == 5
+            assert rows_1m_after == rows_1m_before  # 1m rows NEVER touched
 
             # Re-running backfill on the same day is idempotent (0 updates!)
             rep2 = await backfill_5m_range(
@@ -829,9 +844,7 @@ async def test_5m_backfill_day_archive_overlap_and_idempotence(tmp_path):
             await conn.execute(
                 "DELETE FROM bn.market_features_1m WHERE symbol = $1", sym
             )
-            await conn.execute(
-                "DELETE FROM public.bn_ratios_5m WHERE symbol = $1", sym
-            )
+            await conn.execute("DELETE FROM public.bn_ratios_5m WHERE symbol = $1", sym)
             await conn.execute("DELETE FROM public.bn_symbols WHERE symbol = $1", sym)
             await conn.execute(
                 "DELETE FROM public.bn_collector_state WHERE key = $1",
