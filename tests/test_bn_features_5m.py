@@ -292,9 +292,40 @@ async def test_bn_features_5m_migration_hypertable_compression_and_no_retention(
     conn = await asyncpg.connect(dsn)
     mig = (SCRIPTS / "migrate_bn_features_5m.sql").read_text()
     rb = (SCRIPTS / "rollback_bn_features_5m.sql").read_text()
+    mig_v2 = (SCRIPTS / "migrate_bn_features_5m_v2.sql").read_text()
+    rb_v2 = (SCRIPTS / "rollback_bn_features_5m_v2.sql").read_text()
+    v2_cols = (
+        "bid_depth_10_avg",
+        "ask_depth_10_avg",
+        "obi_avg",
+        "obi_last",
+        "spread_bps_max",
+        "bid_depth_10bps_usd_min",
+        "ask_depth_10bps_usd_min",
+        "basis_mark_index_bps_min",
+        "basis_mark_index_bps_max",
+        "obi_10bps_status",
+        "high_minute",
+        "low_minute",
+        "bid_qty_px_5bps",
+        "ask_qty_px_5bps",
+        "bid_qty_px_25bps",
+        "ask_qty_px_25bps",
+        "bid_covered_bps",
+        "ask_covered_bps",
+        "bid_exhausted_minutes",
+        "ask_exhausted_minutes",
+        "liq_max_single_usd",
+        "long_liq_count",
+        "short_liq_count",
+        "taker_buy_volume",
+        "next_funding_time",
+    )
     try:
         await conn.execute(mig)
         await conn.execute(mig)  # idempotent
+        await conn.execute(mig_v2)
+        await conn.execute(mig_v2)  # idempotent
 
         cols = {
             r["column_name"]
@@ -351,6 +382,7 @@ async def test_bn_features_5m_migration_hypertable_compression_and_no_retention(
             "minutes_final",
             "ratios_complete",
             "revision_count",
+            *v2_cols,
         ):
             assert required in cols
 
@@ -396,18 +428,33 @@ async def test_bn_features_5m_migration_hypertable_compression_and_no_retention(
         ]
         assert segmentby == ["symbol"]
 
-        # Safe rollback + clean remigrate
+        # Safe v2 rollback removes only v2 columns; remigrate restores them
+        await conn.execute(rb_v2)
+        cols_after_v2_rb = {
+            r["column_name"]
+            for r in await conn.fetch(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'bn' AND table_name = 'market_features_5m'"
+            )
+        }
+        for col in v2_cols:
+            assert col not in cols_after_v2_rb
+        assert "open" in cols_after_v2_rb
+
+        # Safe full rollback + clean remigrate (v1 + v2)
         await conn.execute(rb)
         assert (
             await conn.fetchval("SELECT to_regclass('bn.market_features_5m')") is None
         )
         await conn.execute(mig)
+        await conn.execute(mig_v2)
         assert (
             await conn.fetchval("SELECT to_regclass('bn.market_features_5m')")
             is not None
         )
     finally:
         await conn.execute(mig)
+        await conn.execute(mig_v2)
         await conn.close()
 
 
@@ -850,4 +897,453 @@ async def test_5m_backfill_day_archive_overlap_and_idempotence(tmp_path):
                 "DELETE FROM public.bn_collector_state WHERE key = $1",
                 PROGRESS_STATE_KEY,
             )
+        await pool.close()
+
+
+@REQUIRES_DB
+async def test_5m_v2_all_columns_raw_aggregates_null_vs_zero_and_preservation(tmp_path):
+    """Verify all 25 v2 columns: 1m & raw aggregates, NULL vs 0, and preservation."""
+    dsn = os.environ["TEST_DATABASE_URL"]
+    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=3)
+    tag = uuid4().hex[:6].upper()
+    live_sym = f"V2L{tag}-USDT-SWAP"
+    none_sym = f"V2N{tag}-USDT-SWAP"
+    nc_sym = f"V2C{tag}-USDT-SWAP"
+    old_sym = f"V2O{tag}-USDT-SWAP"
+    syms = [live_sym, none_sym, nc_sym, old_sym]
+
+    now_utc = datetime.now(UTC)
+    bucket = floor_5m(now_utc - timedelta(hours=2))
+    # Old bucket (> 7d ago, no raw rows retained) for backfill NULL-before check
+    old_day = (now_utc - timedelta(days=10)).date()
+    old_bucket = datetime(old_day.year, old_day.month, old_day.day, 2, 0, tzinfo=UTC)
+    nft_early = bucket + timedelta(hours=4)
+    nft_late = bucket + timedelta(hours=8)
+
+    try:
+        async with pool.acquire() as conn:
+            # 1) live_sym: non-monotonic high (m2) / low (m3), mixed obi_10bps_status,
+            # OBSERVED liq + raw book/liq/kline/mark rows
+            obi_statuses = ["VALID", "UNCOVERED", "VALID", "NO_BAND", "VALID"]
+            highs = [105.0, 108.0, 115.0, 107.0, 106.0]
+            lows = [99.0, 98.0, 97.0, 91.0, 96.0]
+            for i in range(5):
+                t = bucket + timedelta(minutes=i)
+                await conn.execute(
+                    """
+                    INSERT INTO bn.market_features_1m (
+                        time, symbol,
+                        price_open, price_high, price_low, price_close, volume,
+                        volume_usd, buy_volume_usd, sell_volume_usd, delta_usd,
+                        trade_count, cvd, cvd_status, trade_status,
+                        oi, oi_usd, oi_status,
+                        funding_rate, funding_interval_hours, funding_status,
+                        basis_mark_index_bps, mark_close, index_close, basis_status,
+                        long_liq_usd, short_liq_usd, liq_count, liq_status,
+                        bid_depth_10, ask_depth_10, obi,
+                        obi_10bps, obi_10bps_status,
+                        bid_depth_10bps_usd, ask_depth_10bps_usd, spread_bps,
+                        book_status,
+                        account_ls_status, top_position_ls_status,
+                        top_account_ls_status,
+                        coverage, quality, age_seconds, source_flags, is_final
+                    ) VALUES (
+                        $1, $2, $3, $4, $5, $6, 20.0,
+                        2000.0, 1200.0, 800.0, 400.0,
+                        20, 1000.0, NULL, 'VALID',
+                        500.0, 50000.0, 'VALID',
+                        0.0001, 8, 'VALID',
+                        $7, 101.0, 100.0, 'VALID',
+                        11000.0, 4400.0, 1, 'OBSERVED',
+                        $8, $9, $10,
+                        $11, $12, $13, $14, $15,
+                        'VALID',
+                        'VALID', 'VALID', 'VALID',
+                        1.0, 1.0, 0, 31, TRUE
+                    )
+                    """,
+                    t,
+                    live_sym,
+                    100.0 + i,
+                    highs[i],
+                    lows[i],
+                    101.0 + i,
+                    [-4.0, 12.0, 3.0, -8.5, 6.0][i],  # basis min=-8.5, max=12.0
+                    10000.0 + i * 1000.0,  # bid_depth_10 avg=12000
+                    9000.0 + i * 1000.0,  # ask_depth_10 avg=11000
+                    0.1 * (i + 1),  # obi avg=0.3, last=0.5
+                    0.2 if obi_statuses[i] == "VALID" else None,
+                    obi_statuses[i],  # last non-VALID = 'NO_BAND'
+                    [30000.0, 18000.0, 25000.0, 12000.0, 20000.0][i],  # min=12000
+                    [28000.0, 22000.0, 9500.0, 19000.0, 24000.0][i],  # min=9500
+                    [1.5, 2.0, 8.75, 3.0, 2.25][i],  # spread_bps_max=8.75
+                )
+                # Raw bn_book_1m: minute 1 has NULL 5bps; m1 & m3 bid_exhausted, m2 ask
+                await conn.execute(
+                    """
+                    INSERT INTO public.bn_book_1m (
+                        time, symbol, event_time, receipt_timestamp, mid,
+                        bid_qty_px_5bps, bid_qty_px_10bps, bid_qty_px_25bps,
+                        ask_qty_px_5bps, ask_qty_px_10bps, ask_qty_px_25bps,
+                        bid_covered_bps, ask_covered_bps,
+                        bid_exhausted, ask_exhausted,
+                        depth_source, requested_levels, bids, asks
+                    ) VALUES (
+                        $1, $2,
+                        $1::timestamptz + interval '5 seconds',
+                        $1::timestamptz + interval '6 seconds',
+                        100.0,
+                        $3, 20000.0, $4,
+                        $5, 19000.0, $6,
+                        $7, $8,
+                        $9, $10,
+                        'rest', 100, '[]'::jsonb, '[]'::jsonb
+                    )
+                    """,
+                    t,
+                    live_sym,
+                    [1000.0, None, 3000.0, 2000.0, 4000.0][i],  # avg=2500
+                    [10000.0, 12000.0, 14000.0, 16000.0, 18000.0][i],  # avg=14000
+                    [1500.0, 2500.0, 3500.0, 4500.0, 5500.0][i],  # avg=3500
+                    [20000.0, 22000.0, 24000.0, 26000.0, 28000.0][i],  # avg=24000
+                    [30.0, 12.5, 25.0, 18.0, 40.0][i],  # min=12.5
+                    [28.0, 22.0, 9.25, 31.0, 35.0][i],  # min=9.25
+                    i in (1, 3),  # bid_exhausted_minutes=2
+                    i == 2,  # ask_exhausted_minutes=1
+                )
+                # Raw bn_kline_1m: taker_buy_volume sum = 123.5
+                await conn.execute(
+                    """
+                    INSERT INTO public.bn_kline_1m (
+                        time, symbol, open, high, low, close,
+                        volume, quote_volume, trade_count,
+                        taker_buy_volume, taker_buy_quote_volume,
+                        source, receipt_timestamp
+                    ) VALUES (
+                        $1, $2, 100, 105, 95, 101,
+                        50, 5000, 20,
+                        $3, 2500, 'ws', $1::timestamptz + interval '61 seconds'
+                    )
+                    """,
+                    t,
+                    live_sym,
+                    [20.0, 25.5, 30.0, 22.0, 26.0][i],
+                )
+                # Raw bn_mark_1m: next_funding_time switches on minute 4
+                await conn.execute(
+                    """
+                    INSERT INTO public.bn_mark_1m (
+                        time, symbol, mark_price, index_price,
+                        funding_rate_est, next_funding_time,
+                        event_time, receipt_timestamp
+                    ) VALUES (
+                        $1, $2, 101, 100, 0.0001, $3,
+                        $1::timestamptz + interval '5 seconds',
+                        $1::timestamptz + interval '6 seconds'
+                    )
+                    """,
+                    t,
+                    live_sym,
+                    nft_late if i == 4 else nft_early,
+                )
+
+            # Raw bn_liquidations: 2 long (side='sell': 10k, 45k), 1 short (buy: 22k)
+            await conn.execute(
+                """
+                INSERT INTO public.bn_liquidations
+                    (time, symbol, side, quantity, price, receipt_timestamp)
+                VALUES
+                    ($1, $4, 'sell', 100, 100, $1),
+                    ($2, $4, 'sell', 450, 100, $2),
+                    ($3, $4, 'buy', 220, 100, $3)
+                """,
+                bucket + timedelta(seconds=10),
+                bucket + timedelta(minutes=2, seconds=15),
+                bucket + timedelta(minutes=3, seconds=30),
+                live_sym,
+            )
+
+            # 2) none_sym: NONE_OBSERVED liq, all-VALID obi_10bps_status, 0 exhausted
+            for i in range(5):
+                t = bucket + timedelta(minutes=i)
+                await conn.execute(
+                    """
+                    INSERT INTO bn.market_features_1m (
+                        time, symbol,
+                        price_open, price_high, price_low, price_close, volume,
+                        volume_usd, buy_volume_usd, sell_volume_usd, delta_usd,
+                        trade_count, cvd, cvd_status, trade_status,
+                        oi, oi_usd, oi_status,
+                        funding_rate, funding_interval_hours, funding_status,
+                        basis_mark_index_bps, mark_close, index_close, basis_status,
+                        long_liq_usd, short_liq_usd, liq_count, liq_status,
+                        bid_depth_10, ask_depth_10, obi,
+                        obi_10bps, obi_10bps_status,
+                        bid_depth_10bps_usd, ask_depth_10bps_usd, spread_bps,
+                        book_status,
+                        account_ls_status, top_position_ls_status,
+                        top_account_ls_status,
+                        coverage, quality, age_seconds, source_flags, is_final
+                    ) VALUES (
+                        $1, $2, 100, 102, 99, 101, 10.0,
+                        1000.0, 500.0, 500.0, 0.0,
+                        10, 0.0, NULL, 'VALID',
+                        100.0, 10100.0, 'VALID',
+                        0.0001, 8, 'VALID',
+                        1.0, 101.0, 100.99, 'VALID',
+                        0.0, 0.0, 0, 'NONE_OBSERVED',
+                        5000.0, 5000.0, 0.0,
+                        0.0, 'VALID', 10000.0, 10000.0, 1.0,
+                        'VALID',
+                        'VALID', 'VALID', 'VALID',
+                        1.0, 1.0, 0, 31, TRUE
+                    )
+                    """,
+                    t,
+                    none_sym,
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO public.bn_book_1m (
+                        time, symbol, event_time, receipt_timestamp, mid,
+                        bid_qty_px_5bps, bid_qty_px_10bps, bid_qty_px_25bps,
+                        ask_qty_px_5bps, ask_qty_px_10bps, ask_qty_px_25bps,
+                        bid_covered_bps, ask_covered_bps,
+                        bid_exhausted, ask_exhausted,
+                        depth_source, requested_levels, bids, asks
+                    ) VALUES (
+                        $1, $2,
+                        $1::timestamptz + interval '5 seconds',
+                        $1::timestamptz + interval '6 seconds',
+                        100.0,
+                        500.0, 1000.0, 2000.0,
+                        500.0, 1000.0, 2000.0,
+                        50.0, 50.0,
+                        FALSE, FALSE,
+                        'rest', 100, '[]'::jsonb, '[]'::jsonb
+                    )
+                    """,
+                    t,
+                    none_sym,
+                )
+
+            # 3) nc_sym: candles_only (NOT_COLLECTED -> NULL everywhere, never 0!)
+            await _seed_1m_bucket(
+                conn, nc_sym, bucket, is_final=True, candles_only_mode=True
+            )
+
+            # 4) old_sym: 10d-old bucket with OBSERVED liq & VALID book, NO raw rows
+            await _seed_1m_bucket(conn, old_sym, old_bucket, is_final=True)
+
+        # Pass 1 on recent bucket
+        res1 = await run_5m_pass1(pool, bucket + timedelta(minutes=7, seconds=30))
+        assert res1 is not None and res1["rows_inserted"] >= 3
+
+        async with pool.acquire() as conn:
+            r_live = await conn.fetchrow(
+                "SELECT * FROM bn.market_features_5m WHERE symbol = $1 AND time = $2",
+                live_sym,
+                bucket,
+            )
+            r_none = await conn.fetchrow(
+                "SELECT * FROM bn.market_features_5m WHERE symbol = $1 AND time = $2",
+                none_sym,
+                bucket,
+            )
+            r_nc = await conn.fetchrow(
+                "SELECT * FROM bn.market_features_5m WHERE symbol = $1 AND time = $2",
+                nc_sym,
+                bucket,
+            )
+
+        # Verify ALL 25 new columns on live_sym
+        assert r_live is not None
+        assert r_live["bid_depth_10_avg"] == pytest.approx(12000.0)
+        assert r_live["ask_depth_10_avg"] == pytest.approx(11000.0)
+        assert r_live["obi_avg"] == pytest.approx(0.3)
+        assert r_live["obi_last"] == pytest.approx(0.5)
+        assert r_live["spread_bps_max"] == pytest.approx(8.75)
+        assert r_live["bid_depth_10bps_usd_min"] == pytest.approx(12000.0)
+        assert r_live["ask_depth_10bps_usd_min"] == pytest.approx(9500.0)
+        assert r_live["basis_mark_index_bps_min"] == pytest.approx(-8.5)
+        assert r_live["basis_mark_index_bps_max"] == pytest.approx(12.0)
+        assert r_live["obi_10bps_status"] == "NO_BAND"
+        assert r_live["high_minute"] == bucket + timedelta(minutes=2)
+        assert r_live["low_minute"] == bucket + timedelta(minutes=3)
+        assert r_live["bid_qty_px_5bps"] == pytest.approx(2500.0)
+        assert r_live["ask_qty_px_5bps"] == pytest.approx(3500.0)
+        assert r_live["bid_qty_px_25bps"] == pytest.approx(14000.0)
+        assert r_live["ask_qty_px_25bps"] == pytest.approx(24000.0)
+        assert r_live["bid_covered_bps"] == pytest.approx(12.5)
+        assert r_live["ask_covered_bps"] == pytest.approx(9.25)
+        assert r_live["bid_exhausted_minutes"] == 2
+        assert r_live["ask_exhausted_minutes"] == 1
+        assert r_live["liq_max_single_usd"] == pytest.approx(45000.0)
+        assert r_live["long_liq_count"] == 2
+        assert r_live["short_liq_count"] == 1
+        assert r_live["taker_buy_volume"] == pytest.approx(123.5)
+        assert r_live["next_funding_time"] == nft_late
+
+        # Verify NONE_OBSERVED -> 0 and all-VALID obi_10bps_status -> 'VALID'
+        assert r_none is not None
+        assert r_none["obi_10bps_status"] == "VALID"
+        assert r_none["liq_status"] == "NONE_OBSERVED"
+        assert r_none["liq_max_single_usd"] == pytest.approx(0.0)
+        assert r_none["long_liq_count"] == 0
+        assert r_none["short_liq_count"] == 0
+        assert r_none["bid_exhausted_minutes"] == 0
+        assert r_none["ask_exhausted_minutes"] == 0
+
+        # Verify NOT_COLLECTED -> NULL everywhere (never 0!)
+        assert r_nc is not None
+        assert r_nc["obi_10bps_status"] == "NOT_COLLECTED"
+        for col in (
+            "bid_depth_10_avg",
+            "ask_depth_10_avg",
+            "obi_avg",
+            "obi_last",
+            "spread_bps_max",
+            "bid_depth_10bps_usd_min",
+            "ask_depth_10bps_usd_min",
+            "basis_mark_index_bps_min",
+            "basis_mark_index_bps_max",
+            "bid_qty_px_5bps",
+            "ask_qty_px_5bps",
+            "bid_qty_px_25bps",
+            "ask_qty_px_25bps",
+            "bid_covered_bps",
+            "ask_covered_bps",
+            "bid_exhausted_minutes",
+            "ask_exhausted_minutes",
+            "liq_max_single_usd",
+            "long_liq_count",
+            "short_liq_count",
+            "taker_buy_volume",
+            "next_funding_time",
+        ):
+            assert r_nc[col] is None, col
+
+        # Pass 2 keeps all v2 columns intact
+        ratio_end = bucket + FIVE_MINUTES
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO public.bn_ratios_5m "
+                "(time, symbol, metric, ratio, long_share, short_share, "
+                "receipt_timestamp) VALUES "
+                "($1, $2, 'global_account', 1.3, 0.565, 0.435, $3)",
+                ratio_end,
+                live_sym,
+                ratio_end + timedelta(minutes=3),
+            )
+        p2 = await run_5m_pass2(pool, bucket + timedelta(minutes=9, seconds=50))
+        assert p2 is not None and p2["rows_updated"] >= 1
+        async with pool.acquire() as conn:
+            r_p2 = await conn.fetchrow(
+                "SELECT * FROM bn.market_features_5m WHERE symbol = $1 AND time = $2",
+                live_sym,
+                bucket,
+            )
+        assert r_p2["account_ls_ratio"] == pytest.approx(1.3)
+        assert r_p2["liq_max_single_usd"] == pytest.approx(45000.0)
+        assert r_p2["bid_qty_px_5bps"] == pytest.approx(2500.0)
+        assert r_p2["taker_buy_volume"] == pytest.approx(123.5)
+        assert r_p2["next_funding_time"] == nft_late
+
+        # Late re-roll AFTER raw tables are pruned (>7d) MUST preserve existing values!
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "DELETE FROM public.bn_book_1m WHERE symbol = $1", live_sym
+            )
+            await conn.execute(
+                "DELETE FROM public.bn_liquidations WHERE symbol = $1", live_sym
+            )
+            await conn.execute(
+                "DELETE FROM public.bn_kline_1m WHERE symbol = $1", live_sym
+            )
+            await conn.execute(
+                "DELETE FROM public.bn_mark_1m WHERE symbol = $1", live_sym
+            )
+            await conn.execute(
+                "UPDATE bn.market_features_1m SET price_close = 119.0 "
+                "WHERE symbol = $1 AND time = $2",
+                live_sym,
+                bucket + timedelta(minutes=4),
+            )
+        rr = await reroll_5m_buckets(
+            pool, {bucket: [live_sym]}, now=bucket + timedelta(minutes=42)
+        )
+        assert rr is not None and rr["rows_updated"] == 1
+        async with pool.acquire() as conn:
+            r_rr = await conn.fetchrow(
+                "SELECT * FROM bn.market_features_5m WHERE symbol = $1 AND time = $2",
+                live_sym,
+                bucket,
+            )
+        assert r_rr["close"] == pytest.approx(119.0)
+        assert r_rr["bid_qty_px_5bps"] == pytest.approx(2500.0)
+        assert r_rr["bid_exhausted_minutes"] == 2
+        assert r_rr["ask_exhausted_minutes"] == 1
+        assert r_rr["liq_max_single_usd"] == pytest.approx(45000.0)
+        assert r_rr["long_liq_count"] == 2
+        assert r_rr["short_liq_count"] == 1
+        assert r_rr["taker_buy_volume"] == pytest.approx(123.5)
+        assert r_rr["next_funding_time"] == nft_late
+
+        # Backfill on >7d old day with NO raw rows: 1m extras filled, raw extras NULL!
+        rep_old = await backfill_5m_range(
+            pool,
+            old_day,
+            old_day,
+            now=now_utc,
+            work_dir=tmp_path,
+            symbols=[old_sym],
+            force=True,
+            use_archive=False,
+        )
+        assert rep_old["rows_inserted"] == 1
+        async with pool.acquire() as conn:
+            r_old = await conn.fetchrow(
+                "SELECT * FROM bn.market_features_5m WHERE symbol = $1 AND time = $2",
+                old_sym,
+                old_bucket,
+            )
+        assert r_old is not None
+        assert r_old["basis_mark_index_bps_min"] == pytest.approx(2.0)
+        assert r_old["basis_mark_index_bps_max"] == pytest.approx(10.0)
+        assert r_old["spread_bps_max"] == pytest.approx(3.0)
+        assert r_old["bid_depth_10bps_usd_min"] == pytest.approx(20000.0)
+        assert r_old["ask_depth_10bps_usd_min"] == pytest.approx(18000.0)
+        assert r_old["high_minute"] == old_bucket + timedelta(minutes=4)
+        assert r_old["low_minute"] == old_bucket + timedelta(minutes=4)
+        # Raw-table extras MUST be NULL (never 0!) when outside 7d retention
+        for col in (
+            "bid_qty_px_5bps",
+            "ask_qty_px_5bps",
+            "bid_qty_px_25bps",
+            "ask_qty_px_25bps",
+            "bid_covered_bps",
+            "ask_covered_bps",
+            "bid_exhausted_minutes",
+            "ask_exhausted_minutes",
+            "liq_max_single_usd",
+            "long_liq_count",
+            "short_liq_count",
+            "taker_buy_volume",
+            "next_funding_time",
+        ):
+            assert r_old[col] is None, col
+    finally:
+        async with pool.acquire() as conn:
+            for tbl in (
+                "bn.market_features_5m",
+                "bn.market_features_1m",
+                "public.bn_ratios_5m",
+                "public.bn_book_1m",
+                "public.bn_liquidations",
+                "public.bn_kline_1m",
+                "public.bn_mark_1m",
+            ):
+                await conn.execute(
+                    f"DELETE FROM {tbl} WHERE symbol = ANY($1::text[])", syms
+                )
         await pool.close()

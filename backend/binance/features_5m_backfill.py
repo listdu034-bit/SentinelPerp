@@ -1,10 +1,20 @@
-"""Resumable day-by-day backfill CLI for bn.market_features_5m (doc 87 step 3).
+"""Resumable day-by-day backfill CLI for bn.market_features_5m (doc 87 + doc 88 v2).
 
 Reads final 1m rows from ``bn.market_features_1m`` (never modifies 1m rows),
 fills ratios from ``public.bn_ratios_5m`` where present (7-day retention) and
 from ``data.binance.vision`` daily ``metrics`` zips for older/missing slots
 (including ``count_toptrader_long_short_ratio`` = ``top_account``), with
 archive ``*_known_at = ratio_time + 280 s``.
+
+v2 raw-table extras (``bn_book_1m`` 5bps/25bps/covered/exhausted,
+``bn_liquidations`` max-single & long/short counts, ``bn_kline_1m``
+``taker_buy_volume``, ``bn_mark_1m`` ``next_funding_time``) only exist in raw
+tables for the last 7 days (7-day retention policy); backfill populates them
+day-by-day for whatever raw data is still retained and leaves them ``NULL``
+before (never ``0``, except ``NONE_OBSERVED`` liquidations). Existing 5m rows
+preserve previously captured raw values and live/archive ratios via ``COALESCE``
+/ status-preservation on conflict (use ``--force --no-archive`` to backfill v2
+columns across existing days without re-downloading metrics zips).
 
 Pauses ``bn.market_features_5m`` compression job for the run and resumes it
 in ``finally`` (shielded with retry). Also provides ``verify_live_vs_archive_day``

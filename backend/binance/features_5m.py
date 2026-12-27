@@ -72,6 +72,8 @@ _VALUE_DIFF_COLUMNS: tuple[str, ...] = (
     "high",
     "low",
     "close",
+    "high_minute",
+    "low_minute",
     "volume",
     "volume_usd",
     "buy_volume_usd",
@@ -90,6 +92,8 @@ _VALUE_DIFF_COLUMNS: tuple[str, ...] = (
     "funding_status",
     "basis_mark_index_bps_avg",
     "basis_mark_index_bps_last",
+    "basis_mark_index_bps_min",
+    "basis_mark_index_bps_max",
     "mark_close",
     "index_close",
     "basis_status",
@@ -97,13 +101,40 @@ _VALUE_DIFF_COLUMNS: tuple[str, ...] = (
     "short_liq_usd",
     "liq_count",
     "liq_status",
+    "bid_depth_10_avg",
+    "ask_depth_10_avg",
+    "obi_avg",
+    "obi_last",
     "obi_10bps_avg",
     "obi_10bps_last",
+    "obi_10bps_status",
     "bid_depth_10bps_usd_avg",
     "ask_depth_10bps_usd_avg",
+    "bid_depth_10bps_usd_min",
+    "ask_depth_10bps_usd_min",
     "spread_bps_avg",
+    "spread_bps_max",
     "book_status",
     "minutes_final",
+)
+
+# Columns sourced from raw 7-day-retention tables (bn_book_1m, bn_liquidations,
+# bn_kline_1m, bn_mark_1m). On re-roll / backfill after the 7d raw window expires,
+# EXCLUDED is NULL (never 0) and COALESCE preserves existing live 5m values.
+_RAW_PRESERVE_COLUMNS: tuple[str, ...] = (
+    "bid_qty_px_5bps",
+    "ask_qty_px_5bps",
+    "bid_qty_px_25bps",
+    "ask_qty_px_25bps",
+    "bid_covered_bps",
+    "ask_covered_bps",
+    "bid_exhausted_minutes",
+    "ask_exhausted_minutes",
+    "liq_max_single_usd",
+    "long_liq_count",
+    "short_liq_count",
+    "taker_buy_volume",
+    "next_funding_time",
 )
 
 
@@ -137,9 +168,13 @@ def _build_upsert_5m_sql() -> str:
     )
 
     value_set_parts = [f"{c} = EXCLUDED.{c}" for c in _VALUE_DIFF_COLUMNS]
+    raw_set_parts = [
+        f"{c} = COALESCE(EXCLUDED.{c}, {tbl}.{c})" for c in _RAW_PRESERVE_COLUMNS
+    ]
     all_set_clause = ",\n    ".join(
         [
             *value_set_parts,
+            *raw_set_parts,
             *ratio_set_parts,
             f"ratios_complete = {ratios_complete_expr}",
             f"revision_count = {tbl}.revision_count + 1",
@@ -150,6 +185,10 @@ def _build_upsert_5m_sql() -> str:
     diff_parts = [
         f"{tbl}.{c} IS DISTINCT FROM EXCLUDED.{c}" for c in _VALUE_DIFF_COLUMNS
     ]
+    diff_parts.extend(
+        f"{tbl}.{c} IS DISTINCT FROM COALESCE(EXCLUDED.{c}, {tbl}.{c})"
+        for c in _RAW_PRESERVE_COLUMNS
+    )
     diff_parts.extend(
         f"{tbl}.{p}_{c} IS DISTINCT FROM ({_ratio_preserve_expr(p, c)})"
         for p in ratio_prefixes
@@ -175,6 +214,10 @@ WITH agg AS (
         min(price_low) AS low,
         (array_agg(price_close ORDER BY time DESC)
             FILTER (WHERE price_close IS NOT NULL))[1] AS close,
+        (array_agg(time ORDER BY price_high DESC, time ASC)
+            FILTER (WHERE price_high IS NOT NULL))[1] AS high_minute,
+        (array_agg(time ORDER BY price_low ASC, time ASC)
+            FILTER (WHERE price_low IS NOT NULL))[1] AS low_minute,
         sum(volume) FILTER (WHERE trade_status IN ('VALID', 'ZERO')) AS volume,
         sum(volume_usd) FILTER (WHERE trade_status IN ('VALID', 'ZERO'))
             AS volume_usd,
@@ -230,6 +273,14 @@ WITH agg AS (
             FILTER (
                 WHERE basis_status = 'VALID' AND basis_mark_index_bps IS NOT NULL
             ))[1] AS basis_mark_index_bps_last,
+        min(basis_mark_index_bps)
+            FILTER (
+                WHERE basis_status = 'VALID' AND basis_mark_index_bps IS NOT NULL
+            ) AS basis_mark_index_bps_min,
+        max(basis_mark_index_bps)
+            FILTER (
+                WHERE basis_status = 'VALID' AND basis_mark_index_bps IS NOT NULL
+            ) AS basis_mark_index_bps_max,
         (array_agg(mark_close ORDER BY time DESC)
             FILTER (WHERE mark_close IS NOT NULL))[1] AS mark_close,
         (array_agg(index_close ORDER BY time DESC)
@@ -278,6 +329,18 @@ WITH agg AS (
             THEN 'NONE_OBSERVED'
             ELSE 'MISSING'
         END AS liq_status,
+        avg(bid_depth_10)
+            FILTER (WHERE book_status = 'VALID' AND bid_depth_10 IS NOT NULL)
+            AS bid_depth_10_avg,
+        avg(ask_depth_10)
+            FILTER (WHERE book_status = 'VALID' AND ask_depth_10 IS NOT NULL)
+            AS ask_depth_10_avg,
+        avg(obi)
+            FILTER (WHERE book_status = 'VALID' AND obi IS NOT NULL)
+            AS obi_avg,
+        (array_agg(obi ORDER BY time DESC)
+            FILTER (WHERE book_status = 'VALID' AND obi IS NOT NULL))[1]
+            AS obi_last,
         avg(obi_10bps)
             FILTER (
                 WHERE obi_10bps_status IN ('VALID', 'ZERO') AND obi_10bps IS NOT NULL
@@ -286,15 +349,33 @@ WITH agg AS (
             FILTER (
                 WHERE obi_10bps_status IN ('VALID', 'ZERO') AND obi_10bps IS NOT NULL
             ))[1] AS obi_10bps_last,
+        COALESCE(
+            (array_agg(obi_10bps_status ORDER BY time DESC)
+                FILTER (
+                    WHERE obi_10bps_status IS NOT NULL
+                      AND obi_10bps_status <> 'VALID'
+                ))[1],
+            (array_agg(obi_10bps_status ORDER BY time DESC)
+                FILTER (WHERE obi_10bps_status IS NOT NULL))[1]
+        ) AS obi_10bps_status,
         avg(bid_depth_10bps_usd)
             FILTER (WHERE book_status = 'VALID' AND bid_depth_10bps_usd IS NOT NULL)
             AS bid_depth_10bps_usd_avg,
         avg(ask_depth_10bps_usd)
             FILTER (WHERE book_status = 'VALID' AND ask_depth_10bps_usd IS NOT NULL)
             AS ask_depth_10bps_usd_avg,
+        min(bid_depth_10bps_usd)
+            FILTER (WHERE book_status = 'VALID' AND bid_depth_10bps_usd IS NOT NULL)
+            AS bid_depth_10bps_usd_min,
+        min(ask_depth_10bps_usd)
+            FILTER (WHERE book_status = 'VALID' AND ask_depth_10bps_usd IS NOT NULL)
+            AS ask_depth_10bps_usd_min,
         avg(spread_bps)
             FILTER (WHERE book_status = 'VALID' AND spread_bps IS NOT NULL)
             AS spread_bps_avg,
+        max(spread_bps)
+            FILTER (WHERE book_status = 'VALID' AND spread_bps IS NOT NULL)
+            AS spread_bps_max,
         CASE
             WHEN bool_and(book_status = 'NOT_COLLECTED') THEN 'NOT_COLLECTED'
             WHEN bool_or(book_status = 'VALID') THEN 'VALID'
@@ -331,6 +412,85 @@ ratios AS (
       AND metric IN ('global_account', 'top_position', 'top_account')
     GROUP BY symbol, time
 ),
+-- Raw 7-day-retention tables: NULL when outside retention window (never 0).
+raw_book AS (
+    SELECT
+        symbol,
+        public.time_bucket(
+            INTERVAL '5 minutes',
+            time,
+            TIMESTAMPTZ '1970-01-01 00:00:00+00'
+        ) AS bucket,
+        avg(bid_qty_px_5bps::float8)
+            FILTER (WHERE bid_qty_px_5bps IS NOT NULL) AS bid_qty_px_5bps,
+        avg(ask_qty_px_5bps::float8)
+            FILTER (WHERE ask_qty_px_5bps IS NOT NULL) AS ask_qty_px_5bps,
+        avg(bid_qty_px_25bps::float8)
+            FILTER (WHERE bid_qty_px_25bps IS NOT NULL) AS bid_qty_px_25bps,
+        avg(ask_qty_px_25bps::float8)
+            FILTER (WHERE ask_qty_px_25bps IS NOT NULL) AS ask_qty_px_25bps,
+        min(bid_covered_bps::float8)
+            FILTER (WHERE bid_covered_bps IS NOT NULL) AS bid_covered_bps,
+        min(ask_covered_bps::float8)
+            FILTER (WHERE ask_covered_bps IS NOT NULL) AS ask_covered_bps,
+        count(*) FILTER (WHERE bid_exhausted IS TRUE)::smallint
+            AS bid_exhausted_minutes,
+        count(*) FILTER (WHERE ask_exhausted IS TRUE)::smallint
+            AS ask_exhausted_minutes
+    FROM public.bn_book_1m
+    WHERE time >= $1::timestamptz
+      AND time < $2::timestamptz
+      AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))
+    GROUP BY symbol, 2
+),
+raw_liq AS (
+    SELECT
+        symbol,
+        public.time_bucket(
+            INTERVAL '5 minutes',
+            time,
+            TIMESTAMPTZ '1970-01-01 00:00:00+00'
+        ) AS bucket,
+        count(*)::bigint AS raw_liq_count,
+        max((price * quantity)::float8) AS liq_max_single_usd,
+        count(*) FILTER (WHERE side = 'sell')::bigint AS long_liq_count,
+        count(*) FILTER (WHERE side = 'buy')::bigint AS short_liq_count
+    FROM public.bn_liquidations
+    WHERE time >= $1::timestamptz
+      AND time < $2::timestamptz
+      AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))
+    GROUP BY symbol, 2
+),
+raw_kline AS (
+    SELECT
+        symbol,
+        public.time_bucket(
+            INTERVAL '5 minutes',
+            time,
+            TIMESTAMPTZ '1970-01-01 00:00:00+00'
+        ) AS bucket,
+        sum(taker_buy_volume::float8) AS taker_buy_volume
+    FROM public.bn_kline_1m
+    WHERE time >= $1::timestamptz
+      AND time < $2::timestamptz
+      AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))
+    GROUP BY symbol, 2
+),
+raw_mark AS (
+    SELECT
+        symbol,
+        public.time_bucket(
+            INTERVAL '5 minutes',
+            time,
+            TIMESTAMPTZ '1970-01-01 00:00:00+00'
+        ) AS bucket,
+        (array_agg(next_funding_time ORDER BY time DESC))[1] AS next_funding_time
+    FROM public.bn_mark_1m
+    WHERE time >= $1::timestamptz
+      AND time < $2::timestamptz
+      AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))
+    GROUP BY symbol, 2
+),
 staged AS (
     SELECT
         a.symbol,
@@ -339,6 +499,8 @@ staged AS (
         a.high,
         a.low,
         a.close,
+        a.high_minute,
+        a.low_minute,
         a.volume,
         a.volume_usd,
         a.buy_volume_usd,
@@ -346,6 +508,10 @@ staged AS (
         a.delta_usd,
         a.trade_count,
         a.avg_trade_size_usd,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' THEN NULL
+            ELSE rk.taker_buy_volume
+        END AS taker_buy_volume,
         a.cvd_last,
         a.cvd_status,
         a.trade_status,
@@ -354,9 +520,15 @@ staged AS (
         a.oi_status,
         a.funding_rate,
         a.funding_interval_hours,
+        CASE
+            WHEN a.funding_status = 'NOT_COLLECTED' THEN NULL
+            ELSE rm.next_funding_time
+        END AS next_funding_time,
         a.funding_status,
         a.basis_mark_index_bps_avg,
         a.basis_mark_index_bps_last,
+        a.basis_mark_index_bps_min,
+        a.basis_mark_index_bps_max,
         a.mark_close,
         a.index_close,
         a.basis_status,
@@ -443,29 +615,100 @@ staged AS (
         a.long_liq_usd,
         a.short_liq_usd,
         a.liq_count,
+        CASE
+            WHEN a.liq_status IN ('NOT_COLLECTED', 'MISSING') THEN NULL
+            WHEN rl.raw_liq_count IS NOT NULL THEN rl.liq_max_single_usd
+            WHEN a.liq_status = 'NONE_OBSERVED' THEN 0.0
+            ELSE NULL
+        END AS liq_max_single_usd,
+        CASE
+            WHEN a.liq_status IN ('NOT_COLLECTED', 'MISSING') THEN NULL
+            WHEN rl.raw_liq_count IS NOT NULL THEN rl.long_liq_count
+            WHEN a.liq_status = 'NONE_OBSERVED' THEN 0::bigint
+            ELSE NULL
+        END AS long_liq_count,
+        CASE
+            WHEN a.liq_status IN ('NOT_COLLECTED', 'MISSING') THEN NULL
+            WHEN rl.raw_liq_count IS NOT NULL THEN rl.short_liq_count
+            WHEN a.liq_status = 'NONE_OBSERVED' THEN 0::bigint
+            ELSE NULL
+        END AS short_liq_count,
         a.liq_status,
+        a.bid_depth_10_avg,
+        a.ask_depth_10_avg,
+        a.obi_avg,
+        a.obi_last,
         a.obi_10bps_avg,
         a.obi_10bps_last,
+        a.obi_10bps_status,
         a.bid_depth_10bps_usd_avg,
         a.ask_depth_10bps_usd_avg,
+        a.bid_depth_10bps_usd_min,
+        a.ask_depth_10bps_usd_min,
         a.spread_bps_avg,
+        a.spread_bps_max,
+        CASE
+            WHEN a.book_status = 'NOT_COLLECTED' THEN NULL
+            ELSE rb.bid_qty_px_5bps
+        END AS bid_qty_px_5bps,
+        CASE
+            WHEN a.book_status = 'NOT_COLLECTED' THEN NULL
+            ELSE rb.ask_qty_px_5bps
+        END AS ask_qty_px_5bps,
+        CASE
+            WHEN a.book_status = 'NOT_COLLECTED' THEN NULL
+            ELSE rb.bid_qty_px_25bps
+        END AS bid_qty_px_25bps,
+        CASE
+            WHEN a.book_status = 'NOT_COLLECTED' THEN NULL
+            ELSE rb.ask_qty_px_25bps
+        END AS ask_qty_px_25bps,
+        CASE
+            WHEN a.book_status = 'NOT_COLLECTED' THEN NULL
+            ELSE rb.bid_covered_bps
+        END AS bid_covered_bps,
+        CASE
+            WHEN a.book_status = 'NOT_COLLECTED' THEN NULL
+            ELSE rb.ask_covered_bps
+        END AS ask_covered_bps,
+        CASE
+            WHEN a.book_status = 'NOT_COLLECTED' THEN NULL
+            ELSE rb.bid_exhausted_minutes
+        END AS bid_exhausted_minutes,
+        CASE
+            WHEN a.book_status = 'NOT_COLLECTED' THEN NULL
+            ELSE rb.ask_exhausted_minutes
+        END AS ask_exhausted_minutes,
         a.book_status,
         a.minutes_final
     FROM agg a
     LEFT JOIN ratios r
       ON r.symbol = a.symbol
      AND r.ratio_time = a.bucket + INTERVAL '5 minutes'
+    LEFT JOIN raw_book rb
+      ON rb.symbol = a.symbol
+     AND rb.bucket = a.bucket
+    LEFT JOIN raw_liq rl
+      ON rl.symbol = a.symbol
+     AND rl.bucket = a.bucket
+    LEFT JOIN raw_kline rk
+      ON rk.symbol = a.symbol
+     AND rk.bucket = a.bucket
+    LEFT JOIN raw_mark rm
+      ON rm.symbol = a.symbol
+     AND rm.bucket = a.bucket
 ),
 upserted AS (
     INSERT INTO {tbl} (
         symbol, time,
-        open, high, low, close,
+        open, high, low, close, high_minute, low_minute,
         volume, volume_usd, buy_volume_usd, sell_volume_usd,
-        delta_usd, trade_count, avg_trade_size_usd,
+        delta_usd, trade_count, avg_trade_size_usd, taker_buy_volume,
         cvd_last, cvd_status, trade_status,
         oi, oi_usd, oi_status,
-        funding_rate, funding_interval_hours, funding_status,
+        funding_rate, funding_interval_hours, next_funding_time, funding_status,
         basis_mark_index_bps_avg, basis_mark_index_bps_last,
+        basis_mark_index_bps_min, basis_mark_index_bps_max,
         mark_close, index_close, basis_status,
         account_ls_ratio, account_ls_status, account_ls_time,
         account_ls_source, account_ls_known_at,
@@ -473,21 +716,30 @@ upserted AS (
         top_position_ls_source, top_position_ls_known_at,
         top_account_ls_ratio, top_account_ls_status, top_account_ls_time,
         top_account_ls_source, top_account_ls_known_at,
-        long_liq_usd, short_liq_usd, liq_count, liq_status,
-        obi_10bps_avg, obi_10bps_last,
+        long_liq_usd, short_liq_usd, liq_count,
+        liq_max_single_usd, long_liq_count, short_liq_count, liq_status,
+        bid_depth_10_avg, ask_depth_10_avg, obi_avg, obi_last,
+        obi_10bps_avg, obi_10bps_last, obi_10bps_status,
         bid_depth_10bps_usd_avg, ask_depth_10bps_usd_avg,
-        spread_bps_avg, book_status,
+        bid_depth_10bps_usd_min, ask_depth_10bps_usd_min,
+        spread_bps_avg, spread_bps_max,
+        bid_qty_px_5bps, ask_qty_px_5bps,
+        bid_qty_px_25bps, ask_qty_px_25bps,
+        bid_covered_bps, ask_covered_bps,
+        bid_exhausted_minutes, ask_exhausted_minutes,
+        book_status,
         minutes_final, ratios_complete
     )
     SELECT
         symbol, time,
-        open, high, low, close,
+        open, high, low, close, high_minute, low_minute,
         volume, volume_usd, buy_volume_usd, sell_volume_usd,
-        delta_usd, trade_count, avg_trade_size_usd,
+        delta_usd, trade_count, avg_trade_size_usd, taker_buy_volume,
         cvd_last, cvd_status, trade_status,
         oi, oi_usd, oi_status,
-        funding_rate, funding_interval_hours, funding_status,
+        funding_rate, funding_interval_hours, next_funding_time, funding_status,
         basis_mark_index_bps_avg, basis_mark_index_bps_last,
+        basis_mark_index_bps_min, basis_mark_index_bps_max,
         mark_close, index_close, basis_status,
         account_ls_ratio, account_ls_status, account_ls_time,
         account_ls_source, account_ls_known_at,
@@ -495,10 +747,18 @@ upserted AS (
         top_position_ls_source, top_position_ls_known_at,
         top_account_ls_ratio, top_account_ls_status, top_account_ls_time,
         top_account_ls_source, top_account_ls_known_at,
-        long_liq_usd, short_liq_usd, liq_count, liq_status,
-        obi_10bps_avg, obi_10bps_last,
+        long_liq_usd, short_liq_usd, liq_count,
+        liq_max_single_usd, long_liq_count, short_liq_count, liq_status,
+        bid_depth_10_avg, ask_depth_10_avg, obi_avg, obi_last,
+        obi_10bps_avg, obi_10bps_last, obi_10bps_status,
         bid_depth_10bps_usd_avg, ask_depth_10bps_usd_avg,
-        spread_bps_avg, book_status,
+        bid_depth_10bps_usd_min, ask_depth_10bps_usd_min,
+        spread_bps_avg, spread_bps_max,
+        bid_qty_px_5bps, ask_qty_px_5bps,
+        bid_qty_px_25bps, ask_qty_px_25bps,
+        bid_covered_bps, ask_covered_bps,
+        bid_exhausted_minutes, ask_exhausted_minutes,
+        book_status,
         minutes_final,
         (
             account_ls_status <> 'PENDING'

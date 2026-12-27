@@ -257,6 +257,9 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
         f5m_mig = SCRIPTS / "migrate_bn_features_5m.sql"
         if f5m_mig.exists():
             await conn.execute(f5m_mig.read_text())
+        f5m_v2_mig = SCRIPTS / "migrate_bn_features_5m_v2.sql"
+        if f5m_v2_mig.exists():
+            await conn.execute(f5m_v2_mig.read_text())
         shadow_stop_mig = SCRIPTS / "migrate_shadow_r1_paper_stop.sql"
         if shadow_stop_mig.exists():
             await conn.execute(shadow_stop_mig.read_text())
