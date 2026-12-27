@@ -2994,7 +2994,7 @@ def test_patch_mode_prompts_schema_lint_markdown_api_and_advisor_backfill():
     )
 
     bad_new_num = json.loads(json.dumps(patched))
-    bad_new_num["patch_notes"][0]["new"] = f"{p0_start} 成交额飙升至 987.65M"
+    bad_new_num["patch_notes"][0]["new"] = f"{p0_start} 成交额飙升至 543.21M"
     assert any(
         f["category"] == "number_mismatch" and f["location"] == "patch_notes[0].new"
         for f in lint_report(pack, bad_new_num, is_patch=True)
@@ -3169,10 +3169,10 @@ async def test_db_patch_mode_non_destructive_lifecycle_and_release_restores_stat
             INSERT INTO bn.library_cycle_reports (
                 cycle_id, version, status, mode, pack, report, markdown, audit,
                 writer_model, auditor_model, prompt_version, last_cycle_status,
-                created_at, updated_at
+                next_at, created_at, updated_at
             ) VALUES (
                 $1, 1, $2, 'full', $3::jsonb, $4::jsonb, $5, $6::jsonb,
-                'old-writer', 'old-auditor', $7, 'complete', $8, $8
+                'old-writer', 'old-auditor', $7, 'complete', $8, $8, $8
             )
             """,
             cyc["id"],

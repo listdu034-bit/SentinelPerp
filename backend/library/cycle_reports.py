@@ -1451,9 +1451,7 @@ def build_auditor_prompt(
             "请额外核查：\n"
             "1. 待审报告 patch_notes 每条修正是否均有数据包数字支撑，无漏记或瞎改；\n"
             "2. 原报告中已被新数据包支持的正确判断与结论没有被无故删掉。\n"
-            "```json\n"
-            + json.dumps(old_report, ensure_ascii=False, indent=2)
-            + "\n```"
+            "```json\n" + json.dumps(old_report, ensure_ascii=False, indent=2) + "\n```"
         )
     if user_feedback_note:
         note_text = wrap_user_note(user_feedback_note) or sanitize_user_note(
@@ -1925,9 +1923,7 @@ async def _export_patch_tasks(
             pack = dict(stored_patch_pack)
         else:
             pack = await build_cycle_report_pack(conn, cycle, now=now_utc)
-        prior_faults = (
-            list(prev_ps.get("last_faults") or ()) if is_rewrite else []
-        )
+        prior_faults = list(prev_ps.get("last_faults") or ()) if is_rewrite else []
         rewrite_count = int(prev_ps.get("rewrite_count") or 0) if is_resume else 0
         attempts = int(prev_ps.get("attempts") or 0) if is_resume else 0
         new_ps: dict[str, Any] = {
@@ -2654,11 +2650,7 @@ async def apply_report_responses(
                         else _prior_status_from_audit(existing_audit)
                     )
                     cleaned_audit = (
-                        {
-                            k: v
-                            for k, v in existing_audit.items()
-                            if k != "prior_status"
-                        }
+                        {k: v for k, v in existing_audit.items() if k != "prior_status"}
                         if isinstance(existing_audit, Mapping)
                         else None
                     )
@@ -3008,9 +3000,7 @@ async def release_report_claims(
             for row in rows:
                 cur_status = str(row["status"])
                 raw_audit = _decode_json(row["audit"])
-                audit_dict = (
-                    dict(raw_audit) if isinstance(raw_audit, Mapping) else None
-                )
+                audit_dict = dict(raw_audit) if isinstance(raw_audit, Mapping) else None
                 audit_changed = False
                 new_status = cur_status
                 if cur_status == "running":
