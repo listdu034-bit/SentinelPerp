@@ -2867,9 +2867,16 @@ async def test_db_hourly_1m_agg_sql_all_families_null_vs_zero_and_raw_liq_sides(
         assert sev["days_since_onboard"] == pytest.approx(10.0)
 
         # Existing rewrite loop triggers when family_signals is incomplete
-        cid = await _insert_reviewed_cycle(
-            conn, sym, t0, t0 + 2 * HOUR, end_at=t0 + 2 * HOUR
+        cyc_row = await _insert_reviewed_cycle(
+            conn,
+            sym,
+            start_at=t0,
+            extreme_at=h2,
+            end_at=h2,
+            extreme_price=1.30,
+            low_price=1.10,
         )
+        cid = cyc_row["id"]
         tasks = await export_report_tasks(
             conn, 1, cycle_ids=[cid], stage="write", now=now_utc
         )
@@ -2877,7 +2884,7 @@ async def test_db_hourly_1m_agg_sql_all_families_null_vs_zero_and_raw_liq_sides(
         # Re-build valid report directly from the exported stored pack, then drop 1 key
         stored_pack = json.loads(
             await conn.fetchval(
-                "SELECT pack::text FROM library_cycle_reports WHERE cycle_id = $1",
+                "SELECT pack::text FROM bn.library_cycle_reports WHERE cycle_id = $1",
                 cid,
             )
         )
