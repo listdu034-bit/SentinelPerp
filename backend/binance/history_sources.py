@@ -513,18 +513,22 @@ async def fetch_rest_funding_settlements(
 
 def parse_metrics_zip(path: Path | str) -> list[dict[str, Any]]:
     """Parse daily metrics zip (OI + L/S ratios) and sort ascending by create_time."""
-    c_t, c_oi, c_top, c_all = 0, 2, 5, 6
+    c_t, c_oi, c_top_acc, c_top, c_all = 0, 2, 4, 5, 6
     rows: list[dict[str, Any]] = []
     for i, r in enumerate(_zip_rows(path)):
         if i == 0 and "create_time" in (c.strip().lower() for c in r):
             h = {c.strip().lower(): j for j, c in enumerate(r)}
             c_t, c_oi = h["create_time"], h["sum_open_interest"]
+            c_top_acc = h.get("count_toptrader_long_short_ratio")
             c_top, c_all = (
                 h["sum_toptrader_long_short_ratio"],
                 h["count_long_short_ratio"],
             )
             continue
-        if len(r) <= max(c_t, c_oi, c_top, c_all):
+        need_idx = max(
+            c_t, c_oi, c_top, c_all, c_top_acc if c_top_acc is not None else 0
+        )
+        if len(r) <= need_idx:
             raise ValueError(f"Malformed metrics row (len={len(r)})")
         rt = r[c_t].strip()
         ts = (
@@ -544,6 +548,11 @@ def parse_metrics_zip(path: Path | str) -> list[dict[str, Any]]:
                 "count_long_short_ratio": _dec(r[c_all]) if r[c_all].strip() else None,
                 "sum_toptrader_long_short_ratio": (
                     _dec(r[c_top]) if r[c_top].strip() else None
+                ),
+                "count_toptrader_long_short_ratio": (
+                    _dec(r[c_top_acc])
+                    if c_top_acc is not None and r[c_top_acc].strip()
+                    else None
                 ),
             }
         )

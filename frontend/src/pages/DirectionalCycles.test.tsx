@@ -908,6 +908,7 @@ it('renders CycleBarsChart timeframe buttons, switches tf, and displays the Beij
   const btn1h = await screen.findByRole('button', { name: '1小时' });
   expect(btn1h.getAttribute('aria-pressed')).toBe('true');
   expect(screen.getByRole('button', { name: '1分钟' }).getAttribute('aria-pressed')).toBe('false');
+  expect(screen.getByRole('button', { name: '5分钟' }).getAttribute('aria-pressed')).toBe('false');
   expect(screen.getByRole('button', { name: '15分钟' }).getAttribute('aria-pressed')).toBe('false');
   expect(screen.getByRole('button', { name: '1天' }).getAttribute('aria-pressed')).toBe('false');
 
@@ -921,6 +922,15 @@ it('renders CycleBarsChart timeframe buttons, switches tf, and displays the Beij
   const markerTexts = (chartMocks.instances[0].setMarkers.mock.calls.at(-1)?.[0] ?? [])
     .map((m: { text: string }) => m.text);
   expect(markerTexts).toEqual(['起涨', '见顶', '跌完']);
+
+  // Switch to 5分钟
+  fireEvent.click(screen.getByRole('button', { name: '5分钟' }));
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: '5分钟' }).getAttribute('aria-pressed')).toBe('true');
+    expect(
+      mock.history.get.filter(r => r.url === '/library/cycles/1/bars').at(-1)?.params,
+    ).toEqual({ tf: '5m' });
+  });
 
   // Switch to 15分钟
   fireEvent.click(screen.getByRole('button', { name: '15分钟' }));

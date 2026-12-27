@@ -211,6 +211,9 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
         bal_rb = SCRIPTS / "rollback_account_balance_snapshots.sql"
         if bal_rb.exists():
             await conn.execute(bal_rb.read_text())
+        f5m_rb = SCRIPTS / "rollback_bn_features_5m.sql"
+        if f5m_rb.exists():
+            await conn.execute(f5m_rb.read_text())
         await conn.execute(rb)
         await conn.execute(rb)
         assert (
@@ -251,6 +254,9 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
         top_acc_mig = SCRIPTS / "migrate_bn_top_account_ratio.sql"
         if top_acc_mig.exists():
             await conn.execute(top_acc_mig.read_text())
+        f5m_mig = SCRIPTS / "migrate_bn_features_5m.sql"
+        if f5m_mig.exists():
+            await conn.execute(f5m_mig.read_text())
         shadow_stop_mig = SCRIPTS / "migrate_shadow_r1_paper_stop.sql"
         if shadow_stop_mig.exists():
             await conn.execute(shadow_stop_mig.read_text())

@@ -294,7 +294,7 @@ export interface Hour {
   short_liq_usd: number | null;
 }
 
-export type BarTf = '1m' | '15m' | '1h' | '1d';
+export type BarTf = '1m' | '5m' | '15m' | '1h' | '1d';
 
 export interface CycleBarsColumns {
   t: number[];

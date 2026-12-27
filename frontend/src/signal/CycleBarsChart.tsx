@@ -52,6 +52,7 @@ const PHASE_ORDER: Phase[] = ['pre', 'launch', 'rise', 'top', 'fall'];
 
 export const BAR_TIMEFRAMES: { key: BarTf; label: string }[] = [
   { key: '1m', label: '1分钟' },
+  { key: '5m', label: '5分钟' },
   { key: '15m', label: '15分钟' },
   { key: '1h', label: '1小时' },
   { key: '1d', label: '1天' },

@@ -1,0 +1,1098 @@
+"""Job-written 5-minute feature table (bn.market_features_5m) — doc 87 step 3.
+
+Regular TimescaleDB hypertable (never a continuous aggregate):
+- Bucket key ``(symbol, time)`` with ``time`` = 5m bucket START aggregating
+  final rows from ``bn.market_features_1m`` over ``[time, time + 5m)``.
+- Ratios joined at bucket END ``bn_ratios_5m.time = time + 5m`` with NO
+  forward-filling and explicit ``*_source`` ('live'/'archive') + ``*_known_at``.
+- Two-pass live writer:
+  - Pass 1 (:02:30 / :07:30): aggregate finished buckets + arrived ratios.
+  - Pass 2 (:04:50 / :09:50): bounded 45m scan where ``NOT ratios_complete``
+    to patch arriving fast/slow ratios and mark timed-out (>35m) slots MISSING.
+- Late kline hook: ``reroll_5m_buckets`` re-rolls affected ``(symbol, bucket)``
+  rows and bumps ``revision_count`` only when values change.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta, timezone
+from typing import Any, Literal
+
+import structlog
+
+from backend.features.hourly import _is_pool
+
+log = structlog.get_logger(__name__)
+
+UTC = timezone.utc
+FIVE_MINUTES = timedelta(minutes=5)
+BN_5M_LOCK = 420303
+STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '10s'"
+
+PASS1_OFFSET_SECONDS = 150.0  # :02:30 / :07:30
+PASS2_OFFSET_SECONDS = 290.0  # :04:50 / :09:50
+PASS1_LOOKBACK_BUCKETS = 2  # just-finished bucket + prior M-7 finalized bucket
+PASS2_SCAN_LOOKBACK = timedelta(minutes=45)
+RATIO_MISSING_TIMEOUT = timedelta(minutes=35)
+ARCHIVE_RATIO_DELAY = timedelta(seconds=280)
+
+
+def floor_5m(ts: datetime) -> datetime:
+    """Floor a timezone-aware timestamp to its UTC 5-minute bucket START."""
+    utc = ts.astimezone(UTC)
+    return utc.replace(minute=utc.minute - (utc.minute % 5), second=0, microsecond=0)
+
+
+def next_5m_pass_schedule(
+    now: datetime,
+) -> tuple[float, Literal["pass1", "pass2"]]:
+    """Return ``(delay_seconds, pass_name)`` for the next staggered 5m pass.
+
+    Pass 1 fires at ``+150s`` (:02:30 / :07:30); Pass 2 fires at ``+290s``
+    (:04:50 / :09:50). Always returns a delay >= 1.0 s.
+    """
+    utc = now.astimezone(UTC)
+    base = floor_5m(utc)
+    candidates: tuple[tuple[datetime, Literal["pass1", "pass2"]], ...] = (
+        (base + timedelta(seconds=PASS1_OFFSET_SECONDS), "pass1"),
+        (base + timedelta(seconds=PASS2_OFFSET_SECONDS), "pass2"),
+        (base + FIVE_MINUTES + timedelta(seconds=PASS1_OFFSET_SECONDS), "pass1"),
+        (base + FIVE_MINUTES + timedelta(seconds=PASS2_OFFSET_SECONDS), "pass2"),
+    )
+    for target, name in candidates:
+        delay = (target - utc).total_seconds()
+        if delay >= 1.0:
+            return delay, name
+    return PASS1_OFFSET_SECONDS, "pass1"
+
+
+_VALUE_DIFF_COLUMNS: tuple[str, ...] = (
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "volume_usd",
+    "buy_volume_usd",
+    "sell_volume_usd",
+    "delta_usd",
+    "trade_count",
+    "avg_trade_size_usd",
+    "cvd_last",
+    "cvd_status",
+    "trade_status",
+    "oi",
+    "oi_usd",
+    "oi_status",
+    "funding_rate",
+    "funding_interval_hours",
+    "funding_status",
+    "basis_mark_index_bps_avg",
+    "basis_mark_index_bps_last",
+    "mark_close",
+    "index_close",
+    "basis_status",
+    "long_liq_usd",
+    "short_liq_usd",
+    "liq_count",
+    "liq_status",
+    "obi_10bps_avg",
+    "obi_10bps_last",
+    "bid_depth_10bps_usd_avg",
+    "ask_depth_10bps_usd_avg",
+    "spread_bps_avg",
+    "book_status",
+    "minutes_final",
+)
+
+
+def _ratio_preserve_expr(prefix: str, col: str) -> str:
+    """Prefer fresh VALID ratio; preserve existing VALID ratio if new is non-VALID."""
+    tbl = "bn.market_features_5m"
+    return (
+        f"CASE WHEN EXCLUDED.{prefix}_status = 'VALID' "
+        f"THEN EXCLUDED.{prefix}_{col} "
+        f"WHEN {tbl}.{prefix}_status = 'VALID' "
+        f"THEN {tbl}.{prefix}_{col} "
+        f"ELSE EXCLUDED.{prefix}_{col} END"
+    )
+
+
+def _build_upsert_5m_sql() -> str:
+    tbl = "bn.market_features_5m"
+    ratio_prefixes = ("account_ls", "top_position_ls", "top_account_ls")
+    ratio_cols = ("ratio", "status", "time", "source", "known_at")
+
+    ratio_set_parts = [
+        f"{p}_{c} = {_ratio_preserve_expr(p, c)}"
+        for p in ratio_prefixes
+        for c in ratio_cols
+    ]
+    resolved_status = {p: _ratio_preserve_expr(p, "status") for p in ratio_prefixes}
+    ratios_complete_expr = (
+        f"(({resolved_status['account_ls']}) <> 'PENDING' "
+        f"AND ({resolved_status['top_position_ls']}) <> 'PENDING' "
+        f"AND ({resolved_status['top_account_ls']}) <> 'PENDING')"
+    )
+
+    value_set_parts = [f"{c} = EXCLUDED.{c}" for c in _VALUE_DIFF_COLUMNS]
+    all_set_clause = ",\n    ".join(
+        [
+            *value_set_parts,
+            *ratio_set_parts,
+            f"ratios_complete = {ratios_complete_expr}",
+            f"revision_count = {tbl}.revision_count + 1",
+            "updated_at = now()",
+        ]
+    )
+
+    diff_parts = [
+        f"{tbl}.{c} IS DISTINCT FROM EXCLUDED.{c}" for c in _VALUE_DIFF_COLUMNS
+    ]
+    diff_parts.extend(
+        f"{tbl}.{p}_{c} IS DISTINCT FROM ({_ratio_preserve_expr(p, c)})"
+        for p in ratio_prefixes
+        for c in ratio_cols
+    )
+    diff_parts.append(
+        f"{tbl}.ratios_complete IS DISTINCT FROM ({ratios_complete_expr})"
+    )
+    diff_clause = " OR ".join(diff_parts)
+
+    return f"""
+WITH agg AS (
+    SELECT
+        symbol,
+        public.time_bucket(
+            INTERVAL '5 minutes',
+            time,
+            TIMESTAMPTZ '1970-01-01 00:00:00+00'
+        ) AS bucket,
+        (array_agg(price_open ORDER BY time ASC)
+            FILTER (WHERE price_open IS NOT NULL))[1] AS open,
+        max(price_high) AS high,
+        min(price_low) AS low,
+        (array_agg(price_close ORDER BY time DESC)
+            FILTER (WHERE price_close IS NOT NULL))[1] AS close,
+        sum(volume) FILTER (WHERE trade_status IN ('VALID', 'ZERO')) AS volume,
+        sum(volume_usd) FILTER (WHERE trade_status IN ('VALID', 'ZERO'))
+            AS volume_usd,
+        sum(buy_volume_usd) FILTER (WHERE trade_status IN ('VALID', 'ZERO'))
+            AS buy_volume_usd,
+        sum(sell_volume_usd) FILTER (WHERE trade_status IN ('VALID', 'ZERO'))
+            AS sell_volume_usd,
+        sum(delta_usd) FILTER (WHERE trade_status IN ('VALID', 'ZERO'))
+            AS delta_usd,
+        (sum(trade_count) FILTER (WHERE trade_status IN ('VALID', 'ZERO')))::bigint
+            AS trade_count,
+        CASE
+            WHEN sum(trade_count) FILTER (WHERE trade_status IN ('VALID', 'ZERO')) > 0
+            THEN (sum(volume_usd) FILTER (WHERE trade_status IN ('VALID', 'ZERO')))
+                 / (sum(trade_count) FILTER (WHERE trade_status IN ('VALID', 'ZERO')))
+            ELSE NULL
+        END AS avg_trade_size_usd,
+        (array_agg(cvd ORDER BY time DESC)
+            FILTER (WHERE cvd IS NOT NULL AND cvd_status IS NULL))[1] AS cvd_last,
+        (array_agg(cvd_status ORDER BY time DESC))[1] AS cvd_status,
+        CASE
+            WHEN bool_and(trade_status = 'NOT_COLLECTED') THEN 'NOT_COLLECTED'
+            WHEN bool_or(trade_status = 'VALID') THEN 'VALID'
+            WHEN bool_or(trade_status = 'ZERO') THEN 'ZERO'
+            ELSE 'MISSING'
+        END AS trade_status,
+        (array_agg(oi ORDER BY time DESC)
+            FILTER (WHERE oi_status = 'VALID' AND oi IS NOT NULL))[1] AS oi,
+        (array_agg(oi_usd ORDER BY time DESC)
+            FILTER (WHERE oi_status = 'VALID' AND oi_usd IS NOT NULL))[1] AS oi_usd,
+        CASE
+            WHEN bool_and(oi_status = 'NOT_COLLECTED') THEN 'NOT_COLLECTED'
+            WHEN bool_or(oi_status = 'VALID' AND oi IS NOT NULL) THEN 'VALID'
+            ELSE 'MISSING'
+        END AS oi_status,
+        (array_agg(funding_rate ORDER BY time DESC)
+            FILTER (WHERE funding_status = 'VALID' AND funding_rate IS NOT NULL))[1]
+            AS funding_rate,
+        (array_agg(funding_interval_hours ORDER BY time DESC)
+            FILTER (WHERE funding_interval_hours IS NOT NULL))[1]
+            AS funding_interval_hours,
+        CASE
+            WHEN bool_and(funding_status = 'NOT_COLLECTED') THEN 'NOT_COLLECTED'
+            WHEN bool_or(funding_status = 'VALID' AND funding_rate IS NOT NULL)
+            THEN 'VALID'
+            ELSE 'MISSING'
+        END AS funding_status,
+        avg(basis_mark_index_bps)
+            FILTER (
+                WHERE basis_status = 'VALID' AND basis_mark_index_bps IS NOT NULL
+            ) AS basis_mark_index_bps_avg,
+        (array_agg(basis_mark_index_bps ORDER BY time DESC)
+            FILTER (
+                WHERE basis_status = 'VALID' AND basis_mark_index_bps IS NOT NULL
+            ))[1] AS basis_mark_index_bps_last,
+        (array_agg(mark_close ORDER BY time DESC)
+            FILTER (WHERE mark_close IS NOT NULL))[1] AS mark_close,
+        (array_agg(index_close ORDER BY time DESC)
+            FILTER (WHERE index_close IS NOT NULL))[1] AS index_close,
+        CASE
+            WHEN bool_and(basis_status = 'NOT_COLLECTED') THEN 'NOT_COLLECTED'
+            WHEN bool_or(
+                basis_status = 'VALID' AND basis_mark_index_bps IS NOT NULL
+            ) THEN 'VALID'
+            ELSE 'MISSING'
+        END AS basis_status,
+        CASE
+            WHEN NOT bool_or(liq_status = 'NOT_COLLECTED')
+                 AND bool_or(liq_status IN ('OBSERVED', 'NONE_OBSERVED', 'VALID'))
+            THEN coalesce(
+                sum(long_liq_usd)
+                    FILTER (WHERE liq_status IN ('OBSERVED', 'NONE_OBSERVED', 'VALID')),
+                0.0
+            )
+            ELSE NULL
+        END AS long_liq_usd,
+        CASE
+            WHEN NOT bool_or(liq_status = 'NOT_COLLECTED')
+                 AND bool_or(liq_status IN ('OBSERVED', 'NONE_OBSERVED', 'VALID'))
+            THEN coalesce(
+                sum(short_liq_usd)
+                    FILTER (WHERE liq_status IN ('OBSERVED', 'NONE_OBSERVED', 'VALID')),
+                0.0
+            )
+            ELSE NULL
+        END AS short_liq_usd,
+        CASE
+            WHEN NOT bool_or(liq_status = 'NOT_COLLECTED')
+                 AND bool_or(liq_status IN ('OBSERVED', 'NONE_OBSERVED', 'VALID'))
+            THEN coalesce(
+                sum(liq_count)
+                    FILTER (WHERE liq_status IN ('OBSERVED', 'NONE_OBSERVED', 'VALID')),
+                0
+            )::bigint
+            ELSE NULL
+        END AS liq_count,
+        CASE
+            WHEN bool_or(liq_status = 'NOT_COLLECTED') THEN 'NOT_COLLECTED'
+            WHEN bool_or(liq_status = 'OBSERVED') THEN 'OBSERVED'
+            WHEN bool_or(liq_status IN ('NONE_OBSERVED', 'VALID'))
+            THEN 'NONE_OBSERVED'
+            ELSE 'MISSING'
+        END AS liq_status,
+        avg(obi_10bps)
+            FILTER (
+                WHERE obi_10bps_status IN ('VALID', 'ZERO') AND obi_10bps IS NOT NULL
+            ) AS obi_10bps_avg,
+        (array_agg(obi_10bps ORDER BY time DESC)
+            FILTER (
+                WHERE obi_10bps_status IN ('VALID', 'ZERO') AND obi_10bps IS NOT NULL
+            ))[1] AS obi_10bps_last,
+        avg(bid_depth_10bps_usd)
+            FILTER (WHERE book_status = 'VALID' AND bid_depth_10bps_usd IS NOT NULL)
+            AS bid_depth_10bps_usd_avg,
+        avg(ask_depth_10bps_usd)
+            FILTER (WHERE book_status = 'VALID' AND ask_depth_10bps_usd IS NOT NULL)
+            AS ask_depth_10bps_usd_avg,
+        avg(spread_bps)
+            FILTER (WHERE book_status = 'VALID' AND spread_bps IS NOT NULL)
+            AS spread_bps_avg,
+        CASE
+            WHEN bool_and(book_status = 'NOT_COLLECTED') THEN 'NOT_COLLECTED'
+            WHEN bool_or(book_status = 'VALID') THEN 'VALID'
+            ELSE 'MISSING'
+        END AS book_status,
+        bool_and(account_ls_status = 'NOT_COLLECTED') AS acc_ls_nc,
+        bool_and(top_position_ls_status = 'NOT_COLLECTED') AS tp_ls_nc,
+        bool_and(top_account_ls_status = 'NOT_COLLECTED') AS ta_ls_nc,
+        count(*)::smallint AS minutes_final
+    FROM bn.market_features_1m
+    WHERE time >= $1::timestamptz
+      AND time < $2::timestamptz
+      AND is_final IS TRUE
+      AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))
+    GROUP BY symbol, 2
+),
+ratios AS (
+    SELECT
+        symbol,
+        time AS ratio_time,
+        max(ratio::float8) FILTER (WHERE metric = 'global_account') AS acc_ratio,
+        max(receipt_timestamp) FILTER (WHERE metric = 'global_account')
+            AS acc_known_at,
+        max(ratio::float8) FILTER (WHERE metric = 'top_position') AS tp_ratio,
+        max(receipt_timestamp) FILTER (WHERE metric = 'top_position')
+            AS tp_known_at,
+        max(ratio::float8) FILTER (WHERE metric = 'top_account') AS ta_ratio,
+        max(receipt_timestamp) FILTER (WHERE metric = 'top_account')
+            AS ta_known_at
+    FROM public.bn_ratios_5m
+    WHERE time > $1::timestamptz
+      AND time <= $2::timestamptz
+      AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))
+      AND metric IN ('global_account', 'top_position', 'top_account')
+    GROUP BY symbol, time
+),
+staged AS (
+    SELECT
+        a.symbol,
+        a.bucket AS time,
+        a.open,
+        a.high,
+        a.low,
+        a.close,
+        a.volume,
+        a.volume_usd,
+        a.buy_volume_usd,
+        a.sell_volume_usd,
+        a.delta_usd,
+        a.trade_count,
+        a.avg_trade_size_usd,
+        a.cvd_last,
+        a.cvd_status,
+        a.trade_status,
+        a.oi,
+        a.oi_usd,
+        a.oi_status,
+        a.funding_rate,
+        a.funding_interval_hours,
+        a.funding_status,
+        a.basis_mark_index_bps_avg,
+        a.basis_mark_index_bps_last,
+        a.mark_close,
+        a.index_close,
+        a.basis_status,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' OR a.acc_ls_nc THEN NULL
+            ELSE r.acc_ratio
+        END AS account_ls_ratio,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' OR a.acc_ls_nc THEN 'NOT_COLLECTED'
+            WHEN r.acc_ratio IS NOT NULL THEN 'VALID'
+            WHEN ($4::timestamptz - (a.bucket + INTERVAL '5 minutes')) >= $5::interval
+            THEN 'MISSING'
+            ELSE 'PENDING'
+        END AS account_ls_status,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' OR a.acc_ls_nc THEN NULL
+            WHEN r.acc_ratio IS NOT NULL THEN a.bucket + INTERVAL '5 minutes'
+            ELSE NULL
+        END AS account_ls_time,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' OR a.acc_ls_nc THEN NULL
+            WHEN r.acc_ratio IS NOT NULL THEN 'live'
+            ELSE NULL
+        END AS account_ls_source,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' OR a.acc_ls_nc THEN NULL
+            WHEN r.acc_ratio IS NOT NULL THEN r.acc_known_at
+            ELSE NULL
+        END AS account_ls_known_at,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' OR a.tp_ls_nc THEN NULL
+            ELSE r.tp_ratio
+        END AS top_position_ls_ratio,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' OR a.tp_ls_nc THEN 'NOT_COLLECTED'
+            WHEN r.tp_ratio IS NOT NULL THEN 'VALID'
+            WHEN ($4::timestamptz - (a.bucket + INTERVAL '5 minutes')) >= $5::interval
+            THEN 'MISSING'
+            ELSE 'PENDING'
+        END AS top_position_ls_status,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' OR a.tp_ls_nc THEN NULL
+            WHEN r.tp_ratio IS NOT NULL THEN a.bucket + INTERVAL '5 minutes'
+            ELSE NULL
+        END AS top_position_ls_time,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' OR a.tp_ls_nc THEN NULL
+            WHEN r.tp_ratio IS NOT NULL THEN 'live'
+            ELSE NULL
+        END AS top_position_ls_source,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' OR a.tp_ls_nc THEN NULL
+            WHEN r.tp_ratio IS NOT NULL THEN r.tp_known_at
+            ELSE NULL
+        END AS top_position_ls_known_at,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' THEN NULL
+            WHEN r.ta_ratio IS NOT NULL THEN r.ta_ratio
+            ELSE NULL
+        END AS top_account_ls_ratio,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' THEN 'NOT_COLLECTED'
+            WHEN r.ta_ratio IS NOT NULL THEN 'VALID'
+            WHEN a.ta_ls_nc THEN 'NOT_COLLECTED'
+            WHEN ($4::timestamptz - (a.bucket + INTERVAL '5 minutes')) >= $5::interval
+            THEN 'MISSING'
+            ELSE 'PENDING'
+        END AS top_account_ls_status,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' THEN NULL
+            WHEN r.ta_ratio IS NOT NULL THEN a.bucket + INTERVAL '5 minutes'
+            ELSE NULL
+        END AS top_account_ls_time,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' THEN NULL
+            WHEN r.ta_ratio IS NOT NULL THEN 'live'
+            ELSE NULL
+        END AS top_account_ls_source,
+        CASE
+            WHEN a.trade_status = 'NOT_COLLECTED' THEN NULL
+            WHEN r.ta_ratio IS NOT NULL THEN r.ta_known_at
+            ELSE NULL
+        END AS top_account_ls_known_at,
+        a.long_liq_usd,
+        a.short_liq_usd,
+        a.liq_count,
+        a.liq_status,
+        a.obi_10bps_avg,
+        a.obi_10bps_last,
+        a.bid_depth_10bps_usd_avg,
+        a.ask_depth_10bps_usd_avg,
+        a.spread_bps_avg,
+        a.book_status,
+        a.minutes_final
+    FROM agg a
+    LEFT JOIN ratios r
+      ON r.symbol = a.symbol
+     AND r.ratio_time = a.bucket + INTERVAL '5 minutes'
+),
+upserted AS (
+    INSERT INTO {tbl} (
+        symbol, time,
+        open, high, low, close,
+        volume, volume_usd, buy_volume_usd, sell_volume_usd,
+        delta_usd, trade_count, avg_trade_size_usd,
+        cvd_last, cvd_status, trade_status,
+        oi, oi_usd, oi_status,
+        funding_rate, funding_interval_hours, funding_status,
+        basis_mark_index_bps_avg, basis_mark_index_bps_last,
+        mark_close, index_close, basis_status,
+        account_ls_ratio, account_ls_status, account_ls_time,
+        account_ls_source, account_ls_known_at,
+        top_position_ls_ratio, top_position_ls_status, top_position_ls_time,
+        top_position_ls_source, top_position_ls_known_at,
+        top_account_ls_ratio, top_account_ls_status, top_account_ls_time,
+        top_account_ls_source, top_account_ls_known_at,
+        long_liq_usd, short_liq_usd, liq_count, liq_status,
+        obi_10bps_avg, obi_10bps_last,
+        bid_depth_10bps_usd_avg, ask_depth_10bps_usd_avg,
+        spread_bps_avg, book_status,
+        minutes_final, ratios_complete
+    )
+    SELECT
+        symbol, time,
+        open, high, low, close,
+        volume, volume_usd, buy_volume_usd, sell_volume_usd,
+        delta_usd, trade_count, avg_trade_size_usd,
+        cvd_last, cvd_status, trade_status,
+        oi, oi_usd, oi_status,
+        funding_rate, funding_interval_hours, funding_status,
+        basis_mark_index_bps_avg, basis_mark_index_bps_last,
+        mark_close, index_close, basis_status,
+        account_ls_ratio, account_ls_status, account_ls_time,
+        account_ls_source, account_ls_known_at,
+        top_position_ls_ratio, top_position_ls_status, top_position_ls_time,
+        top_position_ls_source, top_position_ls_known_at,
+        top_account_ls_ratio, top_account_ls_status, top_account_ls_time,
+        top_account_ls_source, top_account_ls_known_at,
+        long_liq_usd, short_liq_usd, liq_count, liq_status,
+        obi_10bps_avg, obi_10bps_last,
+        bid_depth_10bps_usd_avg, ask_depth_10bps_usd_avg,
+        spread_bps_avg, book_status,
+        minutes_final,
+        (
+            account_ls_status <> 'PENDING'
+            AND top_position_ls_status <> 'PENDING'
+            AND top_account_ls_status <> 'PENDING'
+        ) AS ratios_complete
+    FROM staged
+    ON CONFLICT (symbol, time) DO UPDATE SET
+        {all_set_clause}
+    WHERE {diff_clause}
+    RETURNING (xmax = 0) AS inserted
+)
+SELECT
+    (SELECT count(*)::int FROM staged) AS rows_scanned,
+    count(*) FILTER (WHERE inserted)::int AS rows_inserted,
+    count(*) FILTER (WHERE NOT inserted)::int AS rows_updated
+FROM upserted
+"""
+
+
+UPSERT_5M_SQL = _build_upsert_5m_sql()
+
+PASS2_PATCH_5M_SQL = """
+WITH pending AS MATERIALIZED (
+    SELECT
+        symbol,
+        time,
+        account_ls_status,
+        top_position_ls_status,
+        top_account_ls_status
+    FROM bn.market_features_5m
+    WHERE time >= $1::timestamptz
+      AND time < $2::timestamptz
+      AND NOT ratios_complete
+),
+ratios AS (
+    SELECT
+        r.symbol,
+        r.time AS ratio_time,
+        max(r.ratio::float8) FILTER (WHERE r.metric = 'global_account') AS acc_ratio,
+        max(r.receipt_timestamp) FILTER (WHERE r.metric = 'global_account')
+            AS acc_known_at,
+        max(r.ratio::float8) FILTER (WHERE r.metric = 'top_position') AS tp_ratio,
+        max(r.receipt_timestamp) FILTER (WHERE r.metric = 'top_position')
+            AS tp_known_at,
+        max(r.ratio::float8) FILTER (WHERE r.metric = 'top_account') AS ta_ratio,
+        max(r.receipt_timestamp) FILTER (WHERE r.metric = 'top_account')
+            AS ta_known_at
+    FROM public.bn_ratios_5m r
+    WHERE r.time > $1::timestamptz
+      AND r.time <= $2::timestamptz
+      AND r.metric IN ('global_account', 'top_position', 'top_account')
+      AND EXISTS (
+          SELECT 1 FROM pending p
+          WHERE p.symbol = r.symbol
+            AND p.time + INTERVAL '5 minutes' = r.time
+      )
+    GROUP BY r.symbol, r.time
+),
+resolved AS (
+    SELECT
+        p.symbol,
+        p.time,
+        CASE
+            WHEN p.account_ls_status = 'PENDING' AND r.acc_ratio IS NOT NULL
+            THEN r.acc_ratio
+            ELSE NULL
+        END AS new_acc_ratio,
+        CASE
+            WHEN p.account_ls_status = 'PENDING' AND r.acc_ratio IS NOT NULL
+            THEN 'VALID'
+            WHEN p.account_ls_status = 'PENDING'
+                 AND ($3::timestamptz - (p.time + INTERVAL '5 minutes')) >= $4::interval
+            THEN 'MISSING'
+            ELSE p.account_ls_status
+        END AS new_acc_status,
+        CASE
+            WHEN p.account_ls_status = 'PENDING' AND r.acc_ratio IS NOT NULL
+            THEN p.time + INTERVAL '5 minutes'
+            ELSE NULL
+        END AS new_acc_time,
+        CASE
+            WHEN p.account_ls_status = 'PENDING' AND r.acc_ratio IS NOT NULL
+            THEN 'live'
+            ELSE NULL
+        END AS new_acc_source,
+        CASE
+            WHEN p.account_ls_status = 'PENDING' AND r.acc_ratio IS NOT NULL
+            THEN r.acc_known_at
+            ELSE NULL
+        END AS new_acc_known_at,
+        CASE
+            WHEN p.top_position_ls_status = 'PENDING' AND r.tp_ratio IS NOT NULL
+            THEN r.tp_ratio
+            ELSE NULL
+        END AS new_tp_ratio,
+        CASE
+            WHEN p.top_position_ls_status = 'PENDING' AND r.tp_ratio IS NOT NULL
+            THEN 'VALID'
+            WHEN p.top_position_ls_status = 'PENDING'
+                 AND ($3::timestamptz - (p.time + INTERVAL '5 minutes')) >= $4::interval
+            THEN 'MISSING'
+            ELSE p.top_position_ls_status
+        END AS new_tp_status,
+        CASE
+            WHEN p.top_position_ls_status = 'PENDING' AND r.tp_ratio IS NOT NULL
+            THEN p.time + INTERVAL '5 minutes'
+            ELSE NULL
+        END AS new_tp_time,
+        CASE
+            WHEN p.top_position_ls_status = 'PENDING' AND r.tp_ratio IS NOT NULL
+            THEN 'live'
+            ELSE NULL
+        END AS new_tp_source,
+        CASE
+            WHEN p.top_position_ls_status = 'PENDING' AND r.tp_ratio IS NOT NULL
+            THEN r.tp_known_at
+            ELSE NULL
+        END AS new_tp_known_at,
+        CASE
+            WHEN p.top_account_ls_status = 'PENDING' AND r.ta_ratio IS NOT NULL
+            THEN r.ta_ratio
+            ELSE NULL
+        END AS new_ta_ratio,
+        CASE
+            WHEN p.top_account_ls_status = 'PENDING' AND r.ta_ratio IS NOT NULL
+            THEN 'VALID'
+            WHEN p.top_account_ls_status = 'PENDING'
+                 AND ($3::timestamptz - (p.time + INTERVAL '5 minutes')) >= $4::interval
+            THEN 'MISSING'
+            ELSE p.top_account_ls_status
+        END AS new_ta_status,
+        CASE
+            WHEN p.top_account_ls_status = 'PENDING' AND r.ta_ratio IS NOT NULL
+            THEN p.time + INTERVAL '5 minutes'
+            ELSE NULL
+        END AS new_ta_time,
+        CASE
+            WHEN p.top_account_ls_status = 'PENDING' AND r.ta_ratio IS NOT NULL
+            THEN 'live'
+            ELSE NULL
+        END AS new_ta_source,
+        CASE
+            WHEN p.top_account_ls_status = 'PENDING' AND r.ta_ratio IS NOT NULL
+            THEN r.ta_known_at
+            ELSE NULL
+        END AS new_ta_known_at
+    FROM pending p
+    LEFT JOIN ratios r
+      ON r.symbol = p.symbol
+     AND r.ratio_time = p.time + INTERVAL '5 minutes'
+),
+updated AS (
+    UPDATE bn.market_features_5m f
+    SET
+        account_ls_ratio = COALESCE(res.new_acc_ratio, f.account_ls_ratio),
+        account_ls_status = res.new_acc_status,
+        account_ls_time = COALESCE(res.new_acc_time, f.account_ls_time),
+        account_ls_source = COALESCE(res.new_acc_source, f.account_ls_source),
+        account_ls_known_at = COALESCE(res.new_acc_known_at, f.account_ls_known_at),
+        top_position_ls_ratio = COALESCE(res.new_tp_ratio, f.top_position_ls_ratio),
+        top_position_ls_status = res.new_tp_status,
+        top_position_ls_time = COALESCE(res.new_tp_time, f.top_position_ls_time),
+        top_position_ls_source = COALESCE(res.new_tp_source, f.top_position_ls_source),
+        top_position_ls_known_at = COALESCE(
+            res.new_tp_known_at, f.top_position_ls_known_at
+        ),
+        top_account_ls_ratio = COALESCE(res.new_ta_ratio, f.top_account_ls_ratio),
+        top_account_ls_status = res.new_ta_status,
+        top_account_ls_time = COALESCE(res.new_ta_time, f.top_account_ls_time),
+        top_account_ls_source = COALESCE(res.new_ta_source, f.top_account_ls_source),
+        top_account_ls_known_at = COALESCE(
+            res.new_ta_known_at, f.top_account_ls_known_at
+        ),
+        ratios_complete = (
+            res.new_acc_status <> 'PENDING'
+            AND res.new_tp_status <> 'PENDING'
+            AND res.new_ta_status <> 'PENDING'
+        ),
+        revision_count = f.revision_count + 1,
+        updated_at = now()
+    FROM resolved res
+    WHERE f.symbol = res.symbol
+      AND f.time = res.time
+      AND f.time >= $1::timestamptz
+      AND f.time < $2::timestamptz
+      AND (
+          f.account_ls_status IS DISTINCT FROM res.new_acc_status
+          OR f.top_position_ls_status IS DISTINCT FROM res.new_tp_status
+          OR f.top_account_ls_status IS DISTINCT FROM res.new_ta_status
+      )
+    RETURNING
+        (
+            res.new_acc_status <> 'PENDING'
+            AND res.new_tp_status <> 'PENDING'
+            AND res.new_ta_status <> 'PENDING'
+        ) AS completed,
+        (
+            res.new_acc_status = 'MISSING'
+            OR res.new_tp_status = 'MISSING'
+            OR res.new_ta_status = 'MISSING'
+        ) AS marked_missing
+)
+SELECT
+    (SELECT count(*)::int FROM pending) AS pending_scanned,
+    count(*)::int AS rows_updated,
+    count(*) FILTER (WHERE completed)::int AS rows_completed,
+    count(*) FILTER (WHERE marked_missing)::int AS rows_marked_missing
+FROM updated
+"""
+
+APPLY_ARCHIVE_RATIOS_5M_SQL = """
+WITH incoming AS (
+    SELECT
+        symbol,
+        bucket_time AS time,
+        max(ratio) FILTER (WHERE metric = 'global_account') AS acc_ratio,
+        max(known_at) FILTER (WHERE metric = 'global_account') AS acc_known_at,
+        max(ratio) FILTER (WHERE metric = 'top_position') AS tp_ratio,
+        max(known_at) FILTER (WHERE metric = 'top_position') AS tp_known_at,
+        max(ratio) FILTER (WHERE metric = 'top_account') AS ta_ratio,
+        max(known_at) FILTER (WHERE metric = 'top_account') AS ta_known_at
+    FROM unnest(
+        $1::text[],
+        $2::timestamptz[],
+        $3::text[],
+        $4::double precision[],
+        $5::timestamptz[]
+    ) AS u(symbol, bucket_time, metric, ratio, known_at)
+    GROUP BY symbol, bucket_time
+),
+resolved AS (
+    SELECT
+        f.symbol,
+        f.time,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (f.account_ls_status = 'VALID' AND f.account_ls_source = 'live')
+            THEN f.account_ls_ratio
+            WHEN i.acc_ratio IS NOT NULL THEN i.acc_ratio
+            ELSE f.account_ls_ratio
+        END AS new_acc_ratio,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (f.account_ls_status = 'VALID' AND f.account_ls_source = 'live')
+            THEN f.account_ls_status
+            WHEN i.acc_ratio IS NOT NULL THEN 'VALID'
+            ELSE f.account_ls_status
+        END AS new_acc_status,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (f.account_ls_status = 'VALID' AND f.account_ls_source = 'live')
+            THEN f.account_ls_time
+            WHEN i.acc_ratio IS NOT NULL THEN f.time + INTERVAL '5 minutes'
+            ELSE f.account_ls_time
+        END AS new_acc_time,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (f.account_ls_status = 'VALID' AND f.account_ls_source = 'live')
+            THEN f.account_ls_source
+            WHEN i.acc_ratio IS NOT NULL THEN 'archive'
+            ELSE f.account_ls_source
+        END AS new_acc_source,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (f.account_ls_status = 'VALID' AND f.account_ls_source = 'live')
+            THEN f.account_ls_known_at
+            WHEN i.acc_ratio IS NOT NULL THEN i.acc_known_at
+            ELSE f.account_ls_known_at
+        END AS new_acc_known_at,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (
+                     f.top_position_ls_status = 'VALID'
+                     AND f.top_position_ls_source = 'live'
+                 )
+            THEN f.top_position_ls_ratio
+            WHEN i.tp_ratio IS NOT NULL THEN i.tp_ratio
+            ELSE f.top_position_ls_ratio
+        END AS new_tp_ratio,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (
+                     f.top_position_ls_status = 'VALID'
+                     AND f.top_position_ls_source = 'live'
+                 )
+            THEN f.top_position_ls_status
+            WHEN i.tp_ratio IS NOT NULL THEN 'VALID'
+            ELSE f.top_position_ls_status
+        END AS new_tp_status,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (
+                     f.top_position_ls_status = 'VALID'
+                     AND f.top_position_ls_source = 'live'
+                 )
+            THEN f.top_position_ls_time
+            WHEN i.tp_ratio IS NOT NULL THEN f.time + INTERVAL '5 minutes'
+            ELSE f.top_position_ls_time
+        END AS new_tp_time,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (
+                     f.top_position_ls_status = 'VALID'
+                     AND f.top_position_ls_source = 'live'
+                 )
+            THEN f.top_position_ls_source
+            WHEN i.tp_ratio IS NOT NULL THEN 'archive'
+            ELSE f.top_position_ls_source
+        END AS new_tp_source,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (
+                     f.top_position_ls_status = 'VALID'
+                     AND f.top_position_ls_source = 'live'
+                 )
+            THEN f.top_position_ls_known_at
+            WHEN i.tp_ratio IS NOT NULL THEN i.tp_known_at
+            ELSE f.top_position_ls_known_at
+        END AS new_tp_known_at,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (
+                     f.top_account_ls_status = 'VALID'
+                     AND f.top_account_ls_source = 'live'
+                 )
+            THEN f.top_account_ls_ratio
+            WHEN i.ta_ratio IS NOT NULL THEN i.ta_ratio
+            ELSE f.top_account_ls_ratio
+        END AS new_ta_ratio,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (
+                     f.top_account_ls_status = 'VALID'
+                     AND f.top_account_ls_source = 'live'
+                 )
+            THEN f.top_account_ls_status
+            WHEN i.ta_ratio IS NOT NULL THEN 'VALID'
+            ELSE f.top_account_ls_status
+        END AS new_ta_status,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (
+                     f.top_account_ls_status = 'VALID'
+                     AND f.top_account_ls_source = 'live'
+                 )
+            THEN f.top_account_ls_time
+            WHEN i.ta_ratio IS NOT NULL THEN f.time + INTERVAL '5 minutes'
+            ELSE f.top_account_ls_time
+        END AS new_ta_time,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (
+                     f.top_account_ls_status = 'VALID'
+                     AND f.top_account_ls_source = 'live'
+                 )
+            THEN f.top_account_ls_source
+            WHEN i.ta_ratio IS NOT NULL THEN 'archive'
+            ELSE f.top_account_ls_source
+        END AS new_ta_source,
+        CASE
+            WHEN f.trade_status = 'NOT_COLLECTED'
+                 OR (
+                     f.top_account_ls_status = 'VALID'
+                     AND f.top_account_ls_source = 'live'
+                 )
+            THEN f.top_account_ls_known_at
+            WHEN i.ta_ratio IS NOT NULL THEN i.ta_known_at
+            ELSE f.top_account_ls_known_at
+        END AS new_ta_known_at
+    FROM bn.market_features_5m f
+    JOIN incoming i
+      ON i.symbol = f.symbol
+     AND i.time = f.time
+    WHERE f.time >= $6::timestamptz
+      AND f.time < $7::timestamptz
+),
+updated AS (
+    UPDATE bn.market_features_5m f
+    SET
+        account_ls_ratio = r.new_acc_ratio,
+        account_ls_status = r.new_acc_status,
+        account_ls_time = r.new_acc_time,
+        account_ls_source = r.new_acc_source,
+        account_ls_known_at = r.new_acc_known_at,
+        top_position_ls_ratio = r.new_tp_ratio,
+        top_position_ls_status = r.new_tp_status,
+        top_position_ls_time = r.new_tp_time,
+        top_position_ls_source = r.new_tp_source,
+        top_position_ls_known_at = r.new_tp_known_at,
+        top_account_ls_ratio = r.new_ta_ratio,
+        top_account_ls_status = r.new_ta_status,
+        top_account_ls_time = r.new_ta_time,
+        top_account_ls_source = r.new_ta_source,
+        top_account_ls_known_at = r.new_ta_known_at,
+        ratios_complete = (
+            r.new_acc_status <> 'PENDING'
+            AND r.new_tp_status <> 'PENDING'
+            AND r.new_ta_status <> 'PENDING'
+        ),
+        revision_count = f.revision_count + 1,
+        updated_at = now()
+    FROM resolved r
+    WHERE f.symbol = r.symbol
+      AND f.time = r.time
+      AND f.time >= $6::timestamptz
+      AND f.time < $7::timestamptz
+      AND (
+          f.account_ls_ratio IS DISTINCT FROM r.new_acc_ratio
+          OR f.account_ls_status IS DISTINCT FROM r.new_acc_status
+          OR f.account_ls_source IS DISTINCT FROM r.new_acc_source
+          OR f.account_ls_known_at IS DISTINCT FROM r.new_acc_known_at
+          OR f.top_position_ls_ratio IS DISTINCT FROM r.new_tp_ratio
+          OR f.top_position_ls_status IS DISTINCT FROM r.new_tp_status
+          OR f.top_position_ls_source IS DISTINCT FROM r.new_tp_source
+          OR f.top_position_ls_known_at IS DISTINCT FROM r.new_tp_known_at
+          OR f.top_account_ls_ratio IS DISTINCT FROM r.new_ta_ratio
+          OR f.top_account_ls_status IS DISTINCT FROM r.new_ta_status
+          OR f.top_account_ls_source IS DISTINCT FROM r.new_ta_source
+          OR f.top_account_ls_known_at IS DISTINCT FROM r.new_ta_known_at
+      )
+    RETURNING 1
+)
+SELECT count(*)::int AS rows_updated FROM updated
+"""
+
+
+async def _try_lock_and_prepare(conn: Any, *, timeout_sql: str) -> bool:
+    if not await conn.fetchval("SELECT pg_try_advisory_xact_lock($1)", BN_5M_LOCK):
+        return False
+    await conn.execute(timeout_sql)
+    return True
+
+
+async def upsert_5m_range(
+    conn: Any,
+    start: datetime,
+    end: datetime,
+    *,
+    now: datetime,
+    symbols: Sequence[str] | None = None,
+    missing_timeout: timedelta = RATIO_MISSING_TIMEOUT,
+) -> dict[str, int]:
+    """Aggregate ``bn.market_features_1m`` finals in ``[start, end)`` into 5m table."""
+    start_utc = floor_5m(start)
+    end_utc = floor_5m(end)
+    if start_utc >= end_utc:
+        return {"rows_scanned": 0, "rows_inserted": 0, "rows_updated": 0}
+    sym_arg = list(symbols) if symbols is not None else None
+    row = await conn.fetchrow(
+        UPSERT_5M_SQL,
+        start_utc,
+        end_utc,
+        sym_arg,
+        now.astimezone(UTC),
+        missing_timeout,
+    )
+    return {
+        "rows_scanned": int(row["rows_scanned"] or 0) if row else 0,
+        "rows_inserted": int(row["rows_inserted"] or 0) if row else 0,
+        "rows_updated": int(row["rows_updated"] or 0) if row else 0,
+    }
+
+
+async def run_5m_pass1(
+    pool: Any,
+    now: datetime,
+    *,
+    lookback_buckets: int = PASS1_LOOKBACK_BUCKETS,
+) -> dict[str, int] | None:
+    """Pass 1 (:02:30 / :07:30): aggregate finished 5m buckets for all coins."""
+    now_utc = now.astimezone(UTC)
+    end = floor_5m(now_utc)
+    start = end - FIVE_MINUTES * max(1, lookback_buckets)
+
+    async def _run(conn: Any) -> dict[str, int] | None:
+        async with conn.transaction():
+            if not await _try_lock_and_prepare(conn, timeout_sql=STATEMENT_TIMEOUT_SQL):
+                return None
+            return await upsert_5m_range(conn, start, end, now=now_utc)
+
+    if _is_pool(pool):
+        async with pool.acquire() as conn:
+            return await _run(conn)
+    return await _run(pool)
+
+
+async def run_5m_pass2(
+    pool: Any,
+    now: datetime,
+    *,
+    lookback: timedelta = PASS2_SCAN_LOOKBACK,
+    missing_timeout: timedelta = RATIO_MISSING_TIMEOUT,
+) -> dict[str, int] | None:
+    """Pass 2 (:04:50 / :09:50): patch arriving ratios & mark >35m timeouts MISSING."""
+    now_utc = now.astimezone(UTC)
+    end = floor_5m(now_utc)
+    start = floor_5m(end - lookback)
+
+    async def _run(conn: Any) -> dict[str, int] | None:
+        async with conn.transaction():
+            if not await _try_lock_and_prepare(conn, timeout_sql=STATEMENT_TIMEOUT_SQL):
+                return None
+            row = await conn.fetchrow(
+                PASS2_PATCH_5M_SQL, start, end, now_utc, missing_timeout
+            )
+            return {
+                "pending_scanned": int(row["pending_scanned"] or 0) if row else 0,
+                "rows_updated": int(row["rows_updated"] or 0) if row else 0,
+                "rows_completed": int(row["rows_completed"] or 0) if row else 0,
+                "rows_marked_missing": (
+                    int(row["rows_marked_missing"] or 0) if row else 0
+                ),
+            }
+
+    if _is_pool(pool):
+        async with pool.acquire() as conn:
+            return await _run(conn)
+    return await _run(pool)
+
+
+def affected_5m_buckets(
+    minute_plan: Sequence[tuple[datetime, Sequence[str]]],
+) -> dict[datetime, tuple[str, ...]]:
+    """Group ``(minute, symbols)`` pairs into sorted ``{bucket_5m: sorted_symbols}``."""
+    grouped: dict[datetime, set[str]] = {}
+    for minute, symbols in minute_plan:
+        bucket = floor_5m(minute)
+        grouped.setdefault(bucket, set()).update(symbols)
+    return {b: tuple(sorted(syms)) for b, syms in sorted(grouped.items())}
+
+
+async def reroll_5m_buckets(
+    pool: Any,
+    buckets: Mapping[datetime, Sequence[str]],
+    *,
+    now: datetime,
+) -> dict[str, int] | None:
+    """Re-roll specific ``(bucket, symbols)`` affected by late 1m kline revisions."""
+    if not buckets:
+        return {"buckets": 0, "rows_scanned": 0, "rows_inserted": 0, "rows_updated": 0}
+    now_utc = now.astimezone(UTC)
+    totals = {"buckets": 0, "rows_scanned": 0, "rows_inserted": 0, "rows_updated": 0}
+
+    async def _run(conn: Any) -> dict[str, int] | None:
+        async with conn.transaction():
+            if not await _try_lock_and_prepare(conn, timeout_sql=STATEMENT_TIMEOUT_SQL):
+                return None
+            for raw_bucket, syms in sorted(buckets.items()):
+                if not syms:
+                    continue
+                bucket = floor_5m(raw_bucket)
+                part = await upsert_5m_range(
+                    conn,
+                    bucket,
+                    bucket + FIVE_MINUTES,
+                    now=now_utc,
+                    symbols=list(syms),
+                )
+                totals["buckets"] += 1
+                totals["rows_scanned"] += part["rows_scanned"]
+                totals["rows_inserted"] += part["rows_inserted"]
+                totals["rows_updated"] += part["rows_updated"]
+            return totals
+
+    if _is_pool(pool):
+        async with pool.acquire() as conn:
+            return await _run(conn)
+    return await _run(pool)
+
+
+async def apply_archive_ratios_5m(
+    conn: Any,
+    rows: Sequence[tuple[str, datetime, str, float, datetime]],
+    *,
+    start: datetime,
+    end: datetime,
+) -> int:
+    """Patch ``bn.market_features_5m`` with archive ratios (never overwrites live)."""
+    if not rows:
+        return 0
+    symbols = [r[0] for r in rows]
+    buckets = [floor_5m(r[1]) for r in rows]
+    metrics = [r[2] for r in rows]
+    ratios = [float(r[3]) for r in rows]
+    known_ats = [r[4].astimezone(UTC) for r in rows]
+    updated = await conn.fetchval(
+        APPLY_ARCHIVE_RATIOS_5M_SQL,
+        symbols,
+        buckets,
+        metrics,
+        ratios,
+        known_ats,
+        floor_5m(start),
+        floor_5m(end),
+    )
+    return int(updated or 0)
