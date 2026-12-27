@@ -1,0 +1,12 @@
+unformatted: File would be reformatted
+   --> tests/test_bn_features_5m.py:832:32
+    |
+831 |             )
+    -             await conn.execute(
+    -                 "DELETE FROM public.bn_ratios_5m WHERE symbol = $1", sym
+    -             )
+832 +             await conn.execute("DELETE FROM public.bn_ratios_5m WHERE symbol = $1", sym)
+833 |             await conn.execute("DELETE FROM public.bn_symbols WHERE symbol = $1", sym)
+    |
+
+1 file would be reformatted, 349 files already formatted
