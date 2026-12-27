@@ -1796,23 +1796,13 @@ async def test_db_r1_paper_stopped_by_user_and_outcomes_untouched(shadow_db):
     s_new = f"STOPNEW{tag}-USDT-SWAP"
     symbols.extend([s_open, s_new])
 
-    for sym in (s_open, s_new):
-        await conn.execute(
-            """
-            INSERT INTO public.bn_symbols (
-                symbol, binance_symbol, base_ccy, quote_ccy, status,
-                funding_interval_hours, ratio_tier
-            ) VALUES ($1, $2, $3, 'USDT', 'active', 8, 'fast')
-            """,
-            sym,
-            sym.replace("-USDT-SWAP", "USDT"),
-            sym.split("-")[0],
-        )
-
     # mark = 08:15 UTC; latest_final = 08:14 UTC; 08:00 UTC is an 8h funding settlement.
     mark = datetime(2026, 12, 22, 8, 15, tzinfo=UTC)
     tb_now = mark - BAR15  # 08:00
     latest_final = mark - MINUTE  # 08:14
+
+    for sym in (s_open, s_new):
+        await _insert_bn_symbol(conn, sym, now=mark)
 
     # Seed 8 days of 15-min history for s_new so it qualifies as R1 short_keg.
     bars_seed = []
