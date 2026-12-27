@@ -1036,7 +1036,7 @@ async def test_finish_snapshot_backfill_rules_api_filters_and_rollback(db):
         assert rules_resp.status_code == 200
         rules_data = rules_resp.json()
         assert rules_data["badges"]["forward"] == FORWARD_BADGE
-        assert [r["code"] for r in rules_data["rules"]] == ["R1", "R2"]
+        assert [r["code"] for r in rules_data["rules"]] == ["R1", "R2", "R3"]
         assert "sections" not in rules_data
         assert rules_data["rules"][0]["triggers"]["count"] == 0
         assert rules_data["rules"][1]["triggers"]["count"] == 0
