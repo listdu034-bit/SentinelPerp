@@ -162,6 +162,7 @@ def test_1m_rounding_helpers():
     ("tf", "expected_timeout_sql"),
     [
         ("1m", BARS_1M_TIMEOUT_SQL),
+        ("5m", BARS_TIMEOUT_SQL),
         ("15m", BARS_TIMEOUT_SQL),
         ("1h", BARS_TIMEOUT_SQL),
         ("1d", BARS_TIMEOUT_SQL),
@@ -712,9 +713,45 @@ async def test_cycle_bars_http_route_status_codes_and_open_cycle(bars_db):
         assert open_body["tf"] == "15m"
         assert open_body["marks"]["low_at"] is None
 
+        # 5m reads bn.market_features_5m -> 200
+        await conn.execute(
+            """
+            INSERT INTO bn.market_features_5m (
+                symbol, time, open, high, low, close,
+                volume_usd, buy_volume_usd, sell_volume_usd, trade_status,
+                oi_usd, oi_status, funding_rate, funding_status,
+                account_ls_ratio, account_ls_status,
+                top_position_ls_ratio, top_position_ls_status,
+                top_account_ls_ratio, top_account_ls_status,
+                long_liq_usd, short_liq_usd, liq_status,
+                minutes_final, ratios_complete
+            ) VALUES (
+                $1, $2, 10.0, 12.0, 9.5, 11.5,
+                5000.0, 3000.0, 2000.0, 'VALID',
+                42000.0, 'VALID', 0.0002, 'VALID',
+                1.15, 'VALID', 1.35, 'VALID', 1.45, 'VALID',
+                100.0, 50.0, 'OBSERVED', 5, TRUE
+            )
+            """,
+            symbol,
+            t0,
+        )
+        try:
+            resp_5m = await client.get(f"/library/cycles/{complete_id}/bars?tf=5m")
+            assert resp_5m.status_code == 200
+            body_5m = resp_5m.json()
+            assert body_5m["tf"] == "5m"
+            assert body_5m["count"] == 1
+            assert body_5m["bars"]["c"] == [11.5]
+            assert body_5m["bars"]["top_account_ls"] == [1.45]
+        finally:
+            await conn.execute(
+                "DELETE FROM bn.market_features_5m WHERE symbol = $1", symbol
+            )
+
         # Bad tf -> 422
         assert (
-            await client.get(f"/library/cycles/{complete_id}/bars?tf=5m")
+            await client.get(f"/library/cycles/{complete_id}/bars?tf=3m")
         ).status_code == 422
 
         # Rejected or missing cycle -> 404

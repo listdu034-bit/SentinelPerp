@@ -29,6 +29,13 @@ from backend.binance.features import (
     floor_minute,
     verify_bn_schema,
 )
+from backend.binance.features_5m import (
+    affected_5m_buckets,
+    next_5m_pass_schedule,
+    reroll_5m_buckets,
+    run_5m_pass1,
+    run_5m_pass2,
+)
 from backend.binance.features_proof import (
     audit_final_minutes,
     compare_feature_rows,
@@ -239,18 +246,33 @@ class BinanceFeaturesRunner:
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], datetime] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        sleep_5m: Callable[[float], Awaitable[None]] = asyncio.sleep,
         integrity_runner: Callable[..., Awaitable[Any]] | None = None,
+        pass1_5m_fn: Callable[[Any, datetime], Awaitable[Any]] | None = None,
+        pass2_5m_fn: Callable[[Any, datetime], Awaitable[Any]] | None = None,
+        reroll_5m_fn: Callable[
+            [Any, Mapping[datetime, Sequence[str]], datetime], Awaitable[Any]
+        ]
+        | None = None,
+        enable_5m_loop: bool = True,
     ):
         self.pool, self.redis = pool, redis
-        self._clock, self._sleep = clock, sleep
+        self._clock, self._sleep, self._sleep_5m = clock, sleep, sleep_5m
         self._wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
         self._integrity_runner = integrity_runner or run_and_record_binance_integrity
+        self._pass1_5m_fn = pass1_5m_fn or run_5m_pass1
+        self._pass2_5m_fn = pass2_5m_fn or run_5m_pass2
+        self._reroll_5m_fn = reroll_5m_fn or (
+            lambda p, b, n: reroll_5m_buckets(p, b, now=n)
+        )
+        self._enable_5m_loop = enable_5m_loop
         self._pending_late: list[tuple[datetime, tuple[str, ...]]] = []
         self._pending_watermark: datetime | None = None
         self._seen_late: dict[tuple[str, datetime, datetime], datetime] = {}
         self._last_hourly_hour: datetime | None = None
         self._last_integrity_minute: datetime | None = None
         self._integrity_task: asyncio.Task[Any] | None = None
+        self._task_5m: asyncio.Task[Any] | None = None
         self.last_minute: datetime | None = None
         self.final_minute: datetime | None = None
         self.last_error: str | None = None
@@ -351,12 +373,20 @@ class BinanceFeaturesRunner:
 
             # 4) Late REST klines (affected coins only, within 35s tick budget).
             await self._scan_late_klines(now_utc, live_min - MINUTE)
+            rerolled_late: list[tuple[datetime, tuple[str, ...]]] = []
             for _ in range(min(LATE_MINUTES_PER_TICK, len(self._pending_late))):
                 if self._clock() - t0 >= TICK_BUDGET_SECONDS:
                     break
                 m, syms = self._pending_late[0]
                 await compute_and_store_minute(self.pool, m, now=now_utc, symbols=syms)
+                rerolled_late.append((m, syms))
                 self._pending_late.pop(0)
+            if rerolled_late:
+                buckets_5m = affected_5m_buckets(rerolled_late)
+                try:
+                    await self._reroll_5m_fn(self.pool, buckets_5m, now_utc)
+                except Exception:
+                    log.warning("binance_features_5m_reroll_failed", exc_info=True)
             if not self._pending_late and self._pending_watermark is not None:
                 await _save_watermark(self.pool, self._pending_watermark, now_utc)
                 self._pending_watermark = None
@@ -419,6 +449,37 @@ class BinanceFeaturesRunner:
         else:
             await self._sleep(seconds)
 
+    async def _wait_5m(self, stop_event: asyncio.Event, seconds: float) -> None:
+        if self._sleep_5m is asyncio.sleep:
+            with suppress(TimeoutError):
+                await asyncio.wait_for(stop_event.wait(), seconds)
+        else:
+            await self._sleep_5m(seconds)
+
+    async def _loop_5m(self, stop_event: asyncio.Event) -> None:
+        """Staggered 5m writer loop: Pass 1 (:02:30/:07:30), Pass 2 (:04:50/:09:50)."""
+        while not stop_event.is_set():
+            delay, pass_name = next_5m_pass_schedule(self._wall_clock())
+            await self._wait_5m(stop_event, delay)
+            if stop_event.is_set():
+                break
+            now_utc = self._wall_clock().astimezone(timezone.utc)
+            try:
+                if pass_name == "pass1":
+                    res = await self._pass1_5m_fn(self.pool, now_utc)
+                else:
+                    res = await self._pass2_5m_fn(self.pool, now_utc)
+                if res is not None:
+                    log.info("binance_features_5m_pass", pass_name=pass_name, **res)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning(
+                    "binance_features_5m_pass_failed",
+                    pass_name=pass_name,
+                    exc_info=True,
+                )
+
     async def run(self, stop_event: asyncio.Event) -> None:
         await verify_bn_schema(self.pool)
         async with self.pool.acquire() as lock_conn:
@@ -432,6 +493,10 @@ class BinanceFeaturesRunner:
             else:
                 return
             try:
+                if self._enable_5m_loop:
+                    self._task_5m = asyncio.create_task(
+                        self._loop_5m(stop_event), name="binance-features-5m"
+                    )
                 while not stop_event.is_set():
                     wait = seconds_until_minute_offset(
                         self._wall_clock(), TICK_OFFSET_SECONDS
@@ -445,6 +510,10 @@ class BinanceFeaturesRunner:
                         raise RuntimeError("Binance features advisory lock lost")
                     await self.tick_once()
             finally:
+                if self._task_5m is not None and not self._task_5m.done():
+                    self._task_5m.cancel()
+                    with suppress(asyncio.CancelledError, Exception):
+                        await self._task_5m
                 if self._integrity_task is not None and not self._integrity_task.done():
                     self._integrity_task.cancel()
                     with suppress(asyncio.CancelledError, Exception):

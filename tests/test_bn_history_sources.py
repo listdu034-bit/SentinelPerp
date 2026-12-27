@@ -354,7 +354,10 @@ def test_parsers_valid_header_headerless_and_validation(tmp_path: Path):
     assert metrics[0]["sum_open_interest"] == Decimal("5000")
     assert metrics[0]["count_long_short_ratio"] == Decimal("1.20")
     assert metrics[0]["sum_toptrader_long_short_ratio"] == Decimal("1.40")
+    assert metrics[0]["count_toptrader_long_short_ratio"] == Decimal("1.0")
     assert metrics[1]["sum_toptrader_long_short_ratio"] is None
+    assert metrics[1]["count_toptrader_long_short_ratio"] == Decimal("1.05")
+    assert metrics[2]["count_toptrader_long_short_ratio"] == Decimal("1.1")
 
 
 def test_funding_interval_causal_and_reference_estimates():
