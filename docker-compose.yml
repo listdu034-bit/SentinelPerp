@@ -90,7 +90,7 @@ services:
   binance:
     profiles: ["binance"]
     logging: *default-logging
-    mem_limit: ${BINANCE_MEM_LIMIT:-650m}
+    mem_limit: ${BINANCE_MEM_LIMIT:-500m}
     build:
       context: .
       dockerfile: docker/binance.Dockerfile
@@ -100,6 +100,28 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
       REDIS_URL: redis://redis:6379/0
       DB_POOL_SIZE: "4"
+      DB_POOL_MIN_SIZE: "1"
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    stop_grace_period: 60s
+    restart: unless-stopped
+  binance-spot:
+    profiles: ["binance"]
+    logging: *default-logging
+    mem_limit: ${BINANCE_SPOT_MEM_LIMIT:-300m}
+    cpus: 0.5
+    build:
+      context: .
+      dockerfile: docker/binance.Dockerfile
+    command: ["python", "-m", "backend.binance.spot_main"]
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      REDIS_URL: redis://redis:6379/0
+      DB_POOL_SIZE: "3"
       DB_POOL_MIN_SIZE: "1"
     depends_on:
       timescaledb:

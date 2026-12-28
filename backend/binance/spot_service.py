@@ -33,6 +33,8 @@ from backend.binance.rest import BinanceRestClient, BinanceSpotRestClient
 from backend.binance.spot_feeds import SpotFeedManager
 from backend.binance.spot_mapping import (
     DEFAULT_CONSTITUENTS_DELAY_SECONDS,
+    DEFAULT_FUTURES_WEIGHT_CAP,
+    DEFAULT_RECHECK_DAYS,
     SpotPairWindow,
     load_spot_pairs,
     refresh_spot_pairs,
@@ -98,6 +100,8 @@ class SpotCollector:
         per_connection_limit: int = 180,
         writer_queue_size: int = 10_000,
         constituents_delay_seconds: float = DEFAULT_CONSTITUENTS_DELAY_SECONDS,
+        futures_weight_cap: int = DEFAULT_FUTURES_WEIGHT_CAP,
+        recheck_days: int = DEFAULT_RECHECK_DAYS,
         spot_writer: Any | None = None,
         feed_manager: SpotFeedManager | None = None,
         refiller: SpotKlineRefiller | None = None,
@@ -111,6 +115,8 @@ class SpotCollector:
         self.spot_live_client = spot_live_client
         self.spot_backfill_client = spot_backfill_client
         self.constituents_delay_seconds = float(constituents_delay_seconds)
+        self.futures_weight_cap = int(futures_weight_cap)
+        self.recheck_days = int(recheck_days)
         self._mapping_fn = mapping_fn
         self._clock = clock
         self._wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
@@ -231,6 +237,8 @@ class SpotCollector:
                 now=now_utc,
                 daily=daily,
                 constituents_delay_seconds=self.constituents_delay_seconds,
+                futures_weight_cap=self.futures_weight_cap,
+                recheck_days=self.recheck_days,
                 sleep=self._sleep,
             )
             if daily:

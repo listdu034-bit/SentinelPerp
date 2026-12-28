@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import inspect
+import json
 import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -27,7 +31,7 @@ from backend.binance.ingest import (
     parse_spot_kline_event,
     parse_spot_rest_kline,
 )
-from backend.binance.main import BinanceCollector
+from backend.binance.main import OWNER_KEY, BinanceCollector
 from backend.binance.rest import (
     RateLimited,
     make_rest_clients,
@@ -35,11 +39,20 @@ from backend.binance.rest import (
 )
 from backend.binance.spot_feeds import (
     BinanceSpotMarket,
-    SpotFeedManager,
     seed_spot_cryptofeed_symbols,
     spot_symbol_to_cryptofeed,
 )
+from backend.binance.spot_main import (
+    SPOT_OWNER_KEY,
+    SPOT_STATUS_KEY,
+    SPOT_STATUS_TTL,
+    BinanceSpotOwner,
+    SpotServiceRunner,
+)
 from backend.binance.spot_mapping import (
+    DEFAULT_CONSTITUENTS_DELAY_SECONDS,
+    DEFAULT_FUTURES_WEIGHT_CAP,
+    DEFAULT_RECHECK_DAYS,
     REVIEWED_SPOT_ALIASES,
     evaluate_overlap_median,
     extract_constituent_spot,
@@ -52,6 +65,9 @@ from backend.binance.spot_refill import SpotKlineRefiller, spot_pair_floor
 from backend.binance.spot_service import SpotCollector, should_run_spot_daily
 from backend.binance.symbols import REVIEWED_OKX_ALIASES
 from backend.config.settings import Settings
+from backend.storage.lease import CollectorLease
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 UTC = timezone.utc
 T0 = datetime(2026, 12, 28, 0, 10, 0, tzinfo=UTC)
@@ -880,11 +896,37 @@ async def test_db_spot_mapping_causality_zero_vol_and_refill():
         await pool.close()
 
 
-async def test_spot_isolation_errors_and_universe_replace_never_affect_perp(
-    monkeypatch,
-):
-    """Spot errors/universe swaps never crash perp collector or touch perp feeds."""
-    # Patch FeedHandler inside spot_feeds so SpotFeedManager runs offline cleanly
+def test_perp_main_has_no_spot_import_and_compose_service_config():
+    """Perp main.py must not import/run spot; compose defines binance-spot service."""
+    main_src = (REPO_ROOT / "backend/binance/main.py").read_text()
+    tree = ast.parse(main_src)
+    imported_modules: set[str] = set()
+    imported_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported_modules.add(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                imported_modules.add(node.module)
+            for alias in node.names:
+                imported_names.add(alias.name)
+
+    assert not any("spot" in mod.lower() for mod in imported_modules)
+    assert not any("spot" in name.lower() for name in imported_names)
+    init_params = inspect.signature(BinanceCollector.__init__).parameters
+    assert "spot_collector" not in init_params
+
+    compose = (REPO_ROOT / "docker-compose.yml").read_text()
+    assert "mem_limit: ${BINANCE_MEM_LIMIT:-500m}" in compose
+    assert "binance-spot:" in compose
+    assert "mem_limit: ${BINANCE_SPOT_MEM_LIMIT:-300m}" in compose
+    assert "cpus: 0.5" in compose
+    assert 'command: ["python", "-m", "backend.binance.spot_main"]' in compose
+
+
+async def test_spot_main_lease_status_and_startup_uses_db_pairs_first(monkeypatch):
+    """spot_main lease blocks duplicates, publishes status, starts DB WS before map."""
     created_spot_handlers: list[_FakeSpotFeedHandler] = []
 
     def _make_spot_handler(config: Any = None) -> _FakeSpotFeedHandler:
@@ -897,6 +939,7 @@ async def test_spot_isolation_errors_and_universe_replace_never_affect_perp(
     class _FakeRedisConn:
         def __init__(self) -> None:
             self.store: dict[str, str] = {}
+            self.ttls: dict[str, int | None] = {}
 
         async def get(self, key: str):
             return self.store.get(key)
@@ -912,10 +955,20 @@ async def test_spot_isolation_errors_and_universe_replace_never_affect_perp(
             if nx and key in self.store:
                 return False
             self.store[key] = val
+            self.ttls[key] = ex
             return True
 
         async def eval(self, script: str, numkeys: int, key: str, expected: str, *rest):
-            return 1 if self.store.get(key) == expected else 0
+            if self.store.get(key) != expected:
+                return 0
+            if "EXPIRE" in script:
+                self.ttls[key] = int(rest[0])
+                return 1
+            if "DEL" in script:
+                self.store.pop(key, None)
+                self.ttls.pop(key, None)
+                return 1
+            return 0
 
     class _FakeRedis:
         def __init__(self) -> None:
@@ -924,6 +977,34 @@ async def test_spot_isolation_errors_and_universe_replace_never_affect_perp(
         def connection(self):
             return self.conn
 
+    # 1) Own owner lease key distinct from perp OWNER_KEY; blocks second copy
+    redis = _FakeRedis()
+    now_mono = [100.0]
+
+    async def _fast_sleep(sec: float) -> None:
+        now_mono[0] += sec
+
+    assert SPOT_OWNER_KEY != OWNER_KEY
+    lease1 = BinanceSpotOwner(redis, clock=lambda: now_mono[0], sleep=_fast_sleep)
+    lease2 = BinanceSpotOwner(redis, clock=lambda: now_mono[0], sleep=_fast_sleep)
+    assert isinstance(lease1, CollectorLease)
+    assert lease1.key == SPOT_OWNER_KEY
+    lease2.identity = {**lease2.identity, "pid": lease1.identity["pid"] + 1}
+    lease2.value = json.dumps(lease2.identity)
+
+    assert await lease1.acquire_or_wait() is True
+    assert lease1.holds_lease() is True
+    await lease2.refresh(reacquire=True)
+    assert lease2.owner is False
+    assert lease2.holder == lease1.identity
+
+    # Stolen lease causes lease1.run() to fail loudly
+    redis.conn.store[SPOT_OWNER_KEY] = lease2.value
+    with pytest.raises(RuntimeError, match="lease lost"):
+        await lease1.run(renew_seconds=0.01)
+    redis.conn.store.pop(SPOT_OWNER_KEY, None)
+
+    # 2) Startup uses DB VALID pairs IMMEDIATELY (mapping does not block live WS!)
     class _FakeWriter:
         def __init__(self, *, fail_on_write: bool = False) -> None:
             self.rows: list[Any] = []
@@ -963,30 +1044,6 @@ async def test_spot_isolation_errors_and_universe_replace_never_affect_perp(
             self.rows.append(row)
             self.last_minute = row.time
 
-    class _FakePerpFeeds:
-        def __init__(self) -> None:
-            self.started: list[list[str]] = []
-            self.replaced: list[list[str]] = []
-            self.stopped = 0
-            self.task = None
-
-        async def start(self, symbols):
-            self.started.append(list(symbols))
-
-        async def replace_universe(self, symbols):
-            self.replaced.append(list(symbols))
-            return True
-
-        async def stop(self):
-            self.stopped += 1
-
-        def status(self):
-            return {
-                "connections": {"klines-0": {"open": True}},
-                "liquidation_silence_warning": False,
-                "last_error": None,
-            }
-
     spot_db_pairs: list[dict[str, Any]] = [
         {
             "perp_symbol": "BTC-USDT-SWAP",
@@ -1004,16 +1061,6 @@ async def test_spot_isolation_errors_and_universe_replace_never_affect_perp(
         async def acquire(self):
             class _Conn:
                 async def fetch(self, sql: str, *args: Any):
-                    if "FROM bn_symbols" in sql:
-                        return [
-                            {
-                                "symbol": "BTC-USDT-SWAP",
-                                "binance_symbol": "BTCUSDT",
-                                "onboard_at": T0 - timedelta(days=30),
-                                "first_seen_at": T0 - timedelta(days=30),
-                                "ratio_tier": "fast",
-                            }
-                        ]
                     if "FROM public.bn_spot_pairs" in sql:
                         return list(spot_db_pairs)
                     return []
@@ -1026,14 +1073,12 @@ async def test_spot_isolation_errors_and_universe_replace_never_affect_perp(
 
             yield _Conn()
 
-    mapping_calls = [0]
-    fail_mapping = [True]
+    mapping_started = asyncio.Event()
+    mapping_release = asyncio.Event()
 
-    async def _flaky_mapping(*args: Any, **kwargs: Any):
-        mapping_calls[0] += 1
-        if fail_mapping[0]:
-            raise RuntimeError("spot mapping outage")
-        # Add a second spot pair on recovery -> triggers spot replace_universe!
+    async def _gated_mapping(*args: Any, **kwargs: Any):
+        mapping_started.set()
+        await mapping_release.wait()
         spot_db_pairs.append(
             {
                 "perp_symbol": "RESOLV-USDT-SWAP",
@@ -1048,109 +1093,237 @@ async def test_spot_isolation_errors_and_universe_replace_never_affect_perp(
         return SimpleNamespace(newly_validated=1, newly_delisted=0, newly_rejected=0)
 
     pool = _FakePool()
-    redis = _FakeRedis()
-    perp_feeds = _FakePerpFeeds()
     spot_writer = _FakeWriter()
-    spot_live = SimpleNamespace(used_weight_1m=12, latched_until=0.0)
-    spot_bf = SimpleNamespace(used_weight_1m=12, latched_until=0.0)
-    fut_live = SimpleNamespace(used_weight_1m=80, latched_until=0.0)
-    fut_bf = SimpleNamespace(used_weight_1m=80, latched_until=0.0)
+    spot_live = SimpleNamespace(used_weight_1m=18, latched_until=0.0)
+    spot_bf = SimpleNamespace(used_weight_1m=18, latched_until=0.0)
+    fut_client = SimpleNamespace(used_weight_1m=40, latched_until=0.0)
 
     spot_collector = SpotCollector(
         pool,
-        fut_bf,
+        fut_client,
         spot_live,
         spot_bf,
         spot_writer=spot_writer,
-        mapping_fn=_flaky_mapping,
+        mapping_fn=_gated_mapping,
         wall_clock=lambda: T0,
     )
-
-    perp_writers = {
-        k: _FakeWriter()
-        for k in (
-            "kline_1m",
-            "mark_1m",
-            "liquidations",
-            "funding",
-            "open_interest",
-            "ratios",
-            "book",
-        )
-    }
-
-    async def _ok_perp_discovery(*args: Any, **kwargs: Any):
-        return SimpleNamespace(active_count=1)
-
     settings = Settings(_env_file=None)
-    collector = BinanceCollector(
-        settings,
-        pool,
-        redis,
-        fut_live,
-        fut_bf,
-        None,
-        writers=perp_writers,
-        feed_manager=perp_feeds,
-        spot_collector=spot_collector,
-        discovery_fn=_ok_perp_discovery,
-        wall_clock=lambda: T0,
-    )
-
-    # 1) Spot mapping failure records status["spot"]["last_error"] without raising
-    assert await spot_collector.load_pairs_from_db() is True
-    assert await spot_collector.sync_spot_universe(start=True) is True
-    assert await spot_collector.run_mapping_once(now=T0) is False
-    st1 = collector.build_status()
-    assert st1["spot"]["enabled"] is True
-    assert "spot mapping outage" in (st1["spot"]["last_error"] or "")
-    assert st1["spot"]["pairs"]["VALID"] == 1
-    assert st1["spot"]["used_weight_1m"] == 12
-    assert st1["used_weight_1m"] == 80
-    # Perp feeds NEVER touched!
-    assert perp_feeds.replaced == []
-
-    # 2) Spot universe change replaces ONLY SpotFeedManager, NEVER perp feeds!
-    fail_mapping[0] = False
-    assert await spot_collector.run_mapping_once(now=T0) is True
-    assert await spot_collector.sync_spot_universe(start=False) is True
-    assert len(created_spot_handlers) == 2
-    assert created_spot_handlers[0].stopped is True
-    assert perp_feeds.replaced == []
-    st2 = collector.build_status()
-    assert st2["spot"]["pairs"]["VALID"] == 2
-    assert len(st2["spot"]["connections"]) == 1
-    summary2 = collector.build_status_summary(st2)
-    assert summary2["spot"]["pairs"]["VALID"] == 2
-    assert summary2["spot"]["connections"] == "1/1"
-
-    # 3) Spot callback exception is trapped in SpotFeedManager._wrap; never crashes!
-    spot_writer._fail_on_write = True
-    wrapped_cb = spot_collector.feed_manager._wrap(spot_collector.on_spot_kline)
-    await wrapped_cb(_ws_candle("BTCUSDT", T0), T0.timestamp())
-    assert "spot writer boom" in (spot_collector.feed_manager.last_error or "")
-
-    # 4) Even if spot_collector.run raises an unhandled exception inside
-    #    BinanceCollector.run(), perp collector keeps running and holds its lease!
+    runner = SpotServiceRunner(settings, redis, spot_collector, wall_clock=lambda: T0)
     stop_event = asyncio.Event()
-    spot_collector.feed_manager = SpotFeedManager(
-        on_kline=spot_collector.on_spot_kline, wall_clock=lambda: T0
-    )
 
-    async def _crashing_spot_run(stop: asyncio.Event) -> None:
-        spot_collector._record_error("simulated spot crash")
-        raise RuntimeError("unhandled spot task boom")
+    async def _drive() -> None:
+        await asyncio.wait_for(mapping_started.wait(), timeout=2.0)
+        # Live WS MUST already be started for DB VALID pair while mapping is blocked!
+        assert len(created_spot_handlers) == 1
+        assert spot_collector.feed_manager._symbols == {"BTCUSDT"}
+        assert runner.lease.owner is True
 
-    spot_collector.run = _crashing_spot_run  # type: ignore[method-assign]
+        # Release mapping -> replace_universe adds RESOLVUSDT cleanly
+        mapping_release.set()
+        for _ in range(50):
+            if len(created_spot_handlers) >= 2:
+                break
+            await asyncio.sleep(0.01)
+        assert len(created_spot_handlers) == 2
+        assert created_spot_handlers[0].stopped is True
+        assert spot_collector.feed_manager._symbols == {"BTCUSDT", "RESOLVUSDT"}
 
-    async def _stop_soon() -> None:
-        await asyncio.sleep(0.05)
-        assert collector.lease.owner is True
-        st = collector.build_status()
-        assert st["spot"]["last_error"] == "simulated spot crash"
-        assert perp_feeds.started == [["BTCUSDT"]]
-        assert perp_feeds.replaced == []
+        # Callback exception is trapped without crashing runner
+        spot_writer._fail_on_write = True
+        wrapped_cb = spot_collector.feed_manager._wrap(spot_collector.on_spot_kline)
+        await wrapped_cb(_ws_candle("BTCUSDT", T0), T0.timestamp())
+        assert "spot writer boom" in (spot_collector.feed_manager.last_error or "")
+
+        # Status published to own Redis key binance:spot:status
+        published = await runner.publish_status_once()
+        raw_cached = redis.conn.store.get(SPOT_STATUS_KEY)
+        assert raw_cached is not None
+        assert redis.conn.ttls[SPOT_STATUS_KEY] == SPOT_STATUS_TTL
+        cached = json.loads(raw_cached)
+        assert cached["owner"] is True
+        assert cached["pairs"]["VALID"] == 2
+        assert cached["used_weight_1m"] == 18
+        assert "spot writer boom" in (cached["last_error"] or "")
+        summary = runner.build_status_summary(published)
+        assert summary["connections"] == "1/1"
+        assert summary["pairs"]["VALID"] == 2
         stop_event.set()
 
-    await asyncio.gather(collector.run(stop_event), _stop_soon())
-    await spot_collector.feed_manager.stop()
+    await asyncio.gather(runner.run(stop_event), _drive())
+    await runner.lease.close()
+
+
+async def test_spot_constituents_budget_weight_skip_and_7day_daily_recheck():
+    """Constituents <=60/min, skips when futures weight > 1200, daily 7d recheck."""
+    assert DEFAULT_CONSTITUENTS_DELAY_SECONDS >= 1.0
+    assert DEFAULT_FUTURES_WEIGHT_CAP == 1200
+    assert DEFAULT_RECHECK_DAYS == 7
+    assert Settings(_env_file=None).binance_spot_constituents_delay_seconds >= 1.0
+    assert Settings(_env_file=None).binance_spot_futures_weight_cap == 1200
+
+    now_utc = datetime(2026, 12, 28, 4, 0, tzinfo=UTC)
+    base_1h = now_utc - timedelta(hours=36)
+
+    perps = [
+        {"symbol": "RECENT-USDT-SWAP", "binance_symbol": "RECENTUSDT"},
+        {"symbol": "OLDREJ-USDT-SWAP", "binance_symbol": "OLDREJUSDT"},
+        {"symbol": "NEW1-USDT-SWAP", "binance_symbol": "NEW1USDT"},
+        {"symbol": "NEW2-USDT-SWAP", "binance_symbol": "NEW2USDT"},
+    ]
+    existing_pairs = [
+        {
+            "perp_symbol": "RECENT-USDT-SWAP",
+            "spot_symbol": "RECENTUSDT",
+            "multiplier": 1,
+            "source": "exact",
+            "status": "REJECTED",
+            "first_kline_at": None,
+            "delisted_at": None,
+            "validated_at": now_utc - timedelta(days=3),  # < 7 days -> skip!
+            "last_check": None,
+            "updated_at": now_utc - timedelta(days=3),
+        },
+        {
+            "perp_symbol": "OLDREJ-USDT-SWAP",
+            "spot_symbol": "OLDREJUSDT",
+            "multiplier": 1,
+            "source": "exact",
+            "status": "REJECTED",
+            "first_kline_at": None,
+            "delisted_at": None,
+            "validated_at": now_utc - timedelta(days=8),  # >= 7 days -> recheck!
+            "last_check": None,
+            "updated_at": now_utc - timedelta(days=8),
+        },
+    ]
+
+    class _MemPool:
+        def __init__(self) -> None:
+            self.rows = list(existing_pairs)
+
+        @asynccontextmanager
+        async def acquire(self):
+            pool = self
+
+            class _Conn:
+                async def fetch(self, sql: str, *args: Any):
+                    if "FROM public.bn_symbols" in sql:
+                        return list(perps)
+                    if "FROM public.bn_spot_pairs" in sql:
+                        return list(pool.rows)
+                    return []
+
+                async def execute(self, sql: str, *args: Any):
+                    return "OK"
+
+            yield _Conn()
+
+    ex_info = {
+        "symbols": [
+            _spot_entry("RECENTUSDT", "RECENT"),
+            _spot_entry("OLDREJUSDT", "OLDREJ"),
+            _spot_entry("NEW1USDT", "NEW1"),
+            _spot_entry("NEW2USDT", "NEW2"),
+        ]
+    }
+
+    # Case A: futures weight exceeds 1200 after 1st constituents call -> stops!
+    const_seen_a: list[str] = []
+    fut_klines_a: list[str] = []
+    sleeps_a: list[float] = []
+
+    class _WeightSpikeFutures:
+        latched_until = 0.0
+
+        def __init__(self) -> None:
+            self.used_weight_1m = 900
+
+        def current_minute_weight(self, now: datetime | None = None) -> int:
+            return self.used_weight_1m
+
+        async def constituents(self, symbol: str) -> Any:
+            const_seen_a.append(symbol)
+            # Simulate header reading 1250 (> 1200 cap) from response!
+            self.used_weight_1m = 1250
+            return {"symbol": symbol, "constituents": []}
+
+        async def klines(self, symbol: str, interval: str = "1h", **kw: Any):
+            fut_klines_a.append(symbol)
+            return [
+                _make_1h_kline(base_1h + timedelta(hours=i), "2.0") for i in range(30)
+            ]
+
+    class _SpotStub:
+        latched_until = 0.0
+        used_weight_1m = 20
+
+        async def exchange_info(self) -> Any:
+            return ex_info
+
+        async def klines(self, symbol: str, interval: str = "1h", **kw: Any):
+            if interval == "1m":
+                return [_make_1m_kline(base_1h, "2.0")]
+            return [
+                _make_1h_kline(base_1h + timedelta(hours=i), "2.0") for i in range(30)
+            ]
+
+    async def _rec_sleep_a(sec: float) -> None:
+        sleeps_a.append(sec)
+
+    res_a = await refresh_spot_pairs(
+        _MemPool(),
+        _WeightSpikeFutures(),
+        _SpotStub(),
+        now=now_utc,
+        daily=True,
+        constituents_delay_seconds=1.0,
+        futures_weight_cap=1200,
+        recheck_days=7,
+        sleep=_rec_sleep_a,
+    )
+    assert res_a.skipped_recent_rejected == 1  # RECENT skipped (< 7d old)
+    assert res_a.constituents_stopped_weight is True
+    assert res_a.constituents_calls == 1
+    assert const_seen_a == ["OLDREJUSDT"]  # stopped before NEW1/NEW2!
+    assert fut_klines_a == []  # did NOT call futures klines once > 1200!
+
+    # Case B: weight stays <= 1200 -> checks OLDREJ + NEW1 + NEW2 with >=1s pacing,
+    # still skips RECENT (< 7d old)!
+    const_seen_b: list[str] = []
+    sleeps_b: list[float] = []
+
+    class _LowWeightFutures:
+        latched_until = 0.0
+        used_weight_1m = 400
+
+        def current_minute_weight(self, now: datetime | None = None) -> int:
+            return self.used_weight_1m
+
+        async def constituents(self, symbol: str) -> Any:
+            const_seen_b.append(symbol)
+            return {"symbol": symbol, "constituents": []}
+
+        async def klines(self, symbol: str, interval: str = "1h", **kw: Any):
+            return [
+                _make_1h_kline(base_1h + timedelta(hours=i), "2.0") for i in range(30)
+            ]
+
+    async def _rec_sleep_b(sec: float) -> None:
+        sleeps_b.append(sec)
+
+    res_b = await refresh_spot_pairs(
+        _MemPool(),
+        _LowWeightFutures(),
+        _SpotStub(),
+        now=now_utc,
+        daily=True,
+        constituents_delay_seconds=1.0,
+        futures_weight_cap=1200,
+        recheck_days=7,
+        sleep=_rec_sleep_b,
+    )
+    assert res_b.skipped_recent_rejected == 1
+    assert res_b.constituents_stopped_weight is False
+    assert const_seen_b == ["OLDREJUSDT", "NEW1USDT", "NEW2USDT"]
+    assert "RECENTUSDT" not in const_seen_b
+    assert sleeps_b == [1.0, 1.0]  # 1s spacing between 3 calls (<= 60 req/min)
