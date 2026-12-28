@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from math import isfinite
@@ -17,6 +18,10 @@ log = structlog.get_logger(__name__)
 DEFAULT_BASE_URL = "https://fapi.binance.com"
 DEFAULT_SPOT_BASE_URL = "https://api.binance.com"
 DEFAULT_TIMEOUT_SECONDS = 15.0
+DEFAULT_LIVE_RATE_LIMIT_MS = 20
+DEFAULT_LIVE_BURST_CAPACITY = 16.0
+DEFAULT_BOOK_RATE_LIMIT_MS = 5
+DEFAULT_BOOK_BURST_CAPACITY = 64.0
 DEFAULT_429_RETRY_AFTER = 60.0
 DEFAULT_403_RETRY_AFTER = 60.0
 MIN_418_RETRY_AFTER = 120.0
@@ -235,6 +240,57 @@ class _BinanceUsdm(ccxt.binanceusdm):
         )
 
 
+class BurstTokenBucket:
+    """Async token bucket that keeps refill credit across event-loop freezes.
+
+    Replaces ccxt's default 1-token leaky bucket (capacity=1.0, 1ms polling loop)
+    on bursty high-concurrency clients so host pauses do not discard refill credit
+    and waiting callers sleep exact deficits instead of waking every millisecond.
+    """
+
+    def __init__(
+        self,
+        *,
+        rate_limit_ms: float,
+        capacity: float,
+        clock: Callable[[], float] = monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ):
+        if rate_limit_ms <= 0:
+            raise ValueError("rate_limit_ms must be positive")
+        if capacity <= 0:
+            raise ValueError("capacity must be positive")
+        self.rate_limit_ms = float(rate_limit_ms)
+        self.refill_rate = 1000.0 / self.rate_limit_ms
+        self.capacity = float(capacity)
+        self._clock = clock
+        self._sleep = sleep
+        self._tokens = self.capacity
+        self._last_refill: float | None = None
+
+    async def __call__(self, cost: float | None = 1.0) -> None:
+        need = 1.0 if cost is None else float(cost)
+        if need <= 0:
+            return
+        now = self._clock()
+        if self._last_refill is None:
+            self._last_refill = now
+        else:
+            elapsed = max(0.0, now - self._last_refill)
+            self._tokens = min(self.capacity, self._tokens + elapsed * self.refill_rate)
+            self._last_refill = now
+        self._tokens -= need
+        if -1e-9 < self._tokens < 0.0:
+            self._tokens = 0.0
+        if self._tokens < 0.0:
+            wait_s = (-self._tokens) / self.refill_rate
+            try:
+                await self._sleep(wait_s)
+            except BaseException:
+                self._tokens = min(self.capacity, self._tokens + need)
+                raise
+
+
 class BinanceRestClient:
     """Thin ccxt.binanceusdm implicit-GET client using ccxt throttling and retries."""
 
@@ -243,6 +299,7 @@ class BinanceRestClient:
         base_url: str = DEFAULT_BASE_URL,
         *,
         rate_limit_ms: int | None = None,
+        burst_capacity: float | None = None,
         latch: RateLimitLatch | None = None,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         session: Any = None,
@@ -250,6 +307,7 @@ class BinanceRestClient:
         retry_delay_ms: int = 500,
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], datetime] | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ):
         if timeout <= 0:
             raise ValueError("timeout must be positive")
@@ -270,6 +328,18 @@ class BinanceRestClient:
         if session is not None:
             config["session"] = session
         self.exchange = _BinanceUsdm(config, self.latch)
+        if burst_capacity is not None:
+            effective_rate_ms = (
+                float(rate_limit_ms)
+                if rate_limit_ms is not None
+                else float(self.exchange.rateLimit)
+            )
+            self.exchange.throttler = BurstTokenBucket(
+                rate_limit_ms=effective_rate_ms,
+                capacity=burst_capacity,
+                clock=clock,
+                sleep=sleep,
+            )
         _rewrite_base_url(self.exchange, self.base_url)
 
     @property
@@ -565,22 +635,38 @@ def make_rest_clients(
     base_url: str = DEFAULT_BASE_URL,
     *,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    live_rate_limit_ms: int = DEFAULT_LIVE_RATE_LIMIT_MS,
+    live_burst_capacity: float = DEFAULT_LIVE_BURST_CAPACITY,
     backfill_rate_limit_ms: int = 250,
     data_rate_limit_ms: int = 50,
-    book_rate_limit_ms: int = 5,
+    book_rate_limit_ms: int = DEFAULT_BOOK_RATE_LIMIT_MS,
+    book_burst_capacity: float = DEFAULT_BOOK_BURST_CAPACITY,
     session: Any = None,
     clock: Callable[[], float] = monotonic,
     wall_clock: Callable[[], datetime] | None = None,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> tuple[BinanceRestClient, BinanceRestClient, BinanceRestClient, BinanceRestClient]:
     """Create (live, backfill, data, book) clients sharing one RateLimitLatch."""
     latch = RateLimitLatch(clock=clock, wall_clock=wall_clock)
-    live = BinanceRestClient(base_url, timeout=timeout, latch=latch, session=session)
+    live = BinanceRestClient(
+        base_url,
+        rate_limit_ms=live_rate_limit_ms,
+        burst_capacity=live_burst_capacity,
+        timeout=timeout,
+        latch=latch,
+        session=session,
+        clock=clock,
+        wall_clock=wall_clock,
+        sleep=sleep,
+    )
     backfill = BinanceRestClient(
         base_url,
         rate_limit_ms=backfill_rate_limit_ms,
         timeout=timeout,
         latch=latch,
         session=session,
+        clock=clock,
+        wall_clock=wall_clock,
     )
     data = BinanceRestClient(
         base_url,
@@ -589,13 +675,19 @@ def make_rest_clients(
         latch=latch,
         session=session,
         max_retries_on_failure=0,
+        clock=clock,
+        wall_clock=wall_clock,
     )
     book = BinanceRestClient(
         base_url,
         rate_limit_ms=book_rate_limit_ms,
+        burst_capacity=book_burst_capacity,
         timeout=timeout,
         latch=latch,
         session=session,
         max_retries_on_failure=0,
+        clock=clock,
+        wall_clock=wall_clock,
+        sleep=sleep,
     )
     return live, backfill, data, book

@@ -24,7 +24,7 @@ from backend.binance.book import (
 from backend.binance.ingest import Book1mRow, parse_book_snapshot
 from backend.binance.main import BinanceCollector
 from backend.binance.refill import SymbolWindow
-from backend.binance.rest import RateLimited, make_rest_clients
+from backend.binance.rest import BurstTokenBucket, RateLimited, make_rest_clients
 from backend.collector.book_depth import BandDepth, book_band_depth
 from backend.config.settings import Settings
 from tests.bn_http_fake import FakeHttpSession, json_response
@@ -665,3 +665,174 @@ async def test_book_round_logs_one_warning_on_early_stop_deadline_or_weight(
         await backfill.close()
         await data.close()
         await book_client.close()
+
+
+async def test_burst_token_bucket_throttler_config_freeze_recovery_and_oi_book_pacing():
+    from backend.binance.oi_ratios import OI_OFFSET_SECONDS, OpenInterestCollector
+
+    # 1) Default make_rest_clients wiring: BurstTokenBucket on live & book only
+    clock = [1000.0]
+    sleeps: list[float] = []
+
+    async def _rec_sleep(sec: float) -> None:
+        sleeps.append(sec)
+        clock[0] += sec
+
+    live, backfill, data, book_client = make_rest_clients(
+        "https://fapi.binance.com",
+        clock=lambda: clock[0],
+        sleep=_rec_sleep,
+    )
+    try:
+        assert live.exchange.enableRateLimit is True
+        assert live.exchange.rateLimit == 20
+        assert isinstance(live.exchange.throttler, BurstTokenBucket)
+        assert live.exchange.throttler.capacity == 16.0
+        assert live.exchange.throttler.refill_rate == pytest.approx(50.0)
+
+        assert book_client.exchange.enableRateLimit is True
+        assert book_client.exchange.rateLimit == 5
+        assert isinstance(book_client.exchange.throttler, BurstTokenBucket)
+        assert book_client.exchange.throttler.capacity == 64.0
+        assert book_client.exchange.throttler.refill_rate == pytest.approx(200.0)
+
+        assert not isinstance(backfill.exchange.throttler, BurstTokenBucket)
+        assert backfill.exchange.rateLimit == 250
+        assert not isinstance(data.exchange.throttler, BurstTokenBucket)
+        assert data.exchange.rateLimit == 50
+
+        # 2) Burst + freeze recovery + exact-deficit sleep (no 1ms busy loop)
+        bucket = book_client.exchange.throttler
+        for _ in range(32):  # 32 concurrent depth-50 calls (cost=2 -> 64 tokens)
+            await bucket(2)
+        assert sleeps == []
+
+        # 300ms host freeze refills 60 tokens (<= 64 capacity) -> 30 calls burst free
+        clock[0] += 0.300
+        for _ in range(30):
+            await bucket(2)
+        assert sleeps == []
+
+        # Next depth-50 call hits -2 tokens -> single exact 10ms sleep (not 1ms loop)
+        await bucket(2)
+        assert len(sleeps) == 1
+        assert sleeps[0] == pytest.approx(0.010)
+
+        # Cost larger than capacity never deadlocks and sleeps exact deficit
+        sleeps.clear()
+        live_bucket = live.exchange.throttler
+        await live_bucket(40)  # (40 - 16) / 50 = 0.48s
+        assert len(sleeps) == 1
+        assert sleeps[0] == pytest.approx(0.48)
+
+        # Cancellation during sleep refunds the reserved tokens
+        cancel_clock = [0.0]
+
+        async def _cancel_sleep(_sec: float) -> None:
+            raise asyncio.CancelledError
+
+        cb = BurstTokenBucket(
+            rate_limit_ms=20,
+            capacity=2.0,
+            clock=lambda: cancel_clock[0],
+            sleep=_cancel_sleep,
+        )
+        await cb(2.0)  # drains to 0
+        with pytest.raises(asyncio.CancelledError):
+            await cb(1.0)
+        assert cb._tokens == pytest.approx(0.0)
+    finally:
+        await live.close()
+        await backfill.close()
+        await data.close()
+        await book_client.close()
+
+    # 3) Full 508-symbol OI + Book rounds under simulated 250ms host freezes
+    sim_clock = [2000.0]
+    oi_start = T0 + timedelta(seconds=OI_OFFSET_SECONDS)
+    book_start = T0 + timedelta(seconds=45)
+    wins = [_win(f"COIN{i:03d}-USDT-SWAP") for i in range(508)]
+    oi_calls = [0]
+    book_calls = [0]
+
+    async def _sim_sleep(sec: float) -> None:
+        target = sim_clock[0] + sec
+        await asyncio.sleep(0)
+        if target > sim_clock[0]:
+            sim_clock[0] = target
+
+    async def _sim_handler(method: str, url: str, kwargs: dict[str, Any]):
+        qs = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+        sym = qs["symbol"]
+        if "openInterest" in url:
+            oi_calls[0] += 1
+            if oi_calls[0] % 80 == 0:
+                sim_clock[0] += 0.250  # 250ms host freeze
+            used = oi_calls[0] + book_calls[0] * 2
+            return json_response(
+                200,
+                {
+                    "symbol": sym,
+                    "openInterest": "123.4",
+                    "time": int(oi_start.timestamp() * 1000) - 500,
+                },
+                headers={"X-MBX-USED-WEIGHT-1M": str(used)},
+            )
+        book_calls[0] += 1
+        if book_calls[0] % 80 == 0:
+            sim_clock[0] += 0.250  # 250ms host freeze
+        used = oi_calls[0] + book_calls[0] * 2
+        return json_response(
+            200,
+            _make_depth(
+                e_ms=int(book_start.timestamp() * 1000),
+                levels=50,
+                step=Decimal("0.05"),
+            ),
+            headers={"X-MBX-USED-WEIGHT-1M": str(used)},
+        )
+
+    sim_live, sim_bf, sim_data, sim_book = make_rest_clients(
+        "https://fapi.binance.com",
+        session=FakeHttpSession(_sim_handler),
+        clock=lambda: sim_clock[0],
+        wall_clock=lambda: oi_start,
+        sleep=_sim_sleep,
+    )
+    try:
+        # OI round: starts at :20, finishes all 508 by ~:31 (zero overlap w/ :45)
+        oi_writer = _MemWriter()
+        oi_col = OpenInterestCollector(
+            sim_live,
+            oi_writer,
+            lambda: wins,
+            clock=lambda: sim_clock[0],
+            wall_clock=lambda: oi_start,
+        )
+        t0 = sim_clock[0]
+        assert await oi_col.poll_round(now=oi_start) == 508
+        oi_elapsed = sim_clock[0] - t0
+        assert oi_col.missing_last_round == 0
+        assert oi_elapsed < 13.0  # finishes by :33, well before :45 book window
+
+        # Book round: starts at :45, completes all 508 before :58, same weight
+        book_writer = _MemWriter()
+        book_col = BookCollector(
+            sim_book,
+            book_writer,
+            lambda: wins,
+            clock=lambda: sim_clock[0],
+            wall_clock=lambda: book_start,
+        )
+        t1 = sim_clock[0]
+        assert await book_col.poll_round(now=book_start) == 508
+        book_elapsed = sim_clock[0] - t1
+        assert book_col.missing_last_round == 0
+        assert book_col.weight_last_round == 1016
+        assert sim_book.used_weight_1m == 1524
+        assert book_elapsed < 8.0
+    finally:
+        await sim_live.close()
+        await sim_bf.close()
+        await sim_data.close()
+        await sim_book.close()

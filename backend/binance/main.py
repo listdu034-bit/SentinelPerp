@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import signal
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, suppress
 from datetime import datetime, timedelta, timezone
@@ -68,7 +68,11 @@ QUOTES_TTL = 30
 QUOTES_FLUSH_SECONDS = 2.0
 QUOTES_WARN_INTERVAL_SECONDS = 60.0
 STATUS_LOG_INTERVAL_SECONDS = 60.0
+STATUS_PUBLISH_TIMEOUT_SECONDS = 3.0
+QUOTES_PUBLISH_TIMEOUT_SECONDS = 3.0
 HEARTBEAT_SECONDS = 5.0
+LOOP_LAG_INTERVAL_SECONDS = 1.0
+LOOP_LAG_WINDOW_SECONDS = 60.0
 MARK_FLUSH_POLL_SECONDS = 0.5
 MODES_REFRESH_SECONDS = 60.0
 GAP_SCAN_INTERVAL_SECONDS = 3600.0
@@ -109,6 +113,42 @@ def _as_datetime(val: Any) -> datetime | None:
         with suppress(ValueError):
             return datetime.fromisoformat(val)
     return None
+
+
+class EventLoopLagTracker:
+    """Rolling 1-minute event-loop lag tracker fed by a 1s heartbeat."""
+
+    def __init__(
+        self,
+        *,
+        window_seconds: float = LOOP_LAG_WINDOW_SECONDS,
+        clock: Callable[[], float] = monotonic,
+    ):
+        self._window_seconds = float(window_seconds)
+        self._clock = clock
+        self._samples: deque[tuple[float, float]] = deque()
+
+    def _prune(self, now: float) -> None:
+        cutoff = now - self._window_seconds
+        while self._samples and self._samples[0][0] < cutoff:
+            self._samples.popleft()
+
+    def record(self, lag_ms: float, *, now: float | None = None) -> float:
+        ts = self._clock() if now is None else float(now)
+        clamped = max(0.0, float(lag_ms))
+        self._samples.append((ts, clamped))
+        self._prune(ts)
+        return clamped
+
+    def stats(self, *, now: float | None = None) -> tuple[float | None, float | None]:
+        """Return (max_ms, p95_ms) over the rolling window, or (None, None)."""
+        ts = self._clock() if now is None else float(now)
+        self._prune(ts)
+        if not self._samples:
+            return None, None
+        ordered = sorted(val for _, val in self._samples)
+        n = len(ordered)
+        return round(ordered[-1], 1), round(ordered[(n - 1) * 95 // 100], 1)
 
 
 class BinanceOwner(CollectorLease):
@@ -234,6 +274,7 @@ class BinanceCollector:
         self.last_error: str | None = None
         self.last_error_at: datetime | None = None
         self._last_status_log: float | None = None
+        self.loop_lag = EventLoopLagTracker(clock=clock)
         self.feed_manager = feed_manager or BinanceFeedManager(
             on_kline=self.on_kline,
             on_mark=self.on_mark,
@@ -504,6 +545,7 @@ class BinanceCollector:
             }
 
         last_err, last_err_at = self._latest_error(feed_status)
+        loop_lag_max_ms, loop_lag_p95_ms = self.loop_lag.stats()
         return {
             "owner": self.lease.owner,
             "owner_holder": self.lease.holder,
@@ -573,6 +615,8 @@ class BinanceCollector:
                 + self.funding_collector.stats["ignored_unknown"]
             ),
             "used_weight_1m": self.live_client.used_weight_1m,
+            "loop_lag_max_ms": loop_lag_max_ms,
+            "loop_lag_p95_ms": loop_lag_p95_ms,
             "quote_publish_errors": self.quote_publish_errors,
             "last_quote_publish_at": (
                 self.last_quote_publish_at.isoformat()
@@ -635,13 +679,15 @@ class BinanceCollector:
             "connections": f"{open_conns}/{len(conns)}",
             "datasets": datasets_out,
             "used_weight_1m": status.get("used_weight_1m"),
+            "loop_lag_max_ms": status.get("loop_lag_max_ms"),
+            "loop_lag_p95_ms": status.get("loop_lag_p95_ms"),
             "last_error": status.get("last_error"),
         }
 
     async def publish_status_once(self) -> dict[str, Any]:
         status = self.build_status()
         try:
-            async with asyncio.timeout(2):
+            async with asyncio.timeout(STATUS_PUBLISH_TIMEOUT_SECONDS):
                 await self.redis.connection().set(
                     STATUS_KEY, json.dumps(status), ex=STATUS_TTL
                 )
@@ -739,7 +785,7 @@ class BinanceCollector:
             "quotes": {sym: [px, ts] for sym, (px, ts) in self._quotes.items()},
         }
         try:
-            async with asyncio.timeout(1):
+            async with asyncio.timeout(QUOTES_PUBLISH_TIMEOUT_SECONDS):
                 await self.redis.connection().set(
                     QUOTES_KEY, json.dumps(payload), ex=QUOTES_TTL
                 )
@@ -764,6 +810,17 @@ class BinanceCollector:
         while True:
             await self._sleep(QUOTES_FLUSH_SECONDS)
             await self.publish_quotes_once()
+
+    async def sample_loop_lag_once(self) -> float:
+        started = self._clock()
+        await self._sleep(LOOP_LAG_INTERVAL_SECONDS)
+        now = self._clock()
+        lag_ms = max(0.0, (now - started - LOOP_LAG_INTERVAL_SECONDS) * 1000.0)
+        return self.loop_lag.record(lag_ms, now=now)
+
+    async def _loop_lag_loop(self) -> None:
+        while True:
+            await self.sample_loop_lag_once()
 
     async def _heartbeat_loop(self) -> None:
         while True:
@@ -853,6 +910,9 @@ class BinanceCollector:
                         asyncio.create_task(self._book_loop(), name="binance-book"),
                         asyncio.create_task(self._modes_loop(), name="binance-modes"),
                         asyncio.create_task(self._quotes_loop(), name="binance-quotes"),
+                        asyncio.create_task(
+                            self._loop_lag_loop(), name="binance-loop-lag"
+                        ),
                         asyncio.create_task(
                             self._heartbeat_loop(), name="binance-heartbeat"
                         ),
