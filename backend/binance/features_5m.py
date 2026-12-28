@@ -1252,7 +1252,7 @@ def _build_patch_spot_5m_sql() -> str:
     )
     set_cols = ",\n        ".join(f"{col} = res.new_{col}" for col in SPOT_5M_COLUMNS)
     return f"""
-WITH target AS (
+WITH target AS MATERIALIZED (
     SELECT symbol, time, close, volume_usd
     FROM bn.market_features_5m
     WHERE time >= $1::timestamptz

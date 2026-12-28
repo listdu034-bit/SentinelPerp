@@ -8,7 +8,7 @@ import os
 import subprocess
 import sys
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -2147,6 +2147,256 @@ async def test_5m_spot_sums_share_premium_partial_pass2_bounded_repair_and_spot_
             assert SPOT_PROGRESS_STATE_KEY == "features_5m_spot_backfill_progress"
     finally:
         async with pool.acquire() as conn:
+            for tbl, col in (
+                ("bn.market_features_5m", "symbol"),
+                ("bn.market_features_1m", "symbol"),
+                ("public.bn_spot_kline_1m", "symbol"),
+                ("public.bn_spot_pairs", "perp_symbol"),
+            ):
+                await conn.execute(
+                    f"DELETE FROM {tbl} WHERE {col} = ANY($1::text[])", syms
+                )
+        await pool.close()
+
+
+@REQUIRES_DB
+async def test_5m_backfill_decompresses_compressed_7d_chunk_and_patches_spot_exact(
+    monkeypatch,
+):
+    """Real TimescaleDB: compressed 7-day chunk (2026-11-05..11-12) is decompressed
+    by overlap query, slice 00:00-01:00 and 01:00-02:00 both update exact spot cols,
+    adjacent 7-day chunk stays compressed until backfilled via non-spot path too."""
+    from backend.binance import features_5m_backfill as bf_mod
+    from backend.binance.features_5m_backfill import (
+        backfill_5m_spot_day,
+        decompress_overlapping_5m_chunks,
+    )
+
+    dsn = os.environ["TEST_DATABASE_URL"]
+    pool = await asyncpg.create_pool(dsn, min_size=2, max_size=4)
+    tag = uuid4().hex[:6].upper()
+    sym_valid = f"CMPV{tag}-USDT-SWAP"
+    sym_nopair = f"CMPN{tag}-USDT-SWAP"
+    syms = [sym_valid, sym_nopair]
+
+    # Exact prod chunk geometry: 2026-11-05 is Thursday -> 7d chunk [11-05, 11-12),
+    # adjacent chunk [11-12, 11-19).
+    day_a = date(2026, 11, 5)
+    day_b = date(2026, 11, 12)
+    start_a = datetime(2026, 11, 5, 0, 0, tzinfo=UTC)
+    start_b = datetime(2026, 11, 12, 0, 0, tzinfo=UTC)
+    now_run = datetime(2026, 12, 28, 12, 52, tzinfo=UTC)
+
+    # All 12 buckets of slice 0 (00:00..00:55), 2 buckets of slice 1 (01:00, 01:05),
+    # plus 1 bucket on 2026-11-06 00:00 (multi-day inside same 7d chunk A)
+    slice0_buckets = [start_a + timedelta(minutes=5 * i) for i in range(12)]
+    slice1_buckets = [
+        start_a + timedelta(hours=1),
+        start_a + timedelta(hours=1, minutes=5),
+    ]
+    day2_bucket = start_a + timedelta(days=1)
+    chunk_a_buckets = [*slice0_buckets, *slice1_buckets, day2_bucket]
+
+    try:
+        async with pool.acquire() as conn:
+            # Ensure target chunks are uncompressed before seeding
+            await decompress_overlapping_5m_chunks(
+                conn, start_a, start_b + timedelta(days=7)
+            )
+            await conn.execute(
+                "INSERT INTO public.bn_spot_pairs ("
+                "perp_symbol, spot_symbol, multiplier, source, status, "
+                "first_kline_at, delisted_at, validated_at, updated_at"
+                ") VALUES ($1, $2, 1, 'exact', 'VALID', $3, NULL, $4, $4)",
+                sym_valid,
+                f"CV{tag}USDT",
+                datetime(2025, 4, 24, 0, 0, tzinfo=UTC),
+                now_run,
+            )
+
+            # Seed Chunk A (11-05..11-12) 5m rows with spot_status=NULL & oi=4321
+            for b in chunk_a_buckets:
+                for sym in syms:
+                    await conn.execute(
+                        "INSERT INTO bn.market_features_5m "
+                        "(symbol, time, open, high, low, close, volume_usd, "
+                        "oi, minutes_final, ratios_complete, spot_status) "
+                        "VALUES ($1, $2, 100.0, 106.0, 99.0, 105.0, 1000.0, "
+                        "4321.0, 5, TRUE, NULL)",
+                        sym,
+                        b,
+                    )
+                # Seed 5 spot 1m klines for sym_valid on every bucket in Chunk A:
+                # min 0..4 quote_volume = [500, 100, 100, 100, 200] -> sum = 1000
+                # taker_buy_qvol = [350, 60, 60, 60, 120] -> sum = 650
+                # delta = 2*650 - 1000 = +300; trades = [10,2,3,4,6] -> sum = 25
+                # last close = 100.0 vs perp close 105.0 -> premium = +0.05
+                # share = 1000 / (1000 + 1000) = 0.50
+                for idx, (qv, bv, cl, tr) in enumerate(
+                    (
+                        (500.0, 350.0, 99.0, 10),
+                        (100.0, 60.0, 99.5, 2),
+                        (100.0, 60.0, 100.0, 3),
+                        (100.0, 60.0, 100.5, 4),
+                        (200.0, 120.0, 100.0, 6),
+                    )
+                ):
+                    ts = b + timedelta(minutes=idx)
+                    await conn.execute(
+                        "INSERT INTO public.bn_spot_kline_1m ("
+                        "time, symbol, spot_symbol, open, high, low, close, "
+                        "quote_volume, trades, taker_buy_quote_volume, received_at"
+                        ") VALUES ($1,$2,$3,$4,$4,$4,$4,$5,$6,$7,$8)",
+                        ts,
+                        sym_valid,
+                        f"CV{tag}USDT",
+                        cl,
+                        qv,
+                        tr,
+                        bv,
+                        now_run,
+                    )
+
+            # Seed Chunk B (11-12..11-19) 1m + 5m row to test non-spot backfill path
+            for sym in syms:
+                await _seed_1m_bucket(conn, sym, start_b, is_final=True)
+                await conn.execute(
+                    "INSERT INTO bn.market_features_5m "
+                    "(symbol, time, open, high, low, close, volume_usd, "
+                    "oi, minutes_final, ratios_complete, spot_status) "
+                    "VALUES ($1, $2, 100.0, 105.0, 99.0, 101.0, 5000.0, "
+                    "1000.0, 5, TRUE, NULL)",
+                    sym,
+                    start_b,
+                )
+
+            # Explicitly compress BOTH 7-day chunks (reproducing prod state!)
+            chunk_rows = await conn.fetch(
+                "SELECT format('%I.%I', chunk_schema, chunk_name) AS ident, "
+                "range_start, range_end "
+                "FROM timescaledb_information.chunks "
+                "WHERE hypertable_schema = 'bn' "
+                "AND hypertable_name = 'market_features_5m' "
+                "AND range_start >= $1 AND range_start <= $2 "
+                "ORDER BY range_start",
+                start_a,
+                start_b,
+            )
+            assert len(chunk_rows) == 2
+            chunk_a_ident = str(chunk_rows[0]["ident"])
+            chunk_b_ident = str(chunk_rows[1]["ident"])
+            assert (chunk_rows[0]["range_end"] - chunk_rows[0]["range_start"]) == (
+                timedelta(days=7)
+            )
+            for ident in (chunk_a_ident, chunk_b_ident):
+                await conn.execute(
+                    "SELECT public.compress_chunk($1::regclass, "
+                    "if_not_compressed => true)",
+                    ident,
+                )
+
+            # Prove old show_chunks(older_than => day_end, newer_than => day_start)
+            # returned 0 chunks for a 7-day chunk!
+            old_match = await conn.fetch(
+                "SELECT public.show_chunks('bn.market_features_5m', "
+                "older_than => $1::timestamptz, newer_than => $2::timestamptz)",
+                start_a + timedelta(days=1, microseconds=1),
+                start_a - timedelta(microseconds=1),
+            )
+            assert old_match == []
+
+        # Spy per-slice results on backfill_5m_spot_day(2026-11-05)
+        slice_results: dict[datetime, dict[str, int]] = {}
+        orig_patch = bf_mod.patch_spot_5m_range
+
+        async def _spy_patch(conn, s, e, **kw):
+            out = await orig_patch(conn, s, e, **kw)
+            slice_results[s] = out
+            return out
+
+        monkeypatch.setattr(bf_mod, "patch_spot_5m_range", _spy_patch)
+
+        res_a = await backfill_5m_spot_day(pool, day_a, now=now_run, symbols=syms)
+        assert res_a["slices"] == 24
+        # Slice 0 (2026-11-05 00:00-01:00): MUST scan & update all 24 rows (12 * 2)!
+        assert slice_results[start_a] == {"rows_scanned": 24, "rows_updated": 24}
+        # Slice 1 (2026-11-05 01:00-02:00): MUST scan & update all 4 rows (2 * 2)!
+        assert slice_results[start_a + timedelta(hours=1)] == {
+            "rows_scanned": 4,
+            "rows_updated": 4,
+        }
+        assert res_a["rows_scanned"] == 28
+        assert res_a["rows_updated"] == 28
+
+        async with pool.acquire() as conn:
+            # Chunk A is now decompressed; adjacent Chunk B stayed compressed!
+            comp_state = {
+                str(r["ident"]): bool(r["is_compressed"])
+                for r in await conn.fetch(
+                    "SELECT format('%I.%I', chunk_schema, chunk_name) AS ident, "
+                    "is_compressed FROM timescaledb_information.chunks "
+                    "WHERE hypertable_schema = 'bn' "
+                    "AND hypertable_name = 'market_features_5m' "
+                    "AND range_start >= $1 AND range_start <= $2",
+                    start_a,
+                    start_b,
+                )
+            }
+            assert comp_state[chunk_a_ident] is False
+            assert comp_state[chunk_b_ident] is True
+
+            # Verify hand-computed values on 2026-11-05 00:00 for VALID & NO_SPOT_PAIR
+            row_v = await conn.fetchrow(
+                "SELECT oi, spot_status, spot_volume_usd, spot_taker_buy_usd, "
+                "spot_delta_usd, spot_trades, spot_share, spot_premium "
+                "FROM bn.market_features_5m WHERE symbol = $1 AND time = $2",
+                sym_valid,
+                start_a,
+            )
+            row_n = await conn.fetchrow(
+                "SELECT oi, spot_status, spot_volume_usd, spot_taker_buy_usd, "
+                "spot_delta_usd, spot_trades, spot_share, spot_premium "
+                "FROM bn.market_features_5m WHERE symbol = $1 AND time = $2",
+                sym_nopair,
+                start_a,
+            )
+        assert row_v["oi"] == pytest.approx(4321.0)
+        assert row_v["spot_status"] == "VALID"
+        assert row_v["spot_volume_usd"] == pytest.approx(1000.0)
+        assert row_v["spot_taker_buy_usd"] == pytest.approx(650.0)
+        assert row_v["spot_delta_usd"] == pytest.approx(300.0)
+        assert row_v["spot_trades"] == 25
+        assert row_v["spot_share"] == pytest.approx(0.50)
+        assert row_v["spot_premium"] == pytest.approx(0.05)
+
+        assert row_n["oi"] == pytest.approx(4321.0)
+        assert row_n["spot_status"] == "NO_SPOT_PAIR"
+        assert row_n["spot_volume_usd"] is None
+        assert row_n["spot_taker_buy_usd"] is None
+        assert row_n["spot_delta_usd"] is None
+        assert row_n["spot_trades"] is None
+        assert row_n["spot_share"] is None
+        assert row_n["spot_premium"] is None
+
+        # Non-spot backfill_5m_day on 2026-11-12 ALSO decompresses compressed Chunk B!
+        res_b = await backfill_5m_day(
+            pool, day_b, now=now_run, symbols=syms, use_archive=False
+        )
+        assert res_b["rows_updated"] >= 2
+        async with pool.acquire() as conn:
+            comp_b = await conn.fetchval(
+                "SELECT is_compressed FROM timescaledb_information.chunks "
+                "WHERE hypertable_schema = 'bn' "
+                "AND hypertable_name = 'market_features_5m' "
+                "AND range_start = $1",
+                start_b,
+            )
+            assert comp_b is False
+    finally:
+        async with pool.acquire() as conn:
+            await decompress_overlapping_5m_chunks(
+                conn, start_a, start_b + timedelta(days=7)
+            )
             for tbl, col in (
                 ("bn.market_features_5m", "symbol"),
                 ("bn.market_features_1m", "symbol"),
