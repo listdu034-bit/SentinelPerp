@@ -307,6 +307,24 @@ def test_parsers_valid_header_headerless_and_validation(tmp_path: Path):
     with pytest.raises(ValueError):
         parse_kline_zip(_write_zip(tmp_path / "k_nan.zip", "k.csv", bad_nan))
 
+    # 1b. parse_kline_zip normalizes 16-digit microsecond spot timestamps
+    us0 = _ms(t0) * 1000
+    us1 = _ms(t1) * 1000
+    spot_us_csv = (
+        f"{us0},10.0,10.5,9.5,10.2,100,{us1 - 1},1020.0,15,50,510.0,0\n"
+        f"{us1},10.2,10.2,10.2,10.2,0,{us1 + 59_999_999},0,0,0,0,0\n"
+    )
+    us_zip = _write_zip(tmp_path / "k_us.zip", "spot.csv", spot_us_csv)
+    us_klines = parse_kline_zip(us_zip, start=t0, end=t1 + MINUTE)
+    assert set(us_klines) == {t0, t1}
+    assert us_klines[t0]["quote_volume"] == Decimal("1020.0")
+    assert us_klines[t0]["taker_buy_quote_volume"] == Decimal("510.0")
+    assert us_klines[t1]["trade_count"] == 0
+    # Unaligned microsecond timestamp (not divisible by 60_000_000) raises ValueError
+    bad_us = f"{us0 + 1000},10.0,10.5,9.5,10.2,100,{us1 - 1},1020.0,15,50,510.0,0\n"
+    with pytest.raises(ValueError, match="epoch us"):
+        parse_kline_zip(_write_zip(tmp_path / "k_bad_us.zip", "spot.csv", bad_us))
+
     # 2. parse_price_kline_zip (headerless + negative premium index values)
     p_csv = (
         f"{_ms(t0)},-0.0004,-0.0001,-0.0008,-0.0003,0,0,0,0,0,0,0\n"

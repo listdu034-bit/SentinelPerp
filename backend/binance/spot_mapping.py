@@ -24,7 +24,7 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from statistics import median
 from typing import Any
@@ -122,6 +122,19 @@ class SpotMappingSummary:
     skipped_recent_rejected: int = 0
 
 
+@dataclass(frozen=True)
+class DelistedDiscoverySummary:
+    """Counts returned by one discover_delisted_spot_pairs run."""
+
+    checked: int
+    newly_delisted: int
+    newly_rejected: int
+    skipped_before_window: int
+    skipped_insufficient_overlap: int
+    stopped_ratelimit: bool = False
+    stopped_weight: bool = False
+
+
 def index_spot_exchange_info(
     exchange_info: Mapping[str, Any],
 ) -> tuple[dict[str, Mapping[str, Any]], dict[str, str]]:
@@ -149,6 +162,57 @@ def index_spot_exchange_info(
         ):
             trading_by_base[base] = spot_sym
     return all_usdt, trading_by_base
+
+
+def index_non_trading_spot_by_base(
+    exchange_info: Mapping[str, Any],
+) -> dict[str, str]:
+    """Index non-TRADING (e.g. BREAK) USDT spot pairs by baseAsset."""
+    non_trading_by_base: dict[str, str] = {}
+    for item in exchange_info.get("symbols") or ():
+        if not isinstance(item, Mapping):
+            continue
+        if item.get("quoteAsset") != "USDT":
+            continue
+        if item.get("status") == "TRADING":
+            continue
+        spot_sym = item.get("symbol")
+        base = item.get("baseAsset")
+        if (
+            isinstance(spot_sym, str)
+            and spot_sym
+            and isinstance(base, str)
+            and base
+            and base not in non_trading_by_base
+        ):
+            non_trading_by_base[base] = spot_sym
+    return non_trading_by_base
+
+
+def resolve_delisted_spot_candidate(
+    perp_binance_symbol: str,
+    *,
+    non_trading_by_base: Mapping[str, str],
+) -> tuple[str, int, str] | None:
+    """Resolve a delisted/BREAK spot candidate using the same base/multiplier rules."""
+    if not perp_binance_symbol.endswith("USDT") or len(perp_binance_symbol) <= 4:
+        return None
+    perp_base = perp_binance_symbol[:-4]
+
+    alias_base = REVIEWED_SPOT_ALIASES.get(perp_base)
+    if alias_base is not None and alias_base in non_trading_by_base:
+        return non_trading_by_base[alias_base], 1, "reviewed_alias"
+
+    if perp_base in non_trading_by_base:
+        return non_trading_by_base[perp_base], 1, "exact"
+
+    stripped = strip_multiplier_prefix(perp_base)
+    if stripped is not None:
+        rest, mult = stripped
+        if rest in non_trading_by_base:
+            return non_trading_by_base[rest], mult, "multiplier"
+
+    return None
 
 
 def extract_constituent_spot(
@@ -328,6 +392,270 @@ async def fetch_last_kline_at(
     """Fetch last 1m spot kline timestamp for a delisted pair."""
     rows = await spot_client.klines(spot_symbol, interval="1m", limit=1)
     return _first_open_time_utc(rows)
+
+
+async def load_backfill_spot_pairs(
+    pool: Any,
+    *,
+    symbols: Sequence[str] | None = None,
+) -> list[SpotPairWindow]:
+    """Load VALID and DELISTED spot pairs for history backfill / coverage."""
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT perp_symbol, spot_symbol, multiplier, source, status, "
+            "first_kline_at, delisted_at "
+            "FROM public.bn_spot_pairs "
+            "WHERE status IN ('VALID', 'DELISTED') "
+            "ORDER BY perp_symbol"
+        )
+    want = {s.strip().upper() for s in symbols if s and s.strip()} if symbols else None
+    out: list[SpotPairWindow] = []
+    for r in rows:
+        perp_sym = str(r["perp_symbol"])
+        spot_sym = str(r["spot_symbol"])
+        if want is not None:
+            base = perp_sym.removesuffix("-USDT-SWAP").upper()
+            if (
+                perp_sym.upper() not in want
+                and spot_sym.upper() not in want
+                and base not in want
+            ):
+                continue
+        out.append(
+            SpotPairWindow(
+                perp_symbol=perp_sym,
+                spot_symbol=spot_sym,
+                multiplier=int(r["multiplier"]),
+                source=str(r["source"]),
+                status=str(r["status"]),
+                first_kline_at=r["first_kline_at"],
+                delisted_at=r["delisted_at"],
+            )
+        )
+    return out
+
+
+async def discover_delisted_spot_pairs(
+    pool: Any,
+    futures_client: BinanceRestClient,
+    spot_client: BinanceSpotRestClient,
+    *,
+    start_date: date,
+    now: datetime | None = None,
+    futures_weight_cap: int = DEFAULT_FUTURES_WEIGHT_CAP,
+) -> DelistedDiscoverySummary:
+    """Discover BREAK/delisted USDT spot pairs that traded on/after start_date.
+
+    Validates each candidate against perp 1h closes ending at delisted_at using
+    the same >=24h (up to 30d) overlap median <= 3% rule, then persists
+    qualified pairs as status='DELISTED' with first_kline_at and delisted_at.
+    """
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    start_dt = datetime(
+        start_date.year, start_date.month, start_date.day, tzinfo=timezone.utc
+    )
+    exchange_info = await spot_client.exchange_info()
+    spot_by_symbol, _ = index_spot_exchange_info(exchange_info)
+    non_trading_by_base = index_non_trading_spot_by_base(exchange_info)
+
+    async with pool.acquire() as conn:
+        perps = await conn.fetch(
+            "SELECT symbol, binance_symbol FROM public.bn_symbols "
+            "WHERE status = 'active' "
+            "OR (inactive_at IS NOT NULL AND inactive_at >= $1) "
+            "ORDER BY symbol",
+            start_dt,
+        )
+        existing_rows = await conn.fetch(
+            "SELECT perp_symbol, status FROM public.bn_spot_pairs"
+        )
+
+    existing_status: dict[str, str] = {
+        str(r["perp_symbol"]): str(r["status"]) for r in existing_rows
+    }
+
+    checked = 0
+    newly_delisted = 0
+    newly_rejected = 0
+    skipped_before_window = 0
+    skipped_insufficient = 0
+    stopped_rl = False
+    stopped_weight = False
+
+    for perp_row in perps:
+        perp_sym = str(perp_row["symbol"])
+        bn_perp_sym = str(perp_row["binance_symbol"])
+        if existing_status.get(perp_sym) in ("VALID", "DELISTED"):
+            continue
+        candidate = resolve_delisted_spot_candidate(
+            bn_perp_sym, non_trading_by_base=non_trading_by_base
+        )
+        if candidate is None:
+            continue
+        spot_sym, mult, source = candidate
+        checked += 1
+
+        try:
+            delisted_at = await fetch_last_kline_at(spot_client, spot_sym)
+        except RateLimited as exc:
+            stopped_rl = True
+            log.warning(
+                "binance_spot_delisted_discovery_rate_limited",
+                perp_symbol=perp_sym,
+                spot_symbol=spot_sym,
+                retry_after=exc.retry_after,
+            )
+            break
+        except Exception as exc:
+            log.warning(
+                "binance_spot_delisted_last_kline_failed",
+                perp_symbol=perp_sym,
+                spot_symbol=spot_sym,
+                error=str(exc)[:160],
+            )
+            continue
+
+        if delisted_at is None or delisted_at < start_dt:
+            skipped_before_window += 1
+            continue
+
+        if stopped_weight or stopped_rl:
+            break
+        cur_weight = _current_futures_weight(futures_client, now_utc)
+        if cur_weight is not None and cur_weight > futures_weight_cap:
+            stopped_weight = True
+            log.warning(
+                "binance_spot_delisted_skipped_weight",
+                perp_symbol=perp_sym,
+                used_weight_1m=cur_weight,
+                weight_cap=futures_weight_cap,
+            )
+            break
+
+        end_ms = int(delisted_at.timestamp() * 1000) + 60_000 - 1
+        try:
+            spot_1h = await spot_client.klines(
+                spot_sym,
+                interval="1h",
+                end_time=end_ms,
+                limit=SPOT_OVERLAP_MAX_HOURS,
+            )
+            perp_1h = await futures_client.klines(
+                bn_perp_sym,
+                interval="1h",
+                end_time=end_ms,
+                limit=SPOT_OVERLAP_MAX_HOURS,
+            )
+        except RateLimited as exc:
+            stopped_rl = True
+            log.warning(
+                "binance_spot_delisted_overlap_rate_limited",
+                perp_symbol=perp_sym,
+                spot_symbol=spot_sym,
+                retry_after=exc.retry_after,
+            )
+            break
+        except Exception as exc:
+            log.warning(
+                "binance_spot_delisted_overlap_fetch_failed",
+                perp_symbol=perp_sym,
+                spot_symbol=spot_sym,
+                error=str(exc)[:160],
+            )
+            continue
+
+        overlap = evaluate_overlap_median(spot_1h, perp_1h, multiplier=mult)
+        if overlap.reason == "insufficient_overlap":
+            skipped_insufficient += 1
+            continue
+
+        spot_info = spot_by_symbol.get(spot_sym) or {}
+        check_meta = {
+            "reason": overlap.reason,
+            "exchange_status": str(spot_info.get("status") or "BREAK"),
+            "overlap_hours": overlap.overlap_hours,
+            "median_diff_bps": (
+                round(overlap.median_rel_diff * 10_000.0, 2)
+                if overlap.median_rel_diff is not None
+                else None
+            ),
+            "latest_diff_bps": (
+                round(overlap.latest_rel_diff * 10_000.0, 2)
+                if overlap.latest_rel_diff is not None
+                else None
+            ),
+            "checked_at": now_utc.isoformat(),
+        }
+
+        if overlap.valid:
+            first_at: datetime | None = None
+            try:
+                first_at = await fetch_first_kline_at(spot_client, spot_sym)
+            except Exception as exc:
+                log.warning(
+                    "binance_spot_delisted_first_kline_failed",
+                    perp_symbol=perp_sym,
+                    spot_symbol=spot_sym,
+                    error=str(exc)[:160],
+                )
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    _UPSERT_SPOT_PAIR_SQL,
+                    perp_sym,
+                    spot_sym,
+                    mult,
+                    source,
+                    "DELISTED",
+                    first_at,
+                    delisted_at,
+                    now_utc,
+                    json.dumps(check_meta),
+                    now_utc,
+                )
+            newly_delisted += 1
+            log.info(
+                "binance_spot_delisted_pair_registered",
+                perp_symbol=perp_sym,
+                spot_symbol=spot_sym,
+                multiplier=mult,
+                source=source,
+                first_kline_at=first_at.isoformat() if first_at else None,
+                delisted_at=delisted_at.isoformat(),
+            )
+        else:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    _UPSERT_SPOT_PAIR_SQL,
+                    perp_sym,
+                    spot_sym,
+                    mult,
+                    source,
+                    "REJECTED",
+                    None,
+                    None,
+                    now_utc,
+                    json.dumps(check_meta),
+                    now_utc,
+                )
+            newly_rejected += 1
+            log.warning(
+                "binance_spot_delisted_pair_rejected",
+                perp_symbol=perp_sym,
+                spot_symbol=spot_sym,
+                multiplier=mult,
+                source=source,
+                median_diff_bps=check_meta["median_diff_bps"],
+            )
+
+    return DelistedDiscoverySummary(
+        checked=checked,
+        newly_delisted=newly_delisted,
+        newly_rejected=newly_rejected,
+        skipped_before_window=skipped_before_window,
+        skipped_insufficient_overlap=skipped_insufficient,
+        stopped_ratelimit=stopped_rl,
+        stopped_weight=stopped_weight,
+    )
 
 
 async def load_spot_pairs(
