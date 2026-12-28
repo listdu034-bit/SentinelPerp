@@ -1,0 +1,1253 @@
+"""Unit & DB integration tests for 5m program-written cycle reports (doc 91)."""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import asyncpg
+import pytest
+
+from backend.library import cycle_program_report as cpr
+
+UTC = timezone.utc
+M5 = timedelta(minutes=5)
+HOUR = timedelta(hours=1)
+
+
+def _bar(
+    ts: datetime,
+    *,
+    symbol: str = "TEST-USDT-SWAP",
+    o: float = 1.0,
+    h: float | None = None,
+    low: float | None = None,
+    c: float = 1.0,
+    vol: float = 100_000.0,
+    delta: float = 0.0,
+    trades: int = 200,
+    oi: float = 10_000_000.0,
+    fr: float = 0.00005,
+    fr_iv: int = 4,
+    basis_avg: float = 0.0,
+    basis_min: float | None = None,
+    basis_max: float | None = None,
+    acc: float = 1.2,
+    tacc: float = 1.2,
+    tpos: float = 1.2,
+    liq_status: str = "NOT_COLLECTED",
+    lliq: float | None = None,
+    sliq: float | None = None,
+    liq_max: float | None = None,
+    book_status: str = "NOT_COLLECTED",
+    ask10: float | None = None,
+    bid10: float | None = None,
+    ask10_min: float | None = None,
+    bid10_min: float | None = None,
+    ask_t10: float | None = None,
+    bid_t10: float | None = None,
+    obi10: float | None = None,
+    obi: float | None = None,
+    spd_avg: float | None = None,
+    spd_max: float | None = None,
+    ask_ex: int = 0,
+    bid_ex: int = 0,
+    spot_status: str = "NO_SPOT_PAIR",
+    svol: float | None = None,
+    sbuy: float | None = None,
+    sdelta: float | None = None,
+    sprem: float | None = None,
+) -> dict:
+    hi = max(o, c) if h is None else max(h, o, c)
+    lo = min(o, c) if low is None else min(low, o, c)
+    buy = max(0.0, (vol + delta) / 2.0)
+    sell = max(0.0, vol - buy)
+    return {
+        "symbol": symbol,
+        "time": ts,
+        "open": o,
+        "high": hi,
+        "low": lo,
+        "close": c,
+        "volume": vol / c if c > 0 else 0.0,
+        "volume_usd": vol,
+        "buy_volume_usd": buy,
+        "sell_volume_usd": sell,
+        "delta_usd": delta,
+        "trade_count": trades,
+        "avg_trade_size_usd": (vol / trades) if trades > 0 else None,
+        "oi": oi,
+        "oi_usd": oi * c,
+        "oi_status": "VALID",
+        "funding_rate": fr,
+        "funding_interval_hours": fr_iv,
+        "funding_status": "VALID",
+        "basis_mark_index_bps_avg": basis_avg,
+        "basis_mark_index_bps_last": basis_avg,
+        "basis_mark_index_bps_min": basis_avg if basis_min is None else basis_min,
+        "basis_mark_index_bps_max": basis_avg if basis_max is None else basis_max,
+        "mark_close": c,
+        "index_close": c,
+        "basis_status": "VALID",
+        "account_ls_ratio": acc,
+        "account_ls_status": "VALID",
+        "top_account_ls_ratio": tacc,
+        "top_account_ls_status": "VALID",
+        "top_position_ls_ratio": tpos,
+        "top_position_ls_status": "VALID",
+        "liq_status": liq_status,
+        "long_liq_usd": lliq,
+        "short_liq_usd": sliq,
+        "liq_count": (
+            1 if (lliq or sliq) else (0 if liq_status != "NOT_COLLECTED" else None)
+        ),
+        "long_liq_count": 1 if lliq else 0 if liq_status != "NOT_COLLECTED" else None,
+        "short_liq_count": 1 if sliq else 0 if liq_status != "NOT_COLLECTED" else None,
+        "liq_max_single_usd": liq_max,
+        "book_status": book_status,
+        "bid_depth_10bps_usd_avg": bid10,
+        "ask_depth_10bps_usd_avg": ask10,
+        "bid_depth_10bps_usd_min": bid10_min if bid10_min is not None else bid10,
+        "ask_depth_10bps_usd_min": ask10_min if ask10_min is not None else ask10,
+        "bid_depth_10_avg": bid_t10,
+        "ask_depth_10_avg": ask_t10,
+        "obi_10bps_avg": obi10,
+        "obi_avg": obi,
+        "spread_bps_avg": spd_avg,
+        "spread_bps_max": spd_max,
+        "bid_exhausted_minutes": bid_ex,
+        "ask_exhausted_minutes": ask_ex,
+        "spot_status": spot_status,
+        "spot_volume_usd": svol,
+        "spot_taker_buy_usd": sbuy,
+        "spot_delta_usd": sdelta,
+        "spot_trades": 50 if spot_status == "VALID" else None,
+        "spot_share": (
+            svol / (svol + vol)
+            if spot_status == "VALID" and svol is not None and (svol + vol) > 0
+            else None
+        ),
+        "spot_premium": sprem,
+    }
+
+
+def _make_leg_stats(**overrides) -> dict:
+    t0 = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+    base = {
+        "t0": t0,
+        "t1": t0 + HOUR,
+        "p0": 1.0,
+        "p1": 1.1,
+        "pct": 10.0,
+        "n": 12,
+        "hours": 1.0,
+        "hi": 1.1,
+        "hi_t": t0 + timedelta(minutes=55),
+        "lo": 1.0,
+        "lo_t": t0,
+        "vol": 10_000_000.0,
+        "buy_vol": 5_000_000.0,
+        "sell_vol": 5_000_000.0,
+        "delta": 0.0,
+        "dr": 0.0,
+        "vshare": 15.0,
+        "vx": 2.0,
+        "trades": 10_000,
+        "ats": 1000.0,
+        "atsx": 1.0,
+        "oi0": 100_000_000.0,
+        "oi1": 100_000_000.0,
+        "doi": 0.0,
+        "oi_max": 100_000_000.0,
+        "oi_max_t": t0,
+        "oi_min": 100_000_000.0,
+        "oi_min_t": t0,
+        "fr0": 0.005,
+        "fr1": 0.005,
+        "fr_min": 0.005,
+        "fr_max": 0.005,
+        "ih0": 4,
+        "ih1": 4,
+        "bavg": 0.0,
+        "bmin": 0.0,
+        "bmax": 0.0,
+        "acc0": 1.2,
+        "acc1": 1.2,
+        "tacc0": 1.2,
+        "tacc1": 1.2,
+        "tpos0": 1.2,
+        "tpos1": 1.2,
+        "liq_ok": 0.0,
+        "lliq": 0.0,
+        "sliq": 0.0,
+        "liq_count": None,
+        "liq_max_single": None,
+        "liq_peak_t": None,
+        "book_ok": 0.0,
+        "ask_med": None,
+        "bid_med": None,
+        "ask_min": None,
+        "bid_min": None,
+        "ask_t10_med": None,
+        "bid_t10_med": None,
+        "obi10": None,
+        "obi": None,
+        "spd_avg": None,
+        "spd_max": None,
+        "ask_ex": 0,
+        "bid_ex": 0,
+        "spot_ok": 0.0,
+        "svol": 0.0,
+        "sbuy": 0.0,
+        "sdelta": 0.0,
+        "sdr": None,
+        "share": None,
+        "prem0": None,
+        "prem1": None,
+        "prem_min": None,
+        "prem_max": None,
+    }
+    base.update(overrides)
+    return base
+
+
+# ---------------------------------------------------------------------------
+# 1. Rule engine unit tests (all 8 advisor bug fixes + 6 mechanisms)
+# ---------------------------------------------------------------------------
+
+
+def test_rule_branches_up_and_down_oi_delta_and_borderline_band():
+    """Cover up/down x OI (clear/borderline/flat/down) x delta sign branches."""
+    # Up + OI >= +2% + delta >= +1% -> active_chase_buy
+    b, s, n, tags, q = cpr.judge_leg(
+        _make_leg_stats(pct=12.0, doi=5.0, delta=300_000.0, dr=3.0),
+        has_spot_pair=False,
+    )
+    assert "active_chase_buy" in tags and any("新开多单主动追买" in x for x in b)
+    assert not s and not q
+
+    # Up + borderline OI (+1.4%) + delta >= +1% -> 小幅加仓 (no hard cliff at 2%)
+    b, _, _, tags, _ = cpr.judge_leg(
+        _make_leg_stats(pct=6.0, doi=1.4, delta=200_000.0, dr=2.0),
+        has_spot_pair=False,
+    )
+    assert "active_chase_buy" in tags and any("小幅加仓" in x for x in b)
+
+    # Up + OI >= +2% + delta <= -1% -> shorts_into_rise
+    _, s, _, tags, _ = cpr.judge_leg(
+        _make_leg_stats(pct=10.0, doi=6.0, delta=-200_000.0, dr=-2.0),
+        has_spot_pair=False,
+    )
+    assert "shorts_into_rise" in tags and any("顶着涨势开空" in x for x in s)
+
+    # Up + OI >= +2% + flat delta -> two_way_build, NO self-contradictory flat line
+    _, _, n, tags, _ = cpr.judge_leg(
+        _make_leg_stats(pct=8.0, doi=15.0, delta=20_000.0, dr=0.2),
+        has_spot_pair=False,
+    )
+    assert "two_way_build" in tags
+    assert not any("持仓均无明显变化" in x for x in n)
+
+    # Up + OI <= -2% + negative delta (advisor Bug #4) -> NEVER claim 空头主动买回!
+    b, _, n, tags, _ = cpr.judge_leg(
+        _make_leg_stats(pct=5.0, doi=-10.0, delta=-30_000.0, dr=-0.3),
+        has_spot_pair=False,
+    )
+    assert "short_covering" not in tags
+    assert "passive_bid_unwind" in tags
+    assert any("不能归因于空头主动买回" in x for x in n)
+    assert not any("空头主动买回" in x for x in b)
+
+    # Up + OI <= -2% + dr >= +0.5% -> short_covering
+    b, _, _, tags, _ = cpr.judge_leg(
+        _make_leg_stats(pct=8.0, doi=-8.0, delta=150_000.0, dr=1.5),
+        has_spot_pair=False,
+    )
+    assert "short_covering" in tags and any("空头主动买回平仓" in x for x in b)
+
+    # Down + OI >= +2% + delta <= -1% + neg funding -> short_attack with confirmation
+    _, s, _, tags, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-12.0, doi=6.0, delta=-300_000.0, dr=-3.0, fr1=-0.03, bavg=-25.0
+        ),
+        has_spot_pair=False,
+    )
+    assert "short_attack" in tags
+    assert any("新开空单主动打压" in x and "负费率/负基差印证" in x for x in s)
+
+    # Down + OI >= +2% + delta >= +1% -> dip_buyers_trapped
+    b, _, _, tags, _ = cpr.judge_leg(
+        _make_leg_stats(pct=-10.0, doi=5.0, delta=250_000.0, dr=2.5),
+        has_spot_pair=False,
+    )
+    assert "dip_buyers_trapped" in tags and any("逆势开多抄底" in x for x in b)
+
+    # Down + OI <= -2% + delta <= -0.5% + funding reverting -> voluntary_unwind
+    _, s, _, tags, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-15.0,
+            doi=-9.0,
+            delta=-200_000.0,
+            dr=-2.0,
+            fr0=0.05,
+            fr1=0.008,
+            ih1=4,
+        ),
+        has_spot_pair=False,
+    )
+    assert "voluntary_unwind" in tags
+    assert any("多头主动卖出离场" in x and "费率向中性回落" in x for x in s)
+
+    # Distribution absorption: flat/down (<= +1%) + perp buying + OI flat (>= -1%)
+    _, s, _, tags, _ = cpr.judge_leg(
+        _make_leg_stats(pct=0.2, doi=0.1, delta=300_000.0, dr=3.0),
+        has_spot_pair=False,
+    )
+    assert "distribution_absorption" in tags and any("派发吸收" in x for x in s)
+
+
+def test_liquidation_three_tiers_and_exact_status_enums():
+    """Liquidation 3 tiers (<0.2%, 0.2-1%, >=1%) and exact status enum masking."""
+    # <0.2% -> no squeeze callout
+    b, _, _, tags, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=8.0, doi=-5.0, delta=100_000.0, dr=1.0, liq_ok=1.0, sliq=10_000.0
+        ),
+        has_spot_pair=False,
+    )
+    assert "short_squeeze" not in tags
+
+    # 0.2%..1% (0.4%) -> qualified lower-bound participation
+    b, _, _, tags, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=8.0, doi=-5.0, delta=100_000.0, dr=1.0, liq_ok=1.0, sliq=40_000.0
+        ),
+        has_spot_pair=False,
+    )
+    assert "short_squeeze" in tags
+    assert any("未达 1%" in x and "下限" in x for x in b)
+
+    # >=1% (1.5%) -> significant liquidation shock
+    b, _, _, tags, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=8.0, doi=-5.0, delta=100_000.0, dr=1.0, liq_ok=1.0, sliq=150_000.0
+        ),
+        has_spot_pair=False,
+    )
+    assert "short_squeeze" in tags
+    assert any("显著强平冲击" in x and "下限" in x for x in b)
+
+    # Exact status masks: book MISSING != VALID; liq OBSERVED/NONE_OBSERVED == ok
+    t0 = datetime(2026, 12, 22, 0, 0, tzinfo=UTC)
+    norm = cpr.normalize_5m_rows(
+        [
+            _bar(
+                t0,
+                liq_status="OBSERVED",
+                sliq=1000.0,
+                book_status="MISSING",
+                ask10=5000.0,
+                spot_status="PENDING",
+            ),
+            _bar(
+                t0 + M5,
+                liq_status="NONE_OBSERVED",
+                book_status="VALID",
+                ask10=6000.0,
+                spot_status="VALID",
+                svol=1000.0,
+                sdelta=200.0,
+            ),
+            _bar(
+                t0 + 2 * M5,
+                liq_status="NOT_COLLECTED",
+                book_status="NOT_COLLECTED",
+                spot_status="NO_SPOT_PAIR",
+            ),
+        ]
+    )
+    assert [r["liq_ok"] for r in norm] == [True, True, False]
+    assert [r["book_ok"] for r in norm] == [False, True, False]
+    assert [r["spot_ok"] for r in norm] == [False, True, False]
+    assert norm[0]["ask_depth_10bps_usd_avg"] is None  # MISSING masked to None
+
+
+def test_spot_main_minor_none_opposite_and_premium_dislocation():
+    """Spot-led vs minor vs NO_SPOT_PAIR, opposite flow, and >=3% premium."""
+    # Spot main (>=10% share, sdr >= 2%) on up leg with flat perp delta -> spot_led
+    b, _, _, tags, q = cpr.judge_leg(
+        _make_leg_stats(
+            pct=12.0,
+            doi=0.5,
+            delta=10_000.0,
+            dr=0.1,
+            spot_ok=1.0,
+            svol=4_000_000.0,
+            sdelta=400_000.0,
+            sdr=10.0,
+            share=28.6,
+        ),
+        has_spot_pair=True,
+    )
+    assert "spot_led" in tags and any("主要由币安现货推升" in x for x in b)
+    assert not q
+
+    # Spot minor (<10% share) -> NOT spot_led, routes to question
+    _, _, n, tags, q = cpr.judge_leg(
+        _make_leg_stats(
+            pct=12.0,
+            doi=0.5,
+            delta=-10_000.0,
+            dr=-0.1,
+            spot_ok=1.0,
+            svol=300_000.0,
+            sdelta=50_000.0,
+            sdr=16.7,
+            share=3.0,
+        ),
+        has_spot_pair=True,
+    )
+    assert "external_or_passive_led" in tags
+    assert any("币安现货仅占成交 3%" in x for x in n)
+    assert q
+
+    # NO_SPOT_PAIR -> exact wording "币安无现货交易对（未覆盖站外现货）"
+    _, _, n, tags, _ = cpr.judge_leg(
+        _make_leg_stats(pct=12.0, doi=0.5, delta=-10_000.0, dr=-0.1, spot_ok=0.0),
+        has_spot_pair=False,
+    )
+    assert "external_or_passive_led" in tags
+    assert any("币安无现货交易对（未覆盖站外现货）" in x for x in n)
+
+    # Opposite flow + INIT-style -28% premium dislocation
+    _, _, n, _, q = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-15.0,
+            doi=4.0,
+            delta=300_000.0,
+            dr=3.0,
+            spot_ok=1.0,
+            svol=3_000_000.0,
+            sdelta=-450_000.0,
+            sdr=-15.0,
+            share=23.0,
+            prem0=-12.0,
+            prem1=-28.0,
+            prem_min=-31.5,
+            prem_max=-10.0,
+        ),
+        has_spot_pair=True,
+    )
+    assert any("方向相反" in x for x in n)
+    assert any("折价最深 -31.5%" in x for x in n)
+    assert len(q) >= 2
+
+
+def test_ratios_oi_conditioned_and_never_mislabeled_small_accounts():
+    """Advisor Bugs #2 & #3: accurate 3-ratio labels, OI-drop overclaim guard."""
+    # OI up + acc up + tacc down + tpos up -> small vs large + within-whale skew
+    _, _, n_up, _, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=8.0,
+            doi=5.0,
+            delta=200_000.0,
+            dr=2.0,
+            acc0=1.0,
+            acc1=1.15,
+            tacc0=1.2,
+            tacc1=1.05,
+            tpos0=1.1,
+            tpos1=1.30,
+        ),
+        has_spot_pair=False,
+    )
+    joined_up = " ".join(n_up)
+    assert "小账户" not in joined_up
+    assert "全市场账户多空比" in joined_up and "大户账户多空比" in joined_up
+    assert "非大户账户" in joined_up
+    assert "少数重仓大户与多数大户方向分歧" in joined_up
+
+    # OI down (-10%) + ratios rising -> anti-oi_drop_overclaim wording
+    _, _, n_dn, _, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-8.0,
+            doi=-10.0,
+            delta=-200_000.0,
+            dr=-2.0,
+            acc0=1.0,
+            acc1=1.20,
+            tacc0=1.0,
+            tacc1=1.25,
+            tpos0=1.0,
+            tpos1=1.15,
+        ),
+        has_spot_pair=False,
+    )
+    joined_dn = " ".join(n_dn)
+    assert "不能判定为新多头进场" in joined_dn
+    assert "加多" not in joined_dn
+
+
+def test_funding_sign_direction_interval_switch_and_init_narrow_cap_guard():
+    """Advisor Bug #1 + INIT 0.005% cap-clamp fix."""
+    # Negative funding narrowing (-0.0794% -> -0.0333%) -> NEVER say 多单拥挤!
+    ft_nar = cpr.describe_funding(
+        {
+            "fr0": -0.0794,
+            "fr1": -0.0333,
+            "fr_min": -0.08,
+            "fr_max": -0.03,
+            "ih0": 4,
+            "ih1": 4,
+        },
+        cap_pct=2.0,
+        floor_pct=-2.0,
+    )
+    assert ft_nar is not None
+    assert "负费率收窄" in ft_nar and "空头付费压力缓解" in ft_nar
+    assert "多单" not in ft_nar and "多头" not in ft_nar
+
+    # Interval switch 4h -> 1h + real -2.0% floor pin
+    ft_pin = cpr.describe_funding(
+        {"fr0": -0.5, "fr1": -2.0, "fr_min": -2.0, "fr_max": -0.5, "ih0": 4, "ih1": 1},
+        cap_pct=2.0,
+        floor_pct=-2.0,
+    )
+    assert ft_pin is not None
+    assert "负费率加深" in ft_pin
+    assert "触及下限附近" in ft_pin
+    assert "4h→1h" in ft_pin
+
+    # INIT post-clamp funding_cap = 0.005%: neutral 0.0050% must NOT trigger cap pin!
+    ft_neutral = cpr.describe_funding(
+        {
+            "fr0": 0.005,
+            "fr1": 0.005,
+            "fr_min": -0.0071,
+            "fr_max": 0.005,
+            "ih0": 4,
+            "ih1": 4,
+        },
+        cap_pct=0.005,
+        floor_pct=-0.005,
+    )
+    assert ft_neutral is None
+
+
+def test_book_thinning_positive_pct_exhausted_and_no_unverified_book_claim():
+    """Book thinning uses positive '少 50%', flags thin_book_spike, checks book_ok."""
+    _, _, n_bk, tags_bk, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=10.0,
+            doi=3.0,
+            delta=200_000.0,
+            dr=2.0,
+            book_ok=1.0,
+            ask_med=50_000.0,
+            ask_min=10_000.0,
+            bid_med=120_000.0,
+            ask_t10_med=80_000.0,
+            bid_t10_med=180_000.0,
+            obi10=0.35,
+            spd_max=28.0,
+            ask_ex=4,
+            bmin=-85.0,
+            bmax=5.0,
+            bavg=-22.0,
+            ats=2500.0,
+            atsx=3.2,
+        ),
+        has_spot_pair=False,
+        book_baseline=(100_000.0, 100_000.0, 48),
+    )
+    joined = " ".join(n_bk)
+    assert "少 50%" in joined and "少 -50%" not in joined
+    assert "thin_book_spike" in tags_bk
+    assert "10bp 深度被吃光" in joined
+    assert "前 10 档" in joined
+    assert "-85bp" in joined
+    assert "大单主导" in joined
+
+    # Key 5m bar without book_ok must NOT claim "卖盘被抽空"
+    t0 = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+    kbars = cpr.select_key_5m_bars(
+        cpr.normalize_5m_rows(
+            [
+                _bar(
+                    t0,
+                    o=1.0,
+                    c=1.12,
+                    vol=500_000.0,
+                    delta=-10_000.0,
+                    book_status="NOT_COLLECTED",
+                )
+            ]
+        ),
+        base_vol_5m=100_000.0,
+    )
+    assert "卖盘被抽空" not in kbars[0]["label"]
+    assert "被动/外部推升" in kbars[0]["label"]
+
+
+# ---------------------------------------------------------------------------
+# 2. Segmentation unit tests (advisor §3)
+# ---------------------------------------------------------------------------
+
+
+def test_segmentation_peak_boundary_half_open_no_double_count_and_mega_split():
+    """Verify exact peak boundary, zero double-counting, micro-merge, mega-split."""
+    t0 = datetime(2026, 12, 18, 0, 0, tzinfo=UTC)
+    bars: list[dict] = []
+
+    # 30 bars rise: 1.0 -> 1.80 (with a 12% pullback mid-rise, plus a 1-bar micro-blip)
+    px = 1.0
+    for i in range(30):
+        if i < 12:
+            nxt = 1.0 + (i + 1) * 0.04  # -> 1.48
+        elif i < 16:
+            nxt = 1.48 - (i - 11) * 0.05  # pullback -> 1.28 (-13.5%)
+        elif i == 20:
+            nxt = px * 0.94  # tiny 1-bar micro pullback
+        else:
+            nxt = 1.28 + (i - 15) * 0.037  # -> ~1.80
+        hi = 1.85 if i == 29 else max(px, nxt)
+        bars.append(
+            _bar(
+                t0 + i * M5,
+                o=px,
+                h=hi,
+                low=min(px, nxt),
+                c=nxt,
+                vol=1_000_000.0,
+                delta=50_000.0,
+                oi=10_000_000.0 + i * 200_000.0,
+                liq_status="OBSERVED",
+                sliq=2_000.0,
+                lliq=1_000.0,
+            )
+        )
+        px = nxt
+
+    # 340 bars slow bleed (>28h mega-leg) with an interior OI V-turn (+25% swing!)
+    for j in range(340):
+        idx = 30 + j
+        nxt = max(0.95, px - 0.0024)
+        # OI drops 16M -> 12M through bar 150, then rises 12M -> 15M through bar 339
+        if j < 150:
+            oi_val = 16_000_000.0 - j * (4_000_000.0 / 150.0)
+        else:
+            oi_val = 12_000_000.0 + (j - 150) * (3_000_000.0 / 190.0)
+        bars.append(
+            _bar(
+                t0 + idx * M5,
+                o=px,
+                h=max(px, nxt),
+                low=min(px, nxt),
+                c=nxt,
+                vol=200_000.0,
+                delta=-10_000.0,
+                oi=oi_val,
+                liq_status="OBSERVED",
+                sliq=500.0,
+                lliq=1_500.0,
+            )
+        )
+        px = nxt
+
+    cy = cpr.normalize_5m_rows(bars)
+    seg = cpr.segment_cycle_5m(cy, rise_frac=0.85, fall_frac=0.48)
+    piv = seg["pivots"]
+    peak_idx = seg["peak_idx"]
+    assert peak_idx == 29
+    assert peak_idx in piv  # peak bar is always an exact boundary
+    assert seg["mega_cuts"]  # >24h bleed leg split on interior OI V-turn!
+
+    # Half-open slices sum to EXACT 100% cycle volume/delta/liq with zero overlap
+    total_vol = sum(r["volume_usd"] for r in cy)
+    total_delta = sum(r["delta_usd"] for r in cy)
+    total_lliq = sum(r["long_liq_usd"] for r in cy)
+    leg_bars_count = 0
+    leg_vol = 0.0
+    leg_delta = 0.0
+    leg_lliq = 0.0
+    prev_p1 = None
+    for k in range(len(piv) - 1):
+        a, b = piv[k], piv[k + 1]
+        sl = cy[(0 if k == 0 else a + 1) : b + 1]
+        leg_bars_count += len(sl)
+        leg_vol += sum(r["volume_usd"] for r in sl)
+        leg_delta += sum(r["delta_usd"] for r in sl)
+        leg_lliq += sum(r["long_liq_usd"] for r in sl)
+        p0 = cpr._pivot_price(cy, a, peak_idx=peak_idx, mega_cuts=seg["mega_cuts"])
+        p1 = cpr._pivot_price(cy, b, peak_idx=peak_idx, mega_cuts=seg["mega_cuts"])
+        if prev_p1 is not None:
+            assert p0 == pytest.approx(prev_p1)  # continuous leg prices!
+        prev_p1 = p1
+
+    assert leg_bars_count == len(cy)
+    assert leg_vol == pytest.approx(total_vol)
+    assert leg_delta == pytest.approx(total_delta)
+    assert leg_lliq == pytest.approx(total_lliq)
+
+
+def test_segmentation_leg_caps_and_micro_leg_merge():
+    """Oscillating 5m series respects rise <= 7 / fall <= 8 caps & merges blips."""
+    t0 = datetime(2026, 12, 18, 0, 0, tzinfo=UTC)
+    bars: list[dict] = []
+    # 20 sawtooth swings up -> peak at bar 120, then 20 sawtooth swings down
+    px = 1.0
+    for i in range(121):
+        nxt = px * (1.07 if i % 4 in (0, 1) else 0.94)
+        bars.append(_bar(t0 + i * M5, o=px, c=nxt, vol=500_000.0))
+        px = nxt
+    peak_px = max(r["high"] for r in bars) * 1.15
+    bars[-1]["high"] = peak_px
+    bars[-1]["close"] = peak_px
+    px = peak_px
+    for j in range(1, 121):
+        nxt = max(0.2, px * (0.92 if j % 4 in (0, 1) else 1.06))
+        bars.append(_bar(t0 + (120 + j) * M5, o=px, c=nxt, vol=500_000.0))
+        px = nxt
+
+    cy = cpr.normalize_5m_rows(bars)
+    seg = cpr.segment_cycle_5m(cy, rise_frac=1.5, fall_frac=0.6)
+    piv = seg["pivots"]
+    peak_pos = piv.index(seg["peak_idx"])
+    assert peak_pos <= cpr.MAX_RISE_LEGS
+    assert (len(piv) - 1 - peak_pos) <= cpr.MAX_FALL_LEGS
+
+
+# ---------------------------------------------------------------------------
+# 3. Top check, full report sections, compact ai_input & code_lint
+# ---------------------------------------------------------------------------
+
+
+def _build_synthetic_cycle_fixture(
+    *,
+    low_vol_top: bool = True,
+    with_spot: bool = True,
+    with_liq_book: bool = True,
+    rise_delta_per_bar: float = 50_000.0,
+) -> dict:
+    start = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+    rows: list[dict] = []
+
+    # 36 hours pre-start (gives both pre7 baseline & pre24)
+    for i in range(-36 * 12, 0):
+        rows.append(
+            _bar(
+                start + i * M5,
+                o=1.0,
+                c=1.0,
+                vol=100_000.0,
+                delta=0.0,
+                oi=10_000_000.0,
+                fr=0.00005,
+                acc=1.0,
+                tacc=1.0,
+                tpos=1.0,
+                liq_status="NONE_OBSERVED" if with_liq_book else "NOT_COLLECTED",
+                book_status="VALID" if with_liq_book else "NOT_COLLECTED",
+                ask10=100_000.0 if with_liq_book else None,
+                bid10=100_000.0 if with_liq_book else None,
+                spot_status="VALID" if with_spot else "NO_SPOT_PAIR",
+                svol=30_000.0 if with_spot else None,
+                sdelta=1_000.0 if with_spot else None,
+                sprem=0.001 if with_spot else None,
+            )
+        )
+
+    # 8 hours rise (96 bars): peak 2h volume at hours 2..4, top at bar 95 (hour 7:55)
+    px = 1.0
+    for i in range(96):
+        nxt = 1.0 + (i + 1) * (0.60 / 96.0)
+        if 24 <= i < 48:
+            vol = 4_000_000.0
+        elif i >= 72:
+            vol = 1_000_000.0 if low_vol_top else 4_500_000.0
+        else:
+            vol = 1_500_000.0
+        rows.append(
+            _bar(
+                start + i * M5,
+                o=px,
+                h=nxt if i < 95 else 1.65,
+                low=px,
+                c=nxt,
+                vol=vol,
+                delta=rise_delta_per_bar,
+                oi=10_000_000.0 + (i + 1) * 50_000.0,
+                fr=0.00035 if i >= 80 else 0.0001,
+                acc=1.25 if i >= 80 else 1.1,
+                tacc=1.15,
+                tpos=1.20,
+                liq_status="OBSERVED" if with_liq_book else "NOT_COLLECTED",
+                lliq=1_000.0 if with_liq_book else None,
+                sliq=2_000.0 if with_liq_book else None,
+                liq_max=1_500.0 if with_liq_book else None,
+                book_status="VALID" if with_liq_book else "NOT_COLLECTED",
+                ask10=90_000.0 if with_liq_book else None,
+                bid10=110_000.0 if with_liq_book else None,
+                spot_status="VALID" if with_spot else "NO_SPOT_PAIR",
+                svol=vol * 0.25 if with_spot else None,
+                sdelta=vol * 0.02 if with_spot else None,
+                sprem=0.002 if with_spot else None,
+            )
+        )
+        px = nxt
+
+    # 6 hours fall (72 bars): huge post-peak bar at i=96 to verify peak-anchored top2h!
+    for j in range(72):
+        idx = 96 + j
+        nxt = max(1.05, 1.60 - (j + 1) * (0.55 / 72.0))
+        vol = 9_000_000.0 if j < 6 else 800_000.0
+        rows.append(
+            _bar(
+                start + idx * M5,
+                o=px,
+                h=px,
+                low=nxt,
+                c=nxt,
+                vol=vol,
+                delta=-60_000.0,
+                oi=14_800_000.0 - (j + 1) * 40_000.0,
+                fr=0.00005,
+                acc=1.05,
+                tacc=1.05,
+                tpos=1.10,
+                liq_status="OBSERVED" if with_liq_book else "NOT_COLLECTED",
+                lliq=5_000.0 if with_liq_book else None,
+                sliq=500.0 if with_liq_book else None,
+                liq_max=3_000.0 if with_liq_book else None,
+                book_status="VALID" if with_liq_book else "NOT_COLLECTED",
+                ask10=100_000.0 if with_liq_book else None,
+                bid10=60_000.0 if with_liq_book else None,
+                spot_status="VALID" if with_spot else "NO_SPOT_PAIR",
+                svol=vol * 0.2 if with_spot else None,
+                sdelta=-vol * 0.01 if with_spot else None,
+                sprem=-0.001 if with_spot else None,
+            )
+        )
+        px = nxt
+
+    # 3 hours post-cycle (36 bars)
+    for j in range(36):
+        idx = 168 + j
+        rows.append(
+            _bar(
+                start + idx * M5,
+                o=px,
+                c=px,
+                vol=150_000.0,
+                delta=-5_000.0,
+                oi=11_900_000.0,
+                fr=0.00005,
+                spot_status="VALID" if with_spot else "NO_SPOT_PAIR",
+                svol=30_000.0 if with_spot else None,
+                sdelta=0.0 if with_spot else None,
+                sprem=0.0 if with_spot else None,
+            )
+        )
+
+    cycle = {
+        "id": 701,
+        "symbol": "TEST-USDT-SWAP",
+        "direction": "up",
+        "status": "complete",
+        "start_at": start,
+        "start_price": 1.0,
+        "extreme_at": start + 95 * M5,
+        "extreme_price": 1.65,
+        "end_at": start + 156 * M5,  # +1h = bar 168
+        "rise_pct": 65.0,
+        "fall_pct": 36.4,
+        "hours_up": 8.0,
+        "hours_down": 6.0,
+    }
+    meta = {
+        "symbol": "TEST-USDT-SWAP",
+        "onboard_at": start - timedelta(days=3),  # <7d new coin!
+        "funding_cap": 0.02,
+        "funding_floor": -0.02,
+        "funding_interval_hours": 4,
+    }
+    library = [
+        {
+            "id": 1,
+            "rise_pct": 30.0,
+            "fall_pct": 20.0,
+            "hours_up": 4.0,
+            "hours_down": 12.0,
+        },
+        {
+            "id": 2,
+            "rise_pct": 90.0,
+            "fall_pct": 50.0,
+            "hours_up": 20.0,
+            "hours_down": 30.0,
+        },
+    ]
+    return cpr.generate_program_report(
+        cycle, rows, symbol_meta=meta, library_rows=library
+    )
+
+
+def test_full_report_sections_peak_anchored_top2h_and_compact_ai_input():
+    """All required sections exist, post-peak surge skips top2h, ai_input compact."""
+    res = _build_synthetic_cycle_fixture(low_vol_top=True, with_spot=True)
+    md = res["report_md"]
+    ai_in = res["ai_input"]
+
+    for heading in (
+        "## 数据缺口",
+        "## 固定事件",
+        "## 一句话",
+        "## 和特征库比",
+        "## 起涨前 24 小时",
+        "## 逐段走势",
+        "## 每一段谁在买谁在卖",
+        "## 关键 5 分钟",
+        "## 见顶前后",
+        "## 周期结束后到现在",
+        "## 交给 AI 的疑点",
+    ):
+        assert heading in md, f"missing heading: {heading}"
+
+    assert "新币，上线不足 7 天" in md
+    # Exact peak-anchored 2h volume ratio = 24M / 96M = 0.25 (<0.5 -> 缩量新高),
+    # unaffected by the 9M/bar post-peak dump right after bar 95!
+    assert res["top_check"]["ratio"] == pytest.approx(0.25)
+    assert res["top_check"]["is_low_vol_high"] is True
+    assert "属于缩量新高" in md
+    assert "见顶前 3 小时" in md and "见顶后 3 小时" in md
+    assert res["top_check"]["long_crowding_exhaustion"] is True
+    assert "多头拥挤衰竭" in md
+
+    # Compact ai_input does NOT duplicate report_md and carries intra-leg extremes
+    assert "report_md" not in ai_in
+    assert len(json.dumps(ai_in, ensure_ascii=False)) < 15_000
+    assert ai_in["legs"] and "oi_max_t" in ai_in["legs"][0]
+    assert "liq_peak_t" in ai_in["legs"][0]
+
+
+def test_code_lint_numbers_timestamps_banned_words_and_tag_rules():
+    """code_lint verifies timestamps, numbers, banned phrases, and tag rules."""
+    # Case 1: valid AI output passes cleanly
+    res = _build_synthetic_cycle_fixture(
+        low_vol_top=False, with_spot=True, with_liq_book=True
+    )
+    peak_bj = res["top_check"]["peak_time_bj"]
+    rise_ov = res["overview"]["rise"]
+    valid_ai = {
+        "audit_flags": [],
+        "synthesis": (
+            f"在 {peak_bj} 见顶至 {cpr.fmt_price(rise_ov['p1'])}，"
+            f"上涨期持仓 {rise_ov['doi']:+.1f}%，不算缩量新高。"
+        ),
+        "hypotheses": ["推测外部资金与币安现货共同推动了本轮上涨。"],
+        "tags": {
+            "rise_driver": ["active_chase_buy"],
+            "top_signal": ["long_profit_take"],
+            "fall_driver": ["voluntary_unwind"],
+            "crowd_pattern": "broad_consensus_long",
+        },
+    }
+    assert cpr.code_lint(res, valid_ai) == []
+
+    # Case 2: invented number & invented timestamp caught
+    bad_num = {
+        **valid_ai,
+        "synthesis": f"在 11-11 11:11 价格暴涨至 987.65，在 {peak_bj} 见顶。",
+    }
+    f_bad = cpr.code_lint(res, bad_num)
+    assert any(f["category"] == "timestamp_mismatch" for f in f_bad)
+    assert any(f["category"] == "number_mismatch" for f in f_bad)
+
+    # Case 3: banned words, length > 250, and false "缩量新高" when ratio >= 0.5
+    bad_words = {
+        **valid_ai,
+        "synthesis": "资金费到达最低档，小账户追涨，后面还会被逼空，属于缩量新高。" + "测" * 240,
+    }
+    f_bw = cpr.code_lint(res, bad_words)
+    cats = {f["category"] for f in f_bw}
+    assert {
+        "funding_floor_trap",
+        "ratio_mislabel",
+        "forward_prediction",
+        "volume_contradiction",
+        "length",
+    } <= cats
+
+    # Case 4: delta <= 0 blocks active_chase_buy; no liq/book blocks squeeze/thin_book
+    res_neg = _build_synthetic_cycle_fixture(
+        low_vol_top=False,
+        with_spot=False,
+        with_liq_book=False,
+        rise_delta_per_bar=-40_000.0,
+    )
+    bad_tags = {
+        **valid_ai,
+        "synthesis": f"在 {res_neg['top_check']['peak_time_bj']} 见顶。",
+        "tags": {
+            "rise_driver": ["active_chase_buy", "thin_book_spike"],
+            "top_signal": ["short_capitulation"],
+            "fall_driver": ["long_liq_cascade"],
+            "crowd_pattern": "broad_consensus_long",
+        },
+    }
+    f_tags = cpr.code_lint(res_neg, bad_tags)
+    tag_details = " ".join(
+        f["detail"] for f in f_tags if f["category"] == "tags_mismatch"
+    )
+    assert "active_chase_buy" in tag_details
+    assert "thin_book_spike" in tag_details
+    assert "short_capitulation" in tag_details
+    assert "long_liq_cascade" in tag_details
+
+
+# ---------------------------------------------------------------------------
+# 4. End-to-end TimescaleDB integration test (read-only CLI + DB loader)
+# ---------------------------------------------------------------------------
+
+
+async def test_db_program_report_end_to_end_readonly_and_cli(tmp_path):
+    """End-to-end TimescaleDB test: seed 5m + cycle + review + symbol meta, run CLI."""
+    dsn = os.getenv("TEST_M2_DATABASE_URL") or os.getenv("TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("Requires disposable TimescaleDB")
+
+    conn = await asyncpg.connect(dsn)
+    sym = f"PGM{uuid4().hex[:5].upper()}-USDT-SWAP"
+    start = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+    end = start + 8 * HOUR
+    cycle_id: int | None = None
+    try:
+        await conn.execute("SET search_path TO bn, public")
+        # Seed symbol meta
+        await conn.execute(
+            """
+            INSERT INTO public.bn_symbols (
+                symbol, binance_symbol, display_name, status, exchange_status,
+                onboard_at, first_seen_at, last_seen_at, funding_interval_hours,
+                funding_interval_changed_at, funding_cap, funding_floor,
+                ratio_tier, tier_since, updated_at
+            ) VALUES (
+                $1, $2, 'PGM', 'active', 'TRADING',
+                $3, $3, $4, 4, $5, 0.02, -0.02, 'fast', $3, $4
+            ) ON CONFLICT (symbol) DO NOTHING
+            """,
+            sym,
+            sym.replace("-USDT-SWAP", "USDT"),
+            start - timedelta(days=30),
+            end + 2 * HOUR,
+            start + 2 * HOUR,
+        )
+
+        # Seed complete reviewed cycle
+        row = await conn.fetchrow(
+            """
+            INSERT INTO bn.library_cycles (
+                symbol, direction, kind, status,
+                start_at, start_price, trigger_at,
+                extreme_at, extreme_price, low_at, low_price,
+                end_at, end_reason, evaluated_at,
+                move_pct, fall_pct, hours_up, hours_down,
+                copied_through, snapshot_through, sources
+            ) VALUES (
+                $1, 'up', 'fast', 'complete',
+                $2, 1.0, $3,
+                $4, 1.5, $5, 1.05,
+                $5, 'round_trip', $6,
+                0.5, 30.0, 4.0, 4.0,
+                $6, $6, ARRAY['detector']
+            ) RETURNING id, trigger_at
+            """,
+            sym,
+            start,
+            start + HOUR,
+            start + 4 * HOUR,
+            end,
+            end + 2 * HOUR,
+        )
+        cycle_id = int(row["id"])
+        await conn.execute(
+            """
+            INSERT INTO bn.library_cycle_reviews (
+                cycle_id, symbol, trigger_at, verdict, error, reason,
+                model, prompt_version, raw, applied
+            ) VALUES (
+                $1, $2, $3, 'keep', 'none', 'ok',
+                'claude-opus-5-5', 'v7', '{}'::jsonb, TRUE
+            )
+            """,
+            cycle_id,
+            sym,
+            row["trigger_at"],
+        )
+
+        # Seed bn.market_features_5m over [start - 26h, end + 2h]
+        # (pre-24h + 4h rise + 4h fall + 2h post)
+        f5_params = []
+        px = 1.0
+        for i in range(-26 * 12, 10 * 12):
+            ts = start + i * M5
+            if i < 0:
+                nxt, vol, delta, oi = 1.0, 100_000.0, 0.0, 10_000_000.0
+            elif i < 48:
+                nxt = 1.0 + (i + 1) * (0.5 / 48.0)
+                vol, delta = 1_000_000.0, 40_000.0
+                oi = 10_000_000.0 + (i + 1) * 50_000.0
+            elif i < 96:
+                nxt = max(1.05, 1.5 - (i - 47) * (0.45 / 48.0))
+                vol, delta = 700_000.0, -35_000.0
+                oi = 12_400_000.0 - (i - 47) * 30_000.0
+            else:
+                nxt, vol, delta, oi = 1.05, 120_000.0, -2_000.0, 10_960_000.0
+            hi = max(px, nxt)
+            lo = min(px, nxt)
+            buy = (vol + delta) / 2.0
+            sell = vol - buy
+            f5_params.append(
+                (
+                    sym,
+                    ts,
+                    px,
+                    hi,
+                    lo,
+                    nxt,
+                    vol / nxt,
+                    vol,
+                    buy,
+                    sell,
+                    delta,
+                    500,
+                    vol / 500.0,
+                    "VALID",
+                    oi,
+                    oi * nxt,
+                    "VALID",
+                    0.0001,
+                    4,
+                    "VALID",
+                    5.0,
+                    5.0,
+                    2.0,
+                    8.0,
+                    "VALID",
+                    1.2,
+                    "VALID",
+                    1.3,
+                    "VALID",
+                    1.25,
+                    "VALID",
+                    1_000.0,
+                    2_000.0,
+                    3,
+                    1,
+                    2,
+                    1_500.0,
+                    "OBSERVED",
+                    90_000.0,
+                    100_000.0,
+                    70_000.0,
+                    80_000.0,
+                    150_000.0,
+                    160_000.0,
+                    0.05,
+                    0.04,
+                    2.0,
+                    5.0,
+                    0,
+                    0,
+                    "VALID",
+                    "VALID",
+                    vol * 0.25,
+                    vol * 0.14,
+                    vol * 0.03,
+                    120,
+                    0.2,
+                    0.001,
+                    5,
+                    True,
+                )
+            )
+            px = nxt
+
+        await conn.executemany(
+            """
+            INSERT INTO bn.market_features_5m (
+                symbol, time, open, high, low, close, volume, volume_usd,
+                buy_volume_usd, sell_volume_usd, delta_usd, trade_count,
+                avg_trade_size_usd, trade_status, oi, oi_usd, oi_status,
+                funding_rate, funding_interval_hours, funding_status,
+                basis_mark_index_bps_avg, basis_mark_index_bps_last,
+                basis_mark_index_bps_min, basis_mark_index_bps_max, basis_status,
+                account_ls_ratio, account_ls_status,
+                top_position_ls_ratio, top_position_ls_status,
+                top_account_ls_ratio, top_account_ls_status,
+                long_liq_usd, short_liq_usd, liq_count, long_liq_count,
+                short_liq_count, liq_max_single_usd, liq_status,
+                bid_depth_10bps_usd_avg, ask_depth_10bps_usd_avg,
+                bid_depth_10bps_usd_min, ask_depth_10bps_usd_min,
+                bid_depth_10_avg, ask_depth_10_avg,
+                obi_10bps_avg, obi_avg, spread_bps_avg, spread_bps_max,
+                bid_exhausted_minutes, ask_exhausted_minutes, book_status,
+                spot_status, spot_volume_usd, spot_taker_buy_usd,
+                spot_delta_usd, spot_trades, spot_share, spot_premium,
+                minutes_final, ratios_complete
+            ) VALUES (
+                $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
+                $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,
+                $32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,
+                $47,$48,$49,$50,$51,$52,$53,$54,$55,$56,$57,$58,$59,$60
+            )
+            """,
+            f5_params,
+        )
+
+        # Run CLI strictly read-only against DB and inspect generated files
+        rc = await cpr.main(
+            [
+                "--cycle-ids",
+                str(cycle_id),
+                "--out-dir",
+                str(tmp_path),
+                "--dsn",
+                dsn,
+            ]
+        )
+        assert rc == 0
+
+        md_path = tmp_path / f"report_{cycle_id}.md"
+        json_path = tmp_path / f"ai_input_{cycle_id}.json"
+        assert md_path.exists() and json_path.exists()
+
+        md_text = md_path.read_text(encoding="utf-8")
+        ai_obj = json.loads(json_path.read_text(encoding="utf-8"))
+        assert f"周期 {cycle_id}" in md_text
+        assert "## 逐段走势" in md_text
+        assert "## 见顶前后" in md_text
+        assert "## 周期结束后到现在" in md_text
+        assert ai_obj["cycle_id"] == cycle_id
+        assert ai_obj["symbol"] == sym
+        assert len(ai_obj["legs"]) >= 2
+        assert "report_md" not in ai_obj
+    finally:
+        await conn.execute("SET search_path TO bn, public")
+        if cycle_id is not None:
+            await conn.execute(
+                "DELETE FROM bn.library_cycle_reviews WHERE cycle_id = $1",
+                cycle_id,
+            )
+            await conn.execute(
+                "DELETE FROM bn.library_cycles WHERE id = $1",
+                cycle_id,
+            )
+        await conn.execute(
+            "DELETE FROM bn.market_features_5m WHERE symbol = $1",
+            sym,
+        )
+        await conn.execute("DELETE FROM public.bn_symbols WHERE symbol = $1", sym)
+        await conn.close()

@@ -1,0 +1,3293 @@
+"""Deterministic 5-minute cycle report generator and AI post-lint (decision 91).
+
+Pure Python (stdlib + asyncpg), read-only DB queries, no AI calls, no DB writes.
+Reads bn.market_features_5m, bn.library_cycles, bn.library_cycle_reviews, and
+public.bn_symbols over [start_at - 7d, now] to emit per-cycle:
+  - report_<id>.md    (Chinese, Beijing time, full 5m attribution + anomalies)
+  - ai_input_<id>.json (~2-3k token compact structured input for AI audit/synthesis)
+
+CLI:
+  python -m backend.library.cycle_program_report \\
+      --cycle-ids 525 516 515 --out-dir /tmp/program_reports
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import math
+import os
+import re
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from statistics import median
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import asyncpg
+
+from backend.config.settings import get_settings
+from backend.library.cycle_reports import (
+    CROWD_PATTERN_TAGS,
+    FALL_DRIVER_TAGS,
+    RISE_DRIVER_TAGS,
+    TOP_SIGNAL_TAGS,
+)
+
+UTC = timezone.utc
+SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+FIVE_MINUTES = timedelta(minutes=5)
+QUERY_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '30s'"
+
+# Exact status enums in bn.market_features_5m (doc 91 advisor review §1.7)
+LIQ_VALID_STATUSES: frozenset[str] = frozenset({"OBSERVED", "NONE_OBSERVED"})
+BOOK_VALID_STATUS = "VALID"
+SPOT_VALID_STATUS = "VALID"
+SPOT_PAIR_STATUSES: frozenset[str] = frozenset({"VALID", "MISSING"})
+
+# Thresholds (doc 91 advisor review §1, §3, §4, §5)
+OI_BORDERLINE_PCT = 1.0
+OI_CLEAR_PCT = 2.0
+LIQ_PARTICIPATION_PCT = 0.2
+LIQ_SHOCK_PCT = 1.0
+CAP_PIN_MIN_ABS_PCT = 0.05
+FALLBACK_EXTREME_CAP_PCT = 1.8
+MAX_RISE_LEGS = 7
+MAX_FALL_LEGS = 8
+MAX_MEGA_SPLITS_PER_LEG = 2
+MAX_SYNTHESIS_CHARS = 250
+
+AUDIT_ISSUE_TYPES: frozenset[str] = frozenset(
+    {
+        "rule_contradiction",
+        "hidden_intra_leg_event",
+        "overclaim_on_missing_data",
+        "mislabeled_leg",
+    }
+)
+
+AI_OUTPUT_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["audit_flags", "synthesis", "hypotheses", "tags"],
+    "properties": {
+        "audit_flags": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["leg_id", "issue_type", "reason"],
+                "properties": {
+                    "leg_id": {"type": "string"},
+                    "issue_type": {
+                        "type": "string",
+                        "enum": sorted(AUDIT_ISSUE_TYPES),
+                    },
+                    "reason": {"type": "string"},
+                },
+            },
+        },
+        "synthesis": {"type": "string", "maxLength": MAX_SYNTHESIS_CHARS},
+        "hypotheses": {
+            "type": "array",
+            "items": {"type": "string"},
+            "maxItems": 3,
+        },
+        "tags": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": [
+                "rise_driver",
+                "top_signal",
+                "fall_driver",
+                "crowd_pattern",
+            ],
+            "properties": {
+                "rise_driver": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": sorted(RISE_DRIVER_TAGS)},
+                    "maxItems": 2,
+                },
+                "top_signal": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": sorted(TOP_SIGNAL_TAGS)},
+                    "maxItems": 2,
+                },
+                "fall_driver": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": sorted(FALL_DRIVER_TAGS)},
+                    "maxItems": 2,
+                },
+                "crowd_pattern": {
+                    "type": "string",
+                    "enum": sorted(CROWD_PATTERN_TAGS),
+                },
+            },
+        },
+    },
+}
+
+BANNED_PHRASES: tuple[tuple[str, str], ...] = (
+    ("最低档", "funding_floor_trap"),
+    ("资金费地板", "funding_floor_trap"),
+    ("费率底线", "funding_floor_trap"),
+    ("后面还会被逼空", "forward_prediction"),
+    ("接下来一定会", "forward_prediction"),
+    ("必然继续", "forward_prediction"),
+    ("建议做多", "forward_prediction"),
+    ("建议做空", "forward_prediction"),
+    ("可以抄底", "forward_prediction"),
+    ("可以做空", "forward_prediction"),
+    ("逢高做空", "forward_prediction"),
+    ("逢低做多", "forward_prediction"),
+    ("用杠杆做多", "ratio_leverage_trap"),
+    ("高杠杆做多", "ratio_leverage_trap"),
+    ("小账户", "ratio_mislabel"),
+    ("全网无现货", "spot_overclaim"),
+    ("上次复核", "meta_talk"),
+    ("上次审核", "meta_talk"),
+    ("复核发现", "meta_talk"),
+)
+
+# ---------------- Read-only SQL queries ----------------
+
+CYCLE_BY_ID_SQL = """
+SELECT
+    id,
+    symbol,
+    direction,
+    kind,
+    status,
+    start_at,
+    start_price,
+    extreme_at,
+    extreme_price,
+    top_at,
+    top_price,
+    low_at,
+    low_price,
+    end_at,
+    end_reason,
+    move_pct,
+    rise_pct,
+    fall_pct,
+    hours_up,
+    hours_down
+FROM bn.library_cycles
+WHERE id = $1
+"""
+
+FEATURES_5M_WINDOW_SQL = """
+SELECT
+    symbol,
+    time,
+    open,
+    high,
+    low,
+    close,
+    high_minute,
+    low_minute,
+    volume,
+    volume_usd,
+    buy_volume_usd,
+    sell_volume_usd,
+    delta_usd,
+    trade_count,
+    avg_trade_size_usd,
+    oi,
+    oi_usd,
+    oi_status,
+    funding_rate,
+    funding_interval_hours,
+    funding_status,
+    basis_mark_index_bps_avg,
+    basis_mark_index_bps_last,
+    basis_mark_index_bps_min,
+    basis_mark_index_bps_max,
+    mark_close,
+    index_close,
+    basis_status,
+    account_ls_ratio,
+    account_ls_status,
+    top_position_ls_ratio,
+    top_position_ls_status,
+    top_account_ls_ratio,
+    top_account_ls_status,
+    long_liq_usd,
+    short_liq_usd,
+    liq_count,
+    long_liq_count,
+    short_liq_count,
+    liq_max_single_usd,
+    liq_status,
+    bid_depth_10bps_usd_avg,
+    ask_depth_10bps_usd_avg,
+    bid_depth_10bps_usd_min,
+    ask_depth_10bps_usd_min,
+    bid_depth_10_avg,
+    ask_depth_10_avg,
+    obi_10bps_avg,
+    obi_avg,
+    spread_bps_avg,
+    spread_bps_max,
+    bid_exhausted_minutes,
+    ask_exhausted_minutes,
+    book_status,
+    spot_status,
+    spot_volume_usd,
+    spot_taker_buy_usd,
+    spot_delta_usd,
+    spot_trades,
+    spot_share,
+    spot_premium
+FROM bn.market_features_5m
+WHERE symbol = $1
+  AND time >= $2::timestamptz
+  AND time <= $3::timestamptz
+ORDER BY time ASC
+"""
+
+SYMBOL_META_SQL = """
+SELECT
+    symbol,
+    onboard_at,
+    funding_cap,
+    funding_floor,
+    funding_interval_hours,
+    funding_interval_changed_at
+FROM public.bn_symbols
+WHERE symbol = $1
+"""
+
+LIBRARY_COHORT_SQL = """
+SELECT
+    c.id,
+    c.symbol,
+    c.rise_pct,
+    c.fall_pct,
+    c.hours_up,
+    c.hours_down
+FROM bn.library_cycles c
+WHERE c.direction = 'up'
+  AND c.status = 'complete'
+  AND c.end_at IS NOT NULL
+  AND EXISTS (
+      SELECT 1 FROM bn.library_cycle_reviews r
+      WHERE r.cycle_id = c.id
+        AND r.applied IS TRUE
+        AND (
+            r.verdict IN ('keep', 'adjust')
+            OR (
+                r.verdict = 'merge_next'
+                AND (r.new_bounds->>'end_at') IS NOT NULL
+            )
+        )
+  )
+ORDER BY c.id ASC
+"""
+
+# ---------------- Time / number formatting ----------------
+
+
+def _as_utc(ts: datetime | str) -> datetime:
+    if isinstance(ts, str):
+        ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    if ts.tzinfo is None or ts.utcoffset() is None:
+        return ts.replace(tzinfo=UTC)
+    return ts.astimezone(UTC)
+
+
+def fmt_bj(ts: datetime | str | None) -> str:
+    if ts is None:
+        return "—"
+    return _as_utc(ts).astimezone(SHANGHAI_TZ).strftime("%m-%d %H:%M")
+
+
+def _finite(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _finite_pos(val: Any) -> float | None:
+    num = _finite(val)
+    return num if num is not None and num > 0 else None
+
+
+def _finite_nonneg(val: Any) -> float | None:
+    num = _finite(val)
+    return num if num is not None and num >= 0 else None
+
+
+def _int_opt(val: Any) -> int | None:
+    num = _finite(val)
+    return int(round(num)) if num is not None else None
+
+
+def _round_opt(val: float | None, digits: int) -> float | None:
+    if val is None or not math.isfinite(val):
+        return None
+    return round(val, digits)
+
+
+def pct_change(a: float | None, b: float | None) -> float | None:
+    if a is None or b is None or not math.isfinite(a) or not math.isfinite(b) or a <= 0:
+        return None
+    return (b / a - 1.0) * 100.0
+
+
+def fmt_price(p: float | None) -> str:
+    if p is None or not math.isfinite(p) or p == 0:
+        return "—"
+    ap = abs(p)
+    decimals = max(2, 4 - int(math.floor(math.log10(ap))))
+    raw = f"{p:.{decimals}f}"
+    if "." in raw and decimals > 2:
+        whole, frac = raw.split(".", 1)
+        trimmed = frac.rstrip("0")
+        if len(trimmed) < 2:
+            trimmed = frac[:2]
+        return f"{whole}.{trimmed}"
+    return raw
+
+
+def fmt_money(v: float | None) -> str:
+    if v is None or not math.isfinite(v):
+        return "—"
+    a = abs(v)
+    if a >= 1e6:
+        return f"{v / 1e6:.2f}M"
+    if a >= 1e3:
+        return f"{v / 1e3:.1f}k"
+    return f"{v:.0f}"
+
+
+def fmt_signed_money(v: float | None) -> str:
+    if v is None or not math.isfinite(v):
+        return "—"
+    sign = "+" if v >= 0 else "-"
+    return sign + fmt_money(abs(v))
+
+
+def fmt_fr(v: float | None) -> str:
+    if v is None or not math.isfinite(v):
+        return "—"
+    return f"{v:.4f}%"
+
+
+def fmt_cap(v: float | None) -> str:
+    if v is None or not math.isfinite(v):
+        return "—"
+    return f"{v:.2f}%" if abs(v) >= 0.1 else f"{v:.4f}%"
+
+
+def fmt_ratio(v: float | None) -> str:
+    if v is None or not math.isfinite(v):
+        return "—"
+    return f"{v:.2f}"
+
+
+def fmt_pct(v: float | None, digits: int = 1, signed: bool = True) -> str:
+    if v is None or not math.isfinite(v):
+        return "—"
+    prefix = "+" if signed else ""
+    return f"{v:{prefix}.{digits}f}%"
+
+
+def neutral_funding_pct(interval_h: int | float | None) -> float:
+    """Binance neutral default funding rate (% per interval): 0.01%/8h = 0.005%/4h."""
+    iv = float(interval_h) if interval_h and interval_h > 0 else 8.0
+    return 0.01 * iv / 8.0
+
+
+def _first_valid(rows: Sequence[Mapping[str, Any]], key: str) -> float | None:
+    for r in rows:
+        v = r.get(key)
+        if v is not None and math.isfinite(float(v)):
+            return float(v)
+    return None
+
+
+def _last_valid(rows: Sequence[Mapping[str, Any]], key: str) -> float | None:
+    for r in reversed(rows):
+        v = r.get(key)
+        if v is not None and math.isfinite(float(v)):
+            return float(v)
+    return None
+
+
+def _mean_opt(vals: Sequence[float]) -> float | None:
+    return sum(vals) / len(vals) if vals else None
+
+
+def _median_opt(vals: Sequence[float]) -> float | None:
+    return float(median(vals)) if vals else None
+
+
+# ---------------- Row normalization ----------------
+
+
+def normalize_5m_rows(raw_rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Normalize bn.market_features_5m rows with exact status masks and coin OI."""
+    out: list[dict[str, Any]] = []
+    for raw in raw_rows:
+        close = _finite_pos(raw.get("close"))
+        if close is None or raw.get("time") is None:
+            continue
+        ts = _as_utc(raw["time"])
+        o = _finite_pos(raw.get("open")) or close
+        hi = max(_finite_pos(raw.get("high")) or max(o, close), o, close)
+        lo = min(_finite_pos(raw.get("low")) or min(o, close), o, close)
+
+        oi_coin = _finite_pos(raw.get("oi"))
+        if oi_coin is None:
+            oi_usd = _finite_pos(raw.get("oi_usd"))
+            if oi_usd is not None:
+                oi_coin = oi_usd / close
+
+        liq_status = str(raw.get("liq_status") or "")
+        book_status = str(raw.get("book_status") or "")
+        spot_status = str(raw.get("spot_status") or "")
+
+        liq_ok = liq_status in LIQ_VALID_STATUSES
+        book_ok = book_status == BOOK_VALID_STATUS
+        spot_ok = spot_status == SPOT_VALID_STATUS
+
+        vol_usd = _finite_nonneg(raw.get("volume_usd"))
+        buy_usd = _finite_nonneg(raw.get("buy_volume_usd"))
+        sell_usd = _finite_nonneg(raw.get("sell_volume_usd"))
+        delta_usd = _finite(raw.get("delta_usd"))
+        if delta_usd is None and buy_usd is not None and sell_usd is not None:
+            delta_usd = buy_usd - sell_usd
+
+        fr = _finite(raw.get("funding_rate"))
+        fr_iv = _int_opt(raw.get("funding_interval_hours"))
+        if fr_iv is not None and fr_iv <= 0:
+            fr_iv = None
+
+        out.append(
+            {
+                "symbol": str(raw.get("symbol") or ""),
+                "time": ts,
+                "open": o,
+                "high": hi,
+                "low": lo,
+                "close": close,
+                "volume": _finite_nonneg(raw.get("volume")),
+                "volume_usd": vol_usd,
+                "buy_volume_usd": buy_usd,
+                "sell_volume_usd": sell_usd,
+                "delta_usd": delta_usd,
+                "trade_count": _int_opt(raw.get("trade_count")),
+                "avg_trade_size_usd": _finite_pos(raw.get("avg_trade_size_usd")),
+                "oi": oi_coin,
+                "funding_rate": fr,
+                "funding_pct": fr * 100.0 if fr is not None else None,
+                "funding_interval_hours": fr_iv,
+                "basis_avg": _finite(raw.get("basis_mark_index_bps_avg")),
+                "basis_min": _finite(raw.get("basis_mark_index_bps_min")),
+                "basis_max": _finite(raw.get("basis_mark_index_bps_max")),
+                "account_ls_ratio": _finite_pos(raw.get("account_ls_ratio")),
+                "top_account_ls_ratio": _finite_pos(raw.get("top_account_ls_ratio")),
+                "top_position_ls_ratio": _finite_pos(raw.get("top_position_ls_ratio")),
+                "liq_status": liq_status,
+                "liq_ok": liq_ok,
+                "long_liq_usd": (
+                    _finite_nonneg(raw.get("long_liq_usd")) or 0.0 if liq_ok else None
+                ),
+                "short_liq_usd": (
+                    _finite_nonneg(raw.get("short_liq_usd")) or 0.0 if liq_ok else None
+                ),
+                "liq_count": _int_opt(raw.get("liq_count")) if liq_ok else None,
+                "long_liq_count": (
+                    _int_opt(raw.get("long_liq_count")) if liq_ok else None
+                ),
+                "short_liq_count": (
+                    _int_opt(raw.get("short_liq_count")) if liq_ok else None
+                ),
+                "liq_max_single_usd": (
+                    _finite_nonneg(raw.get("liq_max_single_usd")) if liq_ok else None
+                ),
+                "book_status": book_status,
+                "book_ok": book_ok,
+                "bid_depth_10bps_usd_avg": (
+                    _finite_nonneg(raw.get("bid_depth_10bps_usd_avg"))
+                    if book_ok
+                    else None
+                ),
+                "ask_depth_10bps_usd_avg": (
+                    _finite_nonneg(raw.get("ask_depth_10bps_usd_avg"))
+                    if book_ok
+                    else None
+                ),
+                "bid_depth_10bps_usd_min": (
+                    _finite_nonneg(raw.get("bid_depth_10bps_usd_min"))
+                    if book_ok
+                    else None
+                ),
+                "ask_depth_10bps_usd_min": (
+                    _finite_nonneg(raw.get("ask_depth_10bps_usd_min"))
+                    if book_ok
+                    else None
+                ),
+                "bid_depth_10_avg": (
+                    _finite_nonneg(raw.get("bid_depth_10_avg")) if book_ok else None
+                ),
+                "ask_depth_10_avg": (
+                    _finite_nonneg(raw.get("ask_depth_10_avg")) if book_ok else None
+                ),
+                "obi_10bps_avg": (
+                    _finite(raw.get("obi_10bps_avg")) if book_ok else None
+                ),
+                "obi_avg": _finite(raw.get("obi_avg")) if book_ok else None,
+                "spread_bps_avg": (
+                    _finite_nonneg(raw.get("spread_bps_avg")) if book_ok else None
+                ),
+                "spread_bps_max": (
+                    _finite_nonneg(raw.get("spread_bps_max")) if book_ok else None
+                ),
+                "bid_exhausted_minutes": (
+                    _int_opt(raw.get("bid_exhausted_minutes")) or 0 if book_ok else None
+                ),
+                "ask_exhausted_minutes": (
+                    _int_opt(raw.get("ask_exhausted_minutes")) or 0 if book_ok else None
+                ),
+                "spot_status": spot_status,
+                "spot_ok": spot_ok,
+                "spot_volume_usd": (
+                    _finite_nonneg(raw.get("spot_volume_usd")) if spot_ok else None
+                ),
+                "spot_taker_buy_usd": (
+                    _finite_nonneg(raw.get("spot_taker_buy_usd")) if spot_ok else None
+                ),
+                "spot_delta_usd": (
+                    _finite(raw.get("spot_delta_usd")) if spot_ok else None
+                ),
+                "spot_trades": _int_opt(raw.get("spot_trades")) if spot_ok else None,
+                "spot_share": _finite(raw.get("spot_share")) if spot_ok else None,
+                "spot_premium": _finite(raw.get("spot_premium")) if spot_ok else None,
+            }
+        )
+    out.sort(key=lambda r: r["time"])
+    return out
+
+
+# ---------------- 5m leg segmentation (advisor §3) ----------------
+
+
+def zigzag_hl(
+    highs: Sequence[float],
+    lows: Sequence[float],
+    threshold: float,
+) -> list[int]:
+    """High/low zigzag pivot indices in local [0..n-1] coordinates."""
+    n = len(highs)
+    if n == 0:
+        return []
+    if n < 3:
+        return sorted({0, n - 1})
+    piv: list[int] = [0]
+    direction = 0
+    hi = 0
+    lo = 0
+    for i in range(1, n):
+        if direction == 0:
+            if highs[i] > highs[hi]:
+                hi = i
+            if lows[i] < lows[lo]:
+                lo = i
+            if lows[lo] > 0 and (highs[hi] / lows[lo] - 1.0) >= threshold:
+                direction = 1 if hi > lo else -1
+                if direction == 1 and lo != 0:
+                    piv.append(lo)
+                elif direction == -1 and hi != 0:
+                    piv.append(hi)
+            continue
+        if direction == 1:
+            if highs[i] >= highs[hi]:
+                hi = i
+            if lows[i] <= highs[hi] * (1.0 - threshold):
+                piv.append(hi)
+                direction = -1
+                lo = i
+        else:
+            if lows[i] <= lows[lo]:
+                lo = i
+            if highs[i] >= lows[lo] * (1.0 + threshold):
+                piv.append(lo)
+                direction = 1
+                hi = i
+    if piv[-1] != n - 1:
+        piv.append(n - 1)
+    return sorted(set(piv))
+
+
+def _segment_span(
+    rows: Sequence[Mapping[str, Any]],
+    a: int,
+    b: int,
+    threshold: float,
+    cap_legs: int,
+) -> tuple[list[int], float]:
+    """Run high/low zigzag on rows[a..b] inclusive, scaling threshold until <= cap."""
+    if b <= a:
+        return [a], threshold
+    highs = [float(rows[i]["high"]) for i in range(a, b + 1)]
+    lows = [float(rows[i]["low"]) for i in range(a, b + 1)]
+    th = threshold
+    while True:
+        piv = [a + idx for idx in zigzag_hl(highs, lows, th)]
+        if len(piv) - 1 <= cap_legs or th > 0.5:
+            return piv, th
+        th *= 1.2
+
+
+def _find_mega_split(
+    rows: Sequence[Mapping[str, Any]],
+    a: int,
+    b: int,
+) -> int | None:
+    """Find interior turning bar inside a >24h leg (OI >10%, interval or fr shift)."""
+    seg = rows[a : b + 1]
+    n = len(seg)
+    margin = 12  # 1 hour minimum on each side
+    if n <= 2 * margin + 1:
+        return None
+
+    # 1) Interior OI swing > 10%
+    oi_pts = [(i, float(r["oi"])) for i, r in enumerate(seg) if r["oi"] is not None]
+    if len(oi_pts) > 10:
+        imax, max_oi = max(oi_pts, key=lambda x: x[1])
+        imin, min_oi = min(oi_pts, key=lambda x: x[1])
+        if min_oi > 0 and (max_oi / min_oi - 1.0) > 0.10:
+            # Prefer a true interior V-trough or inverted-V peak over boundary extrema
+            oi_start = oi_pts[0][1]
+            oi_end = oi_pts[-1][1]
+            candidates: list[tuple[float, int]] = []
+            for idx, val in ((imin, min_oi), (imax, max_oi)):
+                if margin < idx < n - margin:
+                    s1 = abs(val / oi_start - 1.0) if oi_start > 0 else 0.0
+                    s2 = abs(oi_end / val - 1.0) if val > 0 else 0.0
+                    if max(s1, s2) >= 0.05:
+                        score = min(s1, s2) * 2.0 + max(s1, s2)
+                        candidates.append((score, idx))
+            if candidates:
+                candidates.sort(key=lambda x: x[0], reverse=True)
+                return a + candidates[0][1]
+
+    # 2) Funding interval switch (e.g. 4h <-> 1h)
+    prev_iv: int | None = None
+    for i, r in enumerate(seg):
+        cur_iv = r.get("funding_interval_hours")
+        if cur_iv is not None:
+            if prev_iv is not None and cur_iv != prev_iv and margin < i < n - margin:
+                return a + i
+            prev_iv = cur_iv
+
+    # 3) Funding regime shift (fr < -0.05% crossing to >= 0%, or vice versa)
+    prev_fr: float | None = None
+    for i, r in enumerate(seg):
+        cur_fr = r.get("funding_pct")
+        if cur_fr is not None:
+            if (
+                prev_fr is not None
+                and margin < i < n - margin
+                and (
+                    (prev_fr < -0.05 and cur_fr >= 0.0)
+                    or (prev_fr >= 0.0 and cur_fr < -0.05)
+                )
+            ):
+                return a + i
+            prev_fr = cur_fr
+
+    return None
+
+
+def segment_cycle_5m(
+    cy_rows: Sequence[Mapping[str, Any]],
+    *,
+    rise_frac: float,
+    fall_frac: float,
+    rise_cap: int = MAX_RISE_LEGS,
+    fall_cap: int = MAX_FALL_LEGS,
+) -> dict[str, Any]:
+    """Segment 5m cycle bars into non-overlapping half-open legs (advisor §3).
+
+    Returns dict with keys: ``pivots``, ``peak_idx``, ``low_after_peak_idx``,
+    ``anchors``, ``th_rise``, ``th_fall``, ``mega_cuts``.
+    """
+    n = len(cy_rows)
+    if n == 0:
+        return {
+            "pivots": [],
+            "peak_idx": 0,
+            "low_after_peak_idx": 0,
+            "anchors": set(),
+            "th_rise": 0.04,
+            "th_fall": 0.05,
+            "mega_cuts": set(),
+        }
+    if n == 1:
+        return {
+            "pivots": [0, 0],
+            "peak_idx": 0,
+            "low_after_peak_idx": 0,
+            "anchors": {0},
+            "th_rise": 0.04,
+            "th_fall": 0.05,
+            "mega_cuts": set(),
+        }
+
+    peak = max(range(n), key=lambda i: float(cy_rows[i]["high"]))
+    low_after = min(range(peak, n), key=lambda i: float(cy_rows[i]["low"]))
+
+    th_r0 = min(0.12, max(0.04, 0.15 * math.log(1.0 + max(rise_frac, 0.01))))
+    th_f0 = min(0.12, max(0.05, 0.18 * max(fall_frac, 0.01)))
+
+    piv_r, th_r = _segment_span(cy_rows, 0, peak, th_r0, rise_cap)
+    piv_f, th_f = _segment_span(cy_rows, peak, n - 1, th_f0, fall_cap)
+
+    anchors: set[int] = {0, peak, n - 1}
+    # Protect low_after_peak as an anchor if post-low bounce >= th_f and away from end
+    if peak < low_after < n - 3:
+        post_hi = max(float(cy_rows[i]["high"]) for i in range(low_after, n))
+        lo_px = float(cy_rows[low_after]["low"])
+        if lo_px > 0 and (post_hi / lo_px - 1.0) >= th_f:
+            anchors.add(low_after)
+            piv_f.append(low_after)
+
+    piv = sorted(set(piv_r) | set(piv_f))
+
+    # Micro-leg merge: merge <= 2 bars unless >= 3% cycle vol or |ret| >= 1.5 * th
+    total_vol = sum(float(r["volume_usd"] or 0.0) for r in cy_rows)
+    changed = True
+    while changed and len(piv) > 2:
+        changed = False
+        for k in range(len(piv) - 1):
+            a, b = piv[k], piv[k + 1]
+            if b - a <= 2:
+                slice_start = 0 if k == 0 else a + 1
+                leg_vol = sum(
+                    float(cy_rows[i]["volume_usd"] or 0.0)
+                    for i in range(slice_start, b + 1)
+                )
+                c0 = float(cy_rows[a]["close"])
+                c1 = float(cy_rows[b]["close"])
+                ret = abs(c1 / c0 - 1.0) if c0 > 0 else 0.0
+                th_x = th_r if b <= peak else th_f
+                if (total_vol > 0 and leg_vol >= 0.03 * total_vol) or ret >= 1.5 * th_x:
+                    continue
+                droppable = [x for x in (a, b) if x not in anchors]
+                if droppable:
+                    piv.remove(droppable[0])
+                    changed = True
+                    break
+
+    # Split mega-legs (> 24h = 288 5m bars) on interior OI / funding regime turns
+    mega_cuts: set[int] = set()
+    for _ in range(MAX_MEGA_SPLITS_PER_LEG):
+        new_piv = [piv[0]]
+        did_split = False
+        for k in range(len(piv) - 1):
+            a, b = piv[k], piv[k + 1]
+            if (b - a) * 5 / 60.0 > 24.0:
+                cut = _find_mega_split(cy_rows, a, b)
+                if cut is not None and a < cut < b:
+                    new_piv.append(cut)
+                    mega_cuts.add(cut)
+                    did_split = True
+            new_piv.append(b)
+        piv = sorted(set(new_piv))
+        if not did_split:
+            break
+
+    return {
+        "pivots": piv,
+        "peak_idx": peak,
+        "low_after_peak_idx": low_after,
+        "anchors": anchors,
+        "th_rise": th_r,
+        "th_fall": th_f,
+        "mega_cuts": mega_cuts,
+    }
+
+
+def _pivot_price(
+    cy_rows: Sequence[Mapping[str, Any]],
+    idx: int,
+    *,
+    peak_idx: int,
+    mega_cuts: set[int],
+) -> float:
+    """Continuous pivot price: open at start, close at end/mega-cut, wick at extrema."""
+    if idx == 0:
+        return float(cy_rows[0]["open"])
+    if idx == len(cy_rows) - 1 or idx in mega_cuts:
+        return float(cy_rows[idx]["close"])
+    if idx == peak_idx:
+        return float(cy_rows[idx]["high"])
+    prev_hi = float(cy_rows[max(idx - 1, 0)]["high"])
+    next_hi = float(cy_rows[min(idx + 1, len(cy_rows) - 1)]["high"])
+    if float(cy_rows[idx]["high"]) >= max(prev_hi, next_hi):
+        return float(cy_rows[idx]["high"])
+    return float(cy_rows[idx]["low"])
+
+
+# ---------------- Per-leg statistics ----------------
+
+
+def compute_leg_stats(
+    bars: Sequence[Mapping[str, Any]],
+    start_state: Mapping[str, Any],
+    p0: float,
+    p1: float,
+    *,
+    total_cycle_vol: float,
+    base_vol_5m: float | None,
+    base_ats: float | None,
+) -> dict[str, Any]:
+    """Compute full multi-family statistics for a contiguous slice of 5m bars."""
+    n = len(bars)
+    hi_row = max(bars, key=lambda r: float(r["high"]))
+    lo_row = min(bars, key=lambda r: float(r["low"]))
+
+    vol_vals = [float(r["volume_usd"]) for r in bars if r["volume_usd"] is not None]
+    vol = sum(vol_vals)
+    buy_vals = [
+        float(r["buy_volume_usd"]) for r in bars if r["buy_volume_usd"] is not None
+    ]
+    sell_vals = [
+        float(r["sell_volume_usd"]) for r in bars if r["sell_volume_usd"] is not None
+    ]
+    delta_vals = [float(r["delta_usd"]) for r in bars if r["delta_usd"] is not None]
+    delta = sum(delta_vals)
+    dr = (delta / vol * 100.0) if vol > 0 else None
+    vshare = (vol / total_cycle_vol * 100.0) if total_cycle_vol > 0 else None
+    vol_mean = _mean_opt(vol_vals)
+    vx = (
+        (vol_mean / base_vol_5m)
+        if vol_mean is not None and base_vol_5m and base_vol_5m > 0
+        else None
+    )
+
+    trades_vals = [int(r["trade_count"]) for r in bars if r["trade_count"] is not None]
+    trades = sum(trades_vals) if trades_vals else None
+    ats = (vol / trades) if trades and trades > 0 and vol > 0 else None
+    atsx = (ats / base_ats) if ats is not None and base_ats and base_ats > 0 else None
+
+    oi_rows = [(r["time"], float(r["oi"])) for r in bars if r["oi"] is not None]
+    oi0 = _finite_pos(start_state.get("oi")) or (oi_rows[0][1] if oi_rows else None)
+    oi1 = oi_rows[-1][1] if oi_rows else None
+    doi = pct_change(oi0, oi1)
+    oi_max_pair = max(oi_rows, key=lambda x: x[1]) if oi_rows else None
+    oi_min_pair = min(oi_rows, key=lambda x: x[1]) if oi_rows else None
+
+    fr_vals = [float(r["funding_pct"]) for r in bars if r["funding_pct"] is not None]
+    fr0 = _finite(start_state.get("funding_pct"))
+    if fr0 is None and fr_vals:
+        fr0 = fr_vals[0]
+    fr1 = fr_vals[-1] if fr_vals else None
+    ih_vals = [
+        int(r["funding_interval_hours"])
+        for r in bars
+        if r.get("funding_interval_hours") is not None
+    ]
+    ih0 = _int_opt(start_state.get("funding_interval_hours")) or (
+        ih_vals[0] if ih_vals else None
+    )
+    ih1 = ih_vals[-1] if ih_vals else ih0
+
+    b_avgs = [float(r["basis_avg"]) for r in bars if r["basis_avg"] is not None]
+    b_mins = [
+        float(r["basis_min"]) for r in bars if r["basis_min"] is not None
+    ] or b_avgs
+    b_maxs = [
+        float(r["basis_max"]) for r in bars if r["basis_max"] is not None
+    ] or b_avgs
+
+    ratios: dict[str, float | None] = {}
+    for prefix, col in (
+        ("acc", "account_ls_ratio"),
+        ("tacc", "top_account_ls_ratio"),
+        ("tpos", "top_position_ls_ratio"),
+    ):
+        v0 = _finite_pos(start_state.get(col)) or _first_valid(bars, col)
+        v1 = _last_valid(bars, col)
+        ratios[f"{prefix}0"] = v0
+        ratios[f"{prefix}1"] = v1
+
+    # Liquidations (exact enum: OBSERVED / NONE_OBSERVED)
+    lq_rows = [r for r in bars if r["liq_ok"]]
+    liq_ok_frac = len(lq_rows) / n if n > 0 else 0.0
+    lliq = sum(float(r["long_liq_usd"] or 0.0) for r in lq_rows) if lq_rows else 0.0
+    sliq = sum(float(r["short_liq_usd"] or 0.0) for r in lq_rows) if lq_rows else 0.0
+    liq_max_rows = [
+        (r["time"], float(r["liq_max_single_usd"]))
+        for r in lq_rows
+        if r["liq_max_single_usd"] is not None and float(r["liq_max_single_usd"]) > 0
+    ]
+    liq_peak_pair = (
+        max(
+            lq_rows,
+            key=lambda r: float(r["long_liq_usd"] or 0.0)
+            + float(r["short_liq_usd"] or 0.0),
+        )
+        if lq_rows and (lliq + sliq) > 0
+        else None
+    )
+    liq_max_single = (
+        max(v for _, v in liq_max_rows)
+        if liq_max_rows
+        else (
+            float(liq_peak_pair["long_liq_usd"] or 0.0)
+            + float(liq_peak_pair["short_liq_usd"] or 0.0)
+            if liq_peak_pair is not None
+            else None
+        )
+    )
+    liq_counts = [int(r["liq_count"]) for r in lq_rows if r["liq_count"] is not None]
+
+    # Orderbook (exact enum: book_status == 'VALID')
+    bk_rows = [r for r in bars if r["book_ok"]]
+    book_ok_frac = len(bk_rows) / n if n > 0 else 0.0
+    ask10 = [
+        float(r["ask_depth_10bps_usd_avg"])
+        for r in bk_rows
+        if r["ask_depth_10bps_usd_avg"] is not None
+    ]
+    bid10 = [
+        float(r["bid_depth_10bps_usd_avg"])
+        for r in bk_rows
+        if r["bid_depth_10bps_usd_avg"] is not None
+    ]
+    ask10_min = [
+        float(r["ask_depth_10bps_usd_min"])
+        for r in bk_rows
+        if r["ask_depth_10bps_usd_min"] is not None
+    ]
+    bid10_min = [
+        float(r["bid_depth_10bps_usd_min"])
+        for r in bk_rows
+        if r["bid_depth_10bps_usd_min"] is not None
+    ]
+    ask_t10 = [
+        float(r["ask_depth_10_avg"])
+        for r in bk_rows
+        if r["ask_depth_10_avg"] is not None
+    ]
+    bid_t10 = [
+        float(r["bid_depth_10_avg"])
+        for r in bk_rows
+        if r["bid_depth_10_avg"] is not None
+    ]
+    obi10 = [
+        float(r["obi_10bps_avg"]) for r in bk_rows if r["obi_10bps_avg"] is not None
+    ]
+    obis = [float(r["obi_avg"]) for r in bk_rows if r["obi_avg"] is not None]
+    spds = [
+        float(r["spread_bps_avg"]) for r in bk_rows if r["spread_bps_avg"] is not None
+    ]
+    spd_maxs = [
+        float(r["spread_bps_max"]) for r in bk_rows if r["spread_bps_max"] is not None
+    ]
+    ask_ex = sum(int(r["ask_exhausted_minutes"] or 0) for r in bk_rows)
+    bid_ex = sum(int(r["bid_exhausted_minutes"] or 0) for r in bk_rows)
+
+    # Spot (exact enum: spot_status == 'VALID'; share from summed volumes)
+    sp_rows = [r for r in bars if r["spot_ok"]]
+    spot_ok_frac = len(sp_rows) / n if n > 0 else 0.0
+    svol = (
+        sum(float(r["spot_volume_usd"] or 0.0) for r in sp_rows) if sp_rows else 0.0
+    )
+    sbuy = (
+        sum(float(r["spot_taker_buy_usd"] or 0.0) for r in sp_rows)
+        if sp_rows
+        else 0.0
+    )
+    sdelta = (
+        sum(float(r["spot_delta_usd"] or 0.0) for r in sp_rows) if sp_rows else 0.0
+    )
+    sdr = (sdelta / svol * 100.0) if svol > 0 else None
+    sp_perp_vol = sum(float(r["volume_usd"] or 0.0) for r in sp_rows)
+    share_pct = (
+        (svol / (svol + sp_perp_vol) * 100.0)
+        if sp_rows and (svol + sp_perp_vol) > 0
+        else None
+    )
+    prems = [
+        float(r["spot_premium"]) * 100.0
+        for r in sp_rows
+        if r["spot_premium"] is not None
+    ]
+
+    return {
+        "t0": bars[0]["time"],
+        "t1": bars[-1]["time"] + FIVE_MINUTES,
+        "p0": p0,
+        "p1": p1,
+        "pct": pct_change(p0, p1),
+        "n": n,
+        "hours": n * 5.0 / 60.0,
+        "hi": float(hi_row["high"]),
+        "hi_t": hi_row["time"],
+        "lo": float(lo_row["low"]),
+        "lo_t": lo_row["time"],
+        "vol": vol,
+        "buy_vol": sum(buy_vals) if buy_vals else None,
+        "sell_vol": sum(sell_vals) if sell_vals else None,
+        "delta": delta,
+        "dr": dr,
+        "vshare": vshare,
+        "vx": vx,
+        "trades": trades,
+        "ats": ats,
+        "atsx": atsx,
+        "oi0": oi0,
+        "oi1": oi1,
+        "doi": doi,
+        "oi_max": oi_max_pair[1] if oi_max_pair else None,
+        "oi_max_t": oi_max_pair[0] if oi_max_pair else None,
+        "oi_min": oi_min_pair[1] if oi_min_pair else None,
+        "oi_min_t": oi_min_pair[0] if oi_min_pair else None,
+        "fr0": fr0,
+        "fr1": fr1,
+        "fr_min": min(fr_vals) if fr_vals else None,
+        "fr_max": max(fr_vals) if fr_vals else None,
+        "ih0": ih0,
+        "ih1": ih1,
+        "bavg": _mean_opt(b_avgs),
+        "bmin": min(b_mins) if b_mins else None,
+        "bmax": max(b_maxs) if b_maxs else None,
+        **ratios,
+        "liq_ok": liq_ok_frac,
+        "lliq": lliq,
+        "sliq": sliq,
+        "liq_count": sum(liq_counts) if liq_counts else None,
+        "liq_max_single": liq_max_single,
+        "liq_peak_t": liq_peak_pair["time"] if liq_peak_pair is not None else None,
+        "book_ok": book_ok_frac,
+        "ask_med": _median_opt(ask10),
+        "bid_med": _median_opt(bid10),
+        "ask_min": min(ask10_min) if ask10_min else None,
+        "bid_min": min(bid10_min) if bid10_min else None,
+        "ask_t10_med": _median_opt(ask_t10),
+        "bid_t10_med": _median_opt(bid_t10),
+        "obi10": _mean_opt(obi10),
+        "obi": _mean_opt(obis),
+        "spd_avg": _mean_opt(spds),
+        "spd_max": max(spd_maxs) if spd_maxs else None,
+        "ask_ex": ask_ex,
+        "bid_ex": bid_ex,
+        "spot_ok": spot_ok_frac,
+        "svol": svol,
+        "sbuy": sbuy,
+        "sdelta": sdelta,
+        "sdr": sdr,
+        "share": share_pct,
+        "prem0": prems[0] if prems else None,
+        "prem1": prems[-1] if prems else None,
+        "prem_min": min(prems) if prems else None,
+        "prem_max": max(prems) if prems else None,
+    }
+
+
+def _book_baseline_6h(
+    all_rows: Sequence[Mapping[str, Any]],
+    t0: datetime,
+) -> tuple[float | None, float | None, int]:
+    lo = t0 - timedelta(hours=6)
+    asks: list[float] = []
+    bids: list[float] = []
+    cnt = 0
+    for r in all_rows:
+        t = r["time"]
+        if t < lo:
+            continue
+        if t >= t0:
+            break
+        if r["book_ok"]:
+            cnt += 1
+            if r["ask_depth_10bps_usd_avg"] is not None:
+                asks.append(float(r["ask_depth_10bps_usd_avg"]))
+            if r["bid_depth_10bps_usd_avg"] is not None:
+                bids.append(float(r["bid_depth_10bps_usd_avg"]))
+    return _median_opt(asks), _median_opt(bids), cnt
+
+
+# ---------------- Deterministic rule engine ----------------
+
+
+def describe_liq_tier(liq_usd: float, vol_usd: float) -> str | None:
+    """3-tier liquidation attribution with mandatory lower-bound caveat."""
+    if vol_usd <= 0 or liq_usd <= 0:
+        return None
+    share_pct = liq_usd / vol_usd * 100.0
+    if share_pct >= LIQ_SHOCK_PCT:
+        return (
+            f"显著强平冲击（记录到 {fmt_money(liq_usd)}，占成交 {share_pct:.2f}%，"
+            "已超 1%；推送数据只是下限）"
+        )
+    if share_pct >= LIQ_PARTICIPATION_PCT:
+        return (
+            f"有明显单边强平参与（记录到 {fmt_money(liq_usd)}，占成交 {share_pct:.2f}%；"
+            "下限，未达 1% 纯逼空/连环强平门槛）"
+        )
+    return None
+
+
+def _effective_cap_floor(
+    cap_pct: float | None,
+    floor_pct: float | None,
+) -> tuple[float, float, bool]:
+    """Resolve effective cap/floor % for pin detection; detect narrow post-clamps."""
+    raw_cap = abs(cap_pct) if cap_pct is not None and cap_pct > 0 else 2.0
+    raw_flr = (
+        -abs(floor_pct)
+        if floor_pct is not None and floor_pct < 0
+        else -raw_cap
+    )
+    narrow_clamp = raw_cap <= CAP_PIN_MIN_ABS_PCT
+    if narrow_clamp:
+        return FALLBACK_EXTREME_CAP_PCT, -FALLBACK_EXTREME_CAP_PCT, True
+    return raw_cap, raw_flr, False
+
+
+def describe_funding(
+    o: Mapping[str, Any],
+    *,
+    cap_pct: float | None,
+    floor_pct: float | None,
+) -> str | None:
+    """Describe funding sign and direction anchored at neutral(ih)."""
+    f0, f1, ih = o.get("fr0"), o.get("fr1"), o.get("ih1")
+    parts: list[str] = []
+    if f0 is not None and f1 is not None:
+        nu = neutral_funding_pct(ih)
+        if abs(f1 - f0) >= 0.005:
+            if f0 < 0 and f1 < 0:
+                if f1 > f0:
+                    parts.append(
+                        f"负费率收窄 {fmt_fr(f0)}→{fmt_fr(f1)}（空头付费压力缓解）"
+                    )
+                else:
+                    parts.append(
+                        f"负费率加深 {fmt_fr(f0)}→{fmt_fr(f1)}"
+                        "（空头付费更多，做空更拥挤）"
+                    )
+            elif f1 < 0 <= f0:
+                parts.append(
+                    f"资金费由正转负 {fmt_fr(f0)}→{fmt_fr(f1)}（转为空头付费）"
+                )
+            elif f0 < 0 <= f1:
+                parts.append(
+                    f"资金费由负转正 {fmt_fr(f0)}→{fmt_fr(f1)}（空头付费结束）"
+                )
+            elif f1 > f0:
+                if f1 <= nu + 0.0005:
+                    parts.append(
+                        f"资金费回升至中性附近 {fmt_fr(f0)}→{fmt_fr(f1)}"
+                        f"（中性值 {fmt_fr(nu)}）"
+                    )
+                else:
+                    parts.append(
+                        f"资金费上升 {fmt_fr(f0)}→{fmt_fr(f1)}"
+                        f"（多头付费增加，多单更拥挤；中性值 {fmt_fr(nu)}）"
+                    )
+            else:
+                parts.append(
+                    f"资金费回落 {fmt_fr(f0)}→{fmt_fr(f1)}"
+                    f"（多头付费减少，向中性 {fmt_fr(nu)} 靠拢）"
+                )
+
+    eff_cap, eff_flr, _ = _effective_cap_floor(cap_pct, floor_pct)
+    fr_min = o.get("fr_min")
+    fr_max = o.get("fr_max")
+    if fr_min is not None and fr_min <= min(-CAP_PIN_MIN_ABS_PCT, 0.9 * eff_flr):
+        parts.append(
+            f"段内资金费触及下限附近 {fmt_fr(fr_min)}（参考下限 {fmt_cap(eff_flr)}）"
+        )
+    if fr_max is not None and fr_max >= max(CAP_PIN_MIN_ABS_PCT, 0.9 * eff_cap):
+        parts.append(
+            f"段内资金费触及上限附近 {fmt_fr(fr_max)}（参考上限 +{fmt_cap(eff_cap)}）"
+        )
+    ih0, ih1 = o.get("ih0"), o.get("ih1")
+    if ih0 is not None and ih1 is not None and ih0 != ih1:
+        parts.append(
+            f"资金费结算周期 {int(ih0)}h→{int(ih1)}h（交易所因费率极端调整周期）"
+        )
+    return "；".join(parts) if parts else None
+
+
+def _oi_strength_label(doi: float) -> str:
+    mag = "明显" if abs(doi) >= OI_CLEAR_PCT else "小幅"
+    verb = "增加" if doi > 0 else "减少"
+    return f"持仓{mag}{verb} {doi:+.1f}%"
+
+
+def judge_leg(
+    o: Mapping[str, Any],
+    *,
+    has_spot_pair: bool,
+    cap_pct: float | None = 2.0,
+    floor_pct: float | None = -2.0,
+    book_baseline: tuple[float | None, float | None, int] = (None, None, 0),
+    emit_volume_callout: bool = True,
+) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
+    """Deterministic per-leg attribution (buyers, sellers, notes, tags, questions)."""
+    pct = o.get("pct")
+    up = (pct or 0.0) > 0.0
+    doi = o.get("doi")
+    dr = o.get("dr")
+
+    buyers: list[str] = []
+    sellers: list[str] = []
+    notes: list[str] = []
+    tags: list[str] = []
+    questions: list[str] = []
+
+    liq_ok = float(o.get("liq_ok") or 0.0) > 0.8
+    spot_ok = float(o.get("spot_ok") or 0.0) > 0.8
+    share = o.get("share")
+    spot_main = spot_ok and share is not None and share >= 10.0
+    sdr = o.get("sdr")
+    sdelta = float(o.get("sdelta") or 0.0)
+
+    oi_up = doi is not None and doi >= OI_BORDERLINE_PCT
+    oi_clear_up = doi is not None and doi >= OI_CLEAR_PCT
+    oi_dn = doi is not None and doi <= -OI_BORDERLINE_PCT
+    oi_clear_dn = doi is not None and doi <= -OI_CLEAR_PCT
+    dr_val = dr if dr is not None else 0.0
+
+    # 1) Core price x OI_coin x perp_delta x liquidation backbone
+    if up:
+        if oi_up and dr is not None and dr >= 1.0:
+            prefix = "新开多单主动追买" if oi_clear_up else "小幅加仓配合主动追买"
+            buyers.append(
+                f"{prefix}（{_oi_strength_label(doi)}，"
+                f"合约主动净买 {fmt_signed_money(o['delta'])}，占成交 {dr:+.1f}%）"
+            )
+            tags.append("active_chase_buy")
+        elif oi_up and dr is not None and dr <= -1.0:
+            sellers.append(
+                f"上涨途中合约主动净卖 {fmt_signed_money(o['delta'])}（{dr:+.1f}%）"
+                f"而{_oi_strength_label(doi)}：有人顶着涨势开空，形成潜在逼空燃料"
+            )
+            tags.append("shorts_into_rise")
+        elif oi_up:
+            notes.append(
+                f"多空同时加仓（{_oi_strength_label(doi)}），"
+                f"合约主动买卖基本相抵（{dr_val:+.1f}%）"
+            )
+            tags.append("two_way_build")
+        elif oi_dn:
+            if (
+                oi_clear_dn
+                and liq_ok
+                and o["sliq"] >= 2.0 * max(float(o["lliq"]), 1.0)
+            ):
+                tier = describe_liq_tier(float(o["sliq"]), float(o["vol"]))
+                if tier:
+                    buyers.append("空单被强平推升：" + tier)
+                    tags.append("short_squeeze")
+            if dr is not None and dr >= 0.5:
+                buyers.append(
+                    f"空头主动买回平仓（{_oi_strength_label(doi)}，"
+                    f"合约主动净买 {fmt_signed_money(o['delta'])}，{dr:+.1f}%）"
+                )
+                tags.append("short_covering")
+            elif dr is not None and dr <= 0.0:
+                notes.append(
+                    f"价涨仓降（{_oi_strength_label(doi)}）但合约主动净卖 "
+                    f"{fmt_signed_money(o['delta'])}（{dr:+.1f}%）："
+                    "多空同平+被动买盘承接，不能归因于空头主动买回"
+                )
+                tags.append("passive_bid_unwind")
+            else:
+                notes.append(
+                    f"价涨仓降（{_oi_strength_label(doi)}），"
+                    f"合约主动净买偏弱（{dr_val:+.1f}%）"
+                )
+                tags.append("mixed_unwind")
+            if oi_clear_dn and not liq_ok:
+                notes.append("本段缺爆仓数据，无法区分平仓里有多少是被强平")
+        elif dr is not None and dr >= 1.0:
+            doi_s = f"{doi:+.1f}%" if doi is not None else "—"
+            buyers.append(
+                f"持仓基本不变（{doi_s}），"
+                f"合约主动净买 {fmt_signed_money(o['delta'])}（{dr:+.1f}%）推动换手上涨"
+            )
+            tags.append("turnover_buy")
+
+        # Spot / external-led rise attribution
+        if dr is not None and dr < 0.5 and "short_covering" not in tags:
+            if spot_main and sdr is not None and sdr >= 2.0:
+                buyers.append(
+                    f"币安现货主动净买 {fmt_signed_money(sdelta)}"
+                    f"（占现货成交 {sdr:+.1f}%，现货占全部成交 {share:.0f}%）："
+                    "本段主要由币安现货推升"
+                )
+                tags.append("spot_led")
+            else:
+                if not has_spot_pair:
+                    why = "币安无现货交易对（未覆盖站外现货）"
+                elif share is not None:
+                    why = f"币安现货仅占成交 {share:.0f}%"
+                else:
+                    why = "币安现货数据不全"
+                notes.append(
+                    f"合约未见主动追买（{dr:+.1f}%），且{why}："
+                    "推力可能来自站外现货或被动买盘承接，数据无法再细分"
+                )
+                tags.append("external_or_passive_led")
+                questions.append("上涨但合约未见主动追买，且非币安现货主力，推力在哪？")
+        elif spot_main and sdr is not None and abs(sdr) >= 2.0:
+            target = buyers if sdelta > 0 else sellers
+            verb = "买" if sdelta > 0 else "卖"
+            target.append(
+                f"币安现货主动净{verb} {fmt_signed_money(sdelta)}"
+                f"（{sdr:+.1f}%，现货占成交 {share:.0f}%）"
+            )
+    else:
+        if oi_up and dr is not None and dr <= -1.0:
+            confirm = ""
+            if (o.get("fr1") is not None and o["fr1"] < 0) or (
+                o.get("bavg") is not None and o["bavg"] <= -15
+            ):
+                confirm = "（负费率/负基差印证空头主导）"
+            prefix = "新开空单主动打压" if oi_clear_up else "小幅加仓配合主动砸盘"
+            sellers.append(
+                f"{prefix}（{_oi_strength_label(doi)}，"
+                f"合约主动净卖 {fmt_signed_money(o['delta'])}，"
+                f"{dr:+.1f}%）{confirm}"
+            )
+            tags.append("short_attack")
+        elif oi_up and dr is not None and dr >= 1.0:
+            buyers.append(
+                f"下跌中合约主动净买 {fmt_signed_money(o['delta'])}（{dr:+.1f}%）"
+                f"且{_oi_strength_label(doi)}：有人逆势开多抄底，当前处于被套位置"
+            )
+            tags.append("dip_buyers_trapped")
+        elif oi_up:
+            notes.append(
+                f"多空同时加仓（{_oi_strength_label(doi)}），"
+                f"合约主动买卖基本相抵（{dr_val:+.1f}%）"
+            )
+            tags.append("two_way_build")
+        elif oi_dn:
+            if (
+                oi_clear_dn
+                and liq_ok
+                and o["lliq"] >= 2.0 * max(float(o["sliq"]), 1.0)
+            ):
+                tier = describe_liq_tier(float(o["lliq"]), float(o["vol"]))
+                if tier:
+                    sellers.append("多单被强平砸下：" + tier)
+                    tags.append("long_liquidation")
+            if dr is not None and dr <= -0.5:
+                confirm = ""
+                fr0, fr1, ih1 = o.get("fr0"), o.get("fr1"), o.get("ih1")
+                nu = neutral_funding_pct(ih1)
+                if (
+                    fr0 is not None
+                    and fr1 is not None
+                    and abs(fr1 - nu) < abs(fr0 - nu)
+                    and abs(fr1 - fr0) >= 0.005
+                ):
+                    confirm = "（费率向中性回落印证主动减仓）"
+                sellers.append(
+                    f"多头主动卖出离场（{_oi_strength_label(doi)}，"
+                    f"合约主动净卖 {fmt_signed_money(o['delta'])}，"
+                    f"{dr:+.1f}%）{confirm}"
+                )
+                tags.append("voluntary_unwind")
+            elif dr is not None and dr >= 0.0:
+                notes.append(
+                    f"价跌仓降（{_oi_strength_label(doi)}）但合约主动净买 "
+                    f"{fmt_signed_money(o['delta'])}（{dr:+.1f}%）："
+                    "多空同平，空头获利了结，卖压来自被动挂单"
+                )
+                tags.append("passive_ask_unwind")
+            else:
+                notes.append(
+                    f"价跌仓降（{_oi_strength_label(doi)}），"
+                    f"合约主动净卖偏弱（{dr_val:+.1f}%）"
+                )
+                tags.append("mixed_unwind")
+            if oi_clear_dn and not liq_ok:
+                notes.append("本段缺爆仓数据，无法区分平仓里有多少是被强平")
+        elif dr is not None and dr <= -1.0:
+            doi_s = f"{doi:+.1f}%" if doi is not None else "—"
+            sellers.append(
+                f"持仓基本不变（{doi_s}），"
+                f"合约主动净卖 {fmt_signed_money(o['delta'])}（{dr:+.1f}%）推动换手下跌"
+            )
+            tags.append("turnover_sell")
+
+        if spot_main and sdr is not None and abs(sdr) >= 2.0:
+            target = buyers if sdelta > 0 else sellers
+            verb = "买" if sdelta > 0 else "卖"
+            target.append(
+                f"币安现货主动净{verb} {fmt_signed_money(sdelta)}"
+                f"（{sdr:+.1f}%，现货占成交 {share:.0f}%）"
+            )
+
+    # 2) Distribution absorption (price flat/down while perp buys & OI holds)
+    if (
+        pct is not None
+        and pct <= 1.0
+        and dr is not None
+        and dr >= 1.0
+        and (doi is None or doi >= -1.0)
+        and "dip_buyers_trapped" not in tags
+    ):
+        sellers.append(
+            f"合约主动净买 {fmt_signed_money(o['delta'])}（{dr:+.1f}%）"
+            f"但价格仅 {pct:+.1f}%：卖方挂单在高位持续吸收买盘（派发吸收）"
+        )
+        tags.append("distribution_absorption")
+
+    # 3) Spot vs perp opposite direction
+    if (
+        spot_main
+        and sdr is not None
+        and abs(sdr) >= 5.0
+        and dr is not None
+        and abs(dr) >= 1.0
+        and (sdelta > 0) != (float(o["delta"]) > 0)
+    ):
+        notes.append(
+            f"币安现货与合约主动方向相反（现货 {fmt_signed_money(sdelta)}，"
+            f"合约 {fmt_signed_money(o['delta'])}）"
+        )
+        questions.append("币安现货与合约主动方向相反，是否存在跨市对冲或派发？")
+
+    # 4) Spot-perp premium dislocation (check intra-leg min/max, not just endpoint)
+    if spot_ok and o.get("prem_min") is not None and o.get("prem_max") is not None:
+        pmin, pmax = float(o["prem_min"]), float(o["prem_max"])
+        ext = pmin if abs(pmin) >= abs(pmax) else pmax
+        if abs(ext) >= 3.0:
+            side = "溢价" if ext > 0 else "折价"
+            notes.append(
+                f"合约相对币安现货{side}最深 {ext:+.1f}%"
+                f"（段初 {fmt_pct(o.get('prem0'))}，段末 {fmt_pct(o.get('prem1'))}）："
+                "套利受阻导致两市脱节"
+            )
+            questions.append("合约相对币安现货价差显著偏离且未被拉平，套利受阻原因？")
+
+    # 5) Mark-index basis (essential for NO_SPOT_PAIR coins & extreme dislocations)
+    if o.get("bmin") is not None and o.get("bmax") is not None:
+        bmin, bmax = float(o["bmin"]), float(o["bmax"])
+        if bmin <= -50.0 or bmax >= 50.0:
+            ext_b = bmin if abs(bmin) >= abs(bmax) else bmax
+            side_b = "折价" if ext_b < 0 else "溢价"
+            mean_s = f"{o['bavg']:+.0f}bp" if o.get("bavg") is not None else "—"
+            interp = (
+                "合约被卖得明显低于现货指数"
+                if ext_b < 0
+                else "合约买盘明显领先现货指数"
+            )
+            notes.append(
+                f"合约标记价相对指数价{side_b}最深 {ext_b:+.0f}bp"
+                f"（段均 {mean_s}）：{interp}"
+            )
+
+    # 6) 3 Ratios (accurate labels, strictly OI-conditioned to avoid oi_drop_overclaim)
+    a0, a1 = o.get("acc0"), o.get("acc1")
+    ta0, ta1 = o.get("tacc0"), o.get("tacc1")
+    tp0, tp1 = o.get("tpos0"), o.get("tpos1")
+    da, dta, dtp = pct_change(a0, a1), pct_change(ta0, ta1), pct_change(tp0, tp1)
+    rtxt = (
+        f"全市场账户多空比 {fmt_ratio(a0)}→{fmt_ratio(a1)}，"
+        f"大户账户多空比 {fmt_ratio(ta0)}→{fmt_ratio(ta1)}，"
+        f"大户持仓多空比 {fmt_ratio(tp0)}→{fmt_ratio(tp1)}"
+    )
+    if oi_up and da is not None and dta is not None:
+        qual = "" if oi_clear_up else "（持仓仅小幅增加）"
+        if da >= 3.0 and dta <= -3.0:
+            notes.append(
+                f"{rtxt}：全市场按户数偏多而大户按户数减多，"
+                f"新增多头更偏向非大户账户{qual}"
+            )
+        elif da <= -3.0 and dta >= 3.0:
+            notes.append(
+                f"{rtxt}：大户按户数加多而全市场按户数减多{qual}"
+            )
+        elif da >= 3.0 and dta >= 3.0:
+            notes.append(f"{rtxt}：大户与全市场按户数同步偏多{qual}")
+        elif da <= -3.0 and dta <= -3.0:
+            notes.append(f"{rtxt}：大户与全市场按户数同步偏空{qual}")
+        if dtp is not None and (
+            (dtp >= 5.0 and dta <= -3.0) or (dtp <= -5.0 and dta >= 3.0)
+        ):
+            notes.append(
+                "大户内部按持仓量与按户数反向：少数重仓大户与多数大户方向分歧"
+            )
+    elif oi_clear_dn and any(
+        abs(x) >= 3.0 for x in (da, dta, dtp) if x is not None
+    ):
+        notes.append(
+            f"{rtxt}：持仓下降中比值变化可能只是一侧平得更快，"
+            "不能判定为新多头进场"
+        )
+    elif any(abs(x) >= 5.0 for x in (da, dta, dtp) if x is not None):
+        notes.append(rtxt)
+
+    # 7) Funding (sign vs direction, interval switch, guarded cap/floor pin)
+    ft = describe_funding(o, cap_pct=cap_pct, floor_pct=floor_pct)
+    if ft:
+        notes.append(ft)
+
+    # 8) Average trade size (whale vs retail activity)
+    atsx = o.get("atsx")
+    if atsx is not None and (atsx >= 2.0 or atsx <= 0.5):
+        role = "大单主导" if atsx >= 2.0 else "碎单增多，参与者变散"
+        notes.append(
+            f"单笔均额 {fmt_money(o.get('ats'))}，为起涨前 7 天基线的 "
+            f"{atsx:.1f} 倍：{role}"
+        )
+
+    # 9) Orderbook (ONLY when book_ok > 0.8; median vs 6h pre-leg + top-10 + exhausted)
+    if float(o.get("book_ok") or 0.0) > 0.8:
+        base_ask, base_bid, n_base = book_baseline
+        if n_base >= 24:
+            if up and base_ask is not None and o.get("ask_med") is not None:
+                d_ask = pct_change(base_ask, float(o["ask_med"]))
+                if d_ask is not None and d_ask <= -30.0:
+                    notes.append(
+                        f"上方 10bp 卖盘中位 {fmt_money(o['ask_med'])}"
+                        f"（最低 {fmt_money(o.get('ask_min'))}），"
+                        f"比前 6 小时少 {abs(d_ask):.0f}%：卖单撤离使拉升阻力变轻"
+                    )
+            if (not up) and base_bid is not None and o.get("bid_med") is not None:
+                d_bid = pct_change(base_bid, float(o["bid_med"]))
+                if d_bid is not None and d_bid <= -30.0:
+                    notes.append(
+                        f"下方 10bp 买盘中位 {fmt_money(o['bid_med'])}"
+                        f"（最低 {fmt_money(o.get('bid_min'))}），"
+                        f"比前 6 小时少 {abs(d_bid):.0f}%：买盘撤离使砸盘更易击穿"
+                    )
+        ex_mins = int(o["ask_ex"] if up else o["bid_ex"])
+        if ex_mins >= 3:
+            side_ex = "上方卖盘" if up else "下方买盘"
+            spd_s = f"{o['spd_max']:.0f}bp" if o.get("spd_max") is not None else "—"
+            notes.append(
+                f"有 {ex_mins} 分钟{side_ex} 10bp 深度被吃光（最大点差 {spd_s}）"
+            )
+            tags.append("thin_book_spike")
+        obi10 = o.get("obi10")
+        if obi10 is not None and abs(obi10) >= 0.25:
+            t10_b = fmt_money(o.get("bid_t10_med"))
+            t10_a = fmt_money(o.get("ask_t10_med"))
+            bias = "买盘明显厚于卖盘" if obi10 > 0 else "卖盘明显厚于买盘"
+            notes.append(
+                f"盘口 10bp 失衡均值 {obi10:+.2f}（前 10 档买/卖中位 "
+                f"{t10_b}/{t10_a}）：{bias}"
+            )
+
+    # 10) Standout volume callout only (avoid 14x boilerplate; table has exact vx)
+    vx = o.get("vx")
+    if emit_volume_callout and vx is not None and (vx >= 10.0 or vx <= 0.5):
+        v_tag = "显著放量" if vx >= 10.0 else "明显缩量"
+        notes.append(f"每 5 分钟成交为起涨前 7 天中位的 {vx:.1f} 倍（{v_tag}）")
+
+    # Flat fallback ONLY when neither OI nor delta nor any directional rule fired
+    if (
+        not buyers
+        and not sellers
+        and not tags
+        and (doi is None or abs(doi) < OI_BORDERLINE_PCT)
+        and (dr is None or abs(dr) < 1.0)
+    ):
+        notes.insert(0, "主动买卖与持仓均无明显变化，本段以价格波动为主")
+
+    return buyers, sellers, notes, tags, questions
+
+
+def _name_leg(
+    o: Mapping[str, Any],
+    b_idx: int,
+    *,
+    peak_idx: int,
+    th_rise: float,
+    th_fall: float,
+) -> str:
+    pct = float(o.get("pct") or 0.0)
+    up = pct > 0.0
+    if b_idx == peak_idx:
+        return "冲顶" if up else "顶前回落"
+    if b_idx < peak_idx:
+        if up:
+            return "主升" if pct >= 2.0 * th_rise * 100.0 else "上涨"
+        return "回调"
+    if up:
+        return "反弹"
+    return "主跌" if pct <= -2.0 * th_fall * 100.0 else "下跌"
+
+
+# ---------------- Key 5m bars, Top check, Library rank ----------------
+
+
+def select_key_5m_bars(
+    cy_rows: Sequence[Mapping[str, Any]],
+    *,
+    base_vol_5m: float | None,
+    limit: int = 8,
+) -> list[dict[str, Any]]:
+    """Select top-N 5m bars by |close/open - 1| with book-safe one-line labels."""
+    enriched: list[dict[str, Any]] = []
+    prev_oi: float | None = None
+    for idx, r in enumerate(cy_rows):
+        o_px = float(r["open"])
+        c_px = float(r["close"])
+        ret = (c_px / o_px - 1.0) * 100.0 if o_px > 0 else 0.0
+        cur_oi = r["oi"]
+        doi5 = pct_change(prev_oi, cur_oi)
+        if cur_oi is not None:
+            prev_oi = float(cur_oi)
+        vol = float(r["volume_usd"] or 0.0)
+        vx = (vol / base_vol_5m) if base_vol_5m and base_vol_5m > 0 else None
+        d = r["delta_usd"]
+        up = ret >= 0.0
+        thin_book = False
+        dep_min: float | None = None
+        if r["book_ok"]:
+            dep_min = (
+                r["ask_depth_10bps_usd_min"] if up else r["bid_depth_10bps_usd_min"]
+            )
+            ex = int(r["ask_exhausted_minutes"] or 0) if up else int(
+                r["bid_exhausted_minutes"] or 0
+            )
+            thin_book = ex >= 1 or (
+                vx is not None and vx < 2.0 and dep_min is not None and dep_min < 5_000
+            )
+
+        if up:
+            if doi5 is not None and doi5 > 0.5 and d is not None and d > 0:
+                label = "追买开多"
+            elif doi5 is not None and doi5 < -0.5 and d is not None and d > 0:
+                label = "空头回补"
+            elif doi5 is not None and doi5 < -0.5:
+                label = "仓降无主动买：被动推高"
+            elif d is not None and d > 0:
+                label = "主动买入"
+            elif thin_book:
+                label = "上方薄盘口推升"
+            else:
+                label = "被动/外部推升"
+        else:
+            if doi5 is not None and doi5 > 0.5 and d is not None and d < 0:
+                label = "主动开空砸盘"
+            elif doi5 is not None and doi5 < -0.5 and d is not None and d < 0:
+                label = "多头离场"
+            elif doi5 is not None and doi5 < -0.5:
+                label = "仓降无主动卖：被动下跌"
+            elif d is not None and d < 0:
+                label = "主动卖出"
+            elif thin_book:
+                label = "下方薄盘口砸穿"
+            else:
+                label = "被动/外部砸盘"
+
+        if r["book_ok"] and vx is not None and vx < 2.0 and dep_min is not None:
+            label += f"；盘口薄（10bp 最低 {fmt_money(dep_min)}）"
+
+        enriched.append(
+            {
+                "idx": idx,
+                "time": r["time"],
+                "time_bj": fmt_bj(r["time"]),
+                "ret_pct": round(ret, 1),
+                "vol": vol,
+                "vx": _round_opt(vx, 1),
+                "delta": d,
+                "doi5_pct": _round_opt(doi5, 1),
+                "spot_ok": r["spot_ok"],
+                "spot_delta": r["spot_delta_usd"] if r["spot_ok"] else None,
+                "liq_ok": r["liq_ok"],
+                "lliq": r["long_liq_usd"] if r["liq_ok"] else None,
+                "sliq": r["short_liq_usd"] if r["liq_ok"] else None,
+                "label": label,
+            }
+        )
+
+    top_bars = sorted(enriched, key=lambda x: abs(x["ret_pct"]), reverse=True)[:limit]
+    top_bars.sort(key=lambda x: x["time"])
+    return top_bars
+
+
+def compute_top_check(
+    cy_rows: Sequence[Mapping[str, Any]],
+    pre7_rows: Sequence[Mapping[str, Any]],
+    all_rows: Sequence[Mapping[str, Any]],
+    *,
+    peak_idx: int,
+    total_cycle_vol: float,
+    base_vol_5m: float | None,
+    base_ats: float | None,
+    has_spot_pair: bool,
+    cap_pct: float | None,
+    floor_pct: float | None,
+) -> dict[str, Any]:
+    """Compute exact peak-anchored 2h volume ratio & separate ±3h evaluations."""
+    peak_row = cy_rows[peak_idx]
+    peak_t = peak_row["time"]
+    peak_hi = float(peak_row["high"])
+
+    # Exact 2h rolling volume strictly up to peak_bar.time (<= peak_t)
+    up_rows = cy_rows[: peak_idx + 1]
+    win_2h: list[tuple[datetime, float]] = []
+    left = 0
+    running_vol = 0.0
+    two_hours = timedelta(hours=2)
+    for r in up_rows:
+        running_vol += float(r["volume_usd"] or 0.0)
+        while up_rows[left]["time"] <= r["time"] - two_hours:
+            running_vol -= float(up_rows[left]["volume_usd"] or 0.0)
+            left += 1
+        win_2h.append((r["time"], running_vol))
+
+    if win_2h:
+        peak2h_t, peak2h_vol = max(win_2h, key=lambda x: x[1])
+        top2h_vol = win_2h[-1][1]
+        ratio = (top2h_vol / peak2h_vol) if peak2h_vol > 0 else None
+    else:
+        peak2h_t, peak2h_vol, top2h_vol, ratio = peak_t, 0.0, 0.0, None
+
+    # Separate before-3h and after-3h slices (never straddle peak directionally)
+    pre3_rows = [
+        r for r in cy_rows if (peak_t - timedelta(hours=3)) < r["time"] <= peak_t
+    ]
+    post3_rows = [
+        r for r in cy_rows if peak_t < r["time"] <= (peak_t + timedelta(hours=3))
+    ]
+
+    def _eval_side(
+        side_rows: Sequence[Mapping[str, Any]],
+        *,
+        is_before: bool,
+    ) -> dict[str, Any] | None:
+        if len(side_rows) < 2:
+            return None
+        first_t = side_rows[0]["time"]
+        prior = [r for r in all_rows if r["time"] < first_t]
+        s0 = prior[-1] if prior else side_rows[0]
+        p0 = float(s0["close"]) if is_before else peak_hi
+        p1 = peak_hi if is_before else float(side_rows[-1]["close"])
+        st = compute_leg_stats(
+            side_rows,
+            s0,
+            p0,
+            p1,
+            total_cycle_vol=total_cycle_vol,
+            base_vol_5m=base_vol_5m,
+            base_ats=base_ats,
+        )
+        bb = _book_baseline_6h(all_rows, st["t0"])
+        b, s, n_lines, tgs, qs = judge_leg(
+            st,
+            has_spot_pair=has_spot_pair,
+            cap_pct=cap_pct,
+            floor_pct=floor_pct,
+            book_baseline=bb,
+            emit_volume_callout=False,
+        )
+        return {**st, "B": b, "S": s, "N": n_lines, "tags": tgs, "Q": qs}
+
+    pre3 = _eval_side(pre3_rows, is_before=True)
+    post3 = _eval_side(post3_rows, is_before=False)
+
+    # Long crowding exhaustion (top funding > 0.02% + elevated acc_ls + ratio < 0.5)
+    top_1h = cy_rows[max(0, peak_idx - 12) : peak_idx + 1]
+    fr_top_vals = [
+        float(r["funding_pct"]) for r in top_1h if r["funding_pct"] is not None
+    ]
+    fr_top_max = max(fr_top_vals) if fr_top_vals else None
+    pre7_acc = [
+        float(r["account_ls_ratio"])
+        for r in pre7_rows
+        if r["account_ls_ratio"] is not None
+    ]
+    acc_pre_med = _median_opt(pre7_acc)
+    acc_top = peak_row.get("account_ls_ratio")
+    crowding_exhaustion = bool(
+        fr_top_max is not None
+        and fr_top_max > 0.02
+        and acc_pre_med is not None
+        and acc_top is not None
+        and float(acc_top) >= 1.1 * acc_pre_med
+        and ratio is not None
+        and ratio < 0.5
+    )
+
+    return {
+        "peak_time": peak_t,
+        "peak_time_bj": fmt_bj(peak_t),
+        "peak_price": peak_hi,
+        "peak_2h_vol": peak2h_vol,
+        "peak_2h_end_bj": fmt_bj(peak2h_t + FIVE_MINUTES),
+        "top_2h_vol": top2h_vol,
+        "ratio": _round_opt(ratio, 2),
+        "is_low_vol_high": bool(ratio is not None and ratio < 0.5),
+        "pre_3h": pre3,
+        "post_3h": post3,
+        "long_crowding_exhaustion": crowding_exhaustion,
+        "fr_top_max": _round_opt(fr_top_max, 4),
+        "acc_pre7_med": _round_opt(acc_pre_med, 2),
+        "acc_top": _round_opt(float(acc_top) if acc_top is not None else None, 2),
+    }
+
+
+def _midpoint_percentile(
+    value: float | None,
+    cohort_vals: Sequence[float],
+) -> float | None:
+    if value is None or not math.isfinite(value) or not cohort_vals:
+        return None
+    val_r = round(float(value), 4)
+    vals = [round(float(v), 4) for v in cohort_vals if math.isfinite(float(v))]
+    if not vals:
+        return None
+    less = sum(1 for v in vals if v < val_r)
+    eq = sum(1 for v in vals if v == val_r)
+    return round((less + 0.5 * eq) / len(vals) * 100.0, 1)
+
+
+def compute_library_percentiles(
+    cycle: Mapping[str, Any],
+    library_rows: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Compute tie-safe midpoint percentile ranks vs reviewed library cycles."""
+    metrics: dict[str, Any] = {}
+    for key, label in (
+        ("rise_pct", "涨幅"),
+        ("fall_pct", "跌幅"),
+        ("hours_up", "上涨用时"),
+        ("hours_down", "下跌用时"),
+    ):
+        cohort = [
+            float(r[key])
+            for r in library_rows
+            if _finite(r.get(key)) is not None
+        ]
+        val = _finite(cycle.get(key))
+        pct = _midpoint_percentile(val, cohort)
+        metrics[key] = {
+            "label": label,
+            "value": _round_opt(val, 2),
+            "cohort_n": len(cohort),
+            "percentile": pct,
+        }
+    return {"reviewed_count": len(library_rows), "metrics": metrics}
+
+
+# ---------------- Compact AI input builder (advisor §4) ----------------
+
+
+def _compact_leg_for_ai(leg_id: str, o: Mapping[str, Any]) -> dict[str, Any]:
+    raw: dict[str, Any] = {
+        "id": leg_id,
+        "name": o["name"],
+        "time": f"{fmt_bj(o['t0'])}–{fmt_bj(o['t1'])}",
+        "hours": _round_opt(o["hours"], 2),
+        "p0": fmt_price(o["p0"]),
+        "p1": fmt_price(o["p1"]),
+        "pct": _round_opt(o["pct"], 1),
+        "hi": fmt_price(o["hi"]),
+        "hi_t": fmt_bj(o["hi_t"]),
+        "lo": fmt_price(o["lo"]),
+        "lo_t": fmt_bj(o["lo_t"]),
+        "vol_m": _round_opt(o["vol"] / 1e6, 2),
+        "delta_m": _round_opt(o["delta"] / 1e6, 2),
+        "dr_pct": _round_opt(o["dr"], 1),
+        "vx": _round_opt(o["vx"], 1),
+        "doi_pct": _round_opt(o["doi"], 1),
+        "oi_min_m": (
+            _round_opt(o["oi_min"] / 1e6, 2) if o["oi_min"] is not None else None
+        ),
+        "oi_min_t": fmt_bj(o["oi_min_t"]) if o["oi_min_t"] is not None else None,
+        "oi_max_m": (
+            _round_opt(o["oi_max"] / 1e6, 2) if o["oi_max"] is not None else None
+        ),
+        "oi_max_t": fmt_bj(o["oi_max_t"]) if o["oi_max_t"] is not None else None,
+        "fr0": _round_opt(o["fr0"], 4),
+        "fr1": _round_opt(o["fr1"], 4),
+        "fr_min": _round_opt(o["fr_min"], 4),
+        "fr_max": _round_opt(o["fr_max"], 4),
+        "bavg": _round_opt(o["bavg"], 0),
+        "bmin": _round_opt(o["bmin"], 0),
+        "bmax": _round_opt(o["bmax"], 0),
+        "acc": [fmt_ratio(o["acc0"]), fmt_ratio(o["acc1"])]
+        if o["acc1"] is not None
+        else None,
+        "tacc": [fmt_ratio(o["tacc0"]), fmt_ratio(o["tacc1"])]
+        if o["tacc1"] is not None
+        else None,
+        "tpos": [fmt_ratio(o["tpos0"]), fmt_ratio(o["tpos1"])]
+        if o["tpos1"] is not None
+        else None,
+        "ats": _round_opt(o["ats"], 1),
+        "atsx": _round_opt(o["atsx"], 1),
+        "lliq_k": _round_opt(o["lliq"] / 1e3, 1) if o["liq_ok"] > 0.8 else None,
+        "sliq_k": _round_opt(o["sliq"] / 1e3, 1) if o["liq_ok"] > 0.8 else None,
+        "liq_max_k": (
+            _round_opt(o["liq_max_single"] / 1e3, 1)
+            if o["liq_ok"] > 0.8 and o["liq_max_single"] is not None
+            else None
+        ),
+        "liq_peak_t": (
+            fmt_bj(o["liq_peak_t"])
+            if o["liq_ok"] > 0.8 and o["liq_peak_t"] is not None
+            else None
+        ),
+        "svol_m": _round_opt(o["svol"] / 1e6, 2) if o["spot_ok"] > 0.8 else None,
+        "sdelta_m": _round_opt(o["sdelta"] / 1e6, 2) if o["spot_ok"] > 0.8 else None,
+        "spot_share_pct": _round_opt(o["share"], 1) if o["spot_ok"] > 0.8 else None,
+        "prem_min": _round_opt(o["prem_min"], 1) if o["spot_ok"] > 0.8 else None,
+        "prem_max": _round_opt(o["prem_max"], 1) if o["spot_ok"] > 0.8 else None,
+        "ask10_med_k": (
+            _round_opt(o["ask_med"] / 1e3, 1)
+            if o["book_ok"] > 0.8 and o["ask_med"] is not None
+            else None
+        ),
+        "bid10_med_k": (
+            _round_opt(o["bid_med"] / 1e3, 1)
+            if o["book_ok"] > 0.8 and o["bid_med"] is not None
+            else None
+        ),
+        "spd_max": _round_opt(o["spd_max"], 1) if o["book_ok"] > 0.8 else None,
+        "tags": list(o["tags"]),
+        "B": list(o["B"]),
+        "S": list(o["S"]),
+        "N": list(o["N"]),
+    }
+    return {k: v for k, v in raw.items() if v is not None and v != []}
+
+
+# ---------------- Main pure report generator ----------------
+
+
+def generate_program_report(
+    cycle: Mapping[str, Any],
+    raw_5m_rows: Sequence[Mapping[str, Any]],
+    *,
+    symbol_meta: Mapping[str, Any] | None = None,
+    library_rows: Sequence[Mapping[str, Any]] = (),
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Generate full Chinese 5m markdown report and compact AI input JSON.
+
+    Pure function (no DB or AI calls). Returns a dict with keys:
+    ``cycle_id``, ``symbol``, ``coin``, ``report_md``, ``ai_input``,
+    ``legs``, ``overview``, ``top_check``, ``data_gaps``, ``structural_events``,
+    ``library_comparison``, ``key_bars``, ``questions``.
+    """
+    rows = normalize_5m_rows(raw_5m_rows)
+    if not rows:
+        raise ValueError(f"No 5m rows available for cycle {cycle.get('id')}")
+
+    cid = int(cycle["id"])
+    symbol = str(cycle["symbol"])
+    coin = symbol.removesuffix("-USDT-SWAP")
+    start = _as_utc(cycle["start_at"])
+    end = _as_utc(cycle["end_at"]) if cycle.get("end_at") is not None else None
+    meta = symbol_meta or {}
+
+    pre7 = [r for r in rows if (start - timedelta(days=7)) <= r["time"] < start]
+    pre24 = [r for r in rows if (start - timedelta(hours=24)) <= r["time"] < start]
+    if end is not None:
+        cy_end_bound = end + timedelta(hours=1)
+        cy_rows = [r for r in rows if start <= r["time"] < cy_end_bound]
+        post_rows = [r for r in rows if r["time"] >= cy_end_bound]
+    else:
+        cy_rows = [r for r in rows if r["time"] >= start]
+        post_rows = []
+    if not cy_rows:
+        raise ValueError(f"No 5m rows inside cycle window for cycle {cid}")
+
+    has_spot_pair = any(r["spot_status"] in SPOT_PAIR_STATUSES for r in cy_rows)
+
+    pre7_vols = [float(r["volume_usd"]) for r in pre7 if r["volume_usd"] is not None]
+    base_vol_5m = _median_opt(pre7_vols)
+    pre7_trades = sum(int(r["trade_count"] or 0) for r in pre7)
+    base_ats = (sum(pre7_vols) / pre7_trades) if pre7_trades > 0 and pre7_vols else None
+
+    cap_raw = _finite(meta.get("funding_cap"))
+    floor_raw = _finite(meta.get("funding_floor"))
+    cap_pct = cap_raw * 100.0 if cap_raw is not None else 2.0
+    floor_pct = floor_raw * 100.0 if floor_raw is not None else -cap_pct
+    eff_cap, eff_flr, narrow_cap_clamp = _effective_cap_floor(cap_pct, floor_pct)
+
+    rise_raw = _finite(cycle.get("rise_pct")) or 0.0
+    rise_frac = rise_raw / 100.0 if rise_raw > 3.0 else rise_raw
+    fall_raw = _finite(cycle.get("fall_pct")) or 0.0
+    fall_frac = fall_raw / 100.0 if fall_raw > 3.0 else fall_raw
+
+    # 1) Segmentation
+    seg_info = segment_cycle_5m(cy_rows, rise_frac=rise_frac, fall_frac=fall_frac)
+    piv = seg_info["pivots"]
+    peak_idx = seg_info["peak_idx"]
+    th_r = seg_info["th_rise"]
+    th_f = seg_info["th_fall"]
+    mega_cuts = seg_info["mega_cuts"]
+    total_vol = sum(float(r["volume_usd"] or 0.0) for r in cy_rows)
+
+    def _state_at(idx: int) -> Mapping[str, Any]:
+        if idx >= 0:
+            return cy_rows[idx]
+        if pre24:
+            return pre24[-1]
+        if pre7:
+            return pre7[-1]
+        return cy_rows[0]
+
+    legs: list[dict[str, Any]] = []
+    for k in range(len(piv) - 1):
+        a, b = piv[k], piv[k + 1]
+        leg_bars = cy_rows[(0 if k == 0 else a + 1) : b + 1]
+        if not leg_bars:
+            continue
+        s0 = _state_at(a if k > 0 else -1)
+        p0 = _pivot_price(cy_rows, a, peak_idx=peak_idx, mega_cuts=mega_cuts)
+        p1 = _pivot_price(cy_rows, b, peak_idx=peak_idx, mega_cuts=mega_cuts)
+        st = compute_leg_stats(
+            leg_bars,
+            s0,
+            p0,
+            p1,
+            total_cycle_vol=total_vol,
+            base_vol_5m=base_vol_5m,
+            base_ats=base_ats,
+        )
+        st["id"] = f"L{len(legs) + 1}"
+        st["name"] = _name_leg(
+            st, b, peak_idx=peak_idx, th_rise=th_r, th_fall=th_f
+        )
+        bb = _book_baseline_6h(rows, st["t0"])
+        b_list, s_list, n_list, tgs, qs = judge_leg(
+            st,
+            has_spot_pair=has_spot_pair,
+            cap_pct=cap_pct,
+            floor_pct=floor_pct,
+            book_baseline=bb,
+            emit_volume_callout=True,
+        )
+        st["B"] = b_list
+        st["S"] = s_list
+        st["N"] = n_list
+        st["tags"] = tgs
+        st["Q"] = qs
+        legs.append(st)
+
+    # 2) Data gaps
+    liq_cy_ok = [r for r in cy_rows if r["liq_ok"]]
+    book_cy_ok = [r for r in cy_rows if r["book_ok"]]
+    spot_cy_ok = [r for r in cy_rows if r["spot_ok"]]
+    gap_notes: list[str] = []
+    if len(liq_cy_ok) < len(cy_rows):
+        if liq_cy_ok:
+            gap_notes.append(
+                f"爆仓从 {fmt_bj(liq_cy_ok[0]['time'])} 才有数据，之前段落不判断爆仓"
+            )
+        else:
+            gap_notes.append("本周期无爆仓数据")
+    if len(book_cy_ok) < len(cy_rows):
+        if book_cy_ok:
+            gap_notes.append(
+                f"盘口从 {fmt_bj(book_cy_ok[0]['time'])} 才有数据，之前段落不判断盘口"
+            )
+        else:
+            gap_notes.append("本周期无盘口深度数据")
+    if not has_spot_pair:
+        gap_notes.append("币安无现货交易对（未覆盖站外现货），现货不判断，主要看基差")
+    elif len(spot_cy_ok) < len(cy_rows):
+        if spot_cy_ok:
+            gap_notes.append(
+                f"币安现货覆盖 {len(spot_cy_ok)}/{len(cy_rows)} 根 5m"
+                f"（首次有效 {fmt_bj(spot_cy_ok[0]['time'])}；不含站外现货）"
+            )
+        else:
+            gap_notes.append("本周期币安现货无有效数据（不含站外现货）")
+
+    data_gaps = {
+        "has_liq": bool(liq_cy_ok),
+        "liq_first_bj": fmt_bj(liq_cy_ok[0]["time"]) if liq_cy_ok else None,
+        "has_book": bool(book_cy_ok),
+        "book_first_bj": fmt_bj(book_cy_ok[0]["time"]) if book_cy_ok else None,
+        "has_spot_pair": has_spot_pair,
+        "has_spot": bool(spot_cy_ok),
+        "notes": gap_notes,
+    }
+
+    # 3) Structural events
+    struct_events: list[str] = []
+    if meta.get("onboard_at") is not None:
+        onb = _as_utc(meta["onboard_at"])
+        age_days = (start - onb).total_seconds() / 86400.0
+        new_tag = "（新币，上线不足 7 天）" if age_days < 7.0 else ""
+        struct_events.append(
+            f"合约上线于 {fmt_bj(onb)}，起涨时已上线 {age_days:.0f} 天{new_tag}"
+        )
+
+    # Funding interval switches within [start - 7d, end]
+    window_end_t = cy_rows[-1]["time"]
+    prev_iv: int | None = None
+    for r in rows:
+        if r["time"] < start - timedelta(days=7) or r["time"] > window_end_t:
+            continue
+        cur_iv = r.get("funding_interval_hours")
+        if cur_iv is not None:
+            if prev_iv is not None and cur_iv != prev_iv:
+                struct_events.append(
+                    f"{fmt_bj(r['time'])} 资金费结算周期由 {prev_iv}h 变为 {cur_iv}h"
+                )
+            prev_iv = cur_iv
+
+    # Real extreme cap/floor pins (never flagging neutral 0.005% on post-clamped coins)
+    pin_hi_thr = max(CAP_PIN_MIN_ABS_PCT, 0.9 * eff_cap)
+    pin_lo_thr = min(-CAP_PIN_MIN_ABS_PCT, 0.9 * eff_flr)
+    pinned = [
+        r
+        for r in cy_rows
+        if r["funding_pct"] is not None
+        and (r["funding_pct"] >= pin_hi_thr or r["funding_pct"] <= pin_lo_thr)
+    ]
+    if pinned:
+        ext_pin = max(pinned, key=lambda r: abs(float(r["funding_pct"])))
+        struct_events.append(
+            f"资金费有 {len(pinned)} 根 5m 贴近极端上下限（参考 ±{fmt_cap(eff_cap)}，"
+            f"首次 {fmt_bj(pinned[0]['time'])}，"
+            f"最极端 {fmt_fr(ext_pin['funding_pct'])}）"
+        )
+    if narrow_cap_clamp:
+        struct_events.append(
+            f"当前合约资金费上下限被收窄至 ±{fmt_cap(abs(cap_pct))}"
+        )
+
+    # 4) Overview (start -> peak, peak -> end)
+    peak_row = cy_rows[peak_idx]
+    up_slice = cy_rows[: peak_idx + 1]
+    dn_slice = cy_rows[peak_idx + 1 :]
+    ou = compute_leg_stats(
+        up_slice,
+        _state_at(-1),
+        float(cy_rows[0]["open"]),
+        float(peak_row["high"]),
+        total_cycle_vol=total_vol,
+        base_vol_5m=base_vol_5m,
+        base_ats=base_ats,
+    )
+    od = (
+        compute_leg_stats(
+            dn_slice,
+            peak_row,
+            float(peak_row["high"]),
+            float(cy_rows[-1]["close"]),
+            total_cycle_vol=total_vol,
+            base_vol_5m=base_vol_5m,
+            base_ats=base_ats,
+        )
+        if dn_slice
+        else None
+    )
+
+    # 5) Library comparison
+    lib_comp = compute_library_percentiles(cycle, library_rows)
+
+    # 6) Pre-start 24h (compared to 7d baseline, never self-referential)
+    pre24_summary: dict[str, Any] | None = None
+    if len(pre24) > 2:
+        prior_to_24 = [r for r in pre7 if r["time"] < pre24[0]["time"]]
+        if prior_to_24:
+            pre24_s0 = prior_to_24[-1]
+            pre24_bars = pre24
+        else:
+            pre24_s0 = pre24[0]
+            pre24_bars = pre24[1:]
+        st_pre = compute_leg_stats(
+            pre24_bars,
+            pre24_s0,
+            float(pre24[0]["open"]),
+            float(pre24[-1]["close"]),
+            total_cycle_vol=total_vol,
+            base_vol_5m=base_vol_5m,
+            base_ats=base_ats,
+        )
+        bb_pre = _book_baseline_6h(rows, st_pre["t0"])
+        b_p, s_p, n_p, t_p, q_p = judge_leg(
+            st_pre,
+            has_spot_pair=has_spot_pair,
+            cap_pct=cap_pct,
+            floor_pct=floor_pct,
+            book_baseline=bb_pre,
+            emit_volume_callout=True,
+        )
+        pre24_summary = {**st_pre, "B": b_p, "S": s_p, "N": n_p, "tags": t_p, "Q": q_p}
+
+    # 7) Key 5m bars & Top check
+    key_bars = select_key_5m_bars(cy_rows, base_vol_5m=base_vol_5m, limit=8)
+    top_check = compute_top_check(
+        cy_rows,
+        pre7,
+        rows,
+        peak_idx=peak_idx,
+        total_cycle_vol=total_vol,
+        base_vol_5m=base_vol_5m,
+        base_ats=base_ats,
+        has_spot_pair=has_spot_pair,
+        cap_pct=cap_pct,
+        floor_pct=floor_pct,
+    )
+
+    # 8) Post-cycle (end -> latest)
+    post_summary: dict[str, Any] | None = None
+    if len(post_rows) >= 2:
+        post_s0 = cy_rows[-1]
+        post_summary = compute_leg_stats(
+            post_rows,
+            post_s0,
+            float(post_s0["close"]),
+            float(post_rows[-1]["close"]),
+            total_cycle_vol=total_vol,
+            base_vol_5m=base_vol_5m,
+            base_ats=base_ats,
+        )
+
+    # 9) Questions for AI (deduplicated)
+    questions: list[str] = []
+    for leg in legs:
+        for q in leg["Q"]:
+            entry = f"{leg['id']}：{q}"
+            if entry not in questions:
+                questions.append(entry)
+        if leg["hours"] > 24.0:
+            entry = (
+                f"{leg['id']}：长段 {leg['hours']:.1f} 小时，段内是否藏着转折？"
+                f"（持仓最高 {fmt_bj(leg['oi_max_t'])}、最低 {fmt_bj(leg['oi_min_t'])}，"
+                f"资金费 {fmt_fr(leg['fr_min'])}~{fmt_fr(leg['fr_max'])}）"
+            )
+            if entry not in questions:
+                questions.append(entry)
+
+    # 10) Render Chinese Markdown report (Beijing time, signal-only, zero boilerplate)
+    lines: list[str] = []
+    add = lines.append
+    add(f"# {coin} 周期 {cid} · 程序版报告（5 分钟数据）")
+    add(
+        "时间为北京时间。数字全部由程序从币安 5 分钟特征算出；"
+        "持仓量按币的个数计；爆仓是交易所限频推送，仅代表下限。"
+        "规则无法判定的疑点列在文末「交给 AI 的疑点」。"
+    )
+    add("")
+    add("## 数据缺口")
+    if gap_notes:
+        for g in gap_notes:
+            add(f"- {g}")
+    else:
+        add("- 本周期全数据家族完整（不含站外现货与新闻）。")
+
+    add("\n## 固定事件")
+    if struct_events:
+        for ev in struct_events:
+            add(f"- {ev}")
+    else:
+        add("- 无显著结构事件。")
+
+    add("\n## 一句话")
+    ov_parts = [
+        f"{fmt_bj(start)} 从 {fmt_price(ou['p0'])} 起涨，"
+        f"{fmt_bj(peak_row['time'])} 摸到最高 {fmt_price(ou['p1'])}"
+        f"（{fmt_pct(ou['pct'])}，用时 {ou['hours']:.1f} 小时）；"
+        f"上涨期间持仓 {fmt_pct(ou['doi'])}，"
+        f"合约主动净买 {fmt_signed_money(ou['delta'])}"
+        f"（占成交 {fmt_pct(ou['dr'])}）"
+    ]
+    if ou["spot_ok"] > 0.8 and ou["share"] is not None:
+        ov_parts.append(
+            f"，币安现货主动净买 {fmt_signed_money(ou['sdelta'])}"
+            f"（现货占成交 {ou['share']:.0f}%）"
+        )
+    if od is not None:
+        ov_parts.append(
+            f"。见顶后到 {fmt_bj(od['t1'])} 收在 {fmt_price(od['p1'])}"
+            f"（距最高 {fmt_pct(od['pct'])}，最低 {fmt_price(od['lo'])} 在 "
+            f"{fmt_bj(od['lo_t'])}），持仓 {fmt_pct(od['doi'])}，"
+            f"合约主动净买 {fmt_signed_money(od['delta'])}"
+        )
+        if od["spot_ok"] > 0.8 and od["share"] is not None:
+            ov_parts.append(
+                f"，币安现货主动净买 {fmt_signed_money(od['sdelta'])}"
+                f"（现货占成交 {od['share']:.0f}%）"
+            )
+    add("".join(ov_parts) + "。")
+
+    add("\n## 和特征库比")
+    lc_bits = [
+        f"{m['label']}高于特征库 {m['percentile']:.0f}% 的已审核周期"
+        for m in lib_comp["metrics"].values()
+        if m["percentile"] is not None
+    ]
+    if lc_bits:
+        add(
+            f"和特征库 {lib_comp['reviewed_count']} 个已审核周期比："
+            + "，".join(lc_bits)
+            + "。"
+        )
+    else:
+        add(f"特征库样本 {lib_comp['reviewed_count']} 个，暂无可比指标。")
+
+    add("\n## 起涨前 24 小时")
+    if pre24_summary is not None:
+        p24 = pre24_summary
+        spot_bit = (
+            f"，币安现货主动净买 {fmt_signed_money(p24['sdelta'])}"
+            if p24["spot_ok"] > 0.8
+            else ""
+        )
+        add(
+            f"{fmt_bj(p24['t0'])}–{fmt_bj(p24['t1'])}："
+            f"价格 {fmt_price(p24['p0'])}→{fmt_price(p24['p1'])}"
+            f"（{fmt_pct(p24['pct'])}），"
+            f"持仓 {fmt_pct(p24['doi'])}（最高在 {fmt_bj(p24['oi_max_t'])}），"
+            f"成交 {fmt_money(p24['vol'])}，"
+            f"合约主动净买 {fmt_signed_money(p24['delta'])}，"
+            f"资金费 {fmt_fr(p24['fr1'])}{spot_bit}。"
+        )
+        for line in [*p24["B"], *p24["S"], *p24["N"]]:
+            add(f"- {line}")
+    else:
+        add("- 起涨前 24 小时 5 分钟数据不足。")
+
+    add(
+        f"\n## 逐段走势（顶点固定为分界；上涨段按 {th_r * 100:.1f}%、"
+        f"下跌段按 {th_f * 100:.1f}% 反向波动切段，半开区间无重复计数）"
+    )
+    add(
+        "| 段 | 时间 | 价格 | 持仓（币） | 成交（倍数）/ 合约净买 | "
+        "现货净买（占比） | 资金费 | 基差均值 |"
+    )
+    add("|---|---|---|---|---|---|---|---|")
+    for leg in legs:
+        vx_s = f"（{leg['vx']:.1f}x）" if leg["vx"] is not None else ""
+        spot_cell = (
+            f"{fmt_signed_money(leg['sdelta'])}（{leg['share']:.0f}%）"
+            if leg["spot_ok"] > 0.8 and leg["share"] is not None
+            else "—"
+        )
+        bavg_s = f"{leg['bavg']:+.0f}bp" if leg["bavg"] is not None else "—"
+        add(
+            f"| {leg['id']} {leg['name']} "
+            f"| {fmt_bj(leg['t0'])}–{fmt_bj(leg['t1'])}（{leg['hours']:.1f}h） "
+            f"| {fmt_price(leg['p0'])}→{fmt_price(leg['p1'])}"
+            f"（{fmt_pct(leg['pct'])}） "
+            f"| {fmt_pct(leg['doi'])} "
+            f"| {fmt_money(leg['vol'])}{vx_s} / "
+            f"{fmt_signed_money(leg['delta'])}（{fmt_pct(leg['dr'])}） "
+            f"| {spot_cell} "
+            f"| {fmt_fr(leg['fr0'])}→{fmt_fr(leg['fr1'])} "
+            f"| {bavg_s} |"
+        )
+
+    add("\n## 每一段谁在买谁在卖")
+    for leg in legs:
+        oi_ext = ""
+        if leg["oi_max"] is not None and leg["oi_min"] is not None:
+            oi_ext = (
+                f"；段内持仓最高 {fmt_money(leg['oi_max'])} 币"
+                f"（{fmt_bj(leg['oi_max_t'])}）、"
+                f"最低 {fmt_money(leg['oi_min'])} 币（{fmt_bj(leg['oi_min_t'])}）"
+            )
+        add(
+            f"\n**{leg['id']} {leg['name']}** "
+            f"{fmt_bj(leg['t0'])}–{fmt_bj(leg['t1'])}，"
+            f"{fmt_price(leg['p0'])}→{fmt_price(leg['p1'])}"
+            f"（{fmt_pct(leg['pct'])}）{oi_ext}"
+        )
+        if leg["B"]:
+            add("- 买方：" + "；".join(leg["B"]))
+        if leg["S"]:
+            add("- 卖方：" + "；".join(leg["S"]))
+        for n_line in leg["N"]:
+            add(f"- {n_line}")
+        if leg["liq_ok"] > 0.8 and (leg["lliq"] + leg["sliq"]) > 0:
+            add(
+                f"- 爆仓记录：多单 {fmt_money(leg['lliq'])}、"
+                f"空单 {fmt_money(leg['sliq'])}，"
+                f"单笔最大 {fmt_money(leg['liq_max_single'])}（下限）"
+            )
+
+    add("\n## 关键 5 分钟")
+    add("| 时间 | 涨跌 | 成交（倍数） | 合约净买 | 持仓 | 现货净买 | 爆仓 多/空 | 判断 |")
+    add("|---|---|---|---|---|---|---|---|")
+    for kb in key_bars:
+        vx_s = f"（{kb['vx']:.0f}x）" if kb["vx"] is not None else ""
+        sp_s = fmt_signed_money(kb["spot_delta"]) if kb["spot_ok"] else "—"
+        lq_s = (
+            f"{fmt_money(kb['lliq'])}/{fmt_money(kb['sliq'])}"
+            if kb["liq_ok"]
+            else "未采集"
+        )
+        add(
+            f"| {kb['time_bj']} | {fmt_pct(kb['ret_pct'])} "
+            f"| {fmt_money(kb['vol'])}{vx_s} "
+            f"| {fmt_signed_money(kb['delta'])} "
+            f"| {fmt_pct(kb['doi5_pct'])} | {sp_s} | {lq_s} | {kb['label']} |"
+        )
+
+    add("\n## 见顶前后")
+    ratio = top_check["ratio"]
+    ratio_s = f"{ratio:.2f}" if ratio is not None else "—"
+    low_vol_s = (
+        "，属于缩量新高。"
+        if top_check["is_low_vol_high"]
+        else "，不算缩量新高（比值 ≥ 0.5）。"
+    )
+    add(
+        f"上涨期间 2 小时成交额最高 {fmt_money(top_check['peak_2h_vol'])}"
+        f"（截至 {top_check['peak_2h_end_bj']}），"
+        f"见顶前 2 小时（锚定顶点 {top_check['peak_time_bj']}）"
+        f"成交 {fmt_money(top_check['top_2h_vol'])}，比值 {ratio_s}{low_vol_s}"
+    )
+    for label, side_obj in (
+        ("见顶前 3 小时", top_check["pre_3h"]),
+        ("见顶后 3 小时", top_check["post_3h"]),
+    ):
+        if side_obj is None:
+            continue
+        add(
+            f"\n{label}（{fmt_bj(side_obj['t0'])}–{fmt_bj(side_obj['t1'])}）："
+            f"{fmt_price(side_obj['p0'])}→{fmt_price(side_obj['p1'])}"
+            f"（{fmt_pct(side_obj['pct'])}），持仓 {fmt_pct(side_obj['doi'])}，"
+            f"合约主动净买 {fmt_signed_money(side_obj['delta'])}"
+            f"（{fmt_pct(side_obj['dr'])}），"
+            f"资金费最高 {fmt_fr(side_obj['fr_max'])}，"
+            f"全市场账户多空比 {fmt_ratio(side_obj['acc1'])}，"
+            f"大户持仓比 {fmt_ratio(side_obj['tpos1'])}"
+        )
+        for line in [*side_obj["B"], *side_obj["S"], *side_obj["N"]]:
+            add(f"- {line}")
+    if top_check["long_crowding_exhaustion"]:
+        add(
+            f"- 多头拥挤衰竭：顶前 1 小时资金费最高 {fmt_fr(top_check['fr_top_max'])}，"
+            f"全市场账户多空比 {fmt_ratio(top_check['acc_top'])} 高于起涨前 7 天中位 "
+            f"{fmt_ratio(top_check['acc_pre7_med'])} 的 1.1 倍，且缩量新高"
+        )
+
+    add("\n## 周期结束后到现在")
+    if post_summary is not None:
+        ps = post_summary
+        vs_start = pct_change(float(cy_rows[0]["open"]), ps["p1"])
+        vs_peak = pct_change(float(peak_row["high"]), ps["p1"])
+        bavg_p = f"{ps['bavg']:+.0f}bp" if ps["bavg"] is not None else "—"
+        prem_bit = (
+            f"，合约相对币安现货 {fmt_pct(ps['prem1'])}"
+            if ps["spot_ok"] > 0.8 and ps["prem1"] is not None
+            else ""
+        )
+        add(
+            f"{fmt_bj(ps['t0'])}–{fmt_bj(ps['t1'])}："
+            f"价格 {fmt_price(ps['p0'])}→{fmt_price(ps['p1'])}"
+            f"（{fmt_pct(ps['pct'])}；比起涨 {fmt_pct(vs_start)}，"
+            f"比顶点 {fmt_pct(vs_peak)}），"
+            f"持仓 {fmt_pct(ps['doi'])}，"
+            f"合约主动净买 {fmt_signed_money(ps['delta'])}，"
+            f"资金费 {fmt_fr(ps['fr1'])}，"
+            f"全市场账户多空比 {fmt_ratio(ps['acc1'])}，"
+            f"大户账户多空比 {fmt_ratio(ps['tacc1'])}，"
+            f"大户持仓比 {fmt_ratio(ps['tpos1'])}，"
+            f"基差均值 {bavg_p}{prem_bit}。"
+        )
+    elif end is None:
+        add("- 周期仍在进行中。")
+    else:
+        add("- 周期结束后暂无新增 5 分钟数据。")
+
+    add("\n## 交给 AI 的疑点")
+    if questions:
+        for q in questions:
+            add(f"- {q}")
+    else:
+        add("- 无")
+
+    report_md = "\n".join(lines) + "\n"
+
+    # 11) Compact AI input (~2-3k tokens, no redundant copy of report_md)
+    def _compact_side(side_obj: Mapping[str, Any] | None) -> dict[str, Any] | None:
+        if side_obj is None:
+            return None
+        return {
+            "time": f"{fmt_bj(side_obj['t0'])}–{fmt_bj(side_obj['t1'])}",
+            "pct": _round_opt(side_obj["pct"], 1),
+            "doi_pct": _round_opt(side_obj["doi"], 1),
+            "delta_m": _round_opt(side_obj["delta"] / 1e6, 2),
+            "dr_pct": _round_opt(side_obj["dr"], 1),
+            "fr_max": _round_opt(side_obj["fr_max"], 4),
+            "tags": list(side_obj["tags"]),
+        }
+
+    ai_input: dict[str, Any] = {
+        "cycle_id": cid,
+        "symbol": symbol,
+        "coin": coin,
+        "window_bj": (
+            f"{fmt_bj(cy_rows[0]['time'])}–{fmt_bj(cy_rows[-1]['time'] + FIVE_MINUTES)}"
+        ),
+        "data_gaps": gap_notes,
+        "structural_events": struct_events,
+        "overview": {
+            "rise": {
+                "time": f"{fmt_bj(start)}–{fmt_bj(peak_row['time'])}",
+                "p0": fmt_price(ou["p0"]),
+                "p1": fmt_price(ou["p1"]),
+                "pct": _round_opt(ou["pct"], 1),
+                "hours": _round_opt(ou["hours"], 1),
+                "doi_pct": _round_opt(ou["doi"], 1),
+                "vol_m": _round_opt(ou["vol"] / 1e6, 2),
+                "delta_m": _round_opt(ou["delta"] / 1e6, 2),
+                "dr_pct": _round_opt(ou["dr"], 1),
+                "spot_delta_m": (
+                    _round_opt(ou["sdelta"] / 1e6, 2) if ou["spot_ok"] > 0.8 else None
+                ),
+                "spot_share_pct": (
+                    _round_opt(ou["share"], 1) if ou["spot_ok"] > 0.8 else None
+                ),
+            },
+            "fall": (
+                {
+                    "time": f"{fmt_bj(peak_row['time'])}–{fmt_bj(od['t1'])}",
+                    "p0": fmt_price(od["p0"]),
+                    "p1": fmt_price(od["p1"]),
+                    "pct": _round_opt(od["pct"], 1),
+                    "lo": fmt_price(od["lo"]),
+                    "lo_t": fmt_bj(od["lo_t"]),
+                    "doi_pct": _round_opt(od["doi"], 1),
+                    "vol_m": _round_opt(od["vol"] / 1e6, 2),
+                    "delta_m": _round_opt(od["delta"] / 1e6, 2),
+                    "dr_pct": _round_opt(od["dr"], 1),
+                    "spot_delta_m": (
+                        _round_opt(od["sdelta"] / 1e6, 2)
+                        if od["spot_ok"] > 0.8
+                        else None
+                    ),
+                }
+                if od is not None
+                else None
+            ),
+        },
+        "library_comparison": lib_comp,
+        "legs": [_compact_leg_for_ai(leg["id"], leg) for leg in legs],
+        "key_bars": [
+            {
+                "t": kb["time_bj"],
+                "ret": kb["ret_pct"],
+                "vol_m": _round_opt(kb["vol"] / 1e6, 2),
+                "vx": kb["vx"],
+                "delta_k": _round_opt(kb["delta"] / 1e3, 1)
+                if kb["delta"] is not None
+                else None,
+                "doi5": kb["doi5_pct"],
+                "label": kb["label"],
+            }
+            for kb in key_bars
+        ],
+        "top_check": {
+            "peak_t": top_check["peak_time_bj"],
+            "peak_2h_m": _round_opt(top_check["peak_2h_vol"] / 1e6, 2),
+            "peak_2h_end": top_check["peak_2h_end_bj"],
+            "top_2h_m": _round_opt(top_check["top_2h_vol"] / 1e6, 2),
+            "ratio": top_check["ratio"],
+            "is_low_vol_high": top_check["is_low_vol_high"],
+            "long_crowding_exhaustion": top_check["long_crowding_exhaustion"],
+            "pre_3h": _compact_side(top_check["pre_3h"]),
+            "post_3h": _compact_side(top_check["post_3h"]),
+        },
+        "post_cycle": (
+            {
+                "time": f"{fmt_bj(post_summary['t0'])}–{fmt_bj(post_summary['t1'])}",
+                "p1": fmt_price(post_summary["p1"]),
+                "pct": _round_opt(post_summary["pct"], 1),
+                "doi_pct": _round_opt(post_summary["doi"], 1),
+                "delta_m": _round_opt(post_summary["delta"] / 1e6, 2),
+                "fr1": _round_opt(post_summary["fr1"], 4),
+            }
+            if post_summary is not None
+            else None
+        ),
+        "questions": questions,
+    }
+
+    return {
+        "cycle_id": cid,
+        "symbol": symbol,
+        "coin": coin,
+        "report_md": report_md,
+        "ai_input": ai_input,
+        "legs": legs,
+        "overview": {"rise": ou, "fall": od},
+        "top_check": top_check,
+        "data_gaps": data_gaps,
+        "structural_events": struct_events,
+        "library_comparison": lib_comp,
+        "key_bars": key_bars,
+        "questions": questions,
+    }
+
+
+# ---------------- Deterministic code_lint (advisor §4) ----------------
+
+_TS_RE = re.compile(
+    r"\b\d{2}-\d{2}\s+\d{2}:\d{2}\b"
+    r"|\b\d{2}-\d{2}\b"
+    r"|\b\d{1,2}:\d{2}\b"
+)
+_STRUCTURAL_RE = re.compile(
+    r"\bL\d+\b"
+    r"|第\s*\d+\s*(?:段|根|次|小时|天)"
+    r"|\b(?:(?:5|10|25)\s*bps?|1h|2h|3h|4h|6h|8h|12h|24h|7d)\b"
+    r"|前?\s*10\s*档"
+    r"|(?:5\s*分钟|2\s*小时|3\s*小时|6\s*小时|24\s*小时|7\s*天)"
+    r"|0\.005%|0\.01%|0\.5|1%|1\.1\s*倍",
+    re.IGNORECASE,
+)
+_NUM_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_])([+-]?\d+(?:\.\d+)?)"
+    r"\s*(%|万|亿|k|K|m|M|x|倍|bp|bps)?(?![A-Za-z0-9_])"
+)
+
+
+def _extract_report_numbers(
+    report_md: str,
+    ai_input: Mapping[str, Any] | None,
+) -> list[float]:
+    nums: set[float] = set()
+
+    def _add(v: float) -> None:
+        if math.isfinite(v):
+            nums.add(v)
+            nums.add(abs(v))
+
+    cleaned = _TS_RE.sub(" ", report_md)
+    for m in _NUM_TOKEN_RE.finditer(cleaned):
+        raw_s, unit = m.group(1), (m.group(2) or "").lower()
+        try:
+            v = float(raw_s)
+        except ValueError:
+            continue
+        _add(v)
+        if unit == "m":
+            _add(v * 1000.0)
+            _add(v * 100.0)  # 万
+        elif unit == "k":
+            _add(v / 1000.0)
+            _add(v / 10.0)  # 万
+
+    def _walk(obj: Any) -> None:
+        if isinstance(obj, bool) or obj is None:
+            return
+        if isinstance(obj, (int, float)):
+            _add(float(obj))
+            return
+        if isinstance(obj, Mapping):
+            for k, v in obj.items():
+                if k in ("cycle_id",):
+                    continue
+                _walk(v)
+        elif isinstance(obj, (list, tuple)):
+            for item in obj:
+                _walk(item)
+
+    if ai_input is not None:
+        _walk(ai_input)
+    return sorted(nums)
+
+
+def _num_matches_allowed(
+    val: float,
+    raw_s: str,
+    unit: str,
+    allowed: Sequence[float],
+) -> bool:
+    decimals = len(raw_s.split(".", 1)[1]) if "." in raw_s else 0
+    abs_tol = 0.55 * (10.0 ** (-decimals))
+    cands = [val, abs(val)]
+    u = unit.lower()
+    if u == "万":
+        cands.extend([val * 10.0, val / 100.0])
+    elif u == "亿":
+        cands.append(val * 100.0)
+    elif u == "k":
+        cands.extend([val / 10.0, val / 1000.0])
+    elif u == "m":
+        cands.extend([val * 1000.0, val * 100.0])
+
+    for cand in cands:
+        tol = max(abs_tol, abs(cand) * 0.015)
+        for ref in allowed:
+            if abs(ref - cand) <= tol:
+                return True
+    return False
+
+
+def code_lint(
+    report: Mapping[str, Any] | str,
+    ai_output: Any,
+    *,
+    max_synthesis_chars: int = MAX_SYNTHESIS_CHARS,
+) -> list[dict[str, str]]:
+    """Zero-token deterministic verifier for AI synthesis/tags (doc 91 §4)."""
+    faults: list[dict[str, str]] = []
+    if not isinstance(ai_output, Mapping):
+        return [
+            {
+                "category": "schema",
+                "location": "ai_output",
+                "detail": "AI 输出必须是 JSON 对象",
+            }
+        ]
+
+    if isinstance(report, str):
+        report_md = report
+        ai_input: Mapping[str, Any] | None = None
+        overview: Mapping[str, Any] = {}
+        top_check: Mapping[str, Any] = {}
+        legs: Sequence[Mapping[str, Any]] = ()
+    else:
+        report_md = str(report.get("report_md") or "")
+        ai_input = report.get("ai_input")
+        overview = report.get("overview") or {}
+        top_check = report.get("top_check") or {}
+        legs = report.get("legs") or ()
+
+    # 1) Required top-level fields & schema
+    for field in ("audit_flags", "synthesis", "hypotheses", "tags"):
+        if field not in ai_output:
+            faults.append(
+                {
+                    "category": "schema",
+                    "location": field,
+                    "detail": f"缺少必填字段 {field}",
+                }
+            )
+    if faults:
+        return faults
+
+    synthesis = ai_output.get("synthesis")
+    if not isinstance(synthesis, str) or not synthesis.strip():
+        faults.append(
+            {
+                "category": "schema",
+                "location": "synthesis",
+                "detail": "synthesis（综合判断）不能为空",
+            }
+        )
+    elif len(synthesis.strip()) > max_synthesis_chars:
+        faults.append(
+            {
+                "category": "length",
+                "location": "synthesis",
+                "detail": (
+                    f"synthesis 长度 {len(synthesis.strip())} 超过上限 "
+                    f"{max_synthesis_chars} 字"
+                ),
+            }
+        )
+
+    hypotheses = ai_output.get("hypotheses")
+    if not isinstance(hypotheses, list) or any(
+        not isinstance(h, str) or not h.strip() for h in hypotheses
+    ):
+        faults.append(
+            {
+                "category": "schema",
+                "location": "hypotheses",
+                "detail": "hypotheses 必须是非空字符串数组",
+            }
+        )
+    elif len(hypotheses) > 3:
+        faults.append(
+            {
+                "category": "schema",
+                "location": "hypotheses",
+                "detail": f"hypotheses 最多 3 条（实际 {len(hypotheses)} 条）",
+            }
+        )
+
+    audit_flags = ai_output.get("audit_flags")
+    if not isinstance(audit_flags, list):
+        faults.append(
+            {
+                "category": "schema",
+                "location": "audit_flags",
+                "detail": "audit_flags 必须是数组",
+            }
+        )
+    else:
+        for idx, flag in enumerate(audit_flags):
+            if not isinstance(flag, Mapping):
+                faults.append(
+                    {
+                        "category": "schema",
+                        "location": f"audit_flags[{idx}]",
+                        "detail": "audit_flags 项必须是对象",
+                    }
+                )
+                continue
+            itype = flag.get("issue_type")
+            if itype not in AUDIT_ISSUE_TYPES:
+                faults.append(
+                    {
+                        "category": "schema",
+                        "location": f"audit_flags[{idx}].issue_type",
+                        "detail": f"无效 issue_type {itype!r}",
+                    }
+                )
+            for req_k in ("leg_id", "reason"):
+                val = flag.get(req_k)
+                if not isinstance(val, str) or not val.strip():
+                    faults.append(
+                        {
+                            "category": "schema",
+                            "location": f"audit_flags[{idx}].{req_k}",
+                            "detail": f"{req_k} 不能为空",
+                        }
+                    )
+
+    # 2) Verbatim timestamp + number verification + banned phrases
+    allowed_nums = _extract_report_numbers(report_md, ai_input)
+    text_items: list[tuple[str, str]] = []
+    if isinstance(synthesis, str) and synthesis.strip():
+        text_items.append(("synthesis", synthesis))
+    if isinstance(hypotheses, list):
+        for idx, h in enumerate(hypotheses):
+            if isinstance(h, str) and h.strip():
+                text_items.append((f"hypotheses[{idx}]", h))
+
+    for loc, txt in text_items:
+        for phrase, cat in BANNED_PHRASES:
+            if phrase in txt:
+                faults.append(
+                    {
+                        "category": cat,
+                        "location": loc,
+                        "detail": f"包含禁用表述「{phrase}」",
+                    }
+                )
+        # Check "缩量新高" consistency with top_check.ratio
+        ratio = top_check.get("ratio")
+        if ratio is not None and float(ratio) >= 0.5 and "缩量新高" in txt:
+            if "不算缩量新高" not in txt and "非缩量新高" not in txt and "不是缩量新高" not in txt:
+                faults.append(
+                    {
+                        "category": "volume_contradiction",
+                        "location": loc,
+                        "detail": f"2h 成交比值 {ratio:.2f} >= 0.5，不得写「缩量新高」",
+                    }
+                )
+        # Every timestamp cited by AI must appear verbatim in report_md
+        for m_ts in _TS_RE.finditer(txt):
+            ts_tok = m_ts.group(0)
+            if ts_tok not in report_md:
+                faults.append(
+                    {
+                        "category": "timestamp_mismatch",
+                        "location": loc,
+                        "detail": f"时间「{ts_tok}」未出现在程序版报告中",
+                    }
+                )
+        # Every number cited by AI must match a number in program report / ai_input
+        cleaned = _TS_RE.sub(" ", txt)
+        cleaned = _STRUCTURAL_RE.sub(" ", cleaned)
+        bad_nums: list[str] = []
+        for m_num in _NUM_TOKEN_RE.finditer(cleaned):
+            raw_s, unit = m_num.group(1), m_num.group(2) or ""
+            try:
+                val = float(raw_s)
+            except ValueError:
+                continue
+            if not _num_matches_allowed(val, raw_s, unit, allowed_nums):
+                bad_nums.append(f"{raw_s}{unit}")
+        if bad_nums:
+            faults.append(
+                {
+                    "category": "number_mismatch",
+                    "location": loc,
+                    "detail": (
+                        "以下数字未出现在程序版报告中：" + ", ".join(bad_nums[:6])
+                    ),
+                }
+            )
+
+    if isinstance(audit_flags, list):
+        for idx, flag in enumerate(audit_flags):
+            if isinstance(flag, Mapping) and isinstance(flag.get("reason"), str):
+                for phrase, cat in BANNED_PHRASES:
+                    if phrase in flag["reason"]:
+                        faults.append(
+                            {
+                                "category": cat,
+                                "location": f"audit_flags[{idx}].reason",
+                                "detail": f"包含禁用表述「{phrase}」",
+                            }
+                        )
+
+    # 3) Tag vocabulary + deterministic data rules
+    tags = ai_output.get("tags")
+    if not isinstance(tags, Mapping):
+        faults.append(
+            {"category": "schema", "location": "tags", "detail": "tags 必须是对象"}
+        )
+        return faults
+
+    for key, vocab in (
+        ("rise_driver", RISE_DRIVER_TAGS),
+        ("top_signal", TOP_SIGNAL_TAGS),
+        ("fall_driver", FALL_DRIVER_TAGS),
+    ):
+        vals = tags.get(key)
+        if not isinstance(vals, list):
+            faults.append(
+                {
+                    "category": "schema",
+                    "location": f"tags.{key}",
+                    "detail": f"{key} 必须是数组",
+                }
+            )
+            continue
+        if len(vals) > 2:
+            faults.append(
+                {
+                    "category": "tags_mismatch",
+                    "location": f"tags.{key}",
+                    "detail": f"{key} 最多选 2 个标签（实际 {len(vals)} 个）",
+                }
+            )
+        for t in vals:
+            if t not in vocab:
+                faults.append(
+                    {
+                        "category": "tags_mismatch",
+                        "location": f"tags.{key}",
+                        "detail": f"无效标签 {t!r}",
+                    }
+                )
+    cp = tags.get("crowd_pattern")
+    if cp not in CROWD_PATTERN_TAGS:
+        faults.append(
+            {
+                "category": "tags_mismatch",
+                "location": "tags.crowd_pattern",
+                "detail": f"无效 crowd_pattern 标签 {cp!r}",
+            }
+        )
+
+    # Hard tag rules against structured program report metrics
+    rise_ov = overview.get("rise") if isinstance(overview, Mapping) else None
+    fall_ov = overview.get("fall") if isinstance(overview, Mapping) else None
+    rise_tags = tags.get("rise_driver") or []
+    top_tags = tags.get("top_signal") or []
+    fall_tags = tags.get("fall_driver") or []
+
+    if isinstance(rise_ov, Mapping):
+        rise_delta = _finite(rise_ov.get("delta"))
+        rise_vol = float(rise_ov.get("vol") or 0.0)
+        rise_has_liq = float(rise_ov.get("liq_ok") or 0.0) > 0.0
+        rise_has_book = float(rise_ov.get("book_ok") or 0.0) > 0.0
+        rise_sliq_pct = (
+            float(rise_ov.get("sliq") or 0.0) / rise_vol * 100.0
+            if rise_has_liq and rise_vol > 0
+            else 0.0
+        )
+
+        if (
+            "active_chase_buy" in rise_tags
+            and rise_delta is not None
+            and rise_delta <= 0
+        ):
+            faults.append(
+                {
+                    "category": "tags_mismatch",
+                    "location": "tags.rise_driver",
+                    "detail": (
+                        f"上涨期合约主动净买 {fmt_signed_money(rise_delta)} <= 0，"
+                        "禁止选用 active_chase_buy"
+                    ),
+                }
+            )
+        for sq_tag in ("short_squeeze", "hybrid_buy_squeeze"):
+            if sq_tag not in rise_tags:
+                continue
+            if not rise_has_liq:
+                faults.append(
+                    {
+                        "category": "tags_mismatch",
+                        "location": "tags.rise_driver",
+                        "detail": f"上涨期无爆仓数据，禁止选用 {sq_tag}",
+                    }
+                )
+            elif sq_tag == "short_squeeze" and rise_sliq_pct < LIQ_SHOCK_PCT:
+                faults.append(
+                    {
+                        "category": "tags_mismatch",
+                        "location": "tags.rise_driver",
+                        "detail": (
+                            f"上涨期空爆占成交 {rise_sliq_pct:.2f}% < 1%，"
+                            "禁止选用 short_squeeze"
+                        ),
+                    }
+                )
+        if "thin_book_spike" in rise_tags and not rise_has_book:
+            faults.append(
+                {
+                    "category": "tags_mismatch",
+                    "location": "tags.rise_driver",
+                    "detail": "上涨期无盘口深度数据，禁止选用 thin_book_spike",
+                }
+            )
+
+        if "short_capitulation" in top_tags:
+            pre3 = top_check.get("pre_3h") if isinstance(top_check, Mapping) else None
+            pre3_liq = isinstance(pre3, Mapping) and float(pre3.get("liq_ok") or 0) > 0
+            pre3_pct = (
+                float(pre3["sliq"]) / float(pre3["vol"]) * 100.0
+                if pre3_liq and float(pre3.get("vol") or 0) > 0
+                else 0.0
+            )
+            if not (rise_has_liq or pre3_liq):
+                faults.append(
+                    {
+                        "category": "tags_mismatch",
+                        "location": "tags.top_signal",
+                        "detail": "见顶段无爆仓数据，禁止选用 short_capitulation",
+                    }
+                )
+            elif max(rise_sliq_pct, pre3_pct) < LIQ_SHOCK_PCT:
+                faults.append(
+                    {
+                        "category": "tags_mismatch",
+                        "location": "tags.top_signal",
+                        "detail": (
+                            f"见顶段空爆占成交 {max(rise_sliq_pct, pre3_pct):.2f}% "
+                            "< 1%，禁止选用 short_capitulation"
+                        ),
+                    }
+                )
+
+        if "long_crowding_exhaustion" in top_tags:
+            fr_candidates = [
+                float(x)
+                for x in (
+                    rise_ov.get("fr_max"),
+                    top_check.get("fr_top_max")
+                    if isinstance(top_check, Mapping)
+                    else None,
+                    *(leg.get("fr_max") for leg in legs),
+                )
+                if x is not None and math.isfinite(float(x))
+            ]
+            max_fr = max(fr_candidates) if fr_candidates else None
+            nu_ref = neutral_funding_pct(rise_ov.get("ih1"))
+            if max_fr is None or round(max_fr, 4) <= round(nu_ref, 4):
+                faults.append(
+                    {
+                        "category": "tags_mismatch",
+                        "location": "tags.top_signal",
+                        "detail": (
+                            f"最高资金费率 {fmt_fr(max_fr)} 未超过中性值 "
+                            f"{fmt_fr(nu_ref)}，禁止选用 long_crowding_exhaustion"
+                        ),
+                    }
+                )
+
+    if isinstance(fall_ov, Mapping):
+        fall_vol = float(fall_ov.get("vol") or 0.0)
+        fall_has_liq = float(fall_ov.get("liq_ok") or 0.0) > 0.0
+        fall_lliq_pct = (
+            float(fall_ov.get("lliq") or 0.0) / fall_vol * 100.0
+            if fall_has_liq and fall_vol > 0
+            else 0.0
+        )
+        for fl_tag in ("long_liq_cascade", "squeeze_bounce_bleed"):
+            if fl_tag not in fall_tags:
+                continue
+            if not fall_has_liq:
+                faults.append(
+                    {
+                        "category": "tags_mismatch",
+                        "location": "tags.fall_driver",
+                        "detail": f"下跌期无爆仓数据，禁止选用 {fl_tag}",
+                    }
+                )
+            elif fl_tag == "long_liq_cascade" and fall_lliq_pct < LIQ_SHOCK_PCT:
+                faults.append(
+                    {
+                        "category": "tags_mismatch",
+                        "location": "tags.fall_driver",
+                        "detail": (
+                            f"下跌期多爆占成交 {fall_lliq_pct:.2f}% < 1%，"
+                            "禁止选用 long_liq_cascade"
+                        ),
+                    }
+                )
+
+    return faults
+
+
+# ---------------- Read-only DB loader & CLI ----------------
+
+
+async def _fetch_readonly(
+    conn: Any,
+    sql: str,
+    *args: Any,
+) -> list[dict[str, Any]]:
+    async with conn.transaction(readonly=True):
+        await conn.execute(QUERY_STATEMENT_TIMEOUT_SQL)
+        rows = await conn.fetch(sql, *args)
+    return [dict(r) for r in rows]
+
+
+async def _fetchrow_readonly(
+    conn: Any,
+    sql: str,
+    *args: Any,
+) -> dict[str, Any] | None:
+    async with conn.transaction(readonly=True):
+        await conn.execute(QUERY_STATEMENT_TIMEOUT_SQL)
+        row = await conn.fetchrow(sql, *args)
+    return dict(row) if row is not None else None
+
+
+async def build_program_report_from_db(
+    conn: Any,
+    cycle_id: int,
+    *,
+    now: datetime | None = None,
+    library_rows: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Read-only DB loader + pure 5m program report builder for one cycle."""
+    as_of = _as_utc(now) if now is not None else datetime.now(UTC)
+    cycle = await _fetchrow_readonly(conn, CYCLE_BY_ID_SQL, int(cycle_id))
+    if cycle is None:
+        raise ValueError(f"Cycle {cycle_id} not found in bn.library_cycles")
+
+    symbol = str(cycle["symbol"])
+    start_at = _as_utc(cycle["start_at"])
+    win_start = start_at - timedelta(days=7)
+
+    f5_rows = await _fetch_readonly(
+        conn, FEATURES_5M_WINDOW_SQL, symbol, win_start, as_of
+    )
+    meta = await _fetchrow_readonly(conn, SYMBOL_META_SQL, symbol)
+    cohort = (
+        list(library_rows)
+        if library_rows is not None
+        else await _fetch_readonly(conn, LIBRARY_COHORT_SQL)
+    )
+    return generate_program_report(
+        cycle,
+        f5_rows,
+        symbol_meta=meta,
+        library_rows=cohort,
+        now=as_of,
+    )
+
+
+def write_program_report_files(
+    result: Mapping[str, Any],
+    out_dir: Path | str,
+) -> tuple[Path, Path]:
+    """Write report_<id>.md and ai_input_<id>.json into out_dir."""
+    out_path = Path(out_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+    cid = int(result["cycle_id"])
+    md_path = out_path / f"report_{cid}.md"
+    json_path = out_path / f"ai_input_{cid}.json"
+    md_path.write_text(str(result["report_md"]), encoding="utf-8")
+    json_path.write_text(
+        json.dumps(result["ai_input"], ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return md_path, json_path
+
+
+def parse_cycle_id_args(raw_ids: Sequence[str]) -> list[int]:
+    ids: list[int] = []
+    for token in raw_ids:
+        for part in str(token).split(","):
+            s = part.strip()
+            if s:
+                ids.append(int(s))
+    return ids
+
+
+def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python -m backend.library.cycle_program_report",
+        description=(
+            "Read-only 5m program-written cycle report sample generator "
+            "(no AI calls, no DB writes)."
+        ),
+    )
+    parser.add_argument(
+        "--cycle-ids",
+        nargs="+",
+        required=True,
+        help="Cycle IDs to render (space- or comma-separated, e.g. 525 516 515)",
+    )
+    parser.add_argument(
+        "--out-dir",
+        default="/tmp/program_reports",
+        help="Output directory for report_<id>.md and ai_input_<id>.json",
+    )
+    parser.add_argument(
+        "--dsn",
+        default=None,
+        help="Optional Postgres DSN (defaults to DATABASE_URL or app settings)",
+    )
+    return parser.parse_args(argv)
+
+
+async def main(argv: Sequence[str] | None = None) -> int:
+    args = arguments(argv)
+    cycle_ids = parse_cycle_id_args(args.cycle_ids)
+    dsn = args.dsn or os.environ.get("DATABASE_URL") or get_settings().database_url
+    conn = await asyncpg.connect(
+        dsn,
+        server_settings={
+            "application_name": "cycle_program_report",
+            "search_path": "bn,public",
+            "default_transaction_read_only": "on",
+        },
+    )
+    try:
+        cohort = await _fetch_readonly(conn, LIBRARY_COHORT_SQL)
+        for cid in cycle_ids:
+            res = await build_program_report_from_db(conn, cid, library_rows=cohort)
+            md_path, json_path = write_program_report_files(res, args.out_dir)
+            print(
+                json.dumps(
+                    {
+                        "cycle_id": cid,
+                        "symbol": res["symbol"],
+                        "legs": len(res["legs"]),
+                        "questions": len(res["questions"]),
+                        "report_md": str(md_path),
+                        "report_md_bytes": md_path.stat().st_size,
+                        "ai_input_json": str(json_path),
+                        "ai_input_bytes": json_path.stat().st_size,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+    finally:
+        await conn.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))
