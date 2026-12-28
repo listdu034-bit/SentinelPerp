@@ -935,8 +935,9 @@ def compute_leg_stats(
     liq_peak_pair = (
         max(
             lq_rows,
-            key=lambda r: float(r["long_liq_usd"] or 0.0)
-            + float(r["short_liq_usd"] or 0.0),
+            key=lambda r: (
+                float(r["long_liq_usd"] or 0.0) + float(r["short_liq_usd"] or 0.0)
+            ),
         )
         if lq_rows and (lliq + sliq) > 0
         else None
@@ -1002,17 +1003,11 @@ def compute_leg_stats(
     # Spot (exact enum: spot_status == 'VALID'; share from summed volumes)
     sp_rows = [r for r in bars if r["spot_ok"]]
     spot_ok_frac = len(sp_rows) / n if n > 0 else 0.0
-    svol = (
-        sum(float(r["spot_volume_usd"] or 0.0) for r in sp_rows) if sp_rows else 0.0
-    )
+    svol = sum(float(r["spot_volume_usd"] or 0.0) for r in sp_rows) if sp_rows else 0.0
     sbuy = (
-        sum(float(r["spot_taker_buy_usd"] or 0.0) for r in sp_rows)
-        if sp_rows
-        else 0.0
+        sum(float(r["spot_taker_buy_usd"] or 0.0) for r in sp_rows) if sp_rows else 0.0
     )
-    sdelta = (
-        sum(float(r["spot_delta_usd"] or 0.0) for r in sp_rows) if sp_rows else 0.0
-    )
+    sdelta = sum(float(r["spot_delta_usd"] or 0.0) for r in sp_rows) if sp_rows else 0.0
     sdr = (sdelta / svol * 100.0) if svol > 0 else None
     sp_perp_vol = sum(float(r["volume_usd"] or 0.0) for r in sp_rows)
     share_pct = (
@@ -1135,8 +1130,8 @@ def describe_liq_tier(liq_usd: float, vol_usd: float) -> str | None:
         )
     if share_pct >= LIQ_PARTICIPATION_PCT:
         return (
-            f"有明显单边强平参与（记录到 {fmt_money(liq_usd)}，占成交 {share_pct:.2f}%；"
-            "下限，未达 1% 纯逼空/连环强平门槛）"
+            f"有明显单边强平参与（记录到 {fmt_money(liq_usd)}，"
+            f"占成交 {share_pct:.2f}%；下限，未达 1% 纯逼空/连环强平门槛）"
         )
     return None
 
@@ -1147,11 +1142,7 @@ def _effective_cap_floor(
 ) -> tuple[float, float, bool]:
     """Resolve effective cap/floor % for pin detection; detect narrow post-clamps."""
     raw_cap = abs(cap_pct) if cap_pct is not None and cap_pct > 0 else 2.0
-    raw_flr = (
-        -abs(floor_pct)
-        if floor_pct is not None and floor_pct < 0
-        else -raw_cap
-    )
+    raw_flr = -abs(floor_pct) if floor_pct is not None and floor_pct < 0 else -raw_cap
     narrow_clamp = raw_cap <= CAP_PIN_MIN_ABS_PCT
     if narrow_clamp:
         return FALLBACK_EXTREME_CAP_PCT, -FALLBACK_EXTREME_CAP_PCT, True
@@ -1286,11 +1277,7 @@ def judge_leg(
             )
             tags.append("two_way_build")
         elif oi_dn:
-            if (
-                oi_clear_dn
-                and liq_ok
-                and o["sliq"] >= 2.0 * max(float(o["lliq"]), 1.0)
-            ):
+            if oi_clear_dn and liq_ok and o["sliq"] >= 2.0 * max(float(o["lliq"]), 1.0):
                 tier = describe_liq_tier(float(o["sliq"]), float(o["vol"]))
                 if tier:
                     buyers.append("空单被强平推升：" + tier)
@@ -1380,11 +1367,7 @@ def judge_leg(
             )
             tags.append("two_way_build")
         elif oi_dn:
-            if (
-                oi_clear_dn
-                and liq_ok
-                and o["lliq"] >= 2.0 * max(float(o["sliq"]), 1.0)
-            ):
+            if oi_clear_dn and liq_ok and o["lliq"] >= 2.0 * max(float(o["sliq"]), 1.0):
                 tier = describe_liq_tier(float(o["lliq"]), float(o["vol"]))
                 if tier:
                     sellers.append("多单被强平砸下：" + tier)
@@ -1515,9 +1498,7 @@ def judge_leg(
                 f"新增多头更偏向非大户账户{qual}"
             )
         elif da <= -3.0 and dta >= 3.0:
-            notes.append(
-                f"{rtxt}：大户按户数加多而全市场按户数减多{qual}"
-            )
+            notes.append(f"{rtxt}：大户按户数加多而全市场按户数减多{qual}")
         elif da >= 3.0 and dta >= 3.0:
             notes.append(f"{rtxt}：大户与全市场按户数同步偏多{qual}")
         elif da <= -3.0 and dta <= -3.0:
@@ -1525,15 +1506,10 @@ def judge_leg(
         if dtp is not None and (
             (dtp >= 5.0 and dta <= -3.0) or (dtp <= -5.0 and dta >= 3.0)
         ):
-            notes.append(
-                "大户内部按持仓量与按户数反向：少数重仓大户与多数大户方向分歧"
-            )
-    elif oi_clear_dn and any(
-        abs(x) >= 3.0 for x in (da, dta, dtp) if x is not None
-    ):
+            notes.append("大户内部按持仓量与按户数反向：少数重仓大户与多数大户方向分歧")
+    elif oi_clear_dn and any(abs(x) >= 3.0 for x in (da, dta, dtp) if x is not None):
         notes.append(
-            f"{rtxt}：持仓下降中比值变化可能只是一侧平得更快，"
-            "不能判定为新多头进场"
+            f"{rtxt}：持仓下降中比值变化可能只是一侧平得更快，不能判定为新多头进场"
         )
     elif any(abs(x) >= 5.0 for x in (da, dta, dtp) if x is not None):
         notes.append(rtxt)
@@ -1660,8 +1636,10 @@ def select_key_5m_bars(
             dep_min = (
                 r["ask_depth_10bps_usd_min"] if up else r["bid_depth_10bps_usd_min"]
             )
-            ex = int(r["ask_exhausted_minutes"] or 0) if up else int(
-                r["bid_exhausted_minutes"] or 0
+            ex = (
+                int(r["ask_exhausted_minutes"] or 0)
+                if up
+                else int(r["bid_exhausted_minutes"] or 0)
             )
             thin_book = ex >= 1 or (
                 vx is not None and vx < 2.0 and dep_min is not None and dep_min < 5_000
@@ -1871,9 +1849,7 @@ def compute_library_percentiles(
         ("hours_down", "下跌用时"),
     ):
         cohort = [
-            float(r[key])
-            for r in library_rows
-            if _finite(r.get(key)) is not None
+            float(r[key]) for r in library_rows if _finite(r.get(key)) is not None
         ]
         val = _finite(cycle.get(key))
         pct = _midpoint_percentile(val, cohort)
@@ -2065,9 +2041,7 @@ def generate_program_report(
             base_ats=base_ats,
         )
         st["id"] = f"L{len(legs) + 1}"
-        st["name"] = _name_leg(
-            st, b, peak_idx=peak_idx, th_rise=th_r, th_fall=th_f
-        )
+        st["name"] = _name_leg(st, b, peak_idx=peak_idx, th_rise=th_r, th_fall=th_f)
         bb = _book_baseline_6h(rows, st["t0"])
         b_list, s_list, n_list, tgs, qs = judge_leg(
             st,
@@ -2165,9 +2139,7 @@ def generate_program_report(
             f"最极端 {fmt_fr(ext_pin['funding_pct'])}）"
         )
     if narrow_cap_clamp:
-        struct_events.append(
-            f"当前合约资金费上下限被收窄至 ±{fmt_cap(abs(cap_pct))}"
-        )
+        struct_events.append(f"当前合约资金费上下限被收窄至 ±{fmt_cap(abs(cap_pct))}")
 
     # 4) Overview (start -> peak, peak -> end)
     peak_row = cy_rows[peak_idx]
@@ -2266,9 +2238,11 @@ def generate_program_report(
             if entry not in questions:
                 questions.append(entry)
         if leg["hours"] > 24.0:
+            oi_hi_bj = fmt_bj(leg["oi_max_t"])
+            oi_lo_bj = fmt_bj(leg["oi_min_t"])
             entry = (
                 f"{leg['id']}：长段 {leg['hours']:.1f} 小时，段内是否藏着转折？"
-                f"（持仓最高 {fmt_bj(leg['oi_max_t'])}、最低 {fmt_bj(leg['oi_min_t'])}，"
+                f"（持仓最高 {oi_hi_bj}、最低 {oi_lo_bj}，"
                 f"资金费 {fmt_fr(leg['fr_min'])}~{fmt_fr(leg['fr_max'])}）"
             )
             if entry not in questions:
@@ -2422,7 +2396,8 @@ def generate_program_report(
             )
 
     add("\n## 关键 5 分钟")
-    add("| 时间 | 涨跌 | 成交（倍数） | 合约净买 | 持仓 | 现货净买 | 爆仓 多/空 | 判断 |")
+    kb_hdr = "| 时间 | 涨跌 | 成交（倍数） | 合约净买 | "
+    add(kb_hdr + "持仓 | 现货净买 | 爆仓 多/空 | 判断 |")
     add("|---|---|---|---|---|---|---|---|")
     for kb in key_bars:
         vx_s = f"（{kb['vx']:.0f}x）" if kb["vx"] is not None else ""
@@ -2880,7 +2855,11 @@ def code_lint(
         # Check "缩量新高" consistency with top_check.ratio
         ratio = top_check.get("ratio")
         if ratio is not None and float(ratio) >= 0.5 and "缩量新高" in txt:
-            if "不算缩量新高" not in txt and "非缩量新高" not in txt and "不是缩量新高" not in txt:
+            if (
+                "不算缩量新高" not in txt
+                and "非缩量新高" not in txt
+                and "不是缩量新高" not in txt
+            ):
                 faults.append(
                     {
                         "category": "volume_contradiction",

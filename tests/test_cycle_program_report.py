@@ -966,10 +966,8 @@ def test_code_lint_numbers_timestamps_banned_words_and_tag_rules():
     assert any(f["category"] == "number_mismatch" for f in f_bad)
 
     # Case 3: banned words, length > 250, and false "缩量新高" when ratio >= 0.5
-    bad_words = {
-        **valid_ai,
-        "synthesis": "资金费到达最低档，小账户追涨，后面还会被逼空，属于缩量新高。" + "测" * 240,
-    }
+    bad_prefix = "资金费到达最低档，小账户追涨，后面还会被逼空，属于缩量新高。"
+    bad_words = {**valid_ai, "synthesis": bad_prefix + "测" * 240}
     f_bw = cpr.code_lint(res, bad_words)
     cats = {f["category"] for f in f_bw}
     assert {
