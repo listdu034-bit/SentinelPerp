@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 import numpy as np
 
+from backend.binance.features import SPOT_EXTRA_COLUMNS
 from backend.binance.kline_archive import (
     _TOKEN,
     ARCHIVE_START,
@@ -550,6 +551,7 @@ def build_archive_day_rows(
                 **feat.model_dump(),
                 "data_source": "archive",
                 "funding_interval_hours": iv,
+                **{c: None for c in SPOT_EXTRA_COLUMNS},
             }
         )
     return out
