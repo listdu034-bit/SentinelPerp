@@ -277,11 +277,11 @@ class BurstTokenBucket:
             self._last_refill = now
         else:
             elapsed = max(0.0, now - self._last_refill)
-            self._tokens = min(
-                self.capacity, self._tokens + elapsed * self.refill_rate
-            )
+            self._tokens = min(self.capacity, self._tokens + elapsed * self.refill_rate)
             self._last_refill = now
         self._tokens -= need
+        if -1e-9 < self._tokens < 0.0:
+            self._tokens = 0.0
         if self._tokens < 0.0:
             wait_s = (-self._tokens) / self.refill_rate
             try:
