@@ -504,3 +504,174 @@ async def test_find_catchup_minutes_prunes_old_archive_chunks_and_filters_final(
             for tbl in ("bn.market_features_1m", "public.bn_kline_1m"):
                 await conn.execute(f"DELETE FROM {tbl} WHERE symbol = $1", sym)
         await pool.close()
+
+
+async def test_1m_spot_live_pass1_pass2_multiplier_delisted_and_audit(monkeypatch):
+    """Real DB: 1m spot VALID/1000X/NO_SPOT_PAIR/PENDING->VALID/MISSING & audit."""
+    dsn = os.environ["TEST_DATABASE_URL"]
+    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=4)
+    # Anchor to a fixed minute >= 2026-12-28 12:00 UTC and inside 7d retention
+    now_base = max(
+        datetime.now(timezone.utc).replace(second=0, microsecond=0),
+        datetime(2026, 12, 28, 12, 10, tzinfo=timezone.utc),
+    )
+    live_start = now_base - timedelta(minutes=2)
+    m_pre = now_base - timedelta(minutes=3)
+    m_live = now_base - timedelta(minutes=1)
+    monkeypatch.setenv("BINANCE_SPOT_FEATURES_1M_LIVE_START", live_start.isoformat())
+
+    s_mult = _sym("SP1000")
+    s_late = _sym("SPLATE")
+    s_miss = _sym("SPMISS")
+    s_del = _sym("SPDEL")
+    s_none = _sym("SPNONE")
+    syms = [s_mult, s_late, s_miss, s_del, s_none]
+
+    try:
+        async with pool.acquire() as conn:
+            for sym in syms:
+                await conn.execute(
+                    "INSERT INTO public.bn_symbols ("
+                    "symbol, binance_symbol, display_name, status, exchange_status, "
+                    "onboard_at, first_seen_at, last_seen_at, funding_interval_hours, "
+                    "ratio_tier, tier_since, updated_at"
+                    ") VALUES ($1,$2,$3,'active','TRADING',$4,$4,$4,8,'fast',$4,$4)",
+                    sym,
+                    sym.replace("-USDT-SWAP", "USDT"),
+                    sym,
+                    m_live - timedelta(days=30),
+                )
+                for m in (m_pre, m_live):
+                    await conn.execute(
+                        "INSERT INTO public.bn_kline_1m ("
+                        "time, symbol, open, high, low, close, volume, quote_volume, "
+                        "trade_count, taker_buy_volume, taker_buy_quote_volume, "
+                        "source, receipt_timestamp"
+                        ") VALUES ($1,$2,100,103,99,102,10,1000,20,6,600,'ws',$3)",
+                        m,
+                        sym,
+                        m + timedelta(seconds=61),
+                    )
+            # Spot pairs: 1000X VALID, late VALID, missing VALID, delisted past
+            await conn.execute(
+                "INSERT INTO public.bn_spot_pairs ("
+                "perp_symbol, spot_symbol, multiplier, source, status, "
+                "first_kline_at, delisted_at, validated_at, updated_at"
+                ") VALUES "
+                "($1, $2, 1000, 'constituents', 'VALID', $9, NULL, $10, $10), "
+                "($3, $4, 1, 'exact', 'VALID', $9, NULL, $10, $10), "
+                "($5, $6, 1, 'exact', 'VALID', $9, NULL, $10, $10), "
+                "($7, $8, 1, 'exact', 'DELISTED', $9, $11, $10, $10)",
+                s_mult,
+                f"P{s_mult[:8]}USDT",
+                s_late,
+                f"L{s_late[:8]}USDT",
+                s_miss,
+                f"M{s_miss[:8]}USDT",
+                s_del,
+                f"D{s_del[:8]}USDT",
+                m_live - timedelta(days=10),
+                m_live,
+                m_live - timedelta(minutes=5),
+            )
+            # Initial spot kline for s_mult only (close=0.100, mult=1000 -> +2% prem)
+            for m in (m_pre, m_live):
+                await conn.execute(
+                    "INSERT INTO public.bn_spot_kline_1m ("
+                    "time, symbol, spot_symbol, open, high, low, close, "
+                    "quote_volume, trades, taker_buy_quote_volume, received_at"
+                    ") VALUES ($1,$2,$3,0.100,0.101,0.099,0.100,3000,50,2000,$4)",
+                    m,
+                    s_mult,
+                    f"P{s_mult[:8]}USDT",
+                    m + timedelta(seconds=62),
+                )
+
+        # Pre-S3 minute -> spot_status stays NULL even for s_mult
+        await compute_and_store_minute(pool, m_pre, final=True, symbols=syms)
+        # Pass 1 (non-final) on m_live -> s_mult VALID, s_late/s_miss PENDING,
+        # s_del/s_none NO_SPOT_PAIR
+        await compute_and_store_minute(pool, m_live, final=False, symbols=syms)
+
+        async with pool.acquire() as conn:
+            pre_row = await conn.fetchrow(
+                "SELECT spot_status, spot_volume_usd FROM bn.market_features_1m "
+                "WHERE symbol = $1 AND time = $2",
+                s_mult,
+                m_pre,
+            )
+            assert pre_row["spot_status"] is None
+            assert pre_row["spot_volume_usd"] is None
+
+            p1 = {
+                r["symbol"]: dict(r)
+                for r in await conn.fetch(
+                    "SELECT symbol, spot_status, spot_volume_usd, spot_delta_usd, "
+                    "spot_trades, spot_share, spot_premium, is_final "
+                    "FROM bn.market_features_1m WHERE symbol = ANY($1::text[]) "
+                    "AND time = $2",
+                    syms,
+                    m_live,
+                )
+            }
+        assert p1[s_mult]["spot_status"] == "VALID"
+        assert p1[s_mult]["spot_volume_usd"] == pytest.approx(3000.0)
+        assert p1[s_mult]["spot_delta_usd"] == pytest.approx(1000.0)
+        assert p1[s_mult]["spot_trades"] == 50
+        assert p1[s_mult]["spot_share"] == pytest.approx(0.75)
+        assert p1[s_mult]["spot_premium"] == pytest.approx(0.02)
+        assert p1[s_late]["spot_status"] == "PENDING"
+        assert p1[s_miss]["spot_status"] == "PENDING"
+        assert p1[s_del]["spot_status"] == "NO_SPOT_PAIR"
+        assert p1[s_del]["spot_volume_usd"] is None
+        assert p1[s_none]["spot_status"] == "NO_SPOT_PAIR"
+        assert p1[s_none]["spot_volume_usd"] is None
+
+        # Late spot kline arrives for s_late before pass 2 (finalization)
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO public.bn_spot_kline_1m ("
+                "time, symbol, spot_symbol, open, high, low, close, "
+                "quote_volume, trades, taker_buy_quote_volume, received_at"
+                ") VALUES ($1,$2,$3,100,102,99,100,1000,12,400,$4)",
+                m_live,
+                s_late,
+                f"L{s_late[:8]}USDT",
+                m_live + timedelta(seconds=120),
+            )
+        await compute_and_store_minute(pool, m_live, final=True, symbols=syms)
+
+        async with pool.acquire() as conn:
+            p2 = {
+                r["symbol"]: dict(r)
+                for r in await conn.fetch(
+                    "SELECT symbol, spot_status, spot_volume_usd, spot_delta_usd, "
+                    "spot_share, spot_premium, is_final, revision_count "
+                    "FROM bn.market_features_1m WHERE symbol = ANY($1::text[]) "
+                    "AND time = $2",
+                    syms,
+                    m_live,
+                )
+            }
+        assert p2[s_late]["spot_status"] == "VALID"
+        assert p2[s_late]["spot_volume_usd"] == pytest.approx(1000.0)
+        assert p2[s_late]["spot_delta_usd"] == pytest.approx(-200.0)
+        assert p2[s_late]["spot_share"] == pytest.approx(0.5)
+        assert p2[s_late]["spot_premium"] == pytest.approx(0.02)
+        assert p2[s_late]["is_final"] is True
+        assert p2[s_miss]["spot_status"] == "MISSING"
+        assert p2[s_miss]["spot_volume_usd"] is None
+        assert p2[s_miss]["is_final"] is True
+    finally:
+        async with pool.acquire() as conn:
+            for tbl, col in (
+                ("bn.market_features_1m", "symbol"),
+                ("public.bn_spot_kline_1m", "symbol"),
+                ("public.bn_spot_pairs", "perp_symbol"),
+                ("public.bn_kline_1m", "symbol"),
+                ("public.bn_symbols", "symbol"),
+            ):
+                await conn.execute(
+                    f"DELETE FROM {tbl} WHERE {col} = ANY($1::text[])", syms
+                )
+        await pool.close()

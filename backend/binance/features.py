@@ -24,6 +24,10 @@ MINUTE = timedelta(minutes=1)
 LIVE_MINUTE_START = datetime(2026, 12, 21, 8, 42, tzinfo=timezone.utc)
 LIVE_HOURLY_START = datetime(2026, 12, 21, 9, 0, tzinfo=timezone.utc)
 TOP_ACCOUNT_LIVE_START = datetime(2026, 12, 27, 9, 0, tzinfo=timezone.utc)
+# 1m spot columns are computed live starting at S3 deploy only; historical 1m
+# chunks before this cutoff keep spot_status = NULL ("not computed", distinct
+# from MISSING). Override via BINANCE_SPOT_FEATURES_1M_LIVE_START at deploy.
+SPOT_FEATURES_1M_LIVE_START = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
 
 
 def get_top_account_live_start() -> datetime:
@@ -37,6 +41,19 @@ def get_top_account_live_start() -> datetime:
             else dt.astimezone(timezone.utc)
         )
     return TOP_ACCOUNT_LIVE_START
+
+
+def get_spot_features_1m_live_start() -> datetime:
+    """Return the UTC cutoff when live 1m spot feature computation started."""
+    raw = os.getenv("BINANCE_SPOT_FEATURES_1M_LIVE_START", "").strip()
+    if raw:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return (
+            dt.replace(tzinfo=timezone.utc)
+            if dt.tzinfo is None
+            else dt.astimezone(timezone.utc)
+        )
+    return SPOT_FEATURES_1M_LIVE_START
 
 
 def is_pre_live_cycle(start_at: datetime | None, *, venue: str = "okx") -> bool:
@@ -53,13 +70,23 @@ RATIO_LOOKBACK = timedelta(minutes=45)
 FAST_TIER_GRACE = timedelta(minutes=15)
 OI_EVENT_STALE_SECONDS = 300
 
-EXTRA_COLUMNS = ("data_source", "funding_interval_hours")
+SPOT_EXTRA_COLUMNS = (
+    "spot_status",
+    "spot_volume_usd",
+    "spot_taker_buy_usd",
+    "spot_delta_usd",
+    "spot_trades",
+    "spot_share",
+    "spot_premium",
+)
+EXTRA_COLUMNS = ("data_source", "funding_interval_hours") + SPOT_EXTRA_COLUMNS
 MODEL_COLUMNS = tuple(MarketFeature1Min.model_fields)
 ALL_COLUMNS = MODEL_COLUMNS + EXTRA_COLUMNS
 VALUE_COLUMNS = tuple(
     c for c in ALL_COLUMNS if c not in ("time", "symbol", "revision_count")
 )
-STATUS_COLUMNS = tuple(c for c in MODEL_COLUMNS if c.endswith("_status"))
+STATUS_COLUMNS = tuple(c for c in ALL_COLUMNS if c.endswith("_status"))
+_NULL_SPOT_1M: dict[str, Any] = {c: None for c in SPOT_EXTRA_COLUMNS}
 _SET_CLAUSE = ", ".join(
     "is_final = (bn.market_features_1m.is_final OR EXCLUDED.is_final)"
     if c == "is_final"
@@ -135,6 +162,16 @@ _RATIOS_SQL = (
     "AND metric IN ('global_account', 'top_position', 'top_account') "
     "AND time <= $2 AND time > $3 AND receipt_timestamp <= $2 "
     "ORDER BY symbol, metric, time DESC, receipt_timestamp DESC"
+)
+_SPOT_PAIRS_SQL = (
+    "SELECT perp_symbol, multiplier, status, first_kline_at, delisted_at "
+    "FROM public.bn_spot_pairs "
+    "WHERE perp_symbol = ANY($1::text[]) AND status IN ('VALID', 'DELISTED')"
+)
+_SPOT_KLINE_SQL = (
+    "SELECT symbol, close, quote_volume, trades, taker_buy_quote_volume "
+    "FROM public.bn_spot_kline_1m "
+    "WHERE symbol = ANY($1::text[]) AND time = $2"
 )
 
 
@@ -251,6 +288,14 @@ async def load_minute(
             ratio_by_sym[str(r["symbol"])][_RATIO_METRIC_MAP[str(r["metric"])]] = dict(
                 r
             )
+        spot_pair_by_sym = {
+            str(r["perp_symbol"]): dict(r)
+            for r in await conn.fetch(_SPOT_PAIRS_SQL, active)
+        }
+        spot_kline_by_sym = {
+            str(r["symbol"]): dict(r)
+            for r in await conn.fetch(_SPOT_KLINE_SQL, active, minute)
+        }
 
     result: dict[str, dict[str, Any]] = {}
     for sym in active:
@@ -313,6 +358,8 @@ async def load_minute(
             "ratio_tier": str(m["ratio_tier"]),
             "tier_since": m["tier_since"],
             "funding_interval_hours": m["funding_interval_hours"],
+            "spot_pair": spot_pair_by_sym.get(sym),
+            "spot_kline": spot_kline_by_sym.get(sym),
         }
     return result
 
@@ -335,6 +382,54 @@ def _ls_max_age(minute: datetime, sources: Mapping[str, Any]) -> int:
         if m_utc >= t_utc + FAST_TIER_GRACE:
             return FAST_LS_MAX_AGE
     return SLOW_LS_MAX_AGE
+
+
+def _compute_spot_1m(
+    minute_utc: datetime,
+    pair: Mapping[str, Any] | None,
+    kline: Mapping[str, Any] | None,
+    *,
+    perp_volume_usd: float | None,
+    perp_close: float | None,
+    is_final: bool,
+) -> dict[str, Any]:
+    """Compute 1m spot feature columns (NULL before S3 live cutoff)."""
+    if minute_utc < get_spot_features_1m_live_start():
+        return dict(_NULL_SPOT_1M)
+    if pair is None or pair.get("status") not in ("VALID", "DELISTED"):
+        return {**_NULL_SPOT_1M, "spot_status": "NO_SPOT_PAIR"}
+    first_at = pair.get("first_kline_at")
+    if first_at is not None and minute_utc < floor_minute(first_at):
+        return {**_NULL_SPOT_1M, "spot_status": "NO_SPOT_PAIR"}
+    delisted_at = pair.get("delisted_at")
+    if delisted_at is not None and minute_utc > floor_minute(delisted_at):
+        return {**_NULL_SPOT_1M, "spot_status": "NO_SPOT_PAIR"}
+    if kline is None:
+        return {**_NULL_SPOT_1M, "spot_status": "MISSING" if is_final else "PENDING"}
+
+    spot_vol = float(kline["quote_volume"])
+    spot_buy = float(kline["taker_buy_quote_volume"])
+    spot_delta = 2.0 * spot_buy - spot_vol
+    spot_trades = int(kline["trades"])
+    spot_share: float | None = None
+    if perp_volume_usd is not None:
+        denom = spot_vol + perp_volume_usd
+        if denom > 0.0:
+            spot_share = spot_vol / denom
+    spot_premium: float | None = None
+    spot_close = float(kline["close"])
+    mult = int(pair["multiplier"])
+    if perp_close is not None and perp_close > 0.0 and spot_close > 0.0 and mult > 0:
+        spot_premium = (perp_close / (spot_close * mult)) - 1.0
+    return {
+        "spot_status": "VALID",
+        "spot_volume_usd": spot_vol,
+        "spot_taker_buy_usd": spot_buy,
+        "spot_delta_usd": spot_delta,
+        "spot_trades": spot_trades,
+        "spot_share": spot_share,
+        "spot_premium": spot_premium,
+    }
 
 
 def build_feature_row(
@@ -360,10 +455,19 @@ def build_feature_row(
         feature.top_account_ls_ratio = None
         feature.top_account_ls_time = None
     feature.is_final = is_final
+    spot_cols = _compute_spot_1m(
+        m_utc,
+        sources.get("spot_pair"),
+        sources.get("spot_kline"),
+        perp_volume_usd=feature.volume_usd,
+        perp_close=feature.price_close,
+        is_final=is_final,
+    )
     return {
         **feature.model_dump(),
         "data_source": "live",
         "funding_interval_hours": sources.get("funding_interval_hours"),
+        **spot_cols,
     }
 
 

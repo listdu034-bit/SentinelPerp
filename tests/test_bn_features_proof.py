@@ -459,3 +459,24 @@ async def test_audit_final_minutes_tier_since_rule_zero_differences(monkeypatch)
 
     report = await audit_final_minutes(pool, 10, seed=1)
     assert report == {"minutes_checked": 3, "rows_checked": 5, "differences": {}}
+
+
+def test_compare_feature_rows_checks_spot_extra_columns():
+    base = _sample_row(
+        spot_status="VALID",
+        spot_volume_usd=3000.0,
+        spot_taker_buy_usd=2000.0,
+        spot_delta_usd=1000.0,
+        spot_trades=40,
+        spot_share=0.75,
+        spot_premium=0.01,
+    )
+    assert compare_feature_rows(base, dict(base)) == {}
+    mutated = {
+        **base,
+        "spot_status": "MISSING",
+        "spot_share": 0.5,
+        "spot_premium": 0.02,
+    }
+    diffs = compare_feature_rows(base, mutated)
+    assert set(diffs) == {"spot_status", "spot_share", "spot_premium"}

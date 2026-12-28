@@ -9,14 +9,17 @@ from pathlib import Path
 import asyncpg
 import pytest
 
-from backend.binance.features import verify_bn_schema
+from backend.binance.features import (
+    EXTRA_COLUMNS,
+    SPOT_EXTRA_COLUMNS,
+    verify_bn_schema,
+)
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="Requires disposable TimescaleDB"
 )
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-EXTRA_COLUMNS = ("data_source", "funding_interval_hours")
 
 
 async def test_bn_features_schema_migration_policies_and_safe_rollback():
@@ -26,12 +29,15 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
     rb = (SCRIPTS / "rollback_bn_features.sql").read_text()
     mig_switch = (SCRIPTS / "migrate_bn_switch.sql").read_text()
     rb_switch = (SCRIPTS / "rollback_bn_switch.sql").read_text()
+    spot_feat_mig = (SCRIPTS / "migrate_bn_spot_features.sql").read_text()
     try:
         # Remove S8 switch objects first so S5-only invariants & S5 rollback run cleanly
         await conn.execute(rb_switch)
         # Idempotent migrate
         await conn.execute(mig)
         await conn.execute(mig)
+        await conn.execute(spot_feat_mig)
+        await conn.execute(spot_feat_mig)
         await verify_bn_schema(conn)
 
         # All columns copied from public.market_features_1m + the 2 extra nullable cols
@@ -51,6 +57,7 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
             )
         }
         assert set(bn_m_cols) == pub_m_cols | set(EXTRA_COLUMNS)
+        assert not (pub_m_cols & set(SPOT_EXTRA_COLUMNS))
         assert "okx_account_ls_ratio" not in bn_m_cols
         assert "okx_top_position_ls_ratio" not in bn_m_cols
         assert bn_m_cols["data_source"]["is_nullable"] == "YES"
@@ -260,6 +267,9 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
         f5m_v2_mig = SCRIPTS / "migrate_bn_features_5m_v2.sql"
         if f5m_v2_mig.exists():
             await conn.execute(f5m_v2_mig.read_text())
+        spot_feat_mig = SCRIPTS / "migrate_bn_spot_features.sql"
+        if spot_feat_mig.exists():
+            await conn.execute(spot_feat_mig.read_text())
         shadow_stop_mig = SCRIPTS / "migrate_shadow_r1_paper_stop.sql"
         if shadow_stop_mig.exists():
             await conn.execute(shadow_stop_mig.read_text())

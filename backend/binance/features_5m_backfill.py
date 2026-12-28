@@ -46,6 +46,7 @@ from backend.binance.features_5m import (
     RATIO_MISSING_TIMEOUT,
     apply_archive_ratios_5m,
     floor_5m,
+    patch_spot_5m_range,
     upsert_5m_range,
 )
 from backend.binance.history_sources import (
@@ -63,6 +64,7 @@ log = structlog.get_logger(__name__)
 
 UTC = timezone.utc
 PROGRESS_STATE_KEY = "features_5m_backfill_progress"
+SPOT_PROGRESS_STATE_KEY = "features_5m_spot_backfill_progress"
 BACKFILL_SLICE_DURATION = timedelta(hours=1)
 BACKFILL_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '120s'"
 LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '5s'"
@@ -181,11 +183,13 @@ async def resume_5m_compression_job(
     return False
 
 
-async def load_backfill_progress(pool_or_conn: Any) -> set[str]:
+async def load_backfill_progress(
+    pool_or_conn: Any, *, state_key: str = PROGRESS_STATE_KEY
+) -> set[str]:
     async with _conn_ctx(pool_or_conn) as conn:
         raw = await conn.fetchval(
             "SELECT value FROM public.bn_collector_state WHERE key = $1",
-            PROGRESS_STATE_KEY,
+            state_key,
         )
     if raw is None:
         return set()
@@ -195,7 +199,11 @@ async def load_backfill_progress(pool_or_conn: Any) -> set[str]:
 
 
 async def save_backfill_progress(
-    pool_or_conn: Any, finished_days: set[str], now: datetime
+    pool_or_conn: Any,
+    finished_days: set[str],
+    now: datetime,
+    *,
+    state_key: str = PROGRESS_STATE_KEY,
 ) -> None:
     payload = json.dumps(
         {
@@ -208,7 +216,7 @@ async def save_backfill_progress(
             "INSERT INTO public.bn_collector_state (key, value, updated_at) "
             "VALUES ($1, $2::jsonb, $3) ON CONFLICT (key) DO UPDATE SET "
             "value = EXCLUDED.value, updated_at = EXCLUDED.updated_at",
-            PROGRESS_STATE_KEY,
+            state_key,
             payload,
             now.astimezone(UTC),
         )
@@ -587,6 +595,124 @@ async def backfill_5m_range(
     return {**totals, "days": days_done, "overlap_check": overlap_report}
 
 
+async def backfill_5m_spot_day(
+    pool: Any,
+    day: date,
+    *,
+    now: datetime,
+    symbols: Sequence[str] | None = None,
+    decompress_chunks: bool = True,
+) -> dict[str, int]:
+    """Patch ONLY spot columns on existing bn.market_features_5m rows in 1h slices."""
+    day_start = _day_utc(day)
+    now_utc = now.astimezone(UTC)
+    live_cutoff = floor_5m(now_utc - LIVE_DOMAIN_CUTOFF)
+    day_end = min(day_start + timedelta(days=1), live_cutoff)
+    slices = iter_day_slices(day_start, day_end)
+    if not slices:
+        return {"rows_scanned": 0, "rows_updated": 0, "slices": 0}
+
+    sym_list = list(symbols) if symbols is not None else None
+    totals = {"rows_scanned": 0, "rows_updated": 0, "slices": len(slices)}
+    async with _conn_ctx(pool) as conn:
+        if decompress_chunks:
+            async with conn.transaction():
+                await conn.execute(LOCK_TIMEOUT_SQL)
+                await conn.execute(
+                    _DECOMPRESS_5M_CHUNKS_SQL,
+                    day_end + timedelta(microseconds=1),
+                    day_start - timedelta(microseconds=1),
+                )
+        for slice_start, slice_end in slices:
+            async with conn.transaction():
+                if not await conn.fetchval(
+                    "SELECT pg_try_advisory_xact_lock($1)", BN_5M_BACKFILL_LOCK
+                ):
+                    raise RuntimeError(
+                        "Could not acquire BN_5M_BACKFILL_LOCK "
+                        f"for spot-only {day.isoformat()}"
+                    )
+                await conn.execute(BACKFILL_STATEMENT_TIMEOUT_SQL)
+                t0 = time.monotonic()
+                part = await patch_spot_5m_range(
+                    conn,
+                    slice_start,
+                    slice_end,
+                    now=now_utc,
+                    symbols=sym_list,
+                    missing_timeout=RATIO_MISSING_TIMEOUT,
+                )
+                elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
+            totals["rows_scanned"] += int(part["rows_scanned"])
+            totals["rows_updated"] += int(part["rows_updated"])
+            log.info(
+                "bn_features_5m_spot_backfill_slice",
+                day=day.isoformat(),
+                slice_start=slice_start.isoformat(),
+                slice_end=slice_end.isoformat(),
+                elapsed_ms=elapsed_ms,
+                **part,
+            )
+    return totals
+
+
+async def backfill_5m_spot_range(
+    pool: Any,
+    start_day: date,
+    end_day: date,
+    *,
+    now: datetime,
+    symbols: Sequence[str] | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Resumable spot-only 5m backfill (pauses compression; never recomputes others)."""
+    now_utc = now.astimezone(UTC)
+    live_cutoff = floor_5m(now_utc - LIVE_DOMAIN_CUTOFF)
+    finished = (
+        set()
+        if force
+        else await load_backfill_progress(pool, state_key=SPOT_PROGRESS_STATE_KEY)
+    )
+    job_id = await pause_5m_compression_job(pool)
+    days_done: list[str] = []
+    totals = {
+        "days_processed": 0,
+        "days_skipped": 0,
+        "rows_scanned": 0,
+        "rows_updated": 0,
+    }
+    try:
+        cur = start_day
+        while cur <= end_day:
+            ds = cur.isoformat()
+            day_fully_historical = (_day_utc(cur) + timedelta(days=1)) <= live_cutoff
+            if not force and ds in finished and day_fully_historical:
+                totals["days_skipped"] += 1
+                cur += timedelta(days=1)
+                continue
+            res = await backfill_5m_spot_day(pool, cur, now=now_utc, symbols=symbols)
+            totals["days_processed"] += 1
+            totals["rows_scanned"] += res["rows_scanned"]
+            totals["rows_updated"] += res["rows_updated"]
+            days_done.append(ds)
+            if day_fully_historical and symbols is None:
+                finished.add(ds)
+                await save_backfill_progress(
+                    pool, finished, now_utc, state_key=SPOT_PROGRESS_STATE_KEY
+                )
+            log.info("bn_features_5m_spot_backfill_day", day=ds, **res)
+            cur += timedelta(days=1)
+    finally:
+        resume_task = asyncio.ensure_future(resume_5m_compression_job(pool, job_id))
+        try:
+            await asyncio.shield(resume_task)
+        except asyncio.CancelledError:
+            await resume_task
+            raise
+
+    return {**totals, "days": days_done}
+
+
 def _parse_day(raw: str) -> date:
     try:
         return date.fromisoformat(raw)
@@ -622,6 +748,18 @@ async def _run_cli(args: argparse.Namespace) -> int:
                 )
             print(json.dumps(report, indent=2))
             return 0 if report["mismatches_count"] == 0 else 1
+
+        if args.spot_only:
+            report = await backfill_5m_spot_range(
+                pool,
+                start_day,
+                end_day,
+                now=now_utc,
+                symbols=args.symbols,
+                force=args.force,
+            )
+            print(json.dumps(report, indent=2))
+            return 0
 
         report = await backfill_5m_range(
             pool,
@@ -675,6 +813,14 @@ def main(argv: list[str] | None = None) -> None:
         "--no-archive",
         action="store_true",
         help="Skip data.binance.vision metrics downloads (use bn_ratios_5m only)",
+    )
+    parser.add_argument(
+        "--spot-only",
+        action="store_true",
+        help=(
+            "Fill ONLY the 7 spot columns on existing bn.market_features_5m rows "
+            "(1h slices, idempotent, no metrics archive download)"
+        ),
     )
     parser.add_argument(
         "--verify-overlap",

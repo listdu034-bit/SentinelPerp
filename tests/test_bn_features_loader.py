@@ -18,6 +18,8 @@ from backend.binance.features import (
     MODEL_COLUMNS,
     RATIO_LOOKBACK,
     SLOW_LS_MAX_AGE,
+    SPOT_EXTRA_COLUMNS,
+    SPOT_FEATURES_1M_LIVE_START,
     TOP_ACCOUNT_LIVE_START,
     UPSERT_SQL,
     VALUE_COLUMNS,
@@ -25,6 +27,7 @@ from backend.binance.features import (
     ceil_minute,
     compute_and_store_minute,
     floor_minute,
+    get_spot_features_1m_live_start,
     load_minute,
     upsert_minute,
     verify_bn_schema,
@@ -402,8 +405,15 @@ def test_liquidation_side_convention_sell_is_long_buy_is_short():
 
 
 def test_extra_columns_and_upsert_sql_exclude_okx_columns():
-    assert EXTRA_COLUMNS == ("data_source", "funding_interval_hours")
+    assert EXTRA_COLUMNS == (
+        "data_source",
+        "funding_interval_hours",
+        *SPOT_EXTRA_COLUMNS,
+    )
     assert ALL_COLUMNS == MODEL_COLUMNS + EXTRA_COLUMNS
+    for col in SPOT_EXTRA_COLUMNS:
+        assert col not in MODEL_COLUMNS
+        assert col in VALUE_COLUMNS
     assert "time" not in VALUE_COLUMNS
     assert "symbol" not in VALUE_COLUMNS
     assert "revision_count" not in VALUE_COLUMNS
@@ -503,3 +513,128 @@ async def test_load_minute_validation_and_upsert_empty():
     with pytest.raises(ValueError, match="aligned and timezone aware"):
         await load_minute(None, datetime(2026, 12, 21, 5, 0, 15, tzinfo=timezone.utc))
     assert await upsert_minute(None, []) == 0
+
+
+def test_1m_spot_columns_statuses_multiplier_delisted_math_and_cutoff(monkeypatch):
+    t_live = SPOT_FEATURES_1M_LIVE_START + timedelta(minutes=10)
+    t_pre = SPOT_FEATURES_1M_LIVE_START - timedelta(minutes=1)
+    pair_1x = {
+        "perp_symbol": "RESOLV-USDT-SWAP",
+        "multiplier": 1,
+        "status": "VALID",
+        "first_kline_at": t_live - timedelta(days=30),
+        "delisted_at": None,
+    }
+    kline_ok = {
+        "close": Decimal("100.0"),
+        "quote_volume": Decimal("3000.0"),
+        "trades": 42,
+        "taker_buy_quote_volume": Decimal("2000.0"),
+    }
+
+    # 1) Pre-S3 minute (< SPOT_FEATURES_1M_LIVE_START) -> all 7 spot cols NULL
+    src_pre = {**_sample_sources(t_pre), "spot_pair": pair_1x, "spot_kline": kline_ok}
+    row_pre = build_feature_row("RESOLV-USDT-SWAP", t_pre, src_pre, is_final=True)
+    for col in SPOT_EXTRA_COLUMNS:
+        assert row_pre[col] is None
+
+    # 2) VALID 1x pair: perp close=102, perp vol=1000, spot vol=3000, buy=2000
+    #    delta = 2*2000 - 3000 = +1000; share = 3000/(3000+1000) = 0.75;
+    #    premium = 102 / (100 * 1) - 1 = +0.02
+    src_valid = {
+        **_sample_sources(t_live),
+        "spot_pair": pair_1x,
+        "spot_kline": kline_ok,
+    }
+    row_valid = build_feature_row("RESOLV-USDT-SWAP", t_live, src_valid, is_final=True)
+    assert row_valid["spot_status"] == "VALID"
+    assert row_valid["spot_volume_usd"] == pytest.approx(3000.0)
+    assert row_valid["spot_taker_buy_usd"] == pytest.approx(2000.0)
+    assert row_valid["spot_delta_usd"] == pytest.approx(1000.0)
+    assert row_valid["spot_trades"] == 42
+    assert row_valid["spot_share"] == pytest.approx(0.75)
+    assert row_valid["spot_premium"] == pytest.approx(0.02)
+
+    # 3) 1000X multiplier pair: perp close=102, spot close=0.100, mult=1000 -> +0.02
+    pair_1000x = {**pair_1x, "perp_symbol": "1000PEPE-USDT-SWAP", "multiplier": 1000}
+    kline_1000x = {**kline_ok, "close": Decimal("0.100")}
+    src_mult = {
+        **_sample_sources(t_live),
+        "spot_pair": pair_1000x,
+        "spot_kline": kline_1000x,
+    }
+    row_mult = build_feature_row("1000PEPE-USDT-SWAP", t_live, src_mult, is_final=True)
+    assert row_mult["spot_status"] == "VALID"
+    assert row_mult["spot_premium"] == pytest.approx(0.02)
+
+    # 4) Zero-volume VALID minute when perp vol is also 0 -> share NULL (never NaN)
+    src_zero = _sample_sources(t_live)
+    src_zero["trades"] = {
+        "time": t_live + timedelta(minutes=1),
+        "trade_count": 0,
+        "quantity": Decimal("0"),
+        "buy_notional": Decimal("0"),
+        "sell_notional": Decimal("0"),
+    }
+    src_zero["spot_pair"] = pair_1x
+    src_zero["spot_kline"] = {
+        "close": Decimal("102.0"),
+        "quote_volume": Decimal("0"),
+        "trades": 0,
+        "taker_buy_quote_volume": Decimal("0"),
+    }
+    row_zero = build_feature_row("RESOLV-USDT-SWAP", t_live, src_zero, is_final=True)
+    assert row_zero["spot_status"] == "VALID"
+    assert row_zero["spot_volume_usd"] == 0.0
+    assert row_zero["spot_delta_usd"] == 0.0
+    assert row_zero["spot_trades"] == 0
+    assert row_zero["spot_share"] is None
+    assert row_zero["spot_premium"] == pytest.approx(0.0)
+
+    # 5) PENDING on pass 1 (not final), MISSING on pass 2 (final); numbers NULL
+    src_absent = {**_sample_sources(t_live), "spot_pair": pair_1x, "spot_kline": None}
+    row_pend = build_feature_row("RESOLV-USDT-SWAP", t_live, src_absent, is_final=False)
+    row_miss = build_feature_row("RESOLV-USDT-SWAP", t_live, src_absent, is_final=True)
+    assert row_pend["spot_status"] == "PENDING"
+    assert row_miss["spot_status"] == "MISSING"
+    for r in (row_pend, row_miss):
+        for col in SPOT_EXTRA_COLUMNS[1:]:
+            assert r[col] is None
+
+    # 6) NO_SPOT_PAIR: no pair, pre-listing, post-delisted -> all numbers NULL (not 0)
+    pair_future = {**pair_1x, "first_kline_at": t_live + timedelta(minutes=1)}
+    pair_delisted_past = {
+        **pair_1x,
+        "status": "DELISTED",
+        "delisted_at": t_live - timedelta(minutes=1),
+    }
+    pair_delisted_active = {
+        **pair_1x,
+        "status": "DELISTED",
+        "delisted_at": t_live,
+    }
+    for pair_case in (None, pair_future, pair_delisted_past):
+        src_no = {
+            **_sample_sources(t_live),
+            "spot_pair": pair_case,
+            "spot_kline": kline_ok,
+        }
+        r_no = build_feature_row("NOPAIR-USDT-SWAP", t_live, src_no, is_final=True)
+        assert r_no["spot_status"] == "NO_SPOT_PAIR"
+        for col in SPOT_EXTRA_COLUMNS[1:]:
+            assert r_no[col] is None
+
+    # Delisted pair ON its last minute is still inside window -> VALID
+    src_del_ok = {
+        **_sample_sources(t_live),
+        "spot_pair": pair_delisted_active,
+        "spot_kline": kline_ok,
+    }
+    row_del_ok = build_feature_row("LIT-USDT-SWAP", t_live, src_del_ok, is_final=True)
+    assert row_del_ok["spot_status"] == "VALID"
+
+    # 7) Env override BINANCE_SPOT_FEATURES_1M_LIVE_START
+    monkeypatch.setenv("BINANCE_SPOT_FEATURES_1M_LIVE_START", "2026-12-28T13:30:00Z")
+    assert get_spot_features_1m_live_start() == datetime(
+        2026, 12, 28, 13, 30, tzinfo=timezone.utc
+    )

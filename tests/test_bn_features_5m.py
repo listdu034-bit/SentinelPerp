@@ -300,6 +300,17 @@ async def test_bn_features_5m_migration_hypertable_compression_and_no_retention(
     rb = (SCRIPTS / "rollback_bn_features_5m.sql").read_text()
     mig_v2 = (SCRIPTS / "migrate_bn_features_5m_v2.sql").read_text()
     rb_v2 = (SCRIPTS / "rollback_bn_features_5m_v2.sql").read_text()
+    mig_spot = (SCRIPTS / "migrate_bn_spot_features.sql").read_text()
+    rb_spot = (SCRIPTS / "rollback_bn_spot_features.sql").read_text()
+    spot_cols = (
+        "spot_status",
+        "spot_volume_usd",
+        "spot_taker_buy_usd",
+        "spot_delta_usd",
+        "spot_trades",
+        "spot_share",
+        "spot_premium",
+    )
     v2_cols = (
         "bid_depth_10_avg",
         "ask_depth_10_avg",
@@ -332,6 +343,8 @@ async def test_bn_features_5m_migration_hypertable_compression_and_no_retention(
         await conn.execute(mig)  # idempotent
         await conn.execute(mig_v2)
         await conn.execute(mig_v2)  # idempotent
+        await conn.execute(mig_spot)
+        await conn.execute(mig_spot)  # idempotent
 
         cols = {
             r["column_name"]
@@ -389,6 +402,7 @@ async def test_bn_features_5m_migration_hypertable_compression_and_no_retention(
             "ratios_complete",
             "revision_count",
             *v2_cols,
+            *spot_cols,
         ):
             assert required in cols
 
@@ -447,13 +461,27 @@ async def test_bn_features_5m_migration_hypertable_compression_and_no_retention(
             assert col not in cols_after_v2_rb
         assert "open" in cols_after_v2_rb
 
-        # Safe full rollback + clean remigrate (v1 + v2)
+        # Safe spot rollback removes only spot columns on 1m & 5m; remigrate restores
+        await conn.execute(rb_spot)
+        cols_after_spot_rb = {
+            r["column_name"]
+            for r in await conn.fetch(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'bn' AND table_name = 'market_features_5m'"
+            )
+        }
+        for col in spot_cols:
+            assert col not in cols_after_spot_rb
+        assert "open" in cols_after_spot_rb
+
+        # Safe full rollback + clean remigrate (v1 + v2 + spot)
         await conn.execute(rb)
         assert (
             await conn.fetchval("SELECT to_regclass('bn.market_features_5m')") is None
         )
         await conn.execute(mig)
         await conn.execute(mig_v2)
+        await conn.execute(mig_spot)
         assert (
             await conn.fetchval("SELECT to_regclass('bn.market_features_5m')")
             is not None
@@ -461,6 +489,7 @@ async def test_bn_features_5m_migration_hypertable_compression_and_no_retention(
     finally:
         await conn.execute(mig)
         await conn.execute(mig_v2)
+        await conn.execute(mig_spot)
         await conn.close()
 
 
@@ -1684,4 +1713,446 @@ async def test_5m_backfill_day_hourly_slices_cutoff_logging_and_idempotent_rerun
             await conn.execute(
                 "DELETE FROM bn.market_features_1m WHERE symbol = ANY($1::text[])", syms
             )
+        await pool.close()
+
+
+@REQUIRES_DB
+async def test_5m_spot_sums_share_premium_partial_pass2_bounded_repair_and_spot_only(
+    monkeypatch,
+):
+    """Real DB: 5m spot sums, share from sums, 1000X prem, partial=MISSING,
+    PENDING->VALID/MISSING on Pass 2, bounded 2h NULL repair, and --spot-only."""
+    from backend.binance import features_5m_backfill as bf_mod
+    from backend.binance.features_5m_backfill import (
+        SPOT_PROGRESS_STATE_KEY,
+        backfill_5m_spot_day,
+        backfill_5m_spot_range,
+    )
+
+    dsn = os.environ["TEST_DATABASE_URL"]
+    pool = await asyncpg.create_pool(dsn, min_size=2, max_size=4)
+    tag = uuid4().hex[:6].upper()
+    sym_valid = f"SPV{tag}-USDT-SWAP"
+    sym_mult = f"SPM{tag}-USDT-SWAP"
+    sym_part = f"SPP{tag}-USDT-SWAP"
+    sym_pend = f"SPW{tag}-USDT-SWAP"
+    sym_nopair = f"SPN{tag}-USDT-SWAP"
+    sym_zero = f"SPZ{tag}-USDT-SWAP"
+    sym_del = f"SPD{tag}-USDT-SWAP"
+    syms = [sym_valid, sym_mult, sym_part, sym_pend, sym_nopair, sym_zero, sym_del]
+
+    # Pick historical day (10 days ago) for --spot-only + live buckets for Pass 1/2
+    ref_now = floor_5m(datetime.now(UTC))
+    b_live = ref_now - timedelta(minutes=5)  # just-finished live bucket
+    b_repair_in = ref_now - timedelta(minutes=40)  # inside 2h repair window
+    b_repair_out = ref_now - timedelta(hours=3)  # outside 2h repair window!
+
+    hist_day = (ref_now - timedelta(days=10)).date()
+    hist_start = datetime(hist_day.year, hist_day.month, hist_day.day, tzinfo=UTC)
+    b_hist = hist_start + timedelta(hours=2)  # 02:00..02:05
+    b_hist_del = hist_start + timedelta(hours=2, minutes=5)  # 02:05..02:10
+
+    async def _seed_1m_custom(
+        conn, sym: str, bucket: datetime, vols: list[float], closes: list[float]
+    ) -> None:
+        for i in range(5):
+            v = vols[i]
+            c = closes[i]
+            await conn.execute(
+                """
+                INSERT INTO bn.market_features_1m (
+                    time, symbol, price_open, price_high, price_low, price_close,
+                    volume, volume_usd, buy_volume_usd, sell_volume_usd, delta_usd,
+                    trade_count, trade_status, oi, oi_usd, oi_status,
+                    funding_rate, funding_interval_hours, funding_status,
+                    basis_mark_index_bps, mark_close, index_close, basis_status,
+                    liq_status, book_status, obi_10bps_status,
+                    account_ls_status, top_position_ls_status, top_account_ls_status,
+                    coverage, quality, age_seconds, source_flags, is_final
+                ) VALUES (
+                    $1, $2, $4, $4, $4, $4,
+                    $3, $3, $3 * 0.5, $3 * 0.5, 0.0,
+                    CASE WHEN $3 > 0 THEN 10 ELSE 0 END,
+                    CASE WHEN $3 > 0 THEN 'VALID' ELSE 'ZERO' END,
+                    1000.0, 100000.0, 'VALID',
+                    0.0001, 8, 'VALID',
+                    2.0, $4, $4, 'VALID',
+                    'NONE_OBSERVED', 'NOT_COLLECTED', 'NOT_COLLECTED',
+                    'VALID', 'VALID', 'VALID',
+                    1.0, 1.0, 0, 31, TRUE
+                )
+                """,
+                bucket + timedelta(minutes=i),
+                sym,
+                v,
+                c,
+            )
+
+    async def _seed_spot(
+        conn,
+        sym: str,
+        spot_sym: str,
+        bucket: datetime,
+        indices: list[int],
+        qvols: list[float],
+        buys: list[float],
+        closes: list[float],
+        trades: list[int],
+    ) -> None:
+        for i, qv, bv, cl, tr in zip(indices, qvols, buys, closes, trades):
+            ts = bucket + timedelta(minutes=i)
+            await conn.execute(
+                "INSERT INTO public.bn_spot_kline_1m ("
+                "time, symbol, spot_symbol, open, high, low, close, "
+                "quote_volume, trades, taker_buy_quote_volume, received_at"
+                ") VALUES ($1,$2,$3,$4,$4,$4,$4,$5,$6,$7,$8)",
+                ts,
+                sym,
+                spot_sym,
+                cl,
+                qv,
+                tr,
+                bv,
+                ts + timedelta(seconds=61),
+            )
+
+    try:
+        async with pool.acquire() as conn:
+            # Register spot pairs (sym_nopair intentionally omitted)
+            early = hist_start - timedelta(days=30)
+            await conn.execute(
+                "INSERT INTO public.bn_spot_pairs ("
+                "perp_symbol, spot_symbol, multiplier, source, status, "
+                "first_kline_at, delisted_at, validated_at, updated_at"
+                ") VALUES "
+                "($1, $2, 1, 'exact', 'VALID', $13, NULL, $14, $14), "
+                "($3, $4, 1000, 'constituents', 'VALID', $13, NULL, $14, $14), "
+                "($5, $6, 1, 'exact', 'VALID', $13, NULL, $14, $14), "
+                "($7, $8, 1, 'exact', 'VALID', $13, NULL, $14, $14), "
+                "($9, $10, 1, 'exact', 'VALID', $13, NULL, $14, $14), "
+                "($11, $12, 1, 'exact', 'DELISTED', $13, $15, $14, $14)",
+                sym_valid,
+                f"V{tag}USDT",
+                sym_mult,
+                f"M{tag}USDT",
+                sym_part,
+                f"P{tag}USDT",
+                sym_pend,
+                f"W{tag}USDT",
+                sym_zero,
+                f"Z{tag}USDT",
+                sym_del,
+                f"D{tag}USDT",
+                early,
+                ref_now,
+                # active for b_hist, delisted for b_hist_del
+                b_hist + timedelta(minutes=4),
+            )
+
+            # 1) Uneven minute volumes for sym_valid on b_live:
+            #    min0: spot=900, perp=100 (1m share 0.90)
+            #    min1..4: spot=25, perp=225 (1m share 0.10)
+            #    Mean of 1m shares = 0.26, 5m SUM share = 1000/(1000+1000) = 0.50!
+            await _seed_1m_custom(
+                conn,
+                sym_valid,
+                b_live,
+                [100.0, 225.0, 225.0, 225.0, 225.0],
+                [100.0, 101.0, 102.0, 103.0, 105.0],
+            )
+            await _seed_spot(
+                conn,
+                sym_valid,
+                f"V{tag}USDT",
+                b_live,
+                [0, 1, 2, 3, 4],
+                [900.0, 25.0, 25.0, 25.0, 25.0],
+                [600.0, 15.0, 15.0, 15.0, 15.0],  # sum buy=660 -> delta=1320-1000=320
+                # last close=100 vs perp=105 -> +0.05
+                [99.0, 100.0, 101.0, 102.0, 100.0],
+                [10, 2, 3, 4, 5],  # sum trades=24
+            )
+
+            # 1000X multiplier on b_live: perp 10.2 vs spot 0.01*1000 -> +0.02
+            await _seed_1m_custom(conn, sym_mult, b_live, [500.0] * 5, [10.2] * 5)
+            await _seed_spot(
+                conn,
+                sym_mult,
+                f"M{tag}USDT",
+                b_live,
+                [0, 1, 2, 3, 4],
+                [500.0] * 5,
+                [300.0] * 5,
+                [0.01] * 5,
+                [5] * 5,
+            )
+
+            # Partial bucket (4/5 spot rows) on b_hist -> MISSING (all numbers NULL)
+            await _seed_1m_custom(conn, sym_part, b_hist, [200.0] * 5, [50.0] * 5)
+            await _seed_spot(
+                conn,
+                sym_part,
+                f"P{tag}USDT",
+                b_hist,
+                [0, 1, 2, 3],
+                [200.0] * 4,
+                [100.0] * 4,
+                [50.0] * 4,
+                [5] * 4,
+            )
+
+            # Zero-volume VALID bucket on b_live -> share NULL, vol=0, delta=0
+            await _seed_1m_custom(conn, sym_zero, b_live, [0.0] * 5, [10.0] * 5)
+            await _seed_spot(
+                conn,
+                sym_zero,
+                f"Z{tag}USDT",
+                b_live,
+                [0, 1, 2, 3, 4],
+                [0.0] * 5,
+                [0.0] * 5,
+                [10.0] * 5,
+                [0] * 5,
+            )
+
+            # NO_SPOT_PAIR on b_live -> all numbers NULL (never 0)
+            await _seed_1m_custom(conn, sym_nopair, b_live, [100.0] * 5, [10.0] * 5)
+
+            # Pending bucket on b_live (4/5 spot rows at Pass 1; 5th before Pass 2)
+            await _seed_1m_custom(conn, sym_pend, b_live, [100.0] * 5, [20.0] * 5)
+            await _seed_spot(
+                conn,
+                sym_pend,
+                f"W{tag}USDT",
+                b_live,
+                [0, 1, 2, 3],
+                [100.0] * 4,
+                [60.0] * 4,
+                [20.0] * 4,
+                [4] * 4,
+            )
+
+            # Bounded 2h NULL repair check: seed pre-S3 5m rows (spot_status=NULL)
+            # inside 2h (b_repair_in) and outside 2h (b_repair_out)
+            for b_rep in (b_repair_in, b_repair_out):
+                await _seed_1m_custom(conn, sym_valid, b_rep, [100.0] * 5, [100.0] * 5)
+                await _seed_spot(
+                    conn,
+                    sym_valid,
+                    f"V{tag}USDT",
+                    b_rep,
+                    [0, 1, 2, 3, 4],
+                    [100.0] * 5,
+                    [50.0] * 5,
+                    [100.0] * 5,
+                    [2] * 5,
+                )
+                await conn.execute(
+                    "INSERT INTO bn.market_features_5m "
+                    "(symbol, time, open, high, low, close, volume_usd, "
+                    "minutes_final, ratios_complete, spot_status) "
+                    "VALUES ($1, $2, 100, 100, 100, 100, 500, 5, TRUE, NULL)",
+                    sym_valid,
+                    b_rep,
+                )
+
+            # Historical 5m rows with spot_status=NULL for --spot-only backfill test
+            await _seed_1m_custom(conn, sym_del, b_hist, [200.0] * 5, [10.0] * 5)
+            await _seed_1m_custom(conn, sym_del, b_hist_del, [200.0] * 5, [10.0] * 5)
+            await _seed_spot(
+                conn,
+                sym_del,
+                f"D{tag}USDT",
+                b_hist,
+                [0, 1, 2, 3, 4],
+                [300.0] * 5,
+                [200.0] * 5,
+                [10.0] * 5,
+                [6] * 5,
+            )
+            for sym_h, b_h, vol_h, close_h in (
+                (sym_part, b_hist, 1000.0, 50.0),
+                (sym_del, b_hist, 1000.0, 10.0),
+                (sym_del, b_hist_del, 1000.0, 10.0),
+            ):
+                await conn.execute(
+                    "INSERT INTO bn.market_features_5m "
+                    "(symbol, time, open, high, low, close, volume_usd, "
+                    "oi, minutes_final, ratios_complete, spot_status) "
+                    "VALUES ($1, $2, $4, $4, $4, $4, $3, 7777.0, 5, TRUE, NULL)",
+                    sym_h,
+                    b_h,
+                    vol_h,
+                    close_h,
+                )
+
+        # Run Pass 1 at ref_now + 150s (:02:30 after b_live ended)
+        p1 = await run_5m_pass1(pool, ref_now + timedelta(seconds=150))
+        assert p1 is not None
+
+        async with pool.acquire() as conn:
+            live_rows = {
+                r["symbol"]: dict(r)
+                for r in await conn.fetch(
+                    "SELECT symbol, spot_status, spot_volume_usd, spot_taker_buy_usd, "
+                    "spot_delta_usd, spot_trades, spot_share, spot_premium "
+                    "FROM bn.market_features_5m "
+                    "WHERE symbol = ANY($1::text[]) AND time = $2",
+                    syms,
+                    b_live,
+                )
+            }
+            rep_in = await conn.fetchval(
+                "SELECT spot_status FROM bn.market_features_5m "
+                "WHERE symbol = $1 AND time = $2",
+                sym_valid,
+                b_repair_in,
+            )
+            rep_out = await conn.fetchval(
+                "SELECT spot_status FROM bn.market_features_5m "
+                "WHERE symbol = $1 AND time = $2",
+                sym_valid,
+                b_repair_out,
+            )
+
+        # Verify 5m sums, 5m sum share (0.50, NOT mean 0.26), last-min premium
+        assert live_rows[sym_valid]["spot_status"] == "VALID"
+        assert live_rows[sym_valid]["spot_volume_usd"] == pytest.approx(1000.0)
+        assert live_rows[sym_valid]["spot_taker_buy_usd"] == pytest.approx(660.0)
+        assert live_rows[sym_valid]["spot_delta_usd"] == pytest.approx(320.0)
+        assert live_rows[sym_valid]["spot_trades"] == 24
+        assert live_rows[sym_valid]["spot_share"] == pytest.approx(0.50)
+        assert live_rows[sym_valid]["spot_premium"] == pytest.approx(0.05)
+
+        assert live_rows[sym_mult]["spot_status"] == "VALID"
+        assert live_rows[sym_mult]["spot_premium"] == pytest.approx(0.02)
+
+        assert live_rows[sym_zero]["spot_status"] == "VALID"
+        assert live_rows[sym_zero]["spot_volume_usd"] == 0.0
+        assert live_rows[sym_zero]["spot_share"] is None
+
+        assert live_rows[sym_nopair]["spot_status"] == "NO_SPOT_PAIR"
+        assert live_rows[sym_nopair]["spot_volume_usd"] is None
+        assert live_rows[sym_nopair]["spot_trades"] is None
+
+        assert live_rows[sym_pend]["spot_status"] == "PENDING"
+        assert live_rows[sym_pend]["spot_volume_usd"] is None
+
+        # Bounded 2h repair: repaired inside 2h, NEVER touched outside 2h!
+        assert rep_in == "VALID"
+        assert rep_out is None
+
+        # Late 5th spot minute arrives for sym_pend -> Pass 2 promotes PENDING -> VALID
+        async with pool.acquire() as conn:
+            await _seed_spot(
+                conn,
+                sym_pend,
+                f"W{tag}USDT",
+                b_live,
+                [4],
+                [100.0],
+                [60.0],
+                [20.0],
+                [4],
+            )
+        p2 = await run_5m_pass2(pool, ref_now + timedelta(seconds=290))
+        assert p2 is not None
+        async with pool.acquire() as conn:
+            pend_after = await conn.fetchrow(
+                "SELECT spot_status, spot_volume_usd, spot_trades, spot_share "
+                "FROM bn.market_features_5m WHERE symbol = $1 AND time = $2",
+                sym_pend,
+                b_live,
+            )
+        assert pend_after["spot_status"] == "VALID"
+        assert pend_after["spot_volume_usd"] == pytest.approx(500.0)
+        assert pend_after["spot_trades"] == 20
+        assert pend_after["spot_share"] == pytest.approx(0.5)
+
+        # Run --spot-only backfill (hour slices + idempotent + non-spot untouched)
+        recorded_slices: list[tuple[datetime, datetime]] = []
+        orig_patch = bf_mod.patch_spot_5m_range
+
+        async def _spy_patch(conn, s, e, **kw):
+            recorded_slices.append((s, e))
+            return await orig_patch(conn, s, e, **kw)
+
+        monkeypatch.setattr(bf_mod, "patch_spot_5m_range", _spy_patch)
+        res_spot = await backfill_5m_spot_day(
+            pool,
+            hist_day,
+            now=ref_now + timedelta(seconds=150),
+            symbols=[sym_part, sym_del],
+        )
+        assert res_spot["slices"] == 24
+        assert len(recorded_slices) == 24
+        assert res_spot["rows_updated"] == 3
+
+        async with pool.acquire() as conn:
+            h_part = await conn.fetchrow(
+                "SELECT oi, spot_status, spot_volume_usd, revision_count "
+                "FROM bn.market_features_5m WHERE symbol = $1 AND time = $2",
+                sym_part,
+                b_hist,
+            )
+            h_del_ok = await conn.fetchrow(
+                "SELECT oi, spot_status, spot_volume_usd, spot_delta_usd, "
+                "spot_trades, spot_share, spot_premium, revision_count "
+                "FROM bn.market_features_5m WHERE symbol = $1 AND time = $2",
+                sym_del,
+                b_hist,
+            )
+            h_del_post = await conn.fetchrow(
+                "SELECT oi, spot_status, spot_volume_usd, revision_count "
+                "FROM bn.market_features_5m WHERE symbol = $1 AND time = $2",
+                sym_del,
+                b_hist_del,
+            )
+        # Non-spot oi column untouched (7777.0)
+        assert h_part["oi"] == pytest.approx(7777.0)
+        assert h_part["spot_status"] == "MISSING"
+        assert h_part["spot_volume_usd"] is None
+
+        assert h_del_ok["oi"] == pytest.approx(7777.0)
+        assert h_del_ok["spot_status"] == "VALID"
+        assert h_del_ok["spot_volume_usd"] == pytest.approx(1500.0)
+        assert h_del_ok["spot_delta_usd"] == pytest.approx(500.0)
+        assert h_del_ok["spot_trades"] == 30
+        assert h_del_ok["spot_share"] == pytest.approx(1500.0 / 2500.0)
+        assert h_del_ok["spot_premium"] == pytest.approx(0.0)
+
+        assert h_del_post["oi"] == pytest.approx(7777.0)
+        assert h_del_post["spot_status"] == "NO_SPOT_PAIR"
+        assert h_del_post["spot_volume_usd"] is None
+
+        # Idempotent re-run updates 0 rows and keeps revision_count unchanged
+        res_spot_2 = await backfill_5m_spot_range(
+            pool,
+            hist_day,
+            hist_day,
+            now=ref_now + timedelta(seconds=150),
+            symbols=[sym_part, sym_del],
+            force=True,
+        )
+        assert res_spot_2["rows_updated"] == 0
+        async with pool.acquire() as conn:
+            rev_after = await conn.fetchval(
+                "SELECT revision_count FROM bn.market_features_5m "
+                "WHERE symbol = $1 AND time = $2",
+                sym_del,
+                b_hist,
+            )
+            assert rev_after == h_del_ok["revision_count"]
+            assert SPOT_PROGRESS_STATE_KEY == "features_5m_spot_backfill_progress"
+    finally:
+        async with pool.acquire() as conn:
+            for tbl, col in (
+                ("bn.market_features_5m", "symbol"),
+                ("bn.market_features_1m", "symbol"),
+                ("public.bn_spot_kline_1m", "symbol"),
+                ("public.bn_spot_pairs", "perp_symbol"),
+            ):
+                await conn.execute(
+                    f"DELETE FROM {tbl} WHERE {col} = ANY($1::text[])", syms
+                )
         await pool.close()

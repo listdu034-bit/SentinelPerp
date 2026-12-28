@@ -57,7 +57,7 @@ WITH m1 AS (
     GROUP BY symbol, 2
 ),
 f5 AS (
-    SELECT symbol, time AS bucket, minutes_final
+    SELECT symbol, time AS bucket, minutes_final, spot_status
     FROM bn.market_features_5m
     WHERE time >= $1::timestamptz
       AND time < $2::timestamptz
@@ -69,6 +69,7 @@ LEFT JOIN f5
  AND f5.bucket = m1.bucket
 WHERE f5.bucket IS NULL
    OR f5.minutes_final < m1.final_count
+   OR f5.spot_status IS NULL
 ORDER BY m1.bucket ASC
 """
 
@@ -101,6 +102,16 @@ def next_5m_pass_schedule(
             return delay, name
     return PASS1_OFFSET_SECONDS, "pass1"
 
+
+SPOT_5M_COLUMNS: tuple[str, ...] = (
+    "spot_status",
+    "spot_volume_usd",
+    "spot_taker_buy_usd",
+    "spot_delta_usd",
+    "spot_trades",
+    "spot_share",
+    "spot_premium",
+)
 
 _VALUE_DIFF_COLUMNS: tuple[str, ...] = (
     "open",
@@ -150,6 +161,7 @@ _VALUE_DIFF_COLUMNS: tuple[str, ...] = (
     "spread_bps_avg",
     "spread_bps_max",
     "book_status",
+    *SPOT_5M_COLUMNS,
     "minutes_final",
 )
 
@@ -183,6 +195,82 @@ def _ratio_preserve_expr(prefix: str, col: str) -> str:
         f"THEN {tbl}.{prefix}_{col} "
         f"ELSE EXCLUDED.{prefix}_{col} END"
     )
+
+
+def _spot_5m_select_sql(
+    *,
+    bucket_expr: str,
+    perp_vol_expr: str,
+    perp_close_expr: str,
+    now_expr: str,
+    timeout_expr: str,
+    alias_prefix: str = "",
+) -> str:
+    """SQL expressions computing the 7 spot columns from raw_spot + bn_spot_pairs."""
+    no_pair = (
+        f"sp.perp_symbol IS NULL "
+        f"OR (sp.first_kline_at IS NOT NULL "
+        f"AND {bucket_expr} + INTERVAL '4 minutes' "
+        f"< date_trunc('minute', sp.first_kline_at, 'UTC')) "
+        f"OR (sp.delisted_at IS NOT NULL "
+        f"AND {bucket_expr} > date_trunc('minute', sp.delisted_at, 'UTC'))"
+    )
+    partial_boundary = (
+        f"(sp.first_kline_at IS NOT NULL "
+        f"AND {bucket_expr} < date_trunc('minute', sp.first_kline_at, 'UTC')) "
+        f"OR (sp.delisted_at IS NOT NULL "
+        f"AND {bucket_expr} + INTERVAL '4 minutes' "
+        f"> date_trunc('minute', sp.delisted_at, 'UTC'))"
+    )
+    is_valid = (
+        f"NOT ({no_pair}) AND NOT ({partial_boundary}) "
+        "AND coalesce(rs.spot_minutes, 0) = 5"
+    )
+    p = alias_prefix
+    return f"""        CASE
+            WHEN {no_pair} THEN 'NO_SPOT_PAIR'
+            WHEN {is_valid} THEN 'VALID'
+            WHEN ({partial_boundary})
+                 OR ({now_expr} - ({bucket_expr} + INTERVAL '5 minutes'))
+                    >= {timeout_expr}
+            THEN 'MISSING'
+            ELSE 'PENDING'
+        END AS {p}spot_status,
+        CASE
+            WHEN {is_valid} THEN rs.spot_volume_usd
+            ELSE NULL
+        END AS {p}spot_volume_usd,
+        CASE
+            WHEN {is_valid} THEN rs.spot_taker_buy_usd
+            ELSE NULL
+        END AS {p}spot_taker_buy_usd,
+        CASE
+            WHEN {is_valid} THEN rs.spot_delta_usd
+            ELSE NULL
+        END AS {p}spot_delta_usd,
+        CASE
+            WHEN {is_valid} THEN rs.spot_trades
+            ELSE NULL
+        END AS {p}spot_trades,
+        CASE
+            WHEN {is_valid}
+                 AND {perp_vol_expr} IS NOT NULL
+                 AND (rs.spot_volume_usd + {perp_vol_expr}) > 0
+            THEN rs.spot_volume_usd / (rs.spot_volume_usd + {perp_vol_expr})
+            ELSE NULL
+        END AS {p}spot_share,
+        CASE
+            WHEN {is_valid}
+                 AND {perp_close_expr} IS NOT NULL
+                 AND {perp_close_expr} > 0
+                 AND rs.spot_last_close IS NOT NULL
+                 AND rs.spot_last_close > 0
+                 AND sp.multiplier > 0
+            THEN (
+                {perp_close_expr} / (rs.spot_last_close * sp.multiplier::float8)
+            ) - 1.0
+            ELSE NULL
+        END AS {p}spot_premium"""
 
 
 def _build_upsert_5m_sql() -> str:
@@ -233,6 +321,13 @@ def _build_upsert_5m_sql() -> str:
         f"{tbl}.ratios_complete IS DISTINCT FROM ({ratios_complete_expr})"
     )
     diff_clause = " OR ".join(diff_parts)
+    spot_select = _spot_5m_select_sql(
+        bucket_expr="a.bucket",
+        perp_vol_expr="a.volume_usd",
+        perp_close_expr="a.close",
+        now_expr="$4::timestamptz",
+        timeout_expr="$5::interval",
+    )
 
     return f"""
 WITH agg AS (
@@ -526,6 +621,27 @@ raw_mark AS (
       AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))
     GROUP BY symbol, 2
 ),
+-- Permanent raw spot 1m klines (never pruned; computes live + full history).
+raw_spot AS (
+    SELECT
+        symbol,
+        public.time_bucket(
+            INTERVAL '5 minutes',
+            time,
+            TIMESTAMPTZ '1970-01-01 00:00:00+00'
+        ) AS bucket,
+        count(*)::smallint AS spot_minutes,
+        sum(quote_volume::float8) AS spot_volume_usd,
+        sum(taker_buy_quote_volume::float8) AS spot_taker_buy_usd,
+        sum((2 * taker_buy_quote_volume - quote_volume)::float8) AS spot_delta_usd,
+        sum(trades)::bigint AS spot_trades,
+        (array_agg(close::float8 ORDER BY time DESC))[1] AS spot_last_close
+    FROM public.bn_spot_kline_1m
+    WHERE time >= $1::timestamptz
+      AND time < $2::timestamptz
+      AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))
+    GROUP BY symbol, 2
+),
 staged AS (
     SELECT
         a.symbol,
@@ -715,6 +831,7 @@ staged AS (
             ELSE rb.ask_exhausted_minutes
         END AS ask_exhausted_minutes,
         a.book_status,
+{spot_select},
         a.minutes_final
     FROM agg a
     LEFT JOIN ratios r
@@ -732,6 +849,12 @@ staged AS (
     LEFT JOIN raw_mark rm
       ON rm.symbol = a.symbol
      AND rm.bucket = a.bucket
+    LEFT JOIN public.bn_spot_pairs sp
+      ON sp.perp_symbol = a.symbol
+     AND sp.status IN ('VALID', 'DELISTED')
+    LEFT JOIN raw_spot rs
+      ON rs.symbol = a.symbol
+     AND rs.bucket = a.bucket
 ),
 upserted AS (
     INSERT INTO {tbl} (
@@ -763,6 +886,8 @@ upserted AS (
         bid_covered_bps, ask_covered_bps,
         bid_exhausted_minutes, ask_exhausted_minutes,
         book_status,
+        spot_status, spot_volume_usd, spot_taker_buy_usd, spot_delta_usd,
+        spot_trades, spot_share, spot_premium,
         minutes_final, ratios_complete
     )
     SELECT
@@ -794,6 +919,8 @@ upserted AS (
         bid_covered_bps, ask_covered_bps,
         bid_exhausted_minutes, ask_exhausted_minutes,
         book_status,
+        spot_status, spot_volume_usd, spot_taker_buy_usd, spot_delta_usd,
+        spot_trades, spot_share, spot_premium,
         minutes_final,
         (
             account_ls_status <> 'PENDING'
@@ -816,18 +943,30 @@ FROM upserted
 
 UPSERT_5M_SQL = _build_upsert_5m_sql()
 
-PASS2_PATCH_5M_SQL = """
+def _build_pass2_patch_5m_sql() -> str:
+    spot_calc = _spot_5m_select_sql(
+        bucket_expr="p.time",
+        perp_vol_expr="p.volume_usd",
+        perp_close_expr="p.close",
+        now_expr="$3::timestamptz",
+        timeout_expr="$4::interval",
+        alias_prefix="calc_",
+    )
+    return f"""
 WITH pending AS MATERIALIZED (
     SELECT
         symbol,
         time,
+        close,
+        volume_usd,
         account_ls_status,
         top_position_ls_status,
-        top_account_ls_status
+        top_account_ls_status,
+        spot_status
     FROM bn.market_features_5m
     WHERE time >= $1::timestamptz
       AND time < $2::timestamptz
-      AND NOT ratios_complete
+      AND (NOT ratios_complete OR spot_status = 'PENDING')
 ),
 ratios AS (
     SELECT
@@ -852,6 +991,47 @@ ratios AS (
             AND p.time + INTERVAL '5 minutes' = r.time
       )
     GROUP BY r.symbol, r.time
+),
+raw_spot AS (
+    SELECT
+        k.symbol,
+        public.time_bucket(
+            INTERVAL '5 minutes',
+            k.time,
+            TIMESTAMPTZ '1970-01-01 00:00:00+00'
+        ) AS bucket,
+        count(*)::smallint AS spot_minutes,
+        sum(k.quote_volume::float8) AS spot_volume_usd,
+        sum(k.taker_buy_quote_volume::float8) AS spot_taker_buy_usd,
+        sum((2 * k.taker_buy_quote_volume - k.quote_volume)::float8)
+            AS spot_delta_usd,
+        sum(k.trades)::bigint AS spot_trades,
+        (array_agg(k.close::float8 ORDER BY k.time DESC))[1] AS spot_last_close
+    FROM public.bn_spot_kline_1m k
+    WHERE k.time >= $1::timestamptz
+      AND k.time < $2::timestamptz
+      AND EXISTS (
+          SELECT 1 FROM pending p
+          WHERE p.spot_status = 'PENDING'
+            AND p.symbol = k.symbol
+            AND k.time >= p.time
+            AND k.time < p.time + INTERVAL '5 minutes'
+      )
+    GROUP BY k.symbol, 2
+),
+spot_eval AS (
+    SELECT
+        p.symbol,
+        p.time,
+{spot_calc}
+    FROM pending p
+    LEFT JOIN public.bn_spot_pairs sp
+      ON sp.perp_symbol = p.symbol
+     AND sp.status IN ('VALID', 'DELISTED')
+    LEFT JOIN raw_spot rs
+      ON rs.symbol = p.symbol
+     AND rs.bucket = p.time
+    WHERE p.spot_status = 'PENDING'
 ),
 resolved AS (
     SELECT
@@ -940,11 +1120,25 @@ resolved AS (
             WHEN p.top_account_ls_status = 'PENDING' AND r.ta_ratio IS NOT NULL
             THEN r.ta_known_at
             ELSE NULL
-        END AS new_ta_known_at
+        END AS new_ta_known_at,
+        (p.spot_status = 'PENDING') AS patch_spot,
+        CASE
+            WHEN p.spot_status = 'PENDING' THEN se.calc_spot_status
+            ELSE p.spot_status
+        END AS new_spot_status,
+        se.calc_spot_volume_usd AS new_spot_volume_usd,
+        se.calc_spot_taker_buy_usd AS new_spot_taker_buy_usd,
+        se.calc_spot_delta_usd AS new_spot_delta_usd,
+        se.calc_spot_trades AS new_spot_trades,
+        se.calc_spot_share AS new_spot_share,
+        se.calc_spot_premium AS new_spot_premium
     FROM pending p
     LEFT JOIN ratios r
       ON r.symbol = p.symbol
      AND r.ratio_time = p.time + INTERVAL '5 minutes'
+    LEFT JOIN spot_eval se
+      ON se.symbol = p.symbol
+     AND se.time = p.time
 ),
 updated AS (
     UPDATE bn.market_features_5m f
@@ -968,6 +1162,34 @@ updated AS (
         top_account_ls_known_at = COALESCE(
             res.new_ta_known_at, f.top_account_ls_known_at
         ),
+        spot_status = CASE
+            WHEN res.patch_spot THEN res.new_spot_status
+            ELSE f.spot_status
+        END,
+        spot_volume_usd = CASE
+            WHEN res.patch_spot THEN res.new_spot_volume_usd
+            ELSE f.spot_volume_usd
+        END,
+        spot_taker_buy_usd = CASE
+            WHEN res.patch_spot THEN res.new_spot_taker_buy_usd
+            ELSE f.spot_taker_buy_usd
+        END,
+        spot_delta_usd = CASE
+            WHEN res.patch_spot THEN res.new_spot_delta_usd
+            ELSE f.spot_delta_usd
+        END,
+        spot_trades = CASE
+            WHEN res.patch_spot THEN res.new_spot_trades
+            ELSE f.spot_trades
+        END,
+        spot_share = CASE
+            WHEN res.patch_spot THEN res.new_spot_share
+            ELSE f.spot_share
+        END,
+        spot_premium = CASE
+            WHEN res.patch_spot THEN res.new_spot_premium
+            ELSE f.spot_premium
+        END,
         ratios_complete = (
             res.new_acc_status <> 'PENDING'
             AND res.new_tp_status <> 'PENDING'
@@ -984,17 +1206,23 @@ updated AS (
           f.account_ls_status IS DISTINCT FROM res.new_acc_status
           OR f.top_position_ls_status IS DISTINCT FROM res.new_tp_status
           OR f.top_account_ls_status IS DISTINCT FROM res.new_ta_status
+          OR (
+              res.patch_spot
+              AND f.spot_status IS DISTINCT FROM res.new_spot_status
+          )
       )
     RETURNING
         (
             res.new_acc_status <> 'PENDING'
             AND res.new_tp_status <> 'PENDING'
             AND res.new_ta_status <> 'PENDING'
+            AND coalesce(res.new_spot_status, '') <> 'PENDING'
         ) AS completed,
         (
             res.new_acc_status = 'MISSING'
             OR res.new_tp_status = 'MISSING'
             OR res.new_ta_status = 'MISSING'
+            OR res.new_spot_status = 'MISSING'
         ) AS marked_missing
 )
 SELECT
@@ -1004,6 +1232,87 @@ SELECT
     count(*) FILTER (WHERE marked_missing)::int AS rows_marked_missing
 FROM updated
 """
+
+
+PASS2_PATCH_5M_SQL = _build_pass2_patch_5m_sql()
+
+
+def _build_patch_spot_5m_sql() -> str:
+    spot_calc = _spot_5m_select_sql(
+        bucket_expr="f.time",
+        perp_vol_expr="f.volume_usd",
+        perp_close_expr="f.close",
+        now_expr="$4::timestamptz",
+        timeout_expr="$5::interval",
+        alias_prefix="new_",
+    )
+    diff = " OR ".join(
+        f"f.{col} IS DISTINCT FROM res.new_{col}" for col in SPOT_5M_COLUMNS
+    )
+    set_cols = ",\n        ".join(f"{col} = res.new_{col}" for col in SPOT_5M_COLUMNS)
+    return f"""
+WITH target AS (
+    SELECT symbol, time, close, volume_usd
+    FROM bn.market_features_5m
+    WHERE time >= $1::timestamptz
+      AND time < $2::timestamptz
+      AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))
+),
+raw_spot AS (
+    SELECT
+        symbol,
+        public.time_bucket(
+            INTERVAL '5 minutes',
+            time,
+            TIMESTAMPTZ '1970-01-01 00:00:00+00'
+        ) AS bucket,
+        count(*)::smallint AS spot_minutes,
+        sum(quote_volume::float8) AS spot_volume_usd,
+        sum(taker_buy_quote_volume::float8) AS spot_taker_buy_usd,
+        sum((2 * taker_buy_quote_volume - quote_volume)::float8) AS spot_delta_usd,
+        sum(trades)::bigint AS spot_trades,
+        (array_agg(close::float8 ORDER BY time DESC))[1] AS spot_last_close
+    FROM public.bn_spot_kline_1m
+    WHERE time >= $1::timestamptz
+      AND time < $2::timestamptz
+      AND ($3::text[] IS NULL OR symbol = ANY($3::text[]))
+    GROUP BY symbol, 2
+),
+resolved AS (
+    SELECT
+        f.symbol,
+        f.time,
+{spot_calc}
+    FROM target f
+    LEFT JOIN public.bn_spot_pairs sp
+      ON sp.perp_symbol = f.symbol
+     AND sp.status IN ('VALID', 'DELISTED')
+    LEFT JOIN raw_spot rs
+      ON rs.symbol = f.symbol
+     AND rs.bucket = f.time
+),
+updated AS (
+    UPDATE bn.market_features_5m f
+    SET
+        {set_cols},
+        revision_count = f.revision_count + 1,
+        updated_at = now()
+    FROM resolved res
+    WHERE f.symbol = res.symbol
+      AND f.time = res.time
+      AND f.time >= $1::timestamptz
+      AND f.time < $2::timestamptz
+      AND ({diff})
+    RETURNING 1
+)
+SELECT
+    (SELECT count(*)::int FROM target) AS rows_scanned,
+    count(*)::int AS rows_updated
+FROM updated
+"""
+
+
+PATCH_SPOT_5M_SQL = _build_patch_spot_5m_sql()
 
 APPLY_ARCHIVE_RATIOS_5M_SQL = """
 WITH incoming AS (
@@ -1433,6 +1742,35 @@ async def reroll_5m_buckets(
         async with pool.acquire() as conn:
             return await _run(conn)
     return await _run(pool)
+
+
+async def patch_spot_5m_range(
+    conn: Any,
+    start: datetime,
+    end: datetime,
+    *,
+    now: datetime,
+    symbols: Sequence[str] | None = None,
+    missing_timeout: timedelta = RATIO_MISSING_TIMEOUT,
+) -> dict[str, int]:
+    """Update ONLY the 7 spot columns on existing bn.market_features_5m rows."""
+    start_utc = floor_5m(start)
+    end_utc = floor_5m(end)
+    if start_utc >= end_utc:
+        return {"rows_scanned": 0, "rows_updated": 0}
+    sym_arg = list(symbols) if symbols is not None else None
+    row = await conn.fetchrow(
+        PATCH_SPOT_5M_SQL,
+        start_utc,
+        end_utc,
+        sym_arg,
+        now.astimezone(UTC),
+        missing_timeout,
+    )
+    return {
+        "rows_scanned": int(row["rows_scanned"] or 0) if row else 0,
+        "rows_updated": int(row["rows_updated"] or 0) if row else 0,
+    }
 
 
 async def apply_archive_ratios_5m(
