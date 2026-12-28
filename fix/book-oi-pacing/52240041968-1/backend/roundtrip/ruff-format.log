@@ -1,0 +1,12 @@
+unformatted: File would be reformatted
+   --> backend/binance/rest.py:280:32
+    |
+279 |             elapsed = max(0.0, now - self._last_refill)
+    -             self._tokens = min(
+    -                 self.capacity, self._tokens + elapsed * self.refill_rate
+    -             )
+280 +             self._tokens = min(self.capacity, self._tokens + elapsed * self.refill_rate)
+281 |             self._last_refill = now
+    |
+
+1 file would be reformatted, 355 files already formatted
