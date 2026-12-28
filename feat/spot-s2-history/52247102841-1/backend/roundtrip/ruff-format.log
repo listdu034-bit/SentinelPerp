@@ -1,0 +1,12 @@
+unformatted: File would be reformatted
+   --> backend/binance/spot_history.py:337:40
+    |
+336 |     """
+    -     daily_url = spot_kline_archive_url(
+    -         pair.spot_symbol, day.isoformat(), monthly=False
+    -     )
+337 +     daily_url = spot_kline_archive_url(pair.spot_symbol, day.isoformat(), monthly=False)
+338 |     path = await downloader.download(daily_url, verify_checksum=True)
+    |
+
+1 file would be reformatted, 358 files already formatted

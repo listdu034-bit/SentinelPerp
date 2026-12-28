@@ -1,0 +1,73 @@
+I001 [*] Import block is un-sorted or un-formatted
+  --> backend/binance/history_sources.py:3:1
+   |
+ 1 |   """Binance Vision archive download, CSV/ZIP parsing, funding estimate, and day rows."""
+ 2 |
+ 3 | / from __future__ import annotations
+ 4 | |
+ 5 | | import asyncio
+ 6 | | import csv
+ 7 | | import io
+ 8 | | import zipfile
+ 9 | | from bisect import bisect_right
+10 | | from collections import deque
+11 | | from collections.abc import Awaitable, Callable, Mapping, Sequence
+12 | | from datetime import date, datetime, timedelta, timezone
+13 | | from decimal import Decimal, InvalidOperation
+14 | | from pathlib import Path
+15 | | from typing import Any
+16 | | from urllib.parse import quote
+17 | |
+18 | | import numpy as np
+19 | |
+20 | | from backend.binance.kline_archive import (
+21 | |     ARCHIVE_START,
+22 | |     MAX_CONCURRENCY,
+23 | |     MAX_FILE_BYTES,
+24 | |     US_THRESHOLD,
+25 | |     _TOKEN,
+26 | |     ArchiveDownloader,
+27 | |     _dec,
+28 | |     _dt_to_ms_ceil,
+29 | |     _valid_symbol,
+30 | |     normalize_kline_ts_ms,
+31 | |     parse_kline_zip,
+32 | |     parse_price_kline_zip,
+33 | | )
+34 | | from backend.features.calculator import calculate_features
+35 | | from backend.storage.collection_modes import candles_only, incomplete_day
+   | |_________________________________________________________________________^
+36 |
+37 |   ARCHIVE_BASE_URL = "https://data.binance.vision/data/futures/um"
+   |
+help: Organize imports
+   |
+20 | from backend.binance.kline_archive import (
+21 +     _TOKEN,
+22 |     ARCHIVE_START,
+23 |     MAX_CONCURRENCY,
+24 |     MAX_FILE_BYTES,
+25 |     US_THRESHOLD,
+   -     _TOKEN,
+26 |     ArchiveDownloader,
+   |
+
+F401 [*] `io` imported but unused
+  --> backend/binance/kline_archive.py:14:8
+   |
+12 | import hashlib
+13 | import hmac
+14 | import io
+   |        ^^
+15 | import os
+16 | import re
+   |
+help: Remove unused import: `io`
+   |
+13 | import hmac
+   - import io
+14 | import os
+   |
+
+Found 2 errors.
+[*] 2 fixable with `--fix`.

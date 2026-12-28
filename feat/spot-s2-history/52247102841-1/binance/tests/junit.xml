@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="120" time="121.371" timestamp="2026-12-28T07:22:45.483207+00:00" hostname="ip-10-0-142-102"><testcase classname="tests.test_bn_book" name="test_book_depth_import_pulls_no_okx_or_cryptofeed2_modules" time="0.000" /><testcase classname="tests.test_bn_book" name="test_parse_book_snapshot_fresh_E_old_T_late_dropped_and_invalid_reasons" time="0.001" /><testcase classname="tests.test_bn_book" name="test_next_book_level_steps_up_and_down" time="0.000" /><testcase classname="tests.test_bn_book" name="test_weight_max_date_header_inflight_and_ccxt_depth_by_limit" time="2.120" /><testcase classname="tests.test_bn_book" name="test_book_round_levels_budget_stale_weight_latch_hard_stop_and_fail" time="1.036" /><testcase classname="tests.test_bn_book" name="test_book_loop_cancelled_cleanly_by_stop" time="0.011" /><testcase classname="tests.test_bn_book" name="test_book_round_prioritizes_deeper_then_missed_last_round_then_rest" time="1.036" /><testcase classname="tests.test_bn_book" name="test_book_round_logs_one_warning_on_early_stop_deadline_or_weight" time="1.031" /><testcase classname="tests.test_bn_book" name="test_burst_token_bucket_throttler_config_freeze_recovery_and_oi_book_pacing" time="2.314" /><testcase classname="tests.test_bn_book_integration" name="test_bn_book_migration_roundtrip_and_checks" time="0.050" /><testcase classname="tests.test_bn_book_integration" name="test_bn_book_writer_roundtrip_and_conflict" time="0.052" /><testcase classname="tests.test_bn_feeds" name="test_binance_market_overrides_only_per_connection_limit" time="0.000" /><testcase classname="tests.test_bn_feeds" name="test_seed_cryptofeed_symbols_offline_and_real_market_endpoints" time="0.003" /><testcase classname="tests.test_bn_feeds" name="test_single_feed_handler_settings_and_status" time="0.001" /><testcase classname="tests.test_bn_feeds" name="test_bad_callback_payload_does_not_stop_real_market_stream" time="0.001" /><testcase classname="tests.test_bn_feeds" name="test_start_cancelled_during_yield_leaves_no_orphan" time="0.001" /><testcase classname="tests.test_bn_feeds" name="test_replace_universe_overlap_open_wait_failure_and_concurrent_stop" time="0.204" /><testcase classname="tests.test_bn_feeds" name="test_liquidation_30min_silence_warning" time="0.202" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_uses_raw_fields_1000pepe_chinese_and_decimal_types" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_zero_volume_unclosed_unknown_and_taker_clamping" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[None]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[not-a-dict]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[123]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload3]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload4]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload5]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload6]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload7]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload8]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload9]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload10]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload11]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload12]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_kline_malformed_returns_none_without_raising[bad_payload13]" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_rest_kline_closed_open_clamp_and_malformed" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_mark_event_dict_array_boundary_index_and_errors" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_liquidation_sides_raw_fields_zero_skip_and_errors" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_parse_funding_rate_rounding_signs_mark_null_rate_type_and_errors" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_mark_minute_aggregator_boundary_merge_flush_late_and_silent_coin" time="0.000" /><testcase classname="tests.test_bn_ingest" name="test_writers_taskgroup_shared_close_conflicts_and_overflow" time="0.001" /><testcase classname="tests.test_bn_ingest" name="test_writer_retries_deadlock_serialization_and_tracks_permanent_failure" time="0.001" /><testcase classname="tests.test_bn_ingest" name="test_bn_streams_migration_verbatim_in_init_db_and_rollback" time="0.000" /><testcase classname="tests.test_bn_main" name="test_should_run_daily_and_schedule_helpers" time="0.000" /><testcase classname="tests.test_bn_main" name="test_binance_owner_reuses_collector_lease" time="0.001" /><testcase classname="tests.test_bn_main" name="test_collector_daily_failure_status_dropped_failed_and_db_hiccup" time="0.306" /><testcase classname="tests.test_bn_main" name="test_collector_sigterm_startup_lease_loss_and_hourly_gap_scan" time="0.005" /><testcase classname="tests.test_bn_main" name="test_status_logs_short_summary_once_per_minute_while_redis_updates_every_5s" time="0.004" /><testcase classname="tests.test_bn_main" name="test_feed_manager_stop_error_still_runs_finish_writers" time="0.004" /><testcase classname="tests.test_bn_main" name="test_collection_modes_candles_only_switch_resume_klines_and_query_failure" time="1.059" /><testcase classname="tests.test_bn_main" name="test_event_loop_lag_telemetry_and_redis_publish_timeouts" time="0.004" /><testcase classname="tests.test_bn_oi_ratios" name="test_ccxt_open_interest_no_retry_and_data_endpoints" time="1.044" /><testcase classname="tests.test_bn_oi_ratios" name="test_parse_open_interest_valid_chinese_zero_and_rejects" time="0.000" /><testcase classname="tests.test_bn_oi_ratios" name="test_parse_ratio_5m_valid_chinese_and_rejects_without_clamping" time="0.000" /><testcase classname="tests.test_bn_oi_ratios" name="test_seconds_until_5m_offset_and_early_wake_guard" time="0.000" /><testcase classname="tests.test_bn_oi_ratios" name="test_oi_round_overlap_guard_single_fail_latch_skip_and_age" time="0.271" /><testcase classname="tests.test_bn_oi_ratios" name="test_ratio_round_tier_split_cap_900_late_skip_and_db_first_limit" time="0.349" /><testcase classname="tests.test_bn_oi_ratios" name="test_plan_ratio_slot_round_robin_even_split_dedupe_and_cap_900" time="0.003" /><testcase classname="tests.test_bn_oi_ratios" name="test_ratio_hot_lane_cache_and_status_summary" time="0.271" /><testcase classname="tests.test_bn_oi_ratios" name="test_oi_and_ratio_loops_cancelled_cleanly_by_stop" time="0.009" /><testcase classname="tests.test_bn_oi_ratios" name="test_ratio_deadline_anchored_before_load_latest_and_rechecks" time="0.268" /><testcase classname="tests.test_bn_oi_ratios" name="test_skipped_and_aborted_rounds_reset_counters_and_count_unpolled" time="1.044" /><testcase classname="tests.test_bn_oi_ratios" name="test_unexpected_exception_counts_failure_logs_once_and_finishes_siblings" time="1.043" /><testcase classname="tests.test_bn_oi_ratios" name="test_ratio_load_latest_bounds_lateral_query_and_preserves_limit" time="0.269" /><testcase classname="tests.test_bn_oi_ratios" name="test_plan_ratio_slot_full_coverage_372_fast_140_slow_realistic_marks" time="0.006" /><testcase classname="tests.test_bn_oi_ratios" name="test_deadline_truncated_slow_tail_deferred_and_polled_next_slot" time="1.304" /><testcase classname="tests.test_bn_oi_ratios" name="test_single_promotion_mid_run_no_coin_gap_exceeds_cadence" time="0.013" /><testcase classname="tests.test_bn_oi_ratios" name="test_due_by_age_tier_churn_no_parity_flip_and_balanced_load" time="0.019" /><testcase classname="tests.test_bn_oi_ratios" name="test_ratio_restart_seeding_from_bn_ratios_5m_max_receipt" time="0.276" /><testcase classname="tests.test_bn_oi_ratios_integration" name="test_bn_oi_ratios_migration_roundtrip_and_checks" time="0.065" /><testcase classname="tests.test_bn_oi_ratios_integration" name="test_bn_oi_ratios_writers_conflicts_and_lateral_probe" time="0.319" /><testcase classname="tests.test_bn_oi_ratios_integration" name="test_bn_top_account_ratio_migration_view_and_rollback" time="0.033" /><testcase classname="tests.test_bn_oi_ratios_integration" name="test_hot_symbols_sql_priority_dedupe_and_cap" time="0.027" /><testcase classname="tests.test_bn_refill" name="test_symbol_floor_onboarding_fallback_and_lookback_cap" time="0.000" /><testcase classname="tests.test_bn_refill" name="test_group_missing_minutes_contiguous_runs_max_limit_and_newest_first" time="0.002" /><testcase classname="tests.test_bn_refill" name="test_collector_state_round_trip_and_transient_io_retry" time="0.001" /><testcase classname="tests.test_bn_refill" name="test_make_rest_clients_wiring" time="1.015" /><testcase classname="tests.test_bn_refill" name="test_kline_refiller_refill_minute_last_10m_live_client_onboarding_open_bar" time="0.524" /><testcase classname="tests.test_bn_refill" name="test_scan_and_refill_24h_newest_first_onboarding_and_backfill_client" time="0.533" /><testcase classname="tests.test_bn_refill" name="test_scan_and_refill_24h_sleeps_on_rate_limited_and_shared_latch" time="0.551" /><testcase classname="tests.test_bn_refill" name="test_scan_and_refill_24h_bounded_retry_pass_on_ccxt_error_then_logs" time="0.534" /><testcase classname="tests.test_bn_refill" name="test_settled_funding_initial_cursor_precedence" time="1.565" /><testcase classname="tests.test_bn_refill" name="test_settled_funding_multipage_equal_boundary_rounding_unknown_and_order" time="0.525" /><testcase classname="tests.test_bn_refill" name="test_settled_funding_single_timestamp_full_page_steps_plus_1ms_and_logs_error" time="0.525" /><testcase classname="tests.test_bn_refill" name="test_settled_funding_waits_on_rate_limit_and_no_state_on_write_error" time="1.041" /><testcase classname="tests.test_bn_refill" name="test_scan_and_refill_24h_waits_when_kline_queue_above_half_max_depth" time="0.535" /><testcase classname="tests.test_bn_refill" name="test_refill_minute_missing_count_preserved_on_total_outage_and_rest_failure" time="0.522" /><testcase classname="tests.test_bn_refill" name="test_find_missing_ranges_passes_scalar_min_floor_bound" time="0.508" /><testcase classname="tests.test_bn_spot" name="test_spot_market_subclass_seed_symbols_and_non_ascii_streams" time="0.001" /><testcase classname="tests.test_bn_spot" name="test_spot_candidate_resolution_overlap_median_and_causality_unit" time="0.001" /><testcase classname="tests.test_bn_spot" name="test_spot_and_futures_rate_limit_latches_are_strictly_separate" time="0.271" /><testcase classname="tests.test_bn_spot" name="test_db_spot_mapping_causality_zero_vol_and_refill" time="0.064" /><testcase classname="tests.test_bn_spot" name="test_perp_main_has_no_spot_import_and_compose_service_config" time="0.011" /><testcase classname="tests.test_bn_spot" name="test_spot_main_lease_status_and_startup_uses_db_pairs_first" time="0.208" /><testcase classname="tests.test_bn_spot" name="test_spot_constituents_budget_weight_skip_and_7day_daily_recheck" time="0.006" /><testcase classname="tests.test_bn_spot_history" name="test_kline_archive_us_normalization_url_encoding_and_import_isolation" time="0.664" /><testcase classname="tests.test_bn_spot_history" name="test_spot_downloader_checksum_mismatch_crc_and_retry" time="0.002" /><testcase classname="tests.test_bn_spot_history" name="test_select_audit_pairs_must_include_cohorts" time="0.000" /><testcase classname="tests.test_bn_spot_history" name="test_db_delisted_discovery_backfill_monthly_fallback_no_overwrite_and_audit" time="0.310"><failure message="assert 2 == 1&#10; +  where 2 = DelistedDiscoverySummary(checked=3, newly_delisted=2, newly_rejected=0, skipped_before_window=1, skipped_insufficient_overlap=0, stopped_ratelimit=False, stopped_weight=False).newly_delisted">tmp_path = PosixPath('/tmp/pytest-of-runner/pytest-0/test_db_delisted_discovery_bac0')
+
+    @REQUIRES_DB
+    async def test_db_delisted_discovery_backfill_monthly_fallback_no_overwrite_and_audit(
+        tmp_path: Path,
+    ):
+        """End-to-end DB test for S2 delisted discovery, backfill, coverage, and audit."""
+        dsn = os.environ["TEST_DATABASE_URL"]
+        pool = await asyncpg.create_pool(dsn, min_size=1, max_size=4)
+        tag = uuid4().hex[:5].upper()
+        now_utc = datetime(2026, 12, 28, 6, 0, tzinfo=UTC)
+    
+        # Tagged symbols so concurrent tests never collide
+        sym_valid = f"RSLV{tag}-USDT-SWAP"
+        spot_valid = f"RSLV{tag}USDT"
+        sym_nonascii = f"NA{tag}-USDT-SWAP"
+        spot_nonascii = f"币安人生{tag}USDT"
+        sym_badck = f"CK{tag}-USDT-SWAP"
+        spot_badck = f"CK{tag}USDT"
+    
+        # Delisted (BREAK) candidates
+        sym_lit = f"LIT{tag}-USDT-SWAP"
+        bn_lit = f"LIT{tag}USDT"
+        spot_lit = f"LIT{tag}USDT"
+    
+        sym_xmr = f"XMR{tag}-USDT-SWAP"
+        bn_xmr = f"XMR{tag}USDT"
+        spot_xmr = f"XMR{tag}USDT"
+    
+        sym_collide = f"COL{tag}-USDT-SWAP"
+        bn_collide = f"COL{tag}USDT"
+        spot_collide = f"COL{tag}USDT"
+    
+        all_perps = [
+            (sym_valid, spot_valid),
+            (sym_nonascii, spot_nonascii),
+            (sym_badck, spot_badck),
+            (sym_lit, bn_lit),
+            (sym_xmr, bn_xmr),
+            (sym_collide, bn_collide),
+        ]
+        all_perp_syms = [p[0] for p in all_perps]
+    
+        lit_first = datetime(2026, 11, 18, 0, 0, tzinfo=UTC)
+        lit_delisted = datetime(2026, 11, 20, 0, 2, tzinfo=UTC)  # 00:00, 00:01, 00:02
+        xmr_delisted = datetime(2024, 2, 20, 3, 0, tzinfo=UTC)  # before 2026-11-05
+        collide_delisted = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
+        valid_first = datetime(2026, 11, 20, 0, 1, tzinfo=UTC)  # 00:00 must be dropped!
+    
+        try:
+            async with pool.acquire() as conn:
+                for perp_sym, bn_sym in all_perps:
+                    await conn.execute(
+                        "INSERT INTO public.bn_symbols "
+                        "(symbol, binance_symbol, display_name, status, exchange_status, "
+                        "first_seen_at, last_seen_at, ratio_tier, tier_since, updated_at) "
+                        "VALUES ($1, $2, $1, 'active', 'TRADING', $3, $3, 'fast', $3, $3)",
+                        perp_sym,
+                        bn_sym,
+                        now_utc - timedelta(days=60),
+                    )
+                # Pre-seed VALID pairs (sym_valid, sym_nonascii, sym_badck)
+                await conn.execute(
+                    "INSERT INTO public.bn_spot_pairs "
+                    "(perp_symbol, spot_symbol, multiplier, source, status, "
+                    "first_kline_at, validated_at, updated_at) VALUES "
+                    "($1, $2, 1, 'exact', 'VALID', $3, $4, $4), "
+                    "($5, $6, 1, 'exact', 'VALID', $7, $4, $4), "
+                    "($8, $9, 1, 'exact', 'VALID', $7, $4, $4)",
+                    sym_valid,
+                    spot_valid,
+                    valid_first,
+                    now_utc,
+                    sym_nonascii,
+                    spot_nonascii,
+                    datetime(2026, 11, 1, 0, 0, tzinfo=UTC),
+                    sym_badck,
+                    spot_badck,
+                )
+    
+            # 1) Discover delisted (BREAK) spot pairs via fake spot + futures HTTP
+            async def rest_handler(method: str, url: str, kwargs: dict[str, Any]):
+                qs = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+                if "api.binance.com" in url and "exchangeInfo" in url:
+                    return json_response(
+                        200,
+                        {
+                            "symbols": [
+                                {
+                                    "symbol": spot_lit,
+                                    "baseAsset": f"LIT{tag}",
+                                    "quoteAsset": "USDT",
+                                    "status": "BREAK",
+                                },
+                                {
+                                    "symbol": spot_xmr,
+                                    "baseAsset": f"XMR{tag}",
+                                    "quoteAsset": "USDT",
+                                    "status": "BREAK",
+                                },
+                                {
+                                    "symbol": spot_collide,
+                                    "baseAsset": f"COL{tag}",
+                                    "quoteAsset": "USDT",
+                                    "status": "BREAK",
+                                },
+                            ]
+                        },
+                    )
+                sym = qs.get("symbol", "")
+                interval = qs.get("interval", "")
+                start_t = qs.get("startTime")
+                if "api.binance.com" in url and "klines" in url:
+                    if interval == "1m":
+                        if start_t == "0":
+                            if sym == spot_lit:
+                                lit_first_ms = int(lit_first.timestamp() * 1000)
+                                return json_response(
+                                    200, [[lit_first_ms, "1", "1", "1", "1"]]
+                                )
+                            return json_response(200, [])
+                        # Last kline lookup (no startTime)
+                        if sym == spot_lit:
+                            ms = int(lit_delisted.timestamp() * 1000)
+                            return json_response(200, [[ms, "1", "1", "1", "1"]])
+                        if sym == spot_xmr:
+                            ms = int(xmr_delisted.timestamp() * 1000)
+                            return json_response(200, [[ms, "1", "1", "1", "1"]])
+                        if sym == spot_collide:
+                            ms = int(collide_delisted.timestamp() * 1000)
+                            return json_response(200, [[ms, "1", "1", "1", "1"]])
+                    if interval == "1h":
+                        if sym == spot_lit:
+                            bars = _make_1h_bars(lit_delisted, 48, "1.00")
+                            return json_response(200, bars)
+                        if sym == spot_collide:
+                            bars = _make_1h_bars(collide_delisted, 48, "0.05")
+                            return json_response(200, bars)
+                if "fapi.binance.com" in url and "klines" in url:
+                    if sym == bn_lit:
+                        return json_response(200, _make_1h_bars(lit_delisted, 48, "1.005"))
+                    if sym == bn_collide:
+                        return json_response(
+                            200, _make_1h_bars(collide_delisted, 48, "1.00")
+                        )
+                return json_response(200, [])
+    
+            fut_client = BinanceRestClient(
+                "https://fapi.binance.com",
+                session=FakeHttpSession(rest_handler),
+                max_retries_on_failure=0,
+            )
+            fut_client.exchange.enableRateLimit = False
+            spot_live, spot_bf = make_spot_rest_clients(
+                "https://api.binance.com", session=FakeHttpSession(rest_handler)
+            )
+            spot_live.exchange.enableRateLimit = False
+            spot_bf.exchange.enableRateLimit = False
+            try:
+                ds = await discover_delisted_spot_pairs(
+                    pool,
+                    fut_client,
+                    spot_bf,
+                    start_date=date(2026, 11, 5),
+                    now=now_utc,
+                )
+&gt;               assert ds.newly_delisted == 1
+E               assert 2 == 1
+E                +  where 2 = DelistedDiscoverySummary(checked=3, newly_delisted=2, newly_rejected=0, skipped_before_window=1, skipped_insufficient_overlap=0, stopped_ratelimit=False, stopped_weight=False).newly_delisted
+
+tests/test_bn_spot_history.py:484: AssertionError</failure></testcase><testcase classname="tests.test_bn_streams_integration" name="test_bn_streams_migration_roundtrip_hypertables_and_constraints" time="0.136" /><testcase classname="tests.test_bn_streams_integration" name="test_postgres_writers_and_collector_state_dedup_and_precision" time="0.115" /><testcase classname="tests.test_bn_switch_quotes" name="test_collector_sets_candle_closed_only_false_and_receives_running_klines" time="0.004" /><testcase classname="tests.test_bn_switch_quotes" name="test_parse_kline_quote_accepts_running_and_closed_and_rejects_bad_inputs" time="0.000" /><testcase classname="tests.test_bn_switch_quotes" name="test_on_kline_updates_quotes_for_candles_only_without_writing_open_bar" time="0.003" /><testcase classname="tests.test_bn_switch_quotes" name="test_publish_quotes_once_writes_single_key_and_counts_redis_errors" time="0.004" /><testcase classname="tests.test_bn_symbols" name="test_settings_binance_defaults_and_tier_validation" time="0.005" /><testcase classname="tests.test_bn_symbols" name="test_eligibility_filters_and_exclusions" time="0.000" /><testcase classname="tests.test_bn_symbols" name="test_canonical_ids_ascii_chinese_unknown_stability_and_collision" time="0.000" /><testcase classname="tests.test_bn_symbols" name="test_okx_match_multipliers_aliases_price_gate_and_exact_priority" time="0.001" /><testcase classname="tests.test_bn_symbols" name="test_okx_match_hysteresis_stored_vs_new_missing_price_and_no_replace" time="0.000" /><testcase classname="tests.test_bn_symbols" name="test_assign_tiers_daily_promotion_hard_cap_and_ties" time="0.000" /><testcase classname="tests.test_bn_symbols" name="test_rest_client_ccxt_hook_latch_throttle_retry_html_and_chinese" time="1.579" /><testcase classname="tests.test_bn_symbols" name="test_discovery_partial_response_guard_and_okx_failure" time="31.657" /><testcase classname="tests.test_bn_symbols" name="test_cli_dry_run_env_db_read_only_and_unreachable_or_missing_table" time="5.578" /><testcase classname="tests.test_bn_symbols" name="test_bn_symbols_migration_verbatim_in_init_db_and_ci" time="0.000" /><testcase classname="tests.test_bn_symbols" name="test_funding_interval_changed_at_unit_semantics" time="4.222" /><testcase classname="tests.test_bn_symbols_integration" name="test_bn_symbols_migration_roundtrip" time="0.044" /><testcase classname="tests.test_bn_symbols_integration" name="test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail" time="28.141" /><testcase classname="tests.test_bn_symbols_integration" name="test_discovery_transaction_rollback_on_error" time="4.289" /><testcase classname="tests.test_bn_symbols_integration" name="test_cli_dry_run_writes_nothing_and_apply_writes" time="6.498" /><testcase classname="tests.test_bn_symbols_integration" name="test_funding_interval_changed_at_migration_and_discovery_rules" time="10.903" /></testsuite></testsuites>
