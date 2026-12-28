@@ -49,7 +49,12 @@ from backend.binance.refill import (
     load_collector_state,
     save_collector_state,
 )
-from backend.binance.rest import BinanceRestClient, make_rest_clients
+from backend.binance.rest import (
+    BinanceRestClient,
+    make_rest_clients,
+    make_spot_rest_clients,
+)
+from backend.binance.spot_service import SpotCollector, empty_spot_status
 from backend.config.settings import Settings, get_settings
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import candles_only, index_by_symbol
@@ -196,6 +201,7 @@ class BinanceCollector:
         oi_collector: OpenInterestCollector | None = None,
         ratio_collector: Ratio5mCollector | None = None,
         book_collector: BookCollector | None = None,
+        spot_collector: SpotCollector | None = None,
         discovery_fn: Callable[..., Awaitable[Any]] = refresh,
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], datetime] | None = None,
@@ -288,6 +294,7 @@ class BinanceCollector:
             clock=clock,
             wall_clock=self._wall_clock,
         )
+        self.spot_collector = spot_collector
 
     def _record_error(self, message: str) -> None:
         self.last_error = message
@@ -579,6 +586,11 @@ class BinanceCollector:
                 if self.last_quote_publish_at is not None
                 else None
             ),
+            "spot": (
+                self.spot_collector.status()
+                if self.spot_collector is not None
+                else empty_spot_status()
+            ),
             "last_error": last_err,
             "last_error_at": last_err_at.isoformat() if last_err_at else None,
         }
@@ -631,10 +643,22 @@ class BinanceCollector:
                 entry["sec"] = ds.get("round_seconds", 0.0)
                 entry["weight"] = ds.get("weight_last_round", 0)
             datasets_out[name] = entry
+        spot = status.get("spot") or {}
+        spot_conns = spot.get("connections") or {}
+        spot_open = sum(1 for c in spot_conns.values() if c.get("open"))
         return {
             "connections": f"{open_conns}/{len(conns)}",
             "datasets": datasets_out,
             "used_weight_1m": status.get("used_weight_1m"),
+            "spot": {
+                "enabled": bool(spot.get("enabled", False)),
+                "pairs": spot.get("pairs"),
+                "connections": f"{spot_open}/{len(spot_conns)}",
+                "last_minute": spot.get("last_closed_minute"),
+                "refill_backlog": spot.get("refill_backlog", 0),
+                "used_weight_1m": spot.get("used_weight_1m"),
+                "last_error": spot.get("last_error"),
+            },
             "last_error": status.get("last_error"),
         }
 
@@ -818,6 +842,8 @@ class BinanceCollector:
                     self._startup_sequence(), name="binance-startup"
                 )
                 tasks: list[asyncio.Task[Any]] = [lease_task, stop_task, startup_task]
+                spot_stop = asyncio.Event()
+                spot_task: asyncio.Task[Any] | None = None
                 try:
                     done, _ = await asyncio.wait(
                         [*tasks, *writer_tasks], return_when=asyncio.FIRST_COMPLETED
@@ -830,6 +856,25 @@ class BinanceCollector:
                             await task
                         raise RuntimeError("Binance startup aborted by lease or writer")
                     await startup_task
+                    if self.spot_collector is not None:
+                        # Isolated background task: NEVER placed in perp FIRST_COMPLETED
+                        # so spot errors can never crash perp feeds or drop the lease.
+                        spot_task = asyncio.create_task(
+                            self.spot_collector.run(spot_stop), name="binance-spot"
+                        )
+
+                        def _log_spot_exit(t: asyncio.Task[Any]) -> None:
+                            if t.cancelled():
+                                return
+                            exc = t.exception()
+                            if exc is not None:
+                                log.warning(
+                                    "binance_spot_task_failed",
+                                    error_type=type(exc).__name__,
+                                    error=str(exc)[:200],
+                                )
+
+                        spot_task.add_done_callback(_log_spot_exit)
                     tasks = [
                         lease_task,
                         stop_task,
@@ -863,6 +908,12 @@ class BinanceCollector:
                     for task in done:
                         await task
                 finally:
+                    spot_stop.set()
+                    if spot_task is not None and not spot_task.done():
+                        _, spot_pending = await asyncio.wait([spot_task], timeout=15.0)
+                        for pt in spot_pending:
+                            pt.cancel()
+                        await asyncio.gather(spot_task, return_exceptions=True)
                     for task in tasks:
                         if not task.done():
                             task.cancel()
@@ -911,6 +962,23 @@ async def run() -> None:
             stack.push_async_callback(backfill_client.close)
             stack.push_async_callback(data_client.close)
             stack.push_async_callback(book_client.close)
+            spot_live_client, spot_backfill_client = make_spot_rest_clients(
+                settings.binance_spot_rest_url,
+                backfill_rate_limit_ms=settings.binance_spot_backfill_rate_limit_ms,
+            )
+            stack.push_async_callback(spot_live_client.close)
+            stack.push_async_callback(spot_backfill_client.close)
+            spot_collector = SpotCollector(
+                pool,
+                backfill_client,
+                spot_live_client,
+                spot_backfill_client,
+                per_connection_limit=settings.binance_spot_per_connection_limit,
+                writer_queue_size=settings.binance_writer_queue_size,
+                constituents_delay_seconds=(
+                    settings.binance_spot_constituents_delay_seconds
+                ),
+            )
             okx_source = OkxPublicSource(settings.okx_rest_url)
             stack.push_async_callback(okx_source.close)
             collector = BinanceCollector(
@@ -922,6 +990,7 @@ async def run() -> None:
                 okx_source,
                 data_client=data_client,
                 book_client=book_client,
+                spot_collector=spot_collector,
             )
             stack.push_async_callback(collector.lease.close)
             await collector.run(stop)

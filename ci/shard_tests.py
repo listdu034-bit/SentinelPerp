@@ -22,6 +22,7 @@ BINANCE_PY313_IGNORES: tuple[str, ...] = (
     "tests/test_bn_oi_ratios_integration.py",
     "tests/test_bn_book_integration.py",
     "tests/test_bn_switch_quotes.py",
+    "tests/test_bn_spot.py",
 )
 
 OLD_API_TEST_FILE = "tests/test_long_short_features_integration.py"

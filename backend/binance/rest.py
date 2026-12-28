@@ -15,6 +15,7 @@ import structlog
 log = structlog.get_logger(__name__)
 
 DEFAULT_BASE_URL = "https://fapi.binance.com"
+DEFAULT_SPOT_BASE_URL = "https://api.binance.com"
 DEFAULT_TIMEOUT_SECONDS = 15.0
 DEFAULT_429_RETRY_AFTER = 60.0
 DEFAULT_403_RETRY_AFTER = 60.0
@@ -187,15 +188,17 @@ class RateLimitLatch:
         )
 
 
-def _rewrite_base_url(exchange: Any, base_url: str) -> None:
+def _rewrite_base_url(
+    exchange: Any, base_url: str, default_url: str = DEFAULT_BASE_URL
+) -> None:
     normalized = base_url.rstrip("/")
-    if normalized == DEFAULT_BASE_URL:
+    if normalized == default_url:
         return
     api = (getattr(exchange, "urls", None) or {}).get("api")
     if isinstance(api, dict):
         for key, value in list(api.items()):
-            if isinstance(value, str) and value.startswith(DEFAULT_BASE_URL):
-                api[key] = normalized + value[len(DEFAULT_BASE_URL) :]
+            if isinstance(value, str) and value.startswith(default_url):
+                api[key] = normalized + value[len(default_url) :]
 
 
 class _BinanceUsdm(ccxt.binanceusdm):
@@ -393,6 +396,169 @@ class BinanceRestClient:
 
     async def depth(self, symbol: str, *, limit: int = 50) -> Any:
         return await self.call("fapiPublicGetDepth", {"symbol": symbol, "limit": limit})
+
+    async def constituents(self, symbol: str) -> Any:
+        return await self.call("fapiPublicGetConstituents", {"symbol": symbol})
+
+
+class _BinanceSpot(ccxt.binance):
+    """ccxt binance (spot) subclass hooking on_rest_response for weight and latch."""
+
+    def __init__(self, config: dict[str, Any], latch: RateLimitLatch):
+        self._latch = latch
+        super().__init__(config)
+
+    def on_rest_response(
+        self,
+        code: int,
+        reason: str,
+        url: str,
+        method: str,
+        response_headers: Mapping[str, str] | None,
+        response_body: Any,
+        request_headers: Any,
+        request_body: Any,
+    ) -> Any:
+        status = int(code)
+        self._latch.record_weight(response_headers)
+        if status in RATE_LIMIT_STATUSES:
+            raise self._latch.trip(status, url, response_headers)
+        return super().on_rest_response(
+            code,
+            reason,
+            url,
+            method,
+            response_headers,
+            response_body,
+            request_headers,
+            request_body,
+        )
+
+
+class BinanceSpotRestClient:
+    """Thin ccxt.binance (spot) implicit-GET client with its own RateLimitLatch."""
+
+    def __init__(
+        self,
+        base_url: str = DEFAULT_SPOT_BASE_URL,
+        *,
+        rate_limit_ms: int | None = None,
+        latch: RateLimitLatch | None = None,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        session: Any = None,
+        max_retries_on_failure: int = 2,
+        retry_delay_ms: int = 500,
+        clock: Callable[[], float] = monotonic,
+        wall_clock: Callable[[], datetime] | None = None,
+    ):
+        if timeout <= 0:
+            raise ValueError("timeout must be positive")
+        self.base_url = base_url.rstrip("/")
+        self.timeout = float(timeout)
+        self.latch = latch or RateLimitLatch(clock=clock, wall_clock=wall_clock)
+
+        config: dict[str, Any] = {
+            "enableRateLimit": True,
+            "timeout": int(self.timeout * 1000),
+            "options": {
+                "defaultType": "spot",
+                "maxRetriesOnFailure": int(max_retries_on_failure),
+                "maxRetriesOnFailureDelay": int(retry_delay_ms),
+            },
+        }
+        if rate_limit_ms is not None:
+            config["rateLimit"] = int(rate_limit_ms)
+        if session is not None:
+            config["session"] = session
+        self.exchange = _BinanceSpot(config, self.latch)
+        _rewrite_base_url(self.exchange, self.base_url, DEFAULT_SPOT_BASE_URL)
+
+    @property
+    def used_weight_1m(self) -> int | None:
+        return self.latch.used_weight_1m
+
+    def current_minute_weight(self, now: datetime | None = None) -> int:
+        return self.latch.current_minute_weight(now)
+
+    @property
+    def latched_until(self) -> float:
+        return self.latch.latched_until
+
+    @property
+    def latched_status(self) -> int | None:
+        return self.latch.latched_status
+
+    async def __aenter__(self) -> BinanceSpotRestClient:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        await self.close()
+
+    async def close(self) -> None:
+        await self.exchange.close()
+
+    async def call(
+        self,
+        method_name: str,
+        params: Mapping[str, Any] | None = None,
+    ) -> Any:
+        """Invoke a ccxt binance spot implicit GET method; reject non-JSON 200."""
+        self.latch.check(method_name)
+        method = getattr(self.exchange, method_name)
+        clean_params = (
+            {str(k): v for k, v in params.items() if v is not None} if params else {}
+        )
+        result = await method(clean_params)
+        if not isinstance(result, (dict, list)):
+            raise ccxt.BadResponse(f"invalid JSON response on {method_name}")
+        return result
+
+    async def exchange_info(self) -> Any:
+        return await self.call("publicGetExchangeInfo")
+
+    async def klines(
+        self,
+        symbol: str,
+        interval: str = "1m",
+        *,
+        start_time: int | None = None,
+        end_time: int | None = None,
+        limit: int | None = None,
+    ) -> Any:
+        return await self.call(
+            "publicGetKlines",
+            {
+                "symbol": symbol,
+                "interval": interval,
+                "startTime": start_time,
+                "endTime": end_time,
+                "limit": limit,
+            },
+        )
+
+
+def make_spot_rest_clients(
+    base_url: str = DEFAULT_SPOT_BASE_URL,
+    *,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    backfill_rate_limit_ms: int = 100,
+    session: Any = None,
+    clock: Callable[[], float] = monotonic,
+    wall_clock: Callable[[], datetime] | None = None,
+) -> tuple[BinanceSpotRestClient, BinanceSpotRestClient]:
+    """Create (spot_live, spot_backfill) clients sharing ONE spot RateLimitLatch."""
+    latch = RateLimitLatch(clock=clock, wall_clock=wall_clock)
+    live = BinanceSpotRestClient(
+        base_url, timeout=timeout, latch=latch, session=session
+    )
+    backfill = BinanceSpotRestClient(
+        base_url,
+        rate_limit_ms=backfill_rate_limit_ms,
+        timeout=timeout,
+        latch=latch,
+        session=session,
+    )
+    return live, backfill
 
 
 def make_rest_clients(

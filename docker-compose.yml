@@ -90,7 +90,7 @@ services:
   binance:
     profiles: ["binance"]
     logging: *default-logging
-    mem_limit: ${BINANCE_MEM_LIMIT:-500m}
+    mem_limit: ${BINANCE_MEM_LIMIT:-650m}
     build:
       context: .
       dockerfile: docker/binance.Dockerfile
