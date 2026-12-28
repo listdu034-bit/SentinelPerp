@@ -24,7 +24,7 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from statistics import median
 from typing import Any
@@ -47,7 +47,9 @@ REVIEWED_SPOT_ALIASES: dict[str, str] = {}
 SPOT_OVERLAP_MIN_HOURS = 24
 SPOT_OVERLAP_MAX_HOURS = 30 * 24  # 720 hourly bars
 SPOT_MEDIAN_MAX_REL_DIFF = Decimal("0.03")
-DEFAULT_CONSTITUENTS_DELAY_SECONDS = 0.35
+DEFAULT_CONSTITUENTS_DELAY_SECONDS = 1.0  # <= ~60 req/min on futures pool
+DEFAULT_FUTURES_WEIGHT_CAP = 1200
+DEFAULT_RECHECK_DAYS = 7
 
 _UPSERT_SPOT_PAIR_SQL = """
 INSERT INTO public.bn_spot_pairs (
@@ -116,6 +118,8 @@ class SpotMappingSummary:
     skipped_insufficient_overlap: int
     constituents_calls: int
     constituents_stopped_ratelimit: bool
+    constituents_stopped_weight: bool = False
+    skipped_recent_rejected: int = 0
 
 
 def index_spot_exchange_info(
@@ -357,6 +361,20 @@ async def load_spot_pairs(
     return valid_pairs, counts
 
 
+def _current_futures_weight(futures_client: Any, now_utc: datetime) -> int | None:
+    """Read current-minute futures used weight from headers seen on our own calls."""
+    fn = getattr(futures_client, "current_minute_weight", None)
+    if callable(fn):
+        try:
+            val = fn(now_utc)
+            if isinstance(val, int):
+                return val
+        except TypeError:
+            pass
+    raw = getattr(futures_client, "used_weight_1m", None)
+    return int(raw) if isinstance(raw, int) else None
+
+
 async def refresh_spot_pairs(
     pool: Any,
     futures_client: BinanceRestClient,
@@ -365,17 +383,23 @@ async def refresh_spot_pairs(
     now: datetime | None = None,
     daily: bool = False,
     constituents_delay_seconds: float = DEFAULT_CONSTITUENTS_DELAY_SECONDS,
+    futures_weight_cap: int = DEFAULT_FUTURES_WEIGHT_CAP,
+    recheck_days: int = DEFAULT_RECHECK_DAYS,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> SpotMappingSummary:
     """Refresh public.bn_spot_pairs (startup + daily).
 
     - Existing VALID pairs stay VALID regardless of price divergence (INIT);
       they move to DELISTED only when spot exchangeInfo status != TRADING.
-    - New candidates resolve via slow-paced /fapi/v1/constituents (futures latch)
-      then fallback (REVIEWED_SPOT_ALIASES -> exact -> strip_multiplier_prefix),
-      and validate on >=24h (up to 30d) hourly overlap median <= 3%.
+    - New candidates resolve via slow-paced /fapi/v1/constituents (<= ~60/min,
+      skipped whenever futures used_weight_1m > futures_weight_cap), then
+      fallback (REVIEWED_SPOT_ALIASES -> exact -> strip_multiplier_prefix), and
+      validate on >=24h (up to 30d) hourly overlap median <= 3%.
+    - Daily runs only re-check REJECTED pairs older than ``recheck_days`` (7d)
+      plus brand-new perps.
     """
     now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    recheck_cutoff = now_utc - timedelta(days=max(1, int(recheck_days)))
     exchange_info = await spot_client.exchange_info()
     spot_by_symbol, trading_by_base = index_spot_exchange_info(exchange_info)
 
@@ -386,7 +410,7 @@ async def refresh_spot_pairs(
         )
         existing_rows = await conn.fetch(
             "SELECT perp_symbol, spot_symbol, multiplier, source, status, "
-            "first_kline_at, delisted_at, validated_at, last_check "
+            "first_kline_at, delisted_at, validated_at, last_check, updated_at "
             "FROM public.bn_spot_pairs"
         )
 
@@ -403,8 +427,10 @@ async def refresh_spot_pairs(
     newly_rejected = 0
     newly_delisted = 0
     skipped_insufficient = 0
+    skipped_recent_rejected = 0
     constituents_calls = 0
     constituents_stopped_rl = False
+    constituents_stopped_weight = False
 
     # Phase 1: check already-VALID pairs (delisting & missing first_kline_at ONLY).
     # Never move an already-VALID pair to REJECTED for price divergence!
@@ -501,12 +527,27 @@ async def refresh_spot_pairs(
                 prev_info = spot_by_symbol.get(str(prev["spot_symbol"]))
                 if prev_info is None or prev_info.get("status") != "TRADING":
                     continue
-            if prev_status == "REJECTED" and not daily:
-                continue
+            if prev_status == "REJECTED":
+                if not daily:
+                    continue
+                checked_at = prev.get("validated_at") or prev.get("updated_at")
+                if checked_at is not None and checked_at > recheck_cutoff:
+                    skipped_recent_rejected += 1
+                    continue
 
         constituent_spot: str | None = None
         constituent_weight: float | None = None
-        if not constituents_stopped_rl:
+        if not constituents_stopped_rl and not constituents_stopped_weight:
+            cur_weight = _current_futures_weight(futures_client, now_utc)
+            if cur_weight is not None and cur_weight > futures_weight_cap:
+                constituents_stopped_weight = True
+                log.warning(
+                    "binance_spot_constituents_skipped_weight",
+                    perp_symbol=perp_sym,
+                    used_weight_1m=cur_weight,
+                    weight_cap=futures_weight_cap,
+                )
+        if not constituents_stopped_rl and not constituents_stopped_weight:
             if constituents_calls > 0 and constituents_delay_seconds > 0:
                 await sleep(constituents_delay_seconds)
             try:
@@ -515,6 +556,15 @@ async def refresh_spot_pairs(
                 constituent_spot, constituent_weight = extract_constituent_spot(
                     payload, spot_by_symbol
                 )
+                after_weight = _current_futures_weight(futures_client, now_utc)
+                if after_weight is not None and after_weight > futures_weight_cap:
+                    constituents_stopped_weight = True
+                    log.warning(
+                        "binance_spot_constituents_skipped_weight",
+                        perp_symbol=perp_sym,
+                        used_weight_1m=after_weight,
+                        weight_cap=futures_weight_cap,
+                    )
             except RateLimited as exc:
                 constituents_stopped_rl = True
                 log.warning(
@@ -566,6 +616,19 @@ async def refresh_spot_pairs(
             continue
 
         # Validate on >=24h (up to 30d) hourly overlap using spot + perp REST klines.
+        # Respect the same futures weight cap before calling futures klines.
+        if constituents_stopped_weight or constituents_stopped_rl:
+            continue
+        cur_weight = _current_futures_weight(futures_client, now_utc)
+        if cur_weight is not None and cur_weight > futures_weight_cap:
+            constituents_stopped_weight = True
+            log.warning(
+                "binance_spot_constituents_skipped_weight",
+                perp_symbol=perp_sym,
+                used_weight_1m=cur_weight,
+                weight_cap=futures_weight_cap,
+            )
+            continue
         try:
             spot_1h = await spot_client.klines(
                 spot_sym, interval="1h", limit=SPOT_OVERLAP_MAX_HOURS
@@ -684,4 +747,6 @@ async def refresh_spot_pairs(
         skipped_insufficient_overlap=skipped_insufficient,
         constituents_calls=constituents_calls,
         constituents_stopped_ratelimit=constituents_stopped_rl,
+        constituents_stopped_weight=constituents_stopped_weight,
+        skipped_recent_rejected=skipped_recent_rejected,
     )
