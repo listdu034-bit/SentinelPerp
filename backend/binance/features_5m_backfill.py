@@ -29,7 +29,7 @@ import asyncio
 import json
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -67,7 +67,13 @@ PROGRESS_STATE_KEY = "features_5m_backfill_progress"
 SPOT_PROGRESS_STATE_KEY = "features_5m_spot_backfill_progress"
 BACKFILL_SLICE_DURATION = timedelta(hours=1)
 BACKFILL_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '120s'"
+DECOMPRESS_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '300s'"
 LOCK_TIMEOUT_SQL = "SET LOCAL lock_timeout = '5s'"
+CHUNK_LOCK_RETRY_DELAYS_SECONDS: tuple[float, ...] = (5.0, 10.0, 20.0)
+_CHUNK_LOCK_ERRORS = (
+    asyncpg.exceptions.LockNotAvailableError,
+    asyncpg.exceptions.DeadlockDetectedError,
+)
 RESUME_COMPRESSION_ATTEMPTS = 5
 RESUME_COMPRESSION_RETRY_DELAY_SECONDS = 1.0
 ARCHIVE_BATCH_SIZE = 5000
@@ -78,10 +84,18 @@ _COMP_JOB_5M_SQL = (
     "AND hypertable_name = 'market_features_5m' "
     "AND proc_name = 'policy_compression' LIMIT 1"
 )
-_DECOMPRESS_5M_CHUNKS_SQL = (
-    "SELECT public.decompress_chunk(c, if_compressed => true) "
-    "FROM public.show_chunks('bn.market_features_5m', "
-    "older_than => $1::timestamptz, newer_than => $2::timestamptz) c"
+# Select compressed chunks OVERLAPPING [start, end) (5m chunks are 7 days wide,
+# whereas show_chunks(older_than, newer_than) only matches chunks strictly inside
+# a 1-day window and misses multi-day chunks).
+_OVERLAPPING_COMPRESSED_5M_CHUNKS_SQL = (
+    "SELECT format('%I.%I', chunk_schema, chunk_name) AS chunk_ident "
+    "FROM timescaledb_information.chunks "
+    "WHERE hypertable_schema = 'bn' "
+    "AND hypertable_name = 'market_features_5m' "
+    "AND is_compressed IS TRUE "
+    "AND range_start < $1::timestamptz "
+    "AND range_end > $2::timestamptz "
+    "ORDER BY range_start ASC"
 )
 _ACTIVE_SYMBOLS_SQL = (
     "SELECT symbol, binance_symbol FROM public.bn_symbols ORDER BY symbol"
@@ -131,6 +145,55 @@ async def _conn_ctx(pool_or_conn: Any):
             yield conn
     else:
         yield pool_or_conn
+
+
+async def decompress_overlapping_5m_chunks(
+    conn: Any,
+    start: datetime,
+    end: datetime,
+    *,
+    sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+) -> list[str]:
+    """Decompress compressed bn.market_features_5m chunks overlapping [start, end)."""
+    rows = await conn.fetch(
+        _OVERLAPPING_COMPRESSED_5M_CHUNKS_SQL,
+        end.astimezone(UTC),
+        start.astimezone(UTC),
+    )
+    chunks = [str(r["chunk_ident"]) for r in rows]
+    decompressed: list[str] = []
+    for chunk_ident in chunks:
+        t0 = time.monotonic()
+        for attempt in range(len(CHUNK_LOCK_RETRY_DELAYS_SECONDS) + 1):
+            try:
+                async with conn.transaction():
+                    await conn.execute(LOCK_TIMEOUT_SQL)
+                    await conn.execute(DECOMPRESS_STATEMENT_TIMEOUT_SQL)
+                    await conn.execute(
+                        "SELECT public.decompress_chunk("
+                        "$1::regclass, if_compressed => true)",
+                        chunk_ident,
+                    )
+                break
+            except _CHUNK_LOCK_ERRORS:
+                if attempt >= len(CHUNK_LOCK_RETRY_DELAYS_SECONDS):
+                    raise
+                delay = CHUNK_LOCK_RETRY_DELAYS_SECONDS[attempt]
+                log.warning(
+                    "bn_features_5m_decompress_lock_retry",
+                    chunk=chunk_ident,
+                    attempt=attempt + 1,
+                    delay_seconds=delay,
+                )
+                await sleep(delay)
+        elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        decompressed.append(chunk_ident)
+        log.info(
+            "bn_features_5m_chunk_decompressed",
+            chunk=chunk_ident,
+            elapsed_ms=elapsed_ms,
+        )
+    return decompressed
 
 
 async def pause_5m_compression_job(pool_or_conn: Any) -> int | None:
@@ -444,13 +507,7 @@ async def backfill_5m_day(
     }
     async with _conn_ctx(pool) as conn:
         if decompress_chunks:
-            async with conn.transaction():
-                await conn.execute(LOCK_TIMEOUT_SQL)
-                await conn.execute(
-                    _DECOMPRESS_5M_CHUNKS_SQL,
-                    day_end + timedelta(microseconds=1),
-                    day_start - timedelta(microseconds=1),
-                )
+            await decompress_overlapping_5m_chunks(conn, day_start, day_end)
         for slice_start, slice_end in slices:
             async with conn.transaction():
                 if not await conn.fetchval(
@@ -616,13 +673,7 @@ async def backfill_5m_spot_day(
     totals = {"rows_scanned": 0, "rows_updated": 0, "slices": len(slices)}
     async with _conn_ctx(pool) as conn:
         if decompress_chunks:
-            async with conn.transaction():
-                await conn.execute(LOCK_TIMEOUT_SQL)
-                await conn.execute(
-                    _DECOMPRESS_5M_CHUNKS_SQL,
-                    day_end + timedelta(microseconds=1),
-                    day_start - timedelta(microseconds=1),
-                )
+            await decompress_overlapping_5m_chunks(conn, day_start, day_end)
         for slice_start, slice_end in slices:
             async with conn.transaction():
                 if not await conn.fetchval(
@@ -727,7 +778,7 @@ async def _make_pool(settings: Settings) -> asyncpg.Pool:
                 settings.database_url.get_secret_value(),
                 min_size=1,
                 max_size=4,
-                command_timeout=180.0,
+                command_timeout=360.0,
             )
     raise RuntimeError("unreachable")
 
