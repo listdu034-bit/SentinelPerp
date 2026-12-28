@@ -14,6 +14,7 @@ import pytest
 
 from backend.binance.features import (
     compute_and_store_minute,
+    get_top_account_live_start,
     load_minute,
     verify_bn_schema,
 )
@@ -274,7 +275,10 @@ async def test_loader_all_sources_edges_and_upsert_revision_idempotence():
         assert rm["basis_status"] == "MISSING"
         assert rm["account_ls_status"] == "VALID"
         assert rm["account_ls_ratio"] == pytest.approx(1.50)
-        assert rm["top_account_ls_status"] == "NOT_COLLECTED"
+        expected_tacc = (
+            "MISSING" if minute >= get_top_account_live_start() else "NOT_COLLECTED"
+        )
+        assert rm["top_account_ls_status"] == expected_tacc
         assert rm["funding_interval_hours"] == 4
 
         # s_new (listed today, complete) vs s_new_gap (listed today, missing 00:04)

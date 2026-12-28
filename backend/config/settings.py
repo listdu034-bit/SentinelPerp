@@ -81,11 +81,15 @@ class Settings(BaseSettings):
     okx_market_filter: str = "*-USDT-SWAP"
     okx_rest_url: str = "https://www.okx.com"
     binance_rest_url: str = "https://fapi.binance.com"
+    binance_spot_rest_url: str = "https://api.binance.com"
     binance_ratio_fast_limit: int = Field(350, ge=1)
     binance_ratio_fast_hard_cap: int = Field(400, ge=1)
     binance_top_account_live_start: datetime | None = None
     binance_per_connection_limit: int = Field(180, ge=1, le=200)
+    binance_spot_per_connection_limit: int = Field(180, ge=1, le=200)
     binance_backfill_rate_limit_ms: int = Field(250, ge=50)
+    binance_spot_backfill_rate_limit_ms: int = Field(100, ge=20)
+    binance_spot_constituents_delay_seconds: float = Field(0.35, ge=0.0)
     binance_writer_queue_size: int = Field(10000, ge=100)
     binance_discovery_interval_seconds: float = Field(300.0, gt=0)
     instrument_refresh_seconds: float = Field(300, gt=0)

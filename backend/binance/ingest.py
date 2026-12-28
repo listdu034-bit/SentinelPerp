@@ -51,6 +51,21 @@ class Kline1mRow:
 
 
 @dataclass(frozen=True)
+class SpotKline1mRow:
+    time: datetime
+    symbol: str
+    spot_symbol: str
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    quote_volume: Decimal
+    trades: int
+    taker_buy_quote_volume: Decimal
+    received_at: datetime
+
+
+@dataclass(frozen=True)
 class Mark1mRow:
     time: datetime
     symbol: str
@@ -133,6 +148,7 @@ RATIO_METRICS: tuple[str, ...] = (
 
 StreamRow = (
     Kline1mRow
+    | SpotKline1mRow
     | Mark1mRow
     | LiquidationRow
     | FundingRow
@@ -428,6 +444,117 @@ def parse_kline_event(
         source="ws",
         receipt=receipt,
         stats=stats,
+    )
+
+
+def _spot_kline_within_bounds(
+    minute: datetime,
+    *,
+    first_kline_at: datetime | None,
+    delisted_at: datetime | None,
+    stats: Counter[str] | None,
+) -> bool:
+    if first_kline_at is not None:
+        floor_first = first_kline_at.astimezone(timezone.utc).replace(
+            second=0, microsecond=0
+        )
+        if minute < floor_first:
+            if stats is not None:
+                stats["pre_listing_dropped"] += 1
+            return False
+    if delisted_at is not None:
+        floor_delist = delisted_at.astimezone(timezone.utc).replace(
+            second=0, microsecond=0
+        )
+        if minute > floor_delist:
+            if stats is not None:
+                stats["post_delist_dropped"] += 1
+            return False
+    return True
+
+
+def parse_spot_kline_event(
+    obj_or_raw: Any,
+    spot_to_perp: Mapping[str, str],
+    receipt: datetime,
+    *,
+    first_kline_by_perp: Mapping[str, datetime | None] | None = None,
+    delisted_by_perp: Mapping[str, datetime | None] | None = None,
+    stats: Counter[str] | None = None,
+) -> SpotKline1mRow | None:
+    """Reuse parse_kline_event for Binance spot WS candles and enforce causality."""
+    raw = getattr(obj_or_raw, "raw", obj_or_raw)
+    if not isinstance(raw, Mapping):
+        if stats is not None:
+            stats["parse_errors"] += 1
+        return None
+    inner = (
+        raw["data"] if isinstance(raw.get("data"), Mapping) and "k" not in raw else raw
+    )
+    k = inner["k"] if isinstance(inner, Mapping) and "k" in inner else inner
+    spot_symbol = (
+        (k.get("s") or inner.get("s"))
+        if isinstance(k, Mapping) and isinstance(inner, Mapping)
+        else None
+    )
+    row = parse_kline_event(obj_or_raw, spot_to_perp, receipt, stats=stats)
+    if row is None or not isinstance(spot_symbol, str) or not spot_symbol:
+        return None
+    first_at = (first_kline_by_perp or {}).get(row.symbol)
+    delist_at = (delisted_by_perp or {}).get(row.symbol)
+    if not _spot_kline_within_bounds(
+        row.time, first_kline_at=first_at, delisted_at=delist_at, stats=stats
+    ):
+        return None
+    return SpotKline1mRow(
+        time=row.time,
+        symbol=row.symbol,
+        spot_symbol=spot_symbol,
+        open=row.open,
+        high=row.high,
+        low=row.low,
+        close=row.close,
+        quote_volume=row.quote_volume,
+        trades=row.trade_count,
+        taker_buy_quote_volume=row.taker_buy_quote_volume,
+        received_at=row.receipt_timestamp,
+    )
+
+
+def parse_spot_rest_kline(
+    raw_row: Any,
+    perp_symbol: str,
+    spot_symbol: str,
+    receipt: datetime,
+    *,
+    now_ms: int | None = None,
+    first_kline_at: datetime | None = None,
+    delisted_at: datetime | None = None,
+    stats: Counter[str] | None = None,
+) -> SpotKline1mRow | None:
+    """Reuse parse_rest_kline for /api/v3/klines rows and enforce causality."""
+    row = parse_rest_kline(raw_row, perp_symbol, receipt, now_ms=now_ms, stats=stats)
+    if row is None:
+        return None
+    if not _spot_kline_within_bounds(
+        row.time,
+        first_kline_at=first_kline_at,
+        delisted_at=delisted_at,
+        stats=stats,
+    ):
+        return None
+    return SpotKline1mRow(
+        time=row.time,
+        symbol=row.symbol,
+        spot_symbol=spot_symbol,
+        open=row.open,
+        high=row.high,
+        low=row.low,
+        close=row.close,
+        quote_volume=row.quote_volume,
+        trades=row.trade_count,
+        taker_buy_quote_volume=row.taker_buy_quote_volume,
+        received_at=row.receipt_timestamp,
     )
 
 
@@ -978,6 +1105,28 @@ class BnKlineWriter(BinancePostgresWriter):
             row.taker_buy_quote_volume,
             row.source,
             row.receipt_timestamp,
+        )
+
+
+class BnSpotKlineWriter(BinancePostgresWriter):
+    default_table = "bn_spot_kline_1m"
+
+    def _pk_key(self, row: SpotKline1mRow) -> tuple[str, datetime]:
+        return (row.symbol, row.time)
+
+    def _row(self, row: SpotKline1mRow) -> tuple[Any, ...]:
+        return (
+            row.time,
+            row.symbol,
+            row.spot_symbol,
+            row.open,
+            row.high,
+            row.low,
+            row.close,
+            row.quote_volume,
+            row.trades,
+            row.taker_buy_quote_volume,
+            row.received_at,
         )
 
 
