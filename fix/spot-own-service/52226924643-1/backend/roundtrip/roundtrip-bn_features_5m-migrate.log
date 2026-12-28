@@ -1,0 +1,18 @@
+BEGIN
+SET
+CREATE SCHEMA
+psql:/task-scripts/migrate_bn_features_5m.sql:12: NOTICE:  schema "bn" already exists, skipping
+CREATE TABLE
+      create_hypertable       
+------------------------------
+ (39,bn,market_features_5m,t)
+(1 row)
+
+CREATE INDEX
+ALTER TABLE
+ add_compression_policy 
+------------------------
+                   1047
+(1 row)
+
+COMMIT
