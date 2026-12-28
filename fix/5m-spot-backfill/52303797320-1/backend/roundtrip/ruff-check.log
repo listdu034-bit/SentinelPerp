@@ -1,0 +1,23 @@
+F821 Undefined name `date`
+    --> tests/test_bn_features_5m.py:2184:13
+     |
+2182 |     # Exact prod chunk geometry: 2026-11-05 is Thursday -> 7d chunk [11-05, 11-12),
+2183 |     # adjacent chunk [11-12, 11-19).
+2184 |     day_a = date(2026, 11, 5)
+     |             ^^^^
+2185 |     day_b = date(2026, 11, 12)
+2186 |     start_a = datetime(2026, 11, 5, 0, 0, tzinfo=UTC)
+     |
+
+F821 Undefined name `date`
+    --> tests/test_bn_features_5m.py:2185:13
+     |
+2183 |     # adjacent chunk [11-12, 11-19).
+2184 |     day_a = date(2026, 11, 5)
+2185 |     day_b = date(2026, 11, 12)
+     |             ^^^^
+2186 |     start_a = datetime(2026, 11, 5, 0, 0, tzinfo=UTC)
+2187 |     start_b = datetime(2026, 11, 12, 0, 0, tzinfo=UTC)
+     |
+
+Found 2 errors.
