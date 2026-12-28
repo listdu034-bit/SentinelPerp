@@ -1120,10 +1120,10 @@ async def test_spot_main_lease_status_and_startup_uses_db_pairs_first(monkeypatc
 
         # Release mapping -> replace_universe adds RESOLVUSDT cleanly
         mapping_release.set()
-        for _ in range(50):
-            if len(created_spot_handlers) >= 2:
+        for _ in range(100):
+            if len(created_spot_handlers) >= 2 and created_spot_handlers[0].stopped:
                 break
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.02)
         assert len(created_spot_handlers) == 2
         assert created_spot_handlers[0].stopped is True
         assert spot_collector.feed_manager._symbols == {"BTCUSDT", "RESOLVUSDT"}
