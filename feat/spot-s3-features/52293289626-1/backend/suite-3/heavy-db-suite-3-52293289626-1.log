@@ -1,0 +1,626 @@
+The files belonging to this database system will be owned by user "postgres".
+This user must also own the server process.
+
+The database cluster will be initialized with locale "en_US.utf8".
+The default database encoding has accordingly been set to "UTF8".
+The default text search configuration will be set to "english".
+
+Data page checksums are disabled.
+
+fixing permissions on existing directory /var/lib/postgresql/data ... ok
+creating subdirectories ... ok
+selecting dynamic shared memory implementation ... posix
+selecting default max_connections ... 100
+selecting default shared_buffers ... 128MB
+selecting default time zone ... UTC
+creating configuration files ... ok
+running bootstrap script ... ok
+sh: locale: not found
+2026-12-28 12:19:23.579 UTC [36] WARNING:  no usable system locales were found
+performing post-bootstrap initialization ... ok
+syncing data to disk ... ok
+
+
+Success. You can now start the database server using:
+
+    pg_ctl -D /var/lib/postgresql/data -l logfile start
+
+initdb: warning: enabling "trust" authentication for local connections
+initdb: hint: You can change this by editing pg_hba.conf or using the option -A, or --auth-local and --auth-host, the next time you run initdb.
+waiting for server to start....2026-12-28 12:19:24.204 UTC [42] LOG:  starting PostgreSQL 15.10 on x86_64-pc-linux-musl, compiled by gcc (Alpine 13.2.1_git20240309) 13.2.1 20240309, 64-bit
+2026-12-28 12:19:24.205 UTC [42] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2026-12-28 12:19:24.208 UTC [45] LOG:  database system was shut down at 2026-12-28 12:19:24 UTC
+2026-12-28 12:19:24.213 UTC [42] LOG:  database system is ready to accept connections
+2026-12-28 12:19:24.215 UTC [48] LOG:  TimescaleDB background worker launcher connected to shared catalogs
+ done
+server started
+CREATE DATABASE
+
+
+/usr/local/bin/docker-entrypoint.sh: sourcing /docker-entrypoint-initdb.d/000_install_timescaledb.sh
+CREATE EXTENSION
+2026-12-28 12:19:24.907 UTC [69] LOG:  the "timescaledb" extension is not up-to-date
+2026-12-28 12:19:24.907 UTC [69] HINT:  The most up-to-date version is 2.32.3, the installed version is 2.17.2.
+CREATE EXTENSION
+2026-12-28 12:19:25.048 UTC [71] ERROR:  TimescaleDB background worker connected to template database, exiting
+2026-12-28 12:19:25.050 UTC [42] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 71) exited with exit code 1
+CREATE EXTENSION
+
+/usr/local/bin/docker-entrypoint.sh: running /docker-entrypoint-initdb.d/001_timescaledb_tune.sh
+[37;1mUsing postgresql.conf at this path:
+[0m/var/lib/postgresql/data/postgresql.conf
+
+[37;1mWriting backup to:
+[0m/tmp/timescaledb_tune.backup202612281219
+
+[37;1mRecommendations based on 3.00 GB of available memory and 4 CPUs for PostgreSQL 15
+[0m[37;1mSaving changes to: /var/lib/postgresql/data/postgresql.conf
+shared_buffers = 768MB
+effective_cache_size = 2304MB
+maintenance_work_mem = 384MB
+work_mem = 3932kB
+timescaledb.max_background_workers = 16
+max_worker_processes = 23
+max_parallel_workers_per_gather = 2
+max_parallel_workers = 4
+wal_buffers = 16MB
+min_wal_size = 512MB
+default_statistics_target = 100
+random_page_cost = 1.1
+checkpoint_completion_target = 0.9
+max_connections = 50
+max_locks_per_transaction = 128
+autovacuum_max_workers = 10
+autovacuum_naptime = 10
+default_toast_compression = lz4
+jit = off
+effective_io_concurrency = 256
+timescaledb.last_tuned = '2026-12-28T12:19:25Z'
+timescaledb.last_tuned_version = '0.18.0'
+
+waiting for server to shut down...2026-12-28 12:19:25.271 UTC [42] LOG:  received fast shutdown request
+.2026-12-28 12:19:25.272 UTC [42] LOG:  aborting any active transactions
+2026-12-28 12:19:25.272 UTC [74] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-28 12:19:25.272 UTC [60] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-28 12:19:25.273 UTC [89] FATAL:  terminating background worker "Job History Log Retention Policy [3]" due to administrator command
+2026-12-28 12:19:25.273 UTC [89] CONTEXT:  PL/pgSQL assignment "drop_after := config->>'drop_after'"
+	PL/pgSQL function _timescaledb_functions.policy_job_stat_history_retention(integer,jsonb) line 6 at assignment
+2026-12-28 12:19:25.273 UTC [48] FATAL:  terminating background worker "TimescaleDB Background Worker Launcher" due to administrator command
+2026-12-28 12:19:25.277 UTC [42] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 60) exited with exit code 1
+2026-12-28 12:19:25.277 UTC [42] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 74) exited with exit code 1
+2026-12-28 12:19:25.277 UTC [42] LOG:  background worker "Job History Log Retention Policy [3]" (PID 89) exited with exit code 1
+2026-12-28 12:19:25.277 UTC [42] LOG:  background worker "TimescaleDB Background Worker Launcher" (PID 48) exited with exit code 1
+2026-12-28 12:19:25.279 UTC [42] LOG:  background worker "logical replication launcher" (PID 49) exited with exit code 1
+2026-12-28 12:19:25.295 UTC [88] FATAL:  terminating background worker "Telemetry Reporter [1]" due to administrator command
+2026-12-28 12:19:25.297 UTC [42] LOG:  background worker "Telemetry Reporter [1]" (PID 88) exited with exit code 1
+2026-12-28 12:19:25.297 UTC [43] LOG:  shutting down
+2026-12-28 12:19:25.297 UTC [43] LOG:  checkpoint starting: shutdown immediate
+2026-12-28 12:19:25.440 UTC [43] LOG:  checkpoint complete: wrote 1722 buffers (5.3%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.108 s, sync=0.035 s, total=0.144 s; sync files=769, longest=0.020 s, average=0.001 s; distance=9719 kB, estimate=9719 kB
+2026-12-28 12:19:25.450 UTC [42] LOG:  database system is shut down
+ done
+server stopped
+
+PostgreSQL init process complete; ready for start up.
+
+[0m2026-12-28 12:19:25.501 UTC [1] LOG:  starting PostgreSQL 15.10 on x86_64-pc-linux-musl, compiled by gcc (Alpine 13.2.1_git20240309) 13.2.1 20240309, 64-bit
+2026-12-28 12:19:25.501 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
+2026-12-28 12:19:25.501 UTC [1] LOG:  listening on IPv6 address "::", port 5432
+2026-12-28 12:19:25.502 UTC [1] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2026-12-28 12:19:25.504 UTC [94] LOG:  database system was shut down at 2026-12-28 12:19:25 UTC
+2026-12-28 12:19:25.569 UTC [1] LOG:  database system is ready to accept connections
+2026-12-28 12:19:25.570 UTC [97] LOG:  TimescaleDB background worker launcher connected to shared catalogs
+2026-12-28 12:19:27.181 UTC [99] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-28 12:19:27.183 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 99) exited with exit code 1
+2026-12-28 12:19:27.286 UTC [130] LOG:  the "timescaledb" extension is not up-to-date
+2026-12-28 12:19:27.286 UTC [130] HINT:  The most up-to-date version is 2.32.3, the installed version is 2.17.2.
+2026-12-28 12:19:33.053 UTC [129] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-28 12:19:33.055 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 129) exited with exit code 1
+2026-12-28 12:21:25.391 UTC [1313] WARNING:  failed to launch job 1003 "Retention Policy [1003]": out of background workers
+2026-12-28 12:21:25.391 UTC [1313] WARNING:  failed to launch job 1004 "Retention Policy [1004]": out of background workers
+2026-12-28 12:21:25.391 UTC [1313] WARNING:  failed to launch job 1005 "Retention Policy [1005]": out of background workers
+2026-12-28 12:21:25.391 UTC [1313] WARNING:  failed to launch job 1006 "Retention Policy [1006]": out of background workers
+2026-12-28 12:21:25.391 UTC [1313] WARNING:  failed to launch job 1007 "Refresh Continuous Aggregate Policy [1007]": out of background workers
+2026-12-28 12:21:25.391 UTC [1313] WARNING:  failed to launch job 1008 "Retention Policy [1008]": out of background workers
+2026-12-28 12:21:25.391 UTC [1313] WARNING:  failed to launch job 1009 "Refresh Continuous Aggregate Policy [1009]": out of background workers
+2026-12-28 12:21:25.391 UTC [1313] WARNING:  failed to launch job 1010 "Retention Policy [1010]": out of background workers
+2026-12-28 12:21:25.391 UTC [1313] WARNING:  failed to launch job 1011 "Refresh Continuous Aggregate Policy [1011]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1012 "Retention Policy [1012]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1013 "Refresh Continuous Aggregate Policy [1013]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1014 "Retention Policy [1014]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1015 "Refresh Continuous Aggregate Policy [1015]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1016 "Retention Policy [1016]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1017 "Refresh Continuous Aggregate Policy [1017]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1018 "Retention Policy [1018]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1019 "Refresh Continuous Aggregate Policy [1019]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1020 "Retention Policy [1020]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1021 "Refresh Continuous Aggregate Policy [1021]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1022 "Retention Policy [1022]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1023 "Retention Policy [1023]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1024 "Retention Policy [1024]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1025 "Retention Policy [1025]": out of background workers
+2026-12-28 12:21:25.392 UTC [1313] WARNING:  failed to launch job 1026 "Retention Policy [1026]": out of background workers
+2026-12-28 12:21:25.408 UTC [1313] WARNING:  failed to launch job 1028 "Retention Policy [1028]": out of background workers
+2026-12-28 12:21:27.479 UTC [1312] ERROR:  canceling statement due to lock timeout
+2026-12-28 12:21:27.479 UTC [1312] STATEMENT:  BEGIN;
+	SET LOCAL lock_timeout = '2s';
+	ALTER TABLE orderbook_snapshots
+	    ADD COLUMN IF NOT EXISTS mid NUMERIC,
+	    ADD COLUMN IF NOT EXISTS bid_qty_px_5bps NUMERIC,
+	    ADD COLUMN IF NOT EXISTS bid_qty_px_10bps NUMERIC,
+	    ADD COLUMN IF NOT EXISTS bid_qty_px_25bps NUMERIC,
+	    ADD COLUMN IF NOT EXISTS ask_qty_px_5bps NUMERIC,
+	    ADD COLUMN IF NOT EXISTS ask_qty_px_10bps NUMERIC,
+	    ADD COLUMN IF NOT EXISTS ask_qty_px_25bps NUMERIC,
+	    ADD COLUMN IF NOT EXISTS bid_covered_bps NUMERIC,
+	    ADD COLUMN IF NOT EXISTS ask_covered_bps NUMERIC,
+	    ADD COLUMN IF NOT EXISTS bid_exhausted BOOLEAN,
+	    ADD COLUMN IF NOT EXISTS ask_exhausted BOOLEAN,
+	    ADD COLUMN IF NOT EXISTS depth_source TEXT;
+	COMMIT;
+	
+2026-12-28 12:21:27.522 UTC [1314] LOG:  the "timescaledb" extension is not up-to-date
+2026-12-28 12:21:27.522 UTC [1314] HINT:  The most up-to-date version is 2.32.3, the installed version is 2.17.2.
+2026-12-28 12:21:27.557 UTC [1311] LOG:  TimescaleDB background worker scheduler for database 25419 will be stopped
+2026-12-28 12:21:27.557 UTC [1311] STATEMENT:  DROP DATABASE IF EXISTS "band_ddl_1c15f222cde74043aeb62732ef870668" WITH (FORCE)
+2026-12-28 12:21:27.557 UTC [1313] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-28 12:21:27.559 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 1313) exited with exit code 1
+2026-12-28 12:21:27.560 UTC [92] LOG:  checkpoint starting: immediate force wait
+2026-12-28 12:21:27.697 UTC [92] LOG:  checkpoint complete: wrote 2922 buffers (8.9%); 0 WAL file(s) added, 0 removed, 2 recycled; write=0.116 s, sync=0.014 s, total=0.137 s; sync files=2331, longest=0.004 s, average=0.001 s; distance=28203 kB, estimate=28203 kB
+2026-12-28 12:22:19.148 UTC [1345] ERROR:  column "spot_status" of relation "library_cycle_minutes" does not exist at character 2739
+2026-12-28 12:22:19.148 UTC [1345] STATEMENT:  
+	        WITH windows AS MATERIALIZED (
+	            SELECT * FROM unnest($1::bigint[], $2::text[],
+	                                 $3::timestamptz[], $4::timestamptz[])
+	            AS w(id, symbol, lo, hi)
+	        ), source AS MATERIALIZED (
+	            SELECT m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium
+	            FROM market_features_1m m
+	            WHERE m.time BETWEEN $5 AND $6 AND m.is_final IS TRUE AND m.symbol=ANY($7::text[])
+	        ), own AS (
+	            INSERT INTO library_cycle_minutes (cycle_id, "time", symbol, price_open, price_high, price_low, price_close, volume, volume_usd, price_change_pct, volatility, amplitude_pct, buy_volume_usd, sell_volume_usd, delta_usd, cvd, trade_count, buy_sell_ratio, avg_trade_size_usd, oi, oi_usd, oi_delta, oi_change_pct, oi_volume_ratio, funding_rate, funding_trend, bid_depth_10, ask_depth_10, obi, spread_bps, bid_depth_10bps_usd, ask_depth_10bps_usd, obi_10bps, obi_10bps_status, long_liq_usd, short_liq_usd, liq_count, liq_imbalance, liquidation_intensity, liquidation_long_short_ratio, trade_status, book_status, oi_status, funding_status, liq_status, oi_time, funding_time, book_time, account_ls_ratio, top_account_ls_ratio, account_ls_status, top_account_ls_status, account_ls_time, top_account_ls_time, top_position_ls_ratio, top_position_ls_status, top_position_ls_time, mark_close, index_close, basis_mark_index_bps, basis_status, coverage, quality, age_seconds, source_flags, is_final, revision_count, cvd_status, data_source, funding_interval_hours, spot_status, spot_volume_usd, spot_taker_buy_usd, spot_delta_usd, spot_trades, spot_share, spot_premium)
+	            SELECT w.id, m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium
+	            FROM source m JOIN windows w ON w.symbol=m.symbol
+	                AND m.time BETWEEN w.lo AND w.hi
+	            WHERE w.id IS NOT NULL AND NOT (m.symbol=ANY($8::text[]))
+	            ON CONFLICT DO NOTHING RETURNING 1
+	        ), refs AS (
+	            INSERT INTO library_reference_minutes ("time", symbol, price_open, price_high, price_low, price_close, volume, volume_usd, price_change_pct, volatility, amplitude_pct, buy_volume_usd, sell_volume_usd, delta_usd, cvd, trade_count, buy_sell_ratio, avg_trade_size_usd, oi, oi_usd, oi_delta, oi_change_pct, oi_volume_ratio, funding_rate, funding_trend, bid_depth_10, ask_depth_10, obi, spread_bps, bid_depth_10bps_usd, ask_depth_10bps_usd, obi_10bps, obi_10bps_status, long_liq_usd, short_liq_usd, liq_count, liq_imbalance, liquidation_intensity, liquidation_long_short_ratio, trade_status, book_status, oi_status, funding_status, liq_status, oi_time, funding_time, book_time, account_ls_ratio, top_account_ls_ratio, account_ls_status, top_account_ls_status, account_ls_time, top_account_ls_time, top_position_ls_ratio, top_position_ls_status, top_position_ls_time, mark_close, index_close, basis_mark_index_bps, basis_status, coverage, quality, age_seconds, source_flags, is_final, revision_count, cvd_status, data_source, funding_interval_hours, spot_status, spot_volume_usd, spot_taker_buy_usd, spot_delta_usd, spot_trades, spot_share, spot_premium)
+	            SELECT m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium FROM source m
+	            WHERE $9::bool AND m.symbol=ANY($8::text[])
+	              AND EXISTS (SELECT FROM windows w WHERE m.time BETWEEN w.lo AND w.hi)
+	            ON CONFLICT DO NOTHING RETURNING 1
+	        )
+	        SELECT (SELECT count(*) FROM own) AS own, (SELECT count(*) FROM refs) AS refs
+	        
+2026-12-28 12:22:19.688 UTC [1348] ERROR:  column "spot_status" of relation "library_cycle_minutes" does not exist at character 2739
+2026-12-28 12:22:19.688 UTC [1348] STATEMENT:  
+	        WITH windows AS MATERIALIZED (
+	            SELECT * FROM unnest($1::bigint[], $2::text[],
+	                                 $3::timestamptz[], $4::timestamptz[])
+	            AS w(id, symbol, lo, hi)
+	        ), source AS MATERIALIZED (
+	            SELECT m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium
+	            FROM market_features_1m m
+	            WHERE m.time BETWEEN $5 AND $6 AND m.is_final IS TRUE AND m.symbol=ANY($7::text[])
+	        ), own AS (
+	            INSERT INTO library_cycle_minutes (cycle_id, "time", symbol, price_open, price_high, price_low, price_close, volume, volume_usd, price_change_pct, volatility, amplitude_pct, buy_volume_usd, sell_volume_usd, delta_usd, cvd, trade_count, buy_sell_ratio, avg_trade_size_usd, oi, oi_usd, oi_delta, oi_change_pct, oi_volume_ratio, funding_rate, funding_trend, bid_depth_10, ask_depth_10, obi, spread_bps, bid_depth_10bps_usd, ask_depth_10bps_usd, obi_10bps, obi_10bps_status, long_liq_usd, short_liq_usd, liq_count, liq_imbalance, liquidation_intensity, liquidation_long_short_ratio, trade_status, book_status, oi_status, funding_status, liq_status, oi_time, funding_time, book_time, account_ls_ratio, top_account_ls_ratio, account_ls_status, top_account_ls_status, account_ls_time, top_account_ls_time, top_position_ls_ratio, top_position_ls_status, top_position_ls_time, mark_close, index_close, basis_mark_index_bps, basis_status, coverage, quality, age_seconds, source_flags, is_final, revision_count, cvd_status, data_source, funding_interval_hours, spot_status, spot_volume_usd, spot_taker_buy_usd, spot_delta_usd, spot_trades, spot_share, spot_premium)
+	            SELECT w.id, m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium
+	            FROM source m JOIN windows w ON w.symbol=m.symbol
+	                AND m.time BETWEEN w.lo AND w.hi
+	            WHERE w.id IS NOT NULL AND NOT (m.symbol=ANY($8::text[]))
+	            ON CONFLICT DO NOTHING RETURNING 1
+	        ), refs AS (
+	            INSERT INTO library_reference_minutes ("time", symbol, price_open, price_high, price_low, price_close, volume, volume_usd, price_change_pct, volatility, amplitude_pct, buy_volume_usd, sell_volume_usd, delta_usd, cvd, trade_count, buy_sell_ratio, avg_trade_size_usd, oi, oi_usd, oi_delta, oi_change_pct, oi_volume_ratio, funding_rate, funding_trend, bid_depth_10, ask_depth_10, obi, spread_bps, bid_depth_10bps_usd, ask_depth_10bps_usd, obi_10bps, obi_10bps_status, long_liq_usd, short_liq_usd, liq_count, liq_imbalance, liquidation_intensity, liquidation_long_short_ratio, trade_status, book_status, oi_status, funding_status, liq_status, oi_time, funding_time, book_time, account_ls_ratio, top_account_ls_ratio, account_ls_status, top_account_ls_status, account_ls_time, top_account_ls_time, top_position_ls_ratio, top_position_ls_status, top_position_ls_time, mark_close, index_close, basis_mark_index_bps, basis_status, coverage, quality, age_seconds, source_flags, is_final, revision_count, cvd_status, data_source, funding_interval_hours, spot_status, spot_volume_usd, spot_taker_buy_usd, spot_delta_usd, spot_trades, spot_share, spot_premium)
+	            SELECT m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium FROM source m
+	            WHERE $9::bool AND m.symbol=ANY($8::text[])
+	              AND EXISTS (SELECT FROM windows w WHERE m.time BETWEEN w.lo AND w.hi)
+	            ON CONFLICT DO NOTHING RETURNING 1
+	        )
+	        SELECT (SELECT count(*) FROM own) AS own, (SELECT count(*) FROM refs) AS refs
+	        
+2026-12-28 12:22:19.948 UTC [1349] ERROR:  column "spot_status" of relation "library_cycle_minutes" does not exist at character 2739
+2026-12-28 12:22:19.948 UTC [1349] STATEMENT:  
+	        WITH windows AS MATERIALIZED (
+	            SELECT * FROM unnest($1::bigint[], $2::text[],
+	                                 $3::timestamptz[], $4::timestamptz[])
+	            AS w(id, symbol, lo, hi)
+	        ), source AS MATERIALIZED (
+	            SELECT m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium
+	            FROM market_features_1m m
+	            WHERE m.time BETWEEN $5 AND $6 AND m.is_final IS TRUE AND m.symbol=ANY($7::text[])
+	        ), own AS (
+	            INSERT INTO library_cycle_minutes (cycle_id, "time", symbol, price_open, price_high, price_low, price_close, volume, volume_usd, price_change_pct, volatility, amplitude_pct, buy_volume_usd, sell_volume_usd, delta_usd, cvd, trade_count, buy_sell_ratio, avg_trade_size_usd, oi, oi_usd, oi_delta, oi_change_pct, oi_volume_ratio, funding_rate, funding_trend, bid_depth_10, ask_depth_10, obi, spread_bps, bid_depth_10bps_usd, ask_depth_10bps_usd, obi_10bps, obi_10bps_status, long_liq_usd, short_liq_usd, liq_count, liq_imbalance, liquidation_intensity, liquidation_long_short_ratio, trade_status, book_status, oi_status, funding_status, liq_status, oi_time, funding_time, book_time, account_ls_ratio, top_account_ls_ratio, account_ls_status, top_account_ls_status, account_ls_time, top_account_ls_time, top_position_ls_ratio, top_position_ls_status, top_position_ls_time, mark_close, index_close, basis_mark_index_bps, basis_status, coverage, quality, age_seconds, source_flags, is_final, revision_count, cvd_status, data_source, funding_interval_hours, spot_status, spot_volume_usd, spot_taker_buy_usd, spot_delta_usd, spot_trades, spot_share, spot_premium)
+	            SELECT w.id, m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium
+	            FROM source m JOIN windows w ON w.symbol=m.symbol
+	                AND m.time BETWEEN w.lo AND w.hi
+	            WHERE w.id IS NOT NULL AND NOT (m.symbol=ANY($8::text[]))
+	            ON CONFLICT DO NOTHING RETURNING 1
+	        ), refs AS (
+	            INSERT INTO library_reference_minutes ("time", symbol, price_open, price_high, price_low, price_close, volume, volume_usd, price_change_pct, volatility, amplitude_pct, buy_volume_usd, sell_volume_usd, delta_usd, cvd, trade_count, buy_sell_ratio, avg_trade_size_usd, oi, oi_usd, oi_delta, oi_change_pct, oi_volume_ratio, funding_rate, funding_trend, bid_depth_10, ask_depth_10, obi, spread_bps, bid_depth_10bps_usd, ask_depth_10bps_usd, obi_10bps, obi_10bps_status, long_liq_usd, short_liq_usd, liq_count, liq_imbalance, liquidation_intensity, liquidation_long_short_ratio, trade_status, book_status, oi_status, funding_status, liq_status, oi_time, funding_time, book_time, account_ls_ratio, top_account_ls_ratio, account_ls_status, top_account_ls_status, account_ls_time, top_account_ls_time, top_position_ls_ratio, top_position_ls_status, top_position_ls_time, mark_close, index_close, basis_mark_index_bps, basis_status, coverage, quality, age_seconds, source_flags, is_final, revision_count, cvd_status, data_source, funding_interval_hours, spot_status, spot_volume_usd, spot_taker_buy_usd, spot_delta_usd, spot_trades, spot_share, spot_premium)
+	            SELECT m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium FROM source m
+	            WHERE $9::bool AND m.symbol=ANY($8::text[])
+	              AND EXISTS (SELECT FROM windows w WHERE m.time BETWEEN w.lo AND w.hi)
+	            ON CONFLICT DO NOTHING RETURNING 1
+	        )
+	        SELECT (SELECT count(*) FROM own) AS own, (SELECT count(*) FROM refs) AS refs
+	        
+2026-12-28 12:22:20.310 UTC [1351] ERROR:  column "spot_status" of relation "library_cycle_minutes" does not exist at character 2739
+2026-12-28 12:22:20.310 UTC [1351] STATEMENT:  
+	        WITH windows AS MATERIALIZED (
+	            SELECT * FROM unnest($1::bigint[], $2::text[],
+	                                 $3::timestamptz[], $4::timestamptz[])
+	            AS w(id, symbol, lo, hi)
+	        ), source AS MATERIALIZED (
+	            SELECT m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium
+	            FROM market_features_1m m
+	            WHERE m.time BETWEEN $5 AND $6 AND m.is_final IS TRUE AND m.symbol=ANY($7::text[])
+	        ), own AS (
+	            INSERT INTO library_cycle_minutes (cycle_id, "time", symbol, price_open, price_high, price_low, price_close, volume, volume_usd, price_change_pct, volatility, amplitude_pct, buy_volume_usd, sell_volume_usd, delta_usd, cvd, trade_count, buy_sell_ratio, avg_trade_size_usd, oi, oi_usd, oi_delta, oi_change_pct, oi_volume_ratio, funding_rate, funding_trend, bid_depth_10, ask_depth_10, obi, spread_bps, bid_depth_10bps_usd, ask_depth_10bps_usd, obi_10bps, obi_10bps_status, long_liq_usd, short_liq_usd, liq_count, liq_imbalance, liquidation_intensity, liquidation_long_short_ratio, trade_status, book_status, oi_status, funding_status, liq_status, oi_time, funding_time, book_time, account_ls_ratio, top_account_ls_ratio, account_ls_status, top_account_ls_status, account_ls_time, top_account_ls_time, top_position_ls_ratio, top_position_ls_status, top_position_ls_time, mark_close, index_close, basis_mark_index_bps, basis_status, coverage, quality, age_seconds, source_flags, is_final, revision_count, cvd_status, data_source, funding_interval_hours, spot_status, spot_volume_usd, spot_taker_buy_usd, spot_delta_usd, spot_trades, spot_share, spot_premium)
+	            SELECT w.id, m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium
+	            FROM source m JOIN windows w ON w.symbol=m.symbol
+	                AND m.time BETWEEN w.lo AND w.hi
+	            WHERE w.id IS NOT NULL AND NOT (m.symbol=ANY($8::text[]))
+	            ON CONFLICT DO NOTHING RETURNING 1
+	        ), refs AS (
+	            INSERT INTO library_reference_minutes ("time", symbol, price_open, price_high, price_low, price_close, volume, volume_usd, price_change_pct, volatility, amplitude_pct, buy_volume_usd, sell_volume_usd, delta_usd, cvd, trade_count, buy_sell_ratio, avg_trade_size_usd, oi, oi_usd, oi_delta, oi_change_pct, oi_volume_ratio, funding_rate, funding_trend, bid_depth_10, ask_depth_10, obi, spread_bps, bid_depth_10bps_usd, ask_depth_10bps_usd, obi_10bps, obi_10bps_status, long_liq_usd, short_liq_usd, liq_count, liq_imbalance, liquidation_intensity, liquidation_long_short_ratio, trade_status, book_status, oi_status, funding_status, liq_status, oi_time, funding_time, book_time, account_ls_ratio, top_account_ls_ratio, account_ls_status, top_account_ls_status, account_ls_time, top_account_ls_time, top_position_ls_ratio, top_position_ls_status, top_position_ls_time, mark_close, index_close, basis_mark_index_bps, basis_status, coverage, quality, age_seconds, source_flags, is_final, revision_count, cvd_status, data_source, funding_interval_hours, spot_status, spot_volume_usd, spot_taker_buy_usd, spot_delta_usd, spot_trades, spot_share, spot_premium)
+	            SELECT m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium FROM source m
+	            WHERE $9::bool AND m.symbol=ANY($8::text[])
+	              AND EXISTS (SELECT FROM windows w WHERE m.time BETWEEN w.lo AND w.hi)
+	            ON CONFLICT DO NOTHING RETURNING 1
+	        )
+	        SELECT (SELECT count(*) FROM own) AS own, (SELECT count(*) FROM refs) AS refs
+	        
+2026-12-28 12:22:22.957 UTC [1365] ERROR:  column "spot_status" of relation "library_cycle_minutes" does not exist at character 2739
+2026-12-28 12:22:22.957 UTC [1365] STATEMENT:  
+	        WITH windows AS MATERIALIZED (
+	            SELECT * FROM unnest($1::bigint[], $2::text[],
+	                                 $3::timestamptz[], $4::timestamptz[])
+	            AS w(id, symbol, lo, hi)
+	        ), source AS MATERIALIZED (
+	            SELECT m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium
+	            FROM market_features_1m m
+	            WHERE m.time BETWEEN $5 AND $6 AND m.is_final IS TRUE AND m.symbol=ANY($7::text[])
+	        ), own AS (
+	            INSERT INTO library_cycle_minutes (cycle_id, "time", symbol, price_open, price_high, price_low, price_close, volume, volume_usd, price_change_pct, volatility, amplitude_pct, buy_volume_usd, sell_volume_usd, delta_usd, cvd, trade_count, buy_sell_ratio, avg_trade_size_usd, oi, oi_usd, oi_delta, oi_change_pct, oi_volume_ratio, funding_rate, funding_trend, bid_depth_10, ask_depth_10, obi, spread_bps, bid_depth_10bps_usd, ask_depth_10bps_usd, obi_10bps, obi_10bps_status, long_liq_usd, short_liq_usd, liq_count, liq_imbalance, liquidation_intensity, liquidation_long_short_ratio, trade_status, book_status, oi_status, funding_status, liq_status, oi_time, funding_time, book_time, account_ls_ratio, top_account_ls_ratio, account_ls_status, top_account_ls_status, account_ls_time, top_account_ls_time, top_position_ls_ratio, top_position_ls_status, top_position_ls_time, mark_close, index_close, basis_mark_index_bps, basis_status, coverage, quality, age_seconds, source_flags, is_final, revision_count, cvd_status, data_source, funding_interval_hours, spot_status, spot_volume_usd, spot_taker_buy_usd, spot_delta_usd, spot_trades, spot_share, spot_premium)
+	            SELECT w.id, m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium
+	            FROM source m JOIN windows w ON w.symbol=m.symbol
+	                AND m.time BETWEEN w.lo AND w.hi
+	            WHERE w.id IS NOT NULL AND NOT (m.symbol=ANY($8::text[]))
+	            ON CONFLICT DO NOTHING RETURNING 1
+	        ), refs AS (
+	            INSERT INTO library_reference_minutes ("time", symbol, price_open, price_high, price_low, price_close, volume, volume_usd, price_change_pct, volatility, amplitude_pct, buy_volume_usd, sell_volume_usd, delta_usd, cvd, trade_count, buy_sell_ratio, avg_trade_size_usd, oi, oi_usd, oi_delta, oi_change_pct, oi_volume_ratio, funding_rate, funding_trend, bid_depth_10, ask_depth_10, obi, spread_bps, bid_depth_10bps_usd, ask_depth_10bps_usd, obi_10bps, obi_10bps_status, long_liq_usd, short_liq_usd, liq_count, liq_imbalance, liquidation_intensity, liquidation_long_short_ratio, trade_status, book_status, oi_status, funding_status, liq_status, oi_time, funding_time, book_time, account_ls_ratio, top_account_ls_ratio, account_ls_status, top_account_ls_status, account_ls_time, top_account_ls_time, top_position_ls_ratio, top_position_ls_status, top_position_ls_time, mark_close, index_close, basis_mark_index_bps, basis_status, coverage, quality, age_seconds, source_flags, is_final, revision_count, cvd_status, data_source, funding_interval_hours, spot_status, spot_volume_usd, spot_taker_buy_usd, spot_delta_usd, spot_trades, spot_share, spot_premium)
+	            SELECT m."time", m.symbol, m.price_open, m.price_high, m.price_low, m.price_close, m.volume, m.volume_usd, m.price_change_pct, m.volatility, m.amplitude_pct, m.buy_volume_usd, m.sell_volume_usd, m.delta_usd, m.cvd, m.trade_count, m.buy_sell_ratio, m.avg_trade_size_usd, m.oi, m.oi_usd, m.oi_delta, m.oi_change_pct, m.oi_volume_ratio, m.funding_rate, m.funding_trend, m.bid_depth_10, m.ask_depth_10, m.obi, m.spread_bps, m.bid_depth_10bps_usd, m.ask_depth_10bps_usd, m.obi_10bps, m.obi_10bps_status, m.long_liq_usd, m.short_liq_usd, m.liq_count, m.liq_imbalance, m.liquidation_intensity, m.liquidation_long_short_ratio, m.trade_status, m.book_status, m.oi_status, m.funding_status, m.liq_status, m.oi_time, m.funding_time, m.book_time, m.account_ls_ratio, m.top_account_ls_ratio, m.account_ls_status, m.top_account_ls_status, m.account_ls_time, m.top_account_ls_time, m.top_position_ls_ratio, m.top_position_ls_status, m.top_position_ls_time, m.mark_close, m.index_close, m.basis_mark_index_bps, m.basis_status, m.coverage, m.quality, m.age_seconds, m.source_flags, m.is_final, m.revision_count, m.cvd_status, m.data_source, m.funding_interval_hours, m.spot_status, m.spot_volume_usd, m.spot_taker_buy_usd, m.spot_delta_usd, m.spot_trades, m.spot_share, m.spot_premium FROM source m
+	            WHERE $9::bool AND m.symbol=ANY($8::text[])
+	              AND EXISTS (SELECT FROM windows w WHERE m.time BETWEEN w.lo AND w.hi)
+	            ON CONFLICT DO NOTHING RETURNING 1
+	        )
+	        SELECT (SELECT count(*) FROM own) AS own, (SELECT count(*) FROM refs) AS refs
+	        
+2026-12-28 12:22:25.075 UTC [1371] ERROR:  cannot execute DELETE in a read-only transaction
+2026-12-28 12:22:25.075 UTC [1371] STATEMENT:  DELETE FROM market_features_1m WHERE symbol=$1
+2026-12-28 12:22:30.471 UTC [1382] ERROR:  canceling statement due to statement timeout
+2026-12-28 12:22:30.471 UTC [1382] STATEMENT:  SELECT pg_sleep(1)
+2026-12-28 12:22:30.493 UTC [1382] ERROR:  canceling statement due to statement timeout
+2026-12-28 12:22:30.493 UTC [1382] STATEMENT:  SELECT pg_sleep(1)
+2026-12-28 12:22:30.515 UTC [1382] ERROR:  canceling statement due to statement timeout
+2026-12-28 12:22:30.515 UTC [1382] STATEMENT:  SELECT pg_sleep(1)
+2026-12-28 12:22:30.537 UTC [1382] ERROR:  canceling statement due to statement timeout
+2026-12-28 12:22:30.537 UTC [1382] STATEMENT:  SELECT pg_sleep(1)
+2026-12-28 12:22:30.661 UTC [1383] ERROR:  canceling statement due to statement timeout
+2026-12-28 12:22:30.661 UTC [1383] STATEMENT:  SELECT pg_sleep(0.1)
+2026-12-28 12:22:30.680 UTC [1383] ERROR:  canceling statement due to statement timeout
+2026-12-28 12:22:30.680 UTC [1383] STATEMENT:  SELECT pg_sleep(0.1)
+2026-12-28 12:22:30.696 UTC [1383] ERROR:  canceling statement due to statement timeout
+2026-12-28 12:22:30.696 UTC [1383] STATEMENT:  SELECT pg_sleep(0.1)
+2026-12-28 12:22:30.711 UTC [1383] ERROR:  canceling statement due to statement timeout
+2026-12-28 12:22:30.711 UTC [1383] STATEMENT:  SELECT pg_sleep(0.1)
+2026-12-28 12:22:30.726 UTC [1383] ERROR:  canceling statement due to statement timeout
+2026-12-28 12:22:30.726 UTC [1383] STATEMENT:  SELECT pg_sleep(0.1)
+2026-12-28 12:22:33.814 UTC [1389] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_max_notional_usdt_check"
+2026-12-28 12:22:33.814 UTC [1389] DETAIL:  Failing row contains (okx, live, f, 0.05, 2, 0.03, null, null, null, 2026-12-28 12:22:33.80606+00, f, 2, rule_top2, 1, 1, 1, 24, f, f, 101, 0, null, null, null).
+2026-12-28 12:22:33.814 UTC [1389] STATEMENT:  UPDATE trade_bot_settings SET max_notional_usdt = 101 WHERE exchange='okx' AND env='live'
+2026-12-28 12:22:33.888 UTC [1390] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_auto_leverage_check"
+2026-12-28 12:22:33.888 UTC [1390] DETAIL:  Failing row contains (okx, live, f, 0.05, 2, 0.03, null, null, null, 2026-12-28 12:22:33.878817+00, f, 2, rule_top2, f, f, 100, 0, null, null, null, 1, 1, 24, 0).
+2026-12-28 12:22:33.888 UTC [1390] STATEMENT:  UPDATE trade_bot_settings SET auto_leverage = $1 WHERE exchange='okx' AND env='live'
+2026-12-28 12:22:33.888 UTC [1390] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_auto_leverage_check"
+2026-12-28 12:22:33.888 UTC [1390] DETAIL:  Failing row contains (okx, live, f, 0.05, 2, 0.03, null, null, null, 2026-12-28 12:22:33.878817+00, f, 2, rule_top2, f, f, 100, 0, null, null, null, 1, 1, 24, 21).
+2026-12-28 12:22:33.888 UTC [1390] STATEMENT:  UPDATE trade_bot_settings SET auto_leverage = $1 WHERE exchange='okx' AND env='live'
+2026-12-28 12:22:33.945 UTC [1391] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_auto_leverage_check"
+2026-12-28 12:22:33.945 UTC [1391] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.03, null, null, null, 2026-12-28 12:22:33.940783+00, f, 5, jev, f, f, 100, 0, null, null, null, 0, 1, 1, 24).
+2026-12-28 12:22:33.945 UTC [1391] STATEMENT:  UPDATE trade_bot_settings SET auto_leverage = $1 WHERE exchange='okx' AND env='live'
+2026-12-28 12:22:33.945 UTC [1391] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_auto_leverage_check"
+2026-12-28 12:22:33.945 UTC [1391] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.03, null, null, null, 2026-12-28 12:22:33.940783+00, f, 5, jev, f, f, 100, 0, null, null, null, 21, 1, 1, 24).
+2026-12-28 12:22:33.945 UTC [1391] STATEMENT:  UPDATE trade_bot_settings SET auto_leverage = $1 WHERE exchange='okx' AND env='live'
+2026-12-28 12:22:33.947 UTC [1391] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_jev_max_positions_check"
+2026-12-28 12:22:33.947 UTC [1391] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.03, null, null, null, 2026-12-28 12:22:33.940783+00, f, 0, jev, f, f, 100, 0, null, null, null, 20, 1, 1, 24).
+2026-12-28 12:22:33.947 UTC [1391] STATEMENT:  UPDATE trade_bot_settings SET jev_max_positions = $1 WHERE exchange='okx' AND env='live'
+2026-12-28 12:22:33.947 UTC [1391] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_jev_max_positions_check"
+2026-12-28 12:22:33.947 UTC [1391] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.03, null, null, null, 2026-12-28 12:22:33.940783+00, f, 6, jev, f, f, 100, 0, null, null, null, 20, 1, 1, 24).
+2026-12-28 12:22:33.947 UTC [1391] STATEMENT:  UPDATE trade_bot_settings SET jev_max_positions = $1 WHERE exchange='okx' AND env='live'
+2026-12-28 12:22:34.043 UTC [1392] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_long_leverage_check"
+2026-12-28 12:22:34.043 UTC [1392] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.05, null, null, null, 2026-12-28 12:22:34.025877+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 0, 4, 12).
+2026-12-28 12:22:34.043 UTC [1392] STATEMENT:  UPDATE trade_bot_settings SET long_leverage = $1
+2026-12-28 12:22:34.043 UTC [1392] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_long_leverage_check"
+2026-12-28 12:22:34.043 UTC [1392] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.05, null, null, null, 2026-12-28 12:22:34.025877+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 21, 4, 12).
+2026-12-28 12:22:34.043 UTC [1392] STATEMENT:  UPDATE trade_bot_settings SET long_leverage = $1
+2026-12-28 12:22:34.044 UTC [1392] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_short_leverage_check"
+2026-12-28 12:22:34.044 UTC [1392] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.05, null, null, null, 2026-12-28 12:22:34.025877+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 7, 0, 12).
+2026-12-28 12:22:34.044 UTC [1392] STATEMENT:  UPDATE trade_bot_settings SET short_leverage = $1
+2026-12-28 12:22:34.044 UTC [1392] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_short_leverage_check"
+2026-12-28 12:22:34.044 UTC [1392] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.05, null, null, null, 2026-12-28 12:22:34.025877+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 7, 21, 12).
+2026-12-28 12:22:34.044 UTC [1392] STATEMENT:  UPDATE trade_bot_settings SET short_leverage = $1
+2026-12-28 12:22:34.045 UTC [1392] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_daily_loss_pct_check"
+2026-12-28 12:22:34.045 UTC [1392] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.005, null, null, null, 2026-12-28 12:22:34.025877+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 7, 4, 12).
+2026-12-28 12:22:34.045 UTC [1392] STATEMENT:  UPDATE trade_bot_settings SET daily_loss_pct = $1
+2026-12-28 12:22:34.045 UTC [1392] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_daily_loss_pct_check"
+2026-12-28 12:22:34.045 UTC [1392] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.21, null, null, null, 2026-12-28 12:22:34.025877+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 7, 4, 12).
+2026-12-28 12:22:34.045 UTC [1392] STATEMENT:  UPDATE trade_bot_settings SET daily_loss_pct = $1
+2026-12-28 12:22:34.046 UTC [1392] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_cooldown_hours_check"
+2026-12-28 12:22:34.046 UTC [1392] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.05, null, null, null, 2026-12-28 12:22:34.025877+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 7, 4, 0).
+2026-12-28 12:22:34.046 UTC [1392] STATEMENT:  UPDATE trade_bot_settings SET cooldown_hours = $1
+2026-12-28 12:22:34.046 UTC [1392] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_cooldown_hours_check"
+2026-12-28 12:22:34.046 UTC [1392] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.05, null, null, null, 2026-12-28 12:22:34.025877+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 7, 4, 169).
+2026-12-28 12:22:34.046 UTC [1392] STATEMENT:  UPDATE trade_bot_settings SET cooldown_hours = $1
+2026-12-28 12:22:34.444 UTC [1396] WARNING:  failed to launch job 1003 "Retention Policy [1003]": out of background workers
+2026-12-28 12:22:34.444 UTC [1396] WARNING:  failed to launch job 1004 "Retention Policy [1004]": out of background workers
+2026-12-28 12:22:34.444 UTC [1396] WARNING:  failed to launch job 1005 "Retention Policy [1005]": out of background workers
+2026-12-28 12:22:34.444 UTC [1396] WARNING:  failed to launch job 1006 "Retention Policy [1006]": out of background workers
+2026-12-28 12:22:34.444 UTC [1396] WARNING:  failed to launch job 1007 "Refresh Continuous Aggregate Policy [1007]": out of background workers
+2026-12-28 12:22:34.444 UTC [1396] WARNING:  failed to launch job 1008 "Retention Policy [1008]": out of background workers
+2026-12-28 12:22:34.444 UTC [1396] WARNING:  failed to launch job 1009 "Refresh Continuous Aggregate Policy [1009]": out of background workers
+2026-12-28 12:22:34.444 UTC [1396] WARNING:  failed to launch job 1010 "Retention Policy [1010]": out of background workers
+2026-12-28 12:22:34.445 UTC [1396] WARNING:  failed to launch job 1011 "Refresh Continuous Aggregate Policy [1011]": out of background workers
+2026-12-28 12:22:34.445 UTC [1396] WARNING:  failed to launch job 1012 "Retention Policy [1012]": out of background workers
+2026-12-28 12:22:34.445 UTC [1396] WARNING:  failed to launch job 1013 "Refresh Continuous Aggregate Policy [1013]": out of background workers
+2026-12-28 12:22:34.445 UTC [1396] WARNING:  failed to launch job 1014 "Retention Policy [1014]": out of background workers
+2026-12-28 12:22:34.445 UTC [1396] WARNING:  failed to launch job 1015 "Refresh Continuous Aggregate Policy [1015]": out of background workers
+2026-12-28 12:22:34.445 UTC [1396] WARNING:  failed to launch job 1016 "Retention Policy [1016]": out of background workers
+2026-12-28 12:22:34.445 UTC [1396] WARNING:  failed to launch job 1017 "Refresh Continuous Aggregate Policy [1017]": out of background workers
+2026-12-28 12:22:34.445 UTC [1396] WARNING:  failed to launch job 1018 "Retention Policy [1018]": out of background workers
+2026-12-28 12:22:34.445 UTC [1396] WARNING:  failed to launch job 1019 "Refresh Continuous Aggregate Policy [1019]": out of background workers
+2026-12-28 12:22:34.445 UTC [1396] WARNING:  failed to launch job 1020 "Retention Policy [1020]": out of background workers
+2026-12-28 12:22:34.445 UTC [1396] WARNING:  failed to launch job 1021 "Refresh Continuous Aggregate Policy [1021]": out of background workers
+2026-12-28 12:22:34.445 UTC [1396] WARNING:  failed to launch job 1022 "Retention Policy [1022]": out of background workers
+2026-12-28 12:22:34.445 UTC [1396] WARNING:  failed to launch job 1023 "Retention Policy [1023]": out of background workers
+2026-12-28 12:22:34.445 UTC [1396] WARNING:  failed to launch job 1024 "Retention Policy [1024]": out of background workers
+2026-12-28 12:22:34.446 UTC [1396] WARNING:  failed to launch job 1025 "Retention Policy [1025]": out of background workers
+2026-12-28 12:22:34.446 UTC [1396] WARNING:  failed to launch job 1026 "Retention Policy [1026]": out of background workers
+2026-12-28 12:22:34.542 UTC [1404] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-30 13:00:00+00, 2026-12-28 11:00:00+00 ]
+2026-12-28 12:22:34.544 UTC [1404] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_22"
+2026-12-28 12:22:34.545 UTC [1405] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-10-31 00:00:00+00, 2026-12-27 00:00:00+00 ]
+2026-12-28 12:22:34.547 UTC [1405] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_23"
+2026-12-28 12:22:34.548 UTC [1404] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_22"
+2026-12-28 12:22:34.550 UTC [1403] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-30 12:25:00+00, 2026-12-28 12:15:00+00 ]
+2026-12-28 12:22:34.552 UTC [1405] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_23"
+2026-12-28 12:22:34.552 UTC [1403] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_21"
+2026-12-28 12:22:34.567 UTC [1403] LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_21"
+2026-12-28 12:22:36.570 UTC [1394] ERROR:  canceling statement due to lock timeout
+2026-12-28 12:22:36.570 UTC [1394] STATEMENT:  -- Nullable metadata only; historical NULL statuses mean not evaluated.
+	BEGIN;
+	SET LOCAL lock_timeout = '2s';
+	ALTER TABLE market_features_1m
+	    ADD COLUMN IF NOT EXISTS account_ls_ratio DOUBLE PRECISION,
+	    ADD COLUMN IF NOT EXISTS top_account_ls_ratio DOUBLE PRECISION,
+	    ADD COLUMN IF NOT EXISTS account_ls_status TEXT,
+	    ADD COLUMN IF NOT EXISTS top_account_ls_status TEXT,
+	    ADD COLUMN IF NOT EXISTS account_ls_time TIMESTAMPTZ,
+	    ADD COLUMN IF NOT EXISTS top_account_ls_time TIMESTAMPTZ;
+	COMMIT;
+	
+2026-12-28 12:22:36.698 UTC [1409] LOG:  continuous aggregate refresh (individual invalidation) on "oi_daily" in window [ 2026-12-23 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-28 12:22:36.700 UTC [1409] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_13"
+2026-12-28 12:22:36.703 UTC [1409] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_13"
+2026-12-28 12:22:36.718 UTC [1410] LOG:  continuous aggregate refresh (individual invalidation) on "orderbook_hourly" in window [ 2026-12-22 13:00:00+00, 2026-12-28 12:00:00+00 ]
+2026-12-28 12:22:36.719 UTC [1411] LOG:  continuous aggregate refresh (individual invalidation) on "candles_1d" in window [ 2026-12-23 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-28 12:22:36.720 UTC [1410] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_12"
+2026-12-28 12:22:36.721 UTC [1411] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_10"
+2026-12-28 12:22:36.723 UTC [1410] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_12"
+2026-12-28 12:22:36.724 UTC [1411] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_10"
+2026-12-28 12:22:36.797 UTC [1416] LOG:  continuous aggregate refresh (individual invalidation) on "liquidations_daily" in window [ 2026-12-23 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-28 12:22:36.799 UTC [1416] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_15"
+2026-12-28 12:22:36.802 UTC [1416] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_15"
+2026-12-28 12:22:36.856 UTC [1418] LOG:  continuous aggregate refresh (individual invalidation) on "candles_5m" in window [ 2026-12-22 12:25:00+00, 2026-12-28 12:20:00+00 ]
+2026-12-28 12:22:36.858 UTC [1418] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_8"
+2026-12-28 12:22:36.861 UTC [1418] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_8"
+2026-12-28 12:22:36.998 UTC [1423] LOG:  continuous aggregate refresh (individual invalidation) on "funding_daily" in window [ 2026-12-23 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-28 12:22:36.999 UTC [1423] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_14"
+2026-12-28 12:22:37.002 UTC [1423] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_14"
+2026-12-28 12:22:37.435 UTC [1428] LOG:  continuous aggregate refresh (individual invalidation) on "candles_1h" in window [ 2026-12-22 13:00:00+00, 2026-12-28 12:00:00+00 ]
+2026-12-28 12:22:37.437 UTC [1428] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_9"
+2026-12-28 12:22:37.440 UTC [1428] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_9"
+2026-12-28 12:22:37.527 UTC [1429] LOG:  continuous aggregate refresh (individual invalidation) on "trades_hourly" in window [ 2026-12-22 13:00:00+00, 2026-12-28 12:00:00+00 ]
+2026-12-28 12:22:37.528 UTC [1429] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_11"
+2026-12-28 12:22:37.531 UTC [1429] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_11"
+2026-12-28 12:22:40.361 UTC [1394] ERROR:  canceling statement due to lock timeout
+2026-12-28 12:22:40.361 UTC [1394] STATEMENT:  BEGIN;
+	SET LOCAL lock_timeout = '2s';
+	
+	ALTER TABLE long_short_ratios
+	    DROP CONSTRAINT IF EXISTS long_short_ratios_metric_check,
+	    ADD CONSTRAINT long_short_ratios_metric_check
+	        CHECK (metric IN ('all_accounts','top_accounts','top_positions'));
+	
+	ALTER TABLE market_features_1m
+	    ADD COLUMN IF NOT EXISTS top_position_ls_ratio DOUBLE PRECISION,
+	    ADD COLUMN IF NOT EXISTS top_position_ls_status TEXT,
+	    ADD COLUMN IF NOT EXISTS top_position_ls_time TIMESTAMPTZ;
+	COMMIT;
+	
+2026-12-28 12:22:40.368 UTC [1394] ERROR:  cached plan must not change result type
+2026-12-28 12:22:40.368 UTC [1394] STATEMENT:  SELECT * FROM market_features_1m WHERE time=$1
+2026-12-28 12:22:40.436 UTC [1394] ERROR:  new row for relation "_hyper_19_3_chunk" violates check constraint "long_short_ratios_metric_check"
+2026-12-28 12:22:40.436 UTC [1394] DETAIL:  Failing row contains (2026-12-28 11:57:00+00, SQL-USDT-SWAP, unknown, 5m, 1, 2026-12-28 12:02:00+00).
+2026-12-28 12:22:40.436 UTC [1394] STATEMENT:  INSERT INTO long_short_ratios (time,symbol,metric,period,ratio,receipt_timestamp) VALUES($1,$2,$3,'5m',$4,$5)
+2026-12-28 12:22:40.451 UTC [1394] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_23"
+2026-12-28 12:22:40.451 UTC [1394] STATEMENT:  CALL refresh_continuous_aggregate('market_features_1d', $1::timestamptz, $2::timestamptz)
+2026-12-28 12:22:40.458 UTC [1394] LOG:  inserted 2 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_23"
+2026-12-28 12:22:40.458 UTC [1394] STATEMENT:  CALL refresh_continuous_aggregate('market_features_1d', $1::timestamptz, $2::timestamptz)
+2026-12-28 12:22:40.462 UTC [1394] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_22"
+2026-12-28 12:22:40.462 UTC [1394] STATEMENT:  CALL refresh_continuous_aggregate('market_features_1h', $1::timestamptz, $2::timestamptz)
+2026-12-28 12:22:40.468 UTC [1394] LOG:  inserted 2 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_22"
+2026-12-28 12:22:40.468 UTC [1394] STATEMENT:  CALL refresh_continuous_aggregate('market_features_1h', $1::timestamptz, $2::timestamptz)
+2026-12-28 12:22:40.473 UTC [1394] LOG:  deleted 1 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_21"
+2026-12-28 12:22:40.473 UTC [1394] STATEMENT:  CALL refresh_continuous_aggregate('market_features_5m', $1::timestamptz, $2::timestamptz)
+2026-12-28 12:22:40.474 UTC [1394] LOG:  inserted 2 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_21"
+2026-12-28 12:22:40.474 UTC [1394] STATEMENT:  CALL refresh_continuous_aggregate('market_features_5m', $1::timestamptz, $2::timestamptz)
+2026-12-28 12:22:40.474 UTC [1394] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_21"
+2026-12-28 12:22:40.474 UTC [1394] STATEMENT:  CALL refresh_continuous_aggregate('market_features_5m', $1::timestamptz, $2::timestamptz)
+2026-12-28 12:22:40.475 UTC [1394] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_21"
+2026-12-28 12:22:40.475 UTC [1394] STATEMENT:  CALL refresh_continuous_aggregate('market_features_5m', $1::timestamptz, $2::timestamptz)
+2026-12-28 12:22:40.500 UTC [1394] ERROR:  new row for relation "_hyper_19_3_chunk" violates check constraint "long_short_ratios_metric_check"
+2026-12-28 12:22:40.500 UTC [1394] DETAIL:  Failing row contains (2026-12-28 11:57:00+00, SQL-USDT-SWAP, top_positions, 5m, 1, 2026-12-28 12:02:00+00).
+2026-12-28 12:22:40.500 UTC [1394] STATEMENT:  INSERT INTO long_short_ratios (time,symbol,metric,period,ratio,receipt_timestamp) VALUES($1,$2,$3,'5m',$4,$5)
+2026-12-28 12:22:40.506 UTC [1394] ERROR:  cached plan must not change result type
+2026-12-28 12:22:40.506 UTC [1394] STATEMENT:  SELECT * FROM market_features_1m WHERE time=$1
+2026-12-28 12:22:41.968 UTC [1393] LOG:  TimescaleDB background worker scheduler for database 26524 will be stopped
+2026-12-28 12:22:41.968 UTC [1393] STATEMENT:  DROP DATABASE IF EXISTS "ls_features_07719ef40e4d4723b3ca0d789c40702b" WITH (FORCE)
+2026-12-28 12:22:41.968 UTC [1396] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-28 12:22:41.970 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 1396) exited with exit code 1
+2026-12-28 12:22:41.972 UTC [92] LOG:  checkpoint starting: immediate force wait
+2026-12-28 12:22:42.028 UTC [92] LOG:  checkpoint complete: wrote 1801 buffers (5.5%); 0 WAL file(s) added, 0 removed, 5 recycled; write=0.041 s, sync=0.013 s, total=0.057 s; sync files=453, longest=0.009 s, average=0.001 s; distance=78852 kB, estimate=78852 kB
+2026-12-28 12:22:43.820 UTC [1444] WARNING:  retention policy already exists for hypertable "market_features_1m"
+2026-12-28 12:22:43.820 UTC [1444] DETAIL:  A policy already exists with different arguments.
+2026-12-28 12:22:43.820 UTC [1444] HINT:  Remove the existing policy before adding a new one.
+2026-12-28 12:22:43.821 UTC [1444] WARNING:  retention policy already exists for hypertable "market_features_1m"
+2026-12-28 12:22:43.821 UTC [1444] DETAIL:  A policy already exists with different arguments.
+2026-12-28 12:22:43.821 UTC [1444] HINT:  Remove the existing policy before adding a new one.
+2026-12-28 12:22:43.941 UTC [1445] ERROR:  Duplicate liquidation observations exist; unique index not created. No rows deleted.
+2026-12-28 12:22:43.941 UTC [1445] HINT:  Audit duplicates grouped by time, exchange, symbol, side, quantity, price before retrying.
+2026-12-28 12:22:43.941 UTC [1445] CONTEXT:  PL/pgSQL function inline_code_block line 8 at RAISE
+2026-12-28 12:22:43.941 UTC [1445] STATEMENT:  -- Refuse to alter history silently. Resolve duplicates in a separate audited
+	-- operation before retrying this migration. Take a write lock so the preflight
+	-- and unique-index creation see the same source set.
+	BEGIN;
+	LOCK TABLE liquidations IN SHARE MODE;
+	DO $$
+	BEGIN
+	    IF EXISTS (
+	        SELECT 1 FROM liquidations
+	        GROUP BY time, exchange, symbol, side, quantity, price
+	        HAVING count(*) > 1
+	    ) THEN
+	        RAISE EXCEPTION 'Duplicate liquidation observations exist; unique index not created. No rows deleted.'
+	            USING HINT = 'Audit duplicates grouped by time, exchange, symbol, side, quantity, price before retrying.';
+	    END IF;
+	END $$;
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_liquidations_observation_unique
+	    ON liquidations (time, exchange, symbol, side, quantity, price);
+	COMMIT;
+	
+2026-12-28 12:22:43.942 UTC [1445] WARNING:  there is no transaction in progress
+2026-12-28 12:22:46.120 UTC [1456] WARNING:  failed to launch job 1003 "Retention Policy [1003]": out of background workers
+2026-12-28 12:22:46.120 UTC [1456] WARNING:  failed to launch job 1004 "Retention Policy [1004]": out of background workers
+2026-12-28 12:22:46.120 UTC [1456] WARNING:  failed to launch job 1005 "Retention Policy [1005]": out of background workers
+2026-12-28 12:22:46.122 UTC [1456] WARNING:  failed to launch job 1006 "Retention Policy [1006]": out of background workers
+2026-12-28 12:22:46.122 UTC [1456] WARNING:  failed to launch job 1007 "Refresh Continuous Aggregate Policy [1007]": out of background workers
+2026-12-28 12:22:46.122 UTC [1456] WARNING:  failed to launch job 1008 "Retention Policy [1008]": out of background workers
+2026-12-28 12:22:46.122 UTC [1456] WARNING:  failed to launch job 1009 "Refresh Continuous Aggregate Policy [1009]": out of background workers
+2026-12-28 12:22:46.122 UTC [1456] WARNING:  failed to launch job 1010 "Retention Policy [1010]": out of background workers
+2026-12-28 12:22:46.122 UTC [1456] WARNING:  failed to launch job 1011 "Refresh Continuous Aggregate Policy [1011]": out of background workers
+2026-12-28 12:22:46.129 UTC [1456] WARNING:  failed to launch job 1012 "Retention Policy [1012]": out of background workers
+2026-12-28 12:22:46.129 UTC [1456] WARNING:  failed to launch job 1013 "Refresh Continuous Aggregate Policy [1013]": out of background workers
+2026-12-28 12:22:46.129 UTC [1456] WARNING:  failed to launch job 1014 "Retention Policy [1014]": out of background workers
+2026-12-28 12:22:46.129 UTC [1456] WARNING:  failed to launch job 1015 "Refresh Continuous Aggregate Policy [1015]": out of background workers
+2026-12-28 12:22:46.129 UTC [1456] WARNING:  failed to launch job 1016 "Retention Policy [1016]": out of background workers
+2026-12-28 12:22:46.130 UTC [1456] WARNING:  failed to launch job 1017 "Refresh Continuous Aggregate Policy [1017]": out of background workers
+2026-12-28 12:22:46.130 UTC [1456] WARNING:  failed to launch job 1018 "Retention Policy [1018]": out of background workers
+2026-12-28 12:22:46.130 UTC [1456] WARNING:  failed to launch job 1019 "Refresh Continuous Aggregate Policy [1019]": out of background workers
+2026-12-28 12:22:46.130 UTC [1456] WARNING:  failed to launch job 1020 "Retention Policy [1020]": out of background workers
+2026-12-28 12:22:46.130 UTC [1456] WARNING:  failed to launch job 1021 "Refresh Continuous Aggregate Policy [1021]": out of background workers
+2026-12-28 12:22:46.131 UTC [1456] WARNING:  failed to launch job 1022 "Retention Policy [1022]": out of background workers
+2026-12-28 12:22:46.131 UTC [1456] WARNING:  failed to launch job 1023 "Retention Policy [1023]": out of background workers
+2026-12-28 12:22:46.131 UTC [1456] WARNING:  failed to launch job 1024 "Retention Policy [1024]": out of background workers
+2026-12-28 12:22:46.131 UTC [1456] WARNING:  failed to launch job 1025 "Retention Policy [1025]": out of background workers
+2026-12-28 12:22:46.131 UTC [1456] WARNING:  failed to launch job 1026 "Retention Policy [1026]": out of background workers
+2026-12-28 12:22:46.244 UTC [1467] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-10-31 00:00:00+00, 2026-12-27 00:00:00+00 ]
+2026-12-28 12:22:46.245 UTC [1466] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-30 13:00:00+00, 2026-12-28 11:00:00+00 ]
+2026-12-28 12:22:46.246 UTC [1467] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_25"
+2026-12-28 12:22:46.247 UTC [1466] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_24"
+2026-12-28 12:22:46.247 UTC [1465] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-30 12:25:00+00, 2026-12-28 12:15:00+00 ]
+2026-12-28 12:22:46.250 UTC [1465] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_23"
+2026-12-28 12:22:46.250 UTC [1467] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_25"
+2026-12-28 12:22:46.252 UTC [1466] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_24"
+2026-12-28 12:22:46.255 UTC [1465] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_23"
+2026-12-28 12:22:48.246 UTC [1470] LOG:  continuous aggregate refresh (individual invalidation) on "candles_1h" in window [ 2026-12-22 13:00:00+00, 2026-12-28 12:00:00+00 ]
+2026-12-28 12:22:48.247 UTC [1470] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_9"
+2026-12-28 12:22:48.249 UTC [1471] LOG:  continuous aggregate refresh (individual invalidation) on "funding_daily" in window [ 2026-12-23 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-28 12:22:48.250 UTC [1471] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_14"
+2026-12-28 12:22:48.250 UTC [1470] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_9"
+2026-12-28 12:22:48.252 UTC [1471] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_14"
+2026-12-28 12:22:48.290 UTC [1455] ERROR:  canceling statement due to lock timeout
+2026-12-28 12:22:48.290 UTC [1455] STATEMENT:  -- Stop old API and feature writer before migrating; then start the new code.
+	BEGIN;
+	SET LOCAL lock_timeout = '2s';
+	ALTER TABLE market_features_1m
+	    ADD COLUMN IF NOT EXISTS bid_depth_10bps_usd DOUBLE PRECISION,
+	    ADD COLUMN IF NOT EXISTS ask_depth_10bps_usd DOUBLE PRECISION,
+	    ADD COLUMN IF NOT EXISTS obi_10bps DOUBLE PRECISION,
+	    ADD COLUMN IF NOT EXISTS obi_10bps_status TEXT;
+	COMMIT;
+	
+2026-12-28 12:22:48.359 UTC [1473] LOG:  continuous aggregate refresh (individual invalidation) on "oi_daily" in window [ 2026-12-23 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-28 12:22:48.361 UTC [1473] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_13"
+2026-12-28 12:22:48.364 UTC [1473] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_13"
+2026-12-28 12:22:48.427 UTC [1455] ERROR:  cached plan must not change result type
+2026-12-28 12:22:48.427 UTC [1455] STATEMENT:  SELECT * FROM market_features_1m WHERE symbol='META-USDT-SWAP' ORDER BY time LIMIT 1
+2026-12-28 12:22:48.726 UTC [1482] LOG:  continuous aggregate refresh (individual invalidation) on "candles_1d" in window [ 2026-12-23 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-28 12:22:48.727 UTC [1482] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_10"
+2026-12-28 12:22:48.730 UTC [1482] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_10"
+2026-12-28 12:22:48.744 UTC [1483] LOG:  continuous aggregate refresh (individual invalidation) on "liquidations_daily" in window [ 2026-12-23 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-28 12:22:48.745 UTC [1483] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_15"
+2026-12-28 12:22:48.748 UTC [1483] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_15"
+2026-12-28 12:22:48.800 UTC [1484] LOG:  continuous aggregate refresh (individual invalidation) on "candles_5m" in window [ 2026-12-22 12:25:00+00, 2026-12-28 12:20:00+00 ]
+2026-12-28 12:22:48.802 UTC [1484] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_8"
+2026-12-28 12:22:48.805 UTC [1484] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_8"
+2026-12-28 12:22:48.861 UTC [1487] LOG:  continuous aggregate refresh (individual invalidation) on "orderbook_hourly" in window [ 2026-12-22 13:00:00+00, 2026-12-28 12:00:00+00 ]
+2026-12-28 12:22:48.862 UTC [1487] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_12"
+2026-12-28 12:22:48.865 UTC [1487] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_12"
+2026-12-28 12:22:49.097 UTC [1493] LOG:  continuous aggregate refresh (individual invalidation) on "trades_hourly" in window [ 2026-12-22 13:00:00+00, 2026-12-28 12:00:00+00 ]
+2026-12-28 12:22:49.099 UTC [1493] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_11"
+2026-12-28 12:22:49.102 UTC [1493] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_11"
+2026-12-28 12:22:49.594 UTC [1454] LOG:  TimescaleDB background worker scheduler for database 28405 will be stopped
+2026-12-28 12:22:49.594 UTC [1454] STATEMENT:  DROP DATABASE IF EXISTS "obi_ddl_7b3722a6731c41bdab9fee7964b42640" WITH (FORCE)
+2026-12-28 12:22:49.595 UTC [1456] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-28 12:22:49.597 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 1456) exited with exit code 1
+2026-12-28 12:22:49.598 UTC [92] LOG:  checkpoint starting: immediate force wait
+2026-12-28 12:22:49.630 UTC [92] LOG:  checkpoint complete: wrote 853 buffers (2.6%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.016 s, sync=0.014 s, total=0.033 s; sync files=265, longest=0.011 s, average=0.001 s; distance=11792 kB, estimate=72146 kB
+2026-12-28 12:22:50.910 UTC [1500] ERROR:  conflicting key value violates exclusion constraint "collection_modes_symbol_tstzrange_excl"
+2026-12-28 12:22:50.910 UTC [1500] DETAIL:  Key (symbol, tstzrange(valid_from, valid_to, '[)'::text))=(BTC-USDT-SWAP, ["2026-10-30 12:34:00+00",)) conflicts with existing key (symbol, tstzrange(valid_from, valid_to, '[)'::text))=(BTC-USDT-SWAP, ["2026-10-30 12:33:00+00",)).
+2026-12-28 12:22:50.910 UTC [1500] STATEMENT:  INSERT INTO collection_modes(symbol,mode,valid_from) VALUES($1,'reference',$2)
+2026-12-28 12:22:50.911 UTC [1500] ERROR:  new row for relation "collection_modes" violates check constraint "collection_modes_valid_from_check"
+2026-12-28 12:22:50.911 UTC [1500] DETAIL:  Failing row contains (BAD-USDT-SWAP, reference, 2026-10-30 12:30:01+00, null, 2026-12-28 12:22:50.911359+00, null).
+2026-12-28 12:22:50.911 UTC [1500] STATEMENT:  INSERT INTO collection_modes(symbol,mode,valid_from) VALUES('BAD-USDT-SWAP','reference',$1)
+2026-12-28 12:22:51.082 UTC [1502] ERROR:  new row for relation "collection_modes" violates check constraint "collection_modes_mode_check"
+2026-12-28 12:22:51.082 UTC [1502] DETAIL:  Failing row contains (ETH-USDT-SWAP, candles_only, 2026-10-30 12:30:00+00, null, 2026-12-28 12:22:51.08156+00, null).
+2026-12-28 12:22:51.082 UTC [1502] STATEMENT:  INSERT INTO collection_modes(symbol,mode,valid_from) VALUES($1,'candles_only',$2)
+2026-12-28 12:22:51.097 UTC [1502] WARNING:  there is already a transaction in progress
+2026-12-28 12:22:51.098 UTC [1502] ERROR:  candles_only rows exist; switch them away before rollback
+2026-12-28 12:22:51.098 UTC [1502] CONTEXT:  PL/pgSQL function inline_code_block line 9 at RAISE
+2026-12-28 12:22:51.098 UTC [1502] STATEMENT:  -- A historical candles_only row still violates the narrower check, so this
+	-- refuses while any such row exists. History stays; nothing is deleted.
+	BEGIN;
+	SET LOCAL lock_timeout = '2s';
+	DO $$
+	BEGIN
+	    IF to_regclass('collection_modes') IS NULL THEN
+	        RETURN;
+	    END IF;
+	    IF EXISTS (
+	        SELECT 1 FROM collection_modes WHERE mode = 'candles_only'
+	    ) THEN
+	        RAISE EXCEPTION
+	            'candles_only rows exist; switch them away before rollback';
+	    END IF;
+	    ALTER TABLE collection_modes
+	        DROP CONSTRAINT IF EXISTS collection_modes_mode_check;
+	    ALTER TABLE collection_modes
+	        ADD CONSTRAINT collection_modes_mode_check
+	        CHECK (mode IN ('reference'));
+	END $$;
+	COMMIT;
+	
+2026-12-28 12:22:51.103 UTC [1502] ERROR:  new row for relation "collection_modes" violates check constraint "collection_modes_mode_check"
+2026-12-28 12:22:51.103 UTC [1502] DETAIL:  Failing row contains (ETH-USDT-SWAP, candles_only, 2026-10-31 12:30:00+00, null, 2026-12-28 12:22:51.103738+00, null).
+2026-12-28 12:22:51.103 UTC [1502] STATEMENT:  INSERT INTO collection_modes(symbol,mode,valid_from) VALUES($1,'candles_only',$2)
+2026-12-28 12:22:51.627 UTC [1505] ERROR:  relation "collection_modes" does not exist at character 61
+2026-12-28 12:22:51.627 UTC [1505] STATEMENT:  SELECT symbol,mode,valid_from,valid_to,created_at,note FROM collection_modes

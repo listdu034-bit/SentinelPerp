@@ -1,0 +1,88 @@
+{
+  "nodeid": "tests/test_library_history_bounce.py::test_binance_backfill_dry_run_and_replace_isolates_public_schema",
+  "passed": false,
+  "snapshots": [
+    {
+      "file": "/home/runner/work/SentinelPerp/SentinelPerp/backend/library/cycles_backfill.py",
+      "locals": {
+        "plans": [
+          [
+            {
+              "symbol": "BNPRE-798418-USDT-SWAP",
+              "direction": "up",
+              "kind": "multi",
+              "status": "complete",
+              "start_at": "2026-11-12 01:00:00+00:00",
+              "start_price": 100.0,
+              "trigger_at": "2026-11-13 01:00:00+00:00",
+              "extreme_at": "2026-11-13 06:00:00+00:00",
+              "extreme_price": 150.0,
+              "end_at": "2026-11-13 07:00:00+00:00",
+              "move_pct": 0.5
+            },
+            "Cycle(symbol='BNPRE-798418-USDT-SWAP', direction='up', start_at=datetime.datetime(2026, 11, 12, 1, 0, tzinfo=datetime.timezone.utc), start_price=100.0, trigger_at=datetime.datetime(2026, 11, 13, 1, 0, tzinfo=datetime.timezone.utc), extreme_at=datetime.datetime(2026, 11, 13, 6, 0, tzinfo=datetime.timezone.utc), extreme_price=150.0, base30=None, end_at=datetime.datetime(2026, 11, 13, 7, 0, tzinfo=datetime.timezone.utc), end_reason='round_trip', evaluated_at=datetime.datetime(2026, 11, 15, 7, 0, tzinfo=datetime.timezone.utc), id=None, low_at=datetime.datetime(2026, 11, 13, 7, 0, tzinfo=datetime.timezone.utc), low_price=100.0, below_count=49)",
+            []
+          ],
+          [
+            {
+              "symbol": "BNLIVE-f67b9f-USDT-SWAP",
+              "direction": "up",
+              "kind": "multi",
+              "status": "complete",
+              "start_at": "2026-12-21 11:00:00+00:00",
+              "start_price": 100.0,
+              "trigger_at": "2026-12-22 11:00:00+00:00",
+              "extreme_at": "2026-12-22 16:00:00+00:00",
+              "extreme_price": 150.0,
+              "end_at": "2026-12-22 17:00:00+00:00",
+              "move_pct": 0.5
+            },
+            "Cycle(symbol='BNLIVE-f67b9f-USDT-SWAP', direction='up', start_at=datetime.datetime(2026, 12, 21, 11, 0, tzinfo=datetime.timezone.utc), start_price=100.0, trigger_at=datetime.datetime(2026, 12, 22, 11, 0, tzinfo=datetime.timezone.utc), extreme_at=datetime.datetime(2026, 12, 22, 16, 0, tzinfo=datetime.timezone.utc), extreme_price=150.0, base30=None, end_at=datetime.datetime(2026, 12, 22, 17, 0, tzinfo=datetime.timezone.utc), end_reason='round_trip', evaluated_at=datetime.datetime(2026, 12, 24, 17, 0, tzinfo=datetime.timezone.utc), id=None, low_at=datetime.datetime(2026, 12, 22, 17, 0, tzinfo=datetime.timezone.utc), low_price=100.0, below_count=49)",
+            []
+          ]
+        ]
+      }
+    },
+    {
+      "file": "/home/runner/work/SentinelPerp/SentinelPerp/backend/library/cycles_backfill.py",
+      "locals": {
+        "plans": [
+          [
+            {
+              "symbol": "BNPRE-798418-USDT-SWAP",
+              "direction": "up",
+              "kind": "multi",
+              "status": "complete",
+              "start_at": "2026-11-12 01:00:00+00:00",
+              "start_price": 100.0,
+              "trigger_at": "2026-11-13 01:00:00+00:00",
+              "extreme_at": "2026-11-13 06:00:00+00:00",
+              "extreme_price": 150.0,
+              "end_at": "2026-11-13 07:00:00+00:00",
+              "move_pct": 0.5
+            },
+            "Cycle(symbol='BNPRE-798418-USDT-SWAP', direction='up', start_at=datetime.datetime(2026, 11, 12, 1, 0, tzinfo=datetime.timezone.utc), start_price=100.0, trigger_at=datetime.datetime(2026, 11, 13, 1, 0, tzinfo=datetime.timezone.utc), extreme_at=datetime.datetime(2026, 11, 13, 6, 0, tzinfo=datetime.timezone.utc), extreme_price=150.0, base30=None, end_at=datetime.datetime(2026, 11, 13, 7, 0, tzinfo=datetime.timezone.utc), end_reason='round_trip', evaluated_at=datetime.datetime(2026, 11, 15, 7, 0, tzinfo=datetime.timezone.utc), id=None, low_at=datetime.datetime(2026, 11, 13, 7, 0, tzinfo=datetime.timezone.utc), low_price=100.0, below_count=49)",
+            []
+          ],
+          [
+            {
+              "symbol": "BNLIVE-f67b9f-USDT-SWAP",
+              "direction": "up",
+              "kind": "multi",
+              "status": "complete",
+              "start_at": "2026-12-21 11:00:00+00:00",
+              "start_price": 100.0,
+              "trigger_at": "2026-12-22 11:00:00+00:00",
+              "extreme_at": "2026-12-22 16:00:00+00:00",
+              "extreme_price": 150.0,
+              "end_at": "2026-12-22 17:00:00+00:00",
+              "move_pct": 0.5
+            },
+            "Cycle(symbol='BNLIVE-f67b9f-USDT-SWAP', direction='up', start_at=datetime.datetime(2026, 12, 21, 11, 0, tzinfo=datetime.timezone.utc), start_price=100.0, trigger_at=datetime.datetime(2026, 12, 22, 11, 0, tzinfo=datetime.timezone.utc), extreme_at=datetime.datetime(2026, 12, 22, 16, 0, tzinfo=datetime.timezone.utc), extreme_price=150.0, base30=None, end_at=datetime.datetime(2026, 12, 22, 17, 0, tzinfo=datetime.timezone.utc), end_reason='round_trip', evaluated_at=datetime.datetime(2026, 12, 24, 17, 0, tzinfo=datetime.timezone.utc), id=None, low_at=datetime.datetime(2026, 12, 22, 17, 0, tzinfo=datetime.timezone.utc), low_price=100.0, below_count=49)",
+            []
+          ]
+        ]
+      }
+    }
+  ]
+}

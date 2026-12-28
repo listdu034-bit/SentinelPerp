@@ -1,0 +1,88 @@
+{
+  "nodeid": "tests/test_cycle_review.py::test_backfill_replace_preserves_and_reapplies_reviews_and_dry_run_backlog",
+  "passed": false,
+  "snapshots": [
+    {
+      "file": "/home/runner/work/SentinelPerp/SentinelPerp/backend/library/cycles_backfill.py",
+      "locals": {
+        "plans": [
+          [
+            {
+              "symbol": "BFADJ-d8060d-USDT-SWAP",
+              "direction": "up",
+              "kind": "multi",
+              "status": "complete",
+              "start_at": "2026-12-10 06:00:00+00:00",
+              "start_price": 88.0,
+              "trigger_at": "2026-12-11 06:00:00+00:00",
+              "extreme_at": "2026-12-11 11:00:00+00:00",
+              "extreme_price": 165.0,
+              "end_at": "2026-12-11 14:00:00+00:00",
+              "move_pct": 0.875
+            },
+            "Cycle(symbol='BFADJ-d8060d-USDT-SWAP', direction='up', start_at=datetime.datetime(2026, 12, 10, 6, 0, tzinfo=datetime.timezone.utc), start_price=88.0, trigger_at=datetime.datetime(2026, 12, 11, 6, 0, tzinfo=datetime.timezone.utc), extreme_at=datetime.datetime(2026, 12, 11, 11, 0, tzinfo=datetime.timezone.utc), extreme_price=165.0, base30=None, end_at=datetime.datetime(2026, 12, 11, 14, 0, tzinfo=datetime.timezone.utc), end_reason='round_trip', evaluated_at=datetime.datetime(2026, 12, 13, 14, 0, tzinfo=datetime.timezone.utc), id=None, low_at=datetime.datetime(2026, 12, 11, 14, 0, tzinfo=datetime.timezone.utc), low_price=86.0, below_count=1)",
+            []
+          ],
+          [
+            {
+              "symbol": "BFREJ-8cbbc7-USDT-SWAP",
+              "direction": "up",
+              "kind": "multi",
+              "status": "complete",
+              "start_at": "2026-12-10 06:00:00+00:00",
+              "start_price": 88.0,
+              "trigger_at": "2026-12-11 06:00:00+00:00",
+              "extreme_at": "2026-12-11 11:00:00+00:00",
+              "extreme_price": 165.0,
+              "end_at": "2026-12-11 14:00:00+00:00",
+              "move_pct": 0.875
+            },
+            "Cycle(symbol='BFREJ-8cbbc7-USDT-SWAP', direction='up', start_at=datetime.datetime(2026, 12, 10, 6, 0, tzinfo=datetime.timezone.utc), start_price=88.0, trigger_at=datetime.datetime(2026, 12, 11, 6, 0, tzinfo=datetime.timezone.utc), extreme_at=datetime.datetime(2026, 12, 11, 11, 0, tzinfo=datetime.timezone.utc), extreme_price=165.0, base30=None, end_at=datetime.datetime(2026, 12, 11, 14, 0, tzinfo=datetime.timezone.utc), end_reason='round_trip', evaluated_at=datetime.datetime(2026, 12, 13, 14, 0, tzinfo=datetime.timezone.utc), id=None, low_at=datetime.datetime(2026, 12, 11, 14, 0, tzinfo=datetime.timezone.utc), low_price=86.0, below_count=1)",
+            []
+          ]
+        ]
+      }
+    },
+    {
+      "file": "/home/runner/work/SentinelPerp/SentinelPerp/backend/library/cycles_backfill.py",
+      "locals": {
+        "plans": [
+          [
+            {
+              "symbol": "BFADJ-d8060d-USDT-SWAP",
+              "direction": "up",
+              "kind": "multi",
+              "status": "complete",
+              "start_at": "2026-12-10 06:00:00+00:00",
+              "start_price": 88.0,
+              "trigger_at": "2026-12-11 06:00:00+00:00",
+              "extreme_at": "2026-12-11 11:00:00+00:00",
+              "extreme_price": 165.0,
+              "end_at": "2026-12-11 14:00:00+00:00",
+              "move_pct": 0.875
+            },
+            "Cycle(symbol='BFADJ-d8060d-USDT-SWAP', direction='up', start_at=datetime.datetime(2026, 12, 10, 6, 0, tzinfo=datetime.timezone.utc), start_price=88.0, trigger_at=datetime.datetime(2026, 12, 11, 6, 0, tzinfo=datetime.timezone.utc), extreme_at=datetime.datetime(2026, 12, 11, 11, 0, tzinfo=datetime.timezone.utc), extreme_price=165.0, base30=None, end_at=datetime.datetime(2026, 12, 11, 14, 0, tzinfo=datetime.timezone.utc), end_reason='round_trip', evaluated_at=datetime.datetime(2026, 12, 13, 14, 0, tzinfo=datetime.timezone.utc), id=None, low_at=datetime.datetime(2026, 12, 11, 14, 0, tzinfo=datetime.timezone.utc), low_price=86.0, below_count=1)",
+            []
+          ],
+          [
+            {
+              "symbol": "BFREJ-8cbbc7-USDT-SWAP",
+              "direction": "up",
+              "kind": "multi",
+              "status": "complete",
+              "start_at": "2026-12-10 06:00:00+00:00",
+              "start_price": 88.0,
+              "trigger_at": "2026-12-11 06:00:00+00:00",
+              "extreme_at": "2026-12-11 11:00:00+00:00",
+              "extreme_price": 165.0,
+              "end_at": "2026-12-11 14:00:00+00:00",
+              "move_pct": 0.875
+            },
+            "Cycle(symbol='BFREJ-8cbbc7-USDT-SWAP', direction='up', start_at=datetime.datetime(2026, 12, 10, 6, 0, tzinfo=datetime.timezone.utc), start_price=88.0, trigger_at=datetime.datetime(2026, 12, 11, 6, 0, tzinfo=datetime.timezone.utc), extreme_at=datetime.datetime(2026, 12, 11, 11, 0, tzinfo=datetime.timezone.utc), extreme_price=165.0, base30=None, end_at=datetime.datetime(2026, 12, 11, 14, 0, tzinfo=datetime.timezone.utc), end_reason='round_trip', evaluated_at=datetime.datetime(2026, 12, 13, 14, 0, tzinfo=datetime.timezone.utc), id=None, low_at=datetime.datetime(2026, 12, 11, 14, 0, tzinfo=datetime.timezone.utc), low_price=86.0, below_count=1)",
+            []
+          ]
+        ]
+      }
+    }
+  ]
+}

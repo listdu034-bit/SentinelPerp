@@ -1,0 +1,122 @@
+{
+  "nodeid": "tests/test_open_rebound_gate.py::test_backfill_rebound_gate_and_replace_populate_binance_cycles",
+  "passed": false,
+  "snapshots": [
+    {
+      "file": "/home/runner/work/SentinelPerp/SentinelPerp/backend/library/cycles_backfill.py",
+      "locals": {
+        "plans": [
+          [
+            {
+              "symbol": "BFNEW-82ef9b-USDT-SWAP",
+              "direction": "up",
+              "kind": "fast",
+              "status": "open",
+              "start_at": "2026-12-29 17:00:00+00:00",
+              "start_price": 0.04,
+              "trigger_at": "2026-12-29 21:00:00+00:00",
+              "extreme_at": "2026-12-29 21:00:00+00:00",
+              "extreme_price": 0.0519,
+              "end_at": null,
+              "move_pct": 0.2975000000000001
+            },
+            "Cycle(symbol='BFNEW-82ef9b-USDT-SWAP', direction='up', start_at=datetime.datetime(2026, 12, 29, 17, 0, tzinfo=datetime.timezone.utc), start_price=0.04, trigger_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), extreme_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), extreme_price=0.0519, base30=None, end_at=None, end_reason=None, evaluated_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), id=None, low_at=None, low_price=None, below_count=0)",
+            []
+          ],
+          [
+            {
+              "symbol": "BFPMP-c749e0-USDT-SWAP",
+              "direction": "up",
+              "kind": "fast",
+              "status": "open",
+              "start_at": "2026-12-29 17:00:00+00:00",
+              "start_price": 0.04,
+              "trigger_at": "2026-12-29 21:00:00+00:00",
+              "extreme_at": "2026-12-29 21:00:00+00:00",
+              "extreme_price": 0.066,
+              "end_at": null,
+              "move_pct": 0.6500000000000001
+            },
+            "Cycle(symbol='BFPMP-c749e0-USDT-SWAP', direction='up', start_at=datetime.datetime(2026, 12, 29, 17, 0, tzinfo=datetime.timezone.utc), start_price=0.04, trigger_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), extreme_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), extreme_price=0.066, base30=None, end_at=None, end_reason=None, evaluated_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), id=None, low_at=None, low_price=None, below_count=0)",
+            []
+          ],
+          [
+            {
+              "symbol": "BFREB-faef4f-USDT-SWAP",
+              "direction": "up",
+              "kind": "fast",
+              "status": "open",
+              "start_at": "2026-12-29 17:00:00+00:00",
+              "start_price": 0.04,
+              "trigger_at": "2026-12-29 21:00:00+00:00",
+              "extreme_at": "2026-12-29 21:00:00+00:00",
+              "extreme_price": 0.0519,
+              "end_at": null,
+              "move_pct": 0.2975000000000001
+            },
+            "Cycle(symbol='BFREB-faef4f-USDT-SWAP', direction='up', start_at=datetime.datetime(2026, 12, 29, 17, 0, tzinfo=datetime.timezone.utc), start_price=0.04, trigger_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), extreme_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), extreme_price=0.0519, base30=None, end_at=None, end_reason=None, evaluated_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), id=None, low_at=None, low_price=None, below_count=0)",
+            []
+          ]
+        ]
+      }
+    },
+    {
+      "file": "/home/runner/work/SentinelPerp/SentinelPerp/backend/library/cycles_backfill.py",
+      "locals": {
+        "plans": [
+          [
+            {
+              "symbol": "BFNEW-82ef9b-USDT-SWAP",
+              "direction": "up",
+              "kind": "fast",
+              "status": "open",
+              "start_at": "2026-12-29 17:00:00+00:00",
+              "start_price": 0.04,
+              "trigger_at": "2026-12-29 21:00:00+00:00",
+              "extreme_at": "2026-12-29 21:00:00+00:00",
+              "extreme_price": 0.0519,
+              "end_at": null,
+              "move_pct": 0.2975000000000001
+            },
+            "Cycle(symbol='BFNEW-82ef9b-USDT-SWAP', direction='up', start_at=datetime.datetime(2026, 12, 29, 17, 0, tzinfo=datetime.timezone.utc), start_price=0.04, trigger_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), extreme_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), extreme_price=0.0519, base30=None, end_at=None, end_reason=None, evaluated_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), id=None, low_at=None, low_price=None, below_count=0)",
+            []
+          ],
+          [
+            {
+              "symbol": "BFPMP-c749e0-USDT-SWAP",
+              "direction": "up",
+              "kind": "fast",
+              "status": "open",
+              "start_at": "2026-12-29 17:00:00+00:00",
+              "start_price": 0.04,
+              "trigger_at": "2026-12-29 21:00:00+00:00",
+              "extreme_at": "2026-12-29 21:00:00+00:00",
+              "extreme_price": 0.066,
+              "end_at": null,
+              "move_pct": 0.6500000000000001
+            },
+            "Cycle(symbol='BFPMP-c749e0-USDT-SWAP', direction='up', start_at=datetime.datetime(2026, 12, 29, 17, 0, tzinfo=datetime.timezone.utc), start_price=0.04, trigger_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), extreme_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), extreme_price=0.066, base30=None, end_at=None, end_reason=None, evaluated_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), id=None, low_at=None, low_price=None, below_count=0)",
+            []
+          ],
+          [
+            {
+              "symbol": "BFREB-faef4f-USDT-SWAP",
+              "direction": "up",
+              "kind": "fast",
+              "status": "open",
+              "start_at": "2026-12-29 17:00:00+00:00",
+              "start_price": 0.04,
+              "trigger_at": "2026-12-29 21:00:00+00:00",
+              "extreme_at": "2026-12-29 21:00:00+00:00",
+              "extreme_price": 0.0519,
+              "end_at": null,
+              "move_pct": 0.2975000000000001
+            },
+            "Cycle(symbol='BFREB-faef4f-USDT-SWAP', direction='up', start_at=datetime.datetime(2026, 12, 29, 17, 0, tzinfo=datetime.timezone.utc), start_price=0.04, trigger_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), extreme_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), extreme_price=0.0519, base30=None, end_at=None, end_reason=None, evaluated_at=datetime.datetime(2026, 12, 29, 21, 0, tzinfo=datetime.timezone.utc), id=None, low_at=None, low_price=None, below_count=0)",
+            []
+          ]
+        ]
+      }
+    }
+  ]
+}
