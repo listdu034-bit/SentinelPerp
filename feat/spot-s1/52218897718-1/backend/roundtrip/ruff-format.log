@@ -1,0 +1,87 @@
+unformatted: File would be reformatted
+   --> backend/binance/ingest.py:492:20
+    |
+491 |     inner = (
+    -         raw["data"]
+    -         if isinstance(raw.get("data"), Mapping) and "k" not in raw
+    -         else raw
+492 +         raw["data"] if isinstance(raw.get("data"), Mapping) and "k" not in raw else raw
+493 |     )
+--------------------------------------------------------------------------------
+535 |     """Reuse parse_rest_kline for /api/v3/klines rows and enforce causality."""
+    -     row = parse_rest_kline(
+    -         raw_row, perp_symbol, receipt, now_ms=now_ms, stats=stats
+    -     )
+536 +     row = parse_rest_kline(raw_row, perp_symbol, receipt, now_ms=now_ms, stats=stats)
+537 |     if row is None:
+    |
+
+unformatted: File would be reformatted
+  --> backend/binance/spot_feeds.py:46:19
+   |
+45 |     """Register USDT spot pairs in cryptofeed Symbols (BINANCE) with no network."""
+   -     spot_to_cf = {
+   -         s: spot_symbol_to_cryptofeed(s) for s in dict.fromkeys(spot_symbols)
+   -     }
+46 +     spot_to_cf = {s: spot_symbol_to_cryptofeed(s) for s in dict.fromkeys(spot_symbols)}
+47 |     if Symbols.populated(BinanceSpotMarket.id):
+   |
+
+unformatted: File would be reformatted
+   --> backend/binance/spot_mapping.py:317:37
+    |
+316 |     """Fetch exact first 1m spot kline timestamp via startTime=0&limit=1."""
+    -     rows = await spot_client.klines(
+    -         spot_symbol, interval="1m", start_time=0, limit=1
+    -     )
+317 +     rows = await spot_client.klines(spot_symbol, interval="1m", start_time=0, limit=1)
+318 |     return _first_open_time_utc(rows)
+    |
+
+unformatted: File would be reformatted
+   --> backend/binance/spot_refill.py:226:44
+    |
+225 |         self.last_minute_missing = sum(1 for ts in present.values() if minute not in ts)
+    -         self.backlog_missing_minutes = max(
+    -             0, total_missing - self.last_minute_missing
+    -         )
+226 +         self.backlog_missing_minutes = max(0, total_missing - self.last_minute_missing)
+227 |
+    |
+
+unformatted: File would be reformatted
+   --> backend/binance/spot_service.py:157:22
+    |
+156 |
+    -     def _apply_pairs(
+    -         self, pairs: list[SpotPairWindow], counts: dict[str, int]
+    -     ) -> None:
+157 +     def _apply_pairs(self, pairs: list[SpotPairWindow], counts: dict[str, int]) -> None:
+158 |         self._pairs = list(pairs)
+--------------------------------------------------------------------------------
+259 |         except Exception as exc:
+    -             self._record_error(
+    -                 f"spot_mapping: {type(exc).__name__}: {str(exc)[:120]}"
+    -             )
+260 +             self._record_error(f"spot_mapping: {type(exc).__name__}: {str(exc)[:120]}")
+261 |             log.warning(
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_bn_spot.py:269:17
+    |
+268 |
+    - def _spot_entry(
+    -     symbol: str, base: str, status: str = "TRADING"
+    - ) -> dict[str, str]:
+269 + def _spot_entry(symbol: str, base: str, status: str = "TRADING") -> dict[str, str]:
+270 |     return {
+--------------------------------------------------------------------------------
+680 |                 return [
+    -                     _make_1h_kline(base_1h + timedelta(hours=i), px)
+    -                     for i in range(30)
+681 +                     _make_1h_kline(base_1h + timedelta(hours=i), px) for i in range(30)
+682 |                 ]
+    |
+
+6 files would be reformatted, 349 files already formatted
