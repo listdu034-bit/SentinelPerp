@@ -95,6 +95,8 @@ PUBLIC_ALLOWED_TABLES: frozenset[str] = frozenset(
         "bn_open_interest",
         "bn_ratios_5m",
         "bn_book_1m",
+        "bn_spot_pairs",
+        "bn_spot_kline_1m",
     }
 )
 

@@ -223,9 +223,7 @@ class SpotKlineRefiller:
         )
         self.last_minute_checked = minute
         self.last_minute_missing = sum(1 for ts in present.values() if minute not in ts)
-        self.backlog_missing_minutes = max(
-            0, total_missing - self.last_minute_missing
-        )
+        self.backlog_missing_minutes = max(0, total_missing - self.last_minute_missing)
 
         filled = 0
         for s, e, limit, pair in ranges:

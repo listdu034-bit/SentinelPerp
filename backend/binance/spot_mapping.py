@@ -314,9 +314,7 @@ async def fetch_first_kline_at(
     spot_client: BinanceSpotRestClient, spot_symbol: str
 ) -> datetime | None:
     """Fetch exact first 1m spot kline timestamp via startTime=0&limit=1."""
-    rows = await spot_client.klines(
-        spot_symbol, interval="1m", start_time=0, limit=1
-    )
+    rows = await spot_client.klines(spot_symbol, interval="1m", start_time=0, limit=1)
     return _first_open_time_utc(rows)
 
 

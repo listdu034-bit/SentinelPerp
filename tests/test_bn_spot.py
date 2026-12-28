@@ -266,9 +266,7 @@ def test_spot_market_subclass_seed_symbols_and_non_ascii_streams(monkeypatch):
     assert "牛来usdt@kline_1m" in all_streams
 
 
-def _spot_entry(
-    symbol: str, base: str, status: str = "TRADING"
-) -> dict[str, str]:
+def _spot_entry(symbol: str, base: str, status: str = "TRADING") -> dict[str, str]:
     return {
         "symbol": symbol,
         "baseAsset": base,
@@ -680,8 +678,7 @@ async def test_db_spot_mapping_causality_zero_vol_and_refill():
                 if symbol == bn_collide:
                     px = "5.0"
                 return [
-                    _make_1h_kline(base_1h + timedelta(hours=i), px)
-                    for i in range(30)
+                    _make_1h_kline(base_1h + timedelta(hours=i), px) for i in range(30)
                 ]
 
         class _FakeSpotClient:
@@ -934,6 +931,7 @@ async def test_spot_isolation_errors_and_universe_replace_never_affect_perp(
             self.last_error_at: datetime | None = None
             self._fail_on_write = fail_on_write
             self._stop = asyncio.Event()
+            self.worker: asyncio.Task[Any] | None = None
 
         @property
         def stats(self) -> BackendStats:
@@ -950,7 +948,8 @@ async def test_spot_isolation_errors_and_universe_replace_never_affect_perp(
             )
 
         def start_writer(self, tg, name, owner=None, shared=False):
-            return tg.create_task(self._stop.wait(), name=name)
+            self.worker = tg.create_task(self._stop.wait(), name=name)
+            return self.worker
 
         def release_owner(self) -> bool:
             return True

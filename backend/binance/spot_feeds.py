@@ -43,9 +43,7 @@ def spot_symbol_to_cryptofeed(spot_symbol: str) -> str:
 
 def seed_spot_cryptofeed_symbols(spot_symbols: Sequence[str]) -> dict[str, str]:
     """Register USDT spot pairs in cryptofeed Symbols (BINANCE) with no network."""
-    spot_to_cf = {
-        s: spot_symbol_to_cryptofeed(s) for s in dict.fromkeys(spot_symbols)
-    }
+    spot_to_cf = {s: spot_symbol_to_cryptofeed(s) for s in dict.fromkeys(spot_symbols)}
     if Symbols.populated(BinanceSpotMarket.id):
         prev_norm, prev_info = Symbols.get(BinanceSpotMarket.id)
         normalized = dict(prev_norm)

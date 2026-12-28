@@ -154,9 +154,7 @@ class SpotCollector:
         self.last_error = message
         self.last_error_at = self._wall_clock().astimezone(timezone.utc)
 
-    def _apply_pairs(
-        self, pairs: list[SpotPairWindow], counts: dict[str, int]
-    ) -> None:
+    def _apply_pairs(self, pairs: list[SpotPairWindow], counts: dict[str, int]) -> None:
         self._pairs = list(pairs)
         self._pair_counts = {
             "VALID": int(counts.get("VALID", 0)),
@@ -259,9 +257,7 @@ class SpotCollector:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            self._record_error(
-                f"spot_mapping: {type(exc).__name__}: {str(exc)[:120]}"
-            )
+            self._record_error(f"spot_mapping: {type(exc).__name__}: {str(exc)[:120]}")
             log.warning(
                 "binance_spot_mapping_failed",
                 daily=daily,

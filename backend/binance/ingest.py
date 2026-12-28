@@ -489,9 +489,7 @@ def parse_spot_kline_event(
             stats["parse_errors"] += 1
         return None
     inner = (
-        raw["data"]
-        if isinstance(raw.get("data"), Mapping) and "k" not in raw
-        else raw
+        raw["data"] if isinstance(raw.get("data"), Mapping) and "k" not in raw else raw
     )
     k = inner["k"] if isinstance(inner, Mapping) and "k" in inner else inner
     spot_symbol = (
@@ -535,9 +533,7 @@ def parse_spot_rest_kline(
     stats: Counter[str] | None = None,
 ) -> SpotKline1mRow | None:
     """Reuse parse_rest_kline for /api/v3/klines rows and enforce causality."""
-    row = parse_rest_kline(
-        raw_row, perp_symbol, receipt, now_ms=now_ms, stats=stats
-    )
+    row = parse_rest_kline(raw_row, perp_symbol, receipt, now_ms=now_ms, stats=stats)
     if row is None:
         return None
     if not _spot_kline_within_bounds(
