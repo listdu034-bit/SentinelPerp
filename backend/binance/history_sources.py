@@ -18,11 +18,11 @@ from urllib.parse import quote
 import numpy as np
 
 from backend.binance.kline_archive import (
+    _TOKEN,
     ARCHIVE_START,
     MAX_CONCURRENCY,
     MAX_FILE_BYTES,
     US_THRESHOLD,
-    _TOKEN,
     ArchiveDownloader,
     _dec,
     _dt_to_ms_ceil,

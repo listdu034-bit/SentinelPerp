@@ -397,8 +397,10 @@ async def test_db_delisted_discovery_backfill_monthly_fallback_no_overwrite_and_
 
         # 1) Discover delisted (BREAK) spot pairs via fake spot + futures HTTP
         async def rest_handler(method: str, url: str, kwargs: dict[str, Any]):
-            qs = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
-            if "api.binance.com" in url and "exchangeInfo" in url:
+            parsed_url = urlparse(url)
+            host = parsed_url.netloc
+            qs = {k: v[0] for k, v in parse_qs(parsed_url.query).items()}
+            if host == "api.binance.com" and "exchangeInfo" in url:
                 return json_response(
                     200,
                     {
@@ -427,7 +429,7 @@ async def test_db_delisted_discovery_backfill_monthly_fallback_no_overwrite_and_
             sym = qs.get("symbol", "")
             interval = qs.get("interval", "")
             start_t = qs.get("startTime")
-            if "api.binance.com" in url and "klines" in url:
+            if host == "api.binance.com" and "klines" in url:
                 if interval == "1m":
                     if start_t == "0":
                         if sym == spot_lit:
@@ -453,7 +455,7 @@ async def test_db_delisted_discovery_backfill_monthly_fallback_no_overwrite_and_
                     if sym == spot_collide:
                         bars = _make_1h_bars(collide_delisted, 48, "0.05")
                         return json_response(200, bars)
-            if "fapi.binance.com" in url and "klines" in url:
+            if host == "fapi.binance.com" and "klines" in url:
                 if sym == bn_lit:
                     return json_response(200, _make_1h_bars(lit_delisted, 48, "1.005"))
                 if sym == bn_collide:

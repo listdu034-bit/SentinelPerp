@@ -334,9 +334,7 @@ async def _download_day_or_monthly(
 
     Returns (parsed_rows_or_None, used_monthly_fallback).
     """
-    daily_url = spot_kline_archive_url(
-        pair.spot_symbol, day.isoformat(), monthly=False
-    )
+    daily_url = spot_kline_archive_url(pair.spot_symbol, day.isoformat(), monthly=False)
     path = await downloader.download(daily_url, verify_checksum=True)
     if path is not None:
         try:
