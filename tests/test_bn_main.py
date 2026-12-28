@@ -13,11 +13,15 @@ from cryptofeed.backends.backend import BackendStats
 
 from backend.binance.main import (
     DAILY_STATE_KEY,
+    LOOP_LAG_INTERVAL_SECONDS,
     OWNER_KEY,
+    QUOTES_PUBLISH_TIMEOUT_SECONDS,
     STATUS_KEY,
+    STATUS_PUBLISH_TIMEOUT_SECONDS,
     STATUS_TTL,
     BinanceCollector,
     BinanceOwner,
+    EventLoopLagTracker,
     seconds_until_hour_offset,
     seconds_until_minute_offset,
     should_run_daily,
@@ -1128,3 +1132,84 @@ async def test_collection_modes_candles_only_switch_resume_klines_and_query_fail
         await backfill.close()
         await data.close()
         await book.close()
+
+
+async def test_event_loop_lag_telemetry_and_redis_publish_timeouts(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from backend.binance import main as main_mod
+
+    # 1) EventLoopLagTracker rolling 1-minute max and p95
+    now_mono = [1000.0]
+    tracker = EventLoopLagTracker(clock=lambda: now_mono[0])
+    assert tracker.stats() == (None, None)
+
+    samples = [0.5] * 18 + [120.0, 350.0]
+    for val in samples:
+        now_mono[0] += 1.0
+        tracker.record(val)
+    assert tracker.stats() == (350.0, 120.0)
+
+    # Aging past 60s evicts old spikes
+    now_mono[0] += 61.0
+    tracker.record(1.2)
+    assert tracker.stats() == (1.2, 1.2)
+
+    # 2) BinanceCollector 1s heartbeat records freeze lag in status & summary
+    redis = _FakeRedisClient()
+    pool = _FakePool([])
+    settings = Settings(_env_file=None)
+    client = SimpleNamespace(used_weight_1m=77, latched_until=0.0)
+    lag_clock = [500.0]
+    extra_lags = iter([0.002, 0.004, 0.250])
+
+    async def _lag_sleep(sec: float) -> None:
+        assert sec == LOOP_LAG_INTERVAL_SECONDS
+        lag_clock[0] += sec + next(extra_lags)
+
+    fake_log = MagicMock()
+    monkeypatch.setattr(main_mod, "log", fake_log)
+    collector = BinanceCollector(
+        settings,
+        pool,
+        redis,
+        client,
+        client,
+        None,
+        writers=_fake_writers(),
+        feed_manager=_FakeFeedManager(),
+        clock=lambda: lag_clock[0],
+        wall_clock=lambda: T0,
+        sleep=_lag_sleep,
+    )
+
+    assert await collector.sample_loop_lag_once() == pytest.approx(2.0)
+    assert await collector.sample_loop_lag_once() == pytest.approx(4.0)
+    assert await collector.sample_loop_lag_once() == pytest.approx(250.0)
+
+    # 3) Both Redis publish paths use 3s timeout and emit loop_lag_* in status & summary
+    assert STATUS_PUBLISH_TIMEOUT_SECONDS == 3.0
+    assert QUOTES_PUBLISH_TIMEOUT_SECONDS == 3.0
+    timeouts_seen: list[float | None] = []
+    real_timeout = asyncio.timeout
+
+    def _recording_timeout(delay: float | None):
+        timeouts_seen.append(delay)
+        return real_timeout(delay)
+
+    monkeypatch.setattr(main_mod.asyncio, "timeout", _recording_timeout)
+
+    status = await collector.publish_status_once()
+    assert status["loop_lag_max_ms"] == 250.0
+    assert status["loop_lag_p95_ms"] == 4.0
+    stored = json.loads(redis.conn.store[STATUS_KEY])
+    assert stored["loop_lag_max_ms"] == 250.0
+    assert stored["loop_lag_p95_ms"] == 4.0
+
+    summary = fake_log.info.call_args.kwargs
+    assert summary["loop_lag_max_ms"] == 250.0
+    assert summary["loop_lag_p95_ms"] == 4.0
+
+    collector._quotes["BTC-USDT-SWAP"] = (90000.0, T0.isoformat())
+    assert await collector.publish_quotes_once() is True
+    assert timeouts_seen == [3.0, 3.0]
