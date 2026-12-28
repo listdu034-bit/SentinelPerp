@@ -1,0 +1,135 @@
+unformatted: File would be reformatted
+    --> backend/library/cycle_program_report.py:938:27
+     |
+937  |             lq_rows,
+     -             key=lambda r: float(r["long_liq_usd"] or 0.0)
+     -             + float(r["short_liq_usd"] or 0.0),
+938  +             key=lambda r: (
+939  +                 float(r["long_liq_usd"] or 0.0) + float(r["short_liq_usd"] or 0.0)
+940  +             ),
+941  |         )
+--------------------------------------------------------------------------------
+1005 |     spot_ok_frac = len(sp_rows) / n if n > 0 else 0.0
+     -     svol = (
+     -         sum(float(r["spot_volume_usd"] or 0.0) for r in sp_rows) if sp_rows else 0.0
+     -     )
+1006 +     svol = sum(float(r["spot_volume_usd"] or 0.0) for r in sp_rows) if sp_rows else 0.0
+1007 |     sbuy = (
+     -         sum(float(r["spot_taker_buy_usd"] or 0.0) for r in sp_rows)
+     -         if sp_rows
+     -         else 0.0
+     -     )
+     -     sdelta = (
+     -         sum(float(r["spot_delta_usd"] or 0.0) for r in sp_rows) if sp_rows else 0.0
+1008 +         sum(float(r["spot_taker_buy_usd"] or 0.0) for r in sp_rows) if sp_rows else 0.0
+1009 |     )
+1010 +     sdelta = sum(float(r["spot_delta_usd"] or 0.0) for r in sp_rows) if sp_rows else 0.0
+1011 |     sdr = (sdelta / svol * 100.0) if svol > 0 else None
+--------------------------------------------------------------------------------
+1144 |     raw_cap = abs(cap_pct) if cap_pct is not None and cap_pct > 0 else 2.0
+     -     raw_flr = (
+     -         -abs(floor_pct)
+     -         if floor_pct is not None and floor_pct < 0
+     -         else -raw_cap
+     -     )
+1145 +     raw_flr = -abs(floor_pct) if floor_pct is not None and floor_pct < 0 else -raw_cap
+1146 |     narrow_clamp = raw_cap <= CAP_PIN_MIN_ABS_PCT
+--------------------------------------------------------------------------------
+1279 |         elif oi_dn:
+     -             if (
+     -                 oi_clear_dn
+     -                 and liq_ok
+     -                 and o["sliq"] >= 2.0 * max(float(o["lliq"]), 1.0)
+     -             ):
+1280 +             if oi_clear_dn and liq_ok and o["sliq"] >= 2.0 * max(float(o["lliq"]), 1.0):
+1281 |                 tier = describe_liq_tier(float(o["sliq"]), float(o["vol"]))
+--------------------------------------------------------------------------------
+1369 |         elif oi_dn:
+     -             if (
+     -                 oi_clear_dn
+     -                 and liq_ok
+     -                 and o["lliq"] >= 2.0 * max(float(o["sliq"]), 1.0)
+     -             ):
+1370 +             if oi_clear_dn and liq_ok and o["lliq"] >= 2.0 * max(float(o["sliq"]), 1.0):
+1371 |                 tier = describe_liq_tier(float(o["lliq"]), float(o["vol"]))
+--------------------------------------------------------------------------------
+1500 |         elif da <= -3.0 and dta >= 3.0:
+     -             notes.append(
+     -                 f"{rtxt}：大户按户数加多而全市场按户数减多{qual}"
+     -             )
+1501 +             notes.append(f"{rtxt}：大户按户数加多而全市场按户数减多{qual}")
+1502 |         elif da >= 3.0 and dta >= 3.0:
+--------------------------------------------------------------------------------
+1508 |         ):
+     -             notes.append(
+     -                 "大户内部按持仓量与按户数反向：少数重仓大户与多数大户方向分歧"
+     -             )
+     -     elif oi_clear_dn and any(
+     -         abs(x) >= 3.0 for x in (da, dta, dtp) if x is not None
+     -     ):
+1509 +             notes.append("大户内部按持仓量与按户数反向：少数重仓大户与多数大户方向分歧")
+1510 +     elif oi_clear_dn and any(abs(x) >= 3.0 for x in (da, dta, dtp) if x is not None):
+1511 |         notes.append(
+     -             f"{rtxt}：持仓下降中比值变化可能只是一侧平得更快，"
+     -             "不能判定为新多头进场"
+1512 +             f"{rtxt}：持仓下降中比值变化可能只是一侧平得更快，不能判定为新多头进场"
+1513 |         )
+--------------------------------------------------------------------------------
+1638 |             )
+     -             ex = int(r["ask_exhausted_minutes"] or 0) if up else int(
+     -                 r["bid_exhausted_minutes"] or 0
+1639 +             ex = (
+1640 +                 int(r["ask_exhausted_minutes"] or 0)
+1641 +                 if up
+1642 +                 else int(r["bid_exhausted_minutes"] or 0)
+1643 |             )
+--------------------------------------------------------------------------------
+1851 |         cohort = [
+     -             float(r[key])
+     -             for r in library_rows
+     -             if _finite(r.get(key)) is not None
+1852 +             float(r[key]) for r in library_rows if _finite(r.get(key)) is not None
+1853 |         ]
+--------------------------------------------------------------------------------
+2043 |         st["id"] = f"L{len(legs) + 1}"
+     -         st["name"] = _name_leg(
+     -             st, b, peak_idx=peak_idx, th_rise=th_r, th_fall=th_f
+     -         )
+2044 +         st["name"] = _name_leg(st, b, peak_idx=peak_idx, th_rise=th_r, th_fall=th_f)
+2045 |         bb = _book_baseline_6h(rows, st["t0"])
+--------------------------------------------------------------------------------
+2141 |     if narrow_cap_clamp:
+     -         struct_events.append(
+     -             f"当前合约资金费上下限被收窄至 ±{fmt_cap(abs(cap_pct))}"
+     -         )
+2142 +         struct_events.append(f"当前合约资金费上下限被收窄至 ±{fmt_cap(abs(cap_pct))}")
+2143 |
+--------------------------------------------------------------------------------
+2396 |     add("\n## 关键 5 分钟")
+     -     add("| 时间 | 涨跌 | 成交（倍数） | 合约净买 | 持仓 | 现货净买 | 爆仓 多/空 | 判断 |")
+2397 +     add(
+2398 +         "| 时间 | 涨跌 | 成交（倍数） | 合约净买 | 持仓 | 现货净买 | 爆仓 多/空 | 判断 |"
+2399 +     )
+2400 |     add("|---|---|---|---|---|---|---|---|")
+--------------------------------------------------------------------------------
+2856 |         if ratio is not None and float(ratio) >= 0.5 and "缩量新高" in txt:
+     -             if "不算缩量新高" not in txt and "非缩量新高" not in txt and "不是缩量新高" not in txt:
+2857 +             if (
+2858 +                 "不算缩量新高" not in txt
+2859 +                 and "非缩量新高" not in txt
+2860 +                 and "不是缩量新高" not in txt
+2861 +             ):
+2862 |                 faults.append(
+     |
+
+unformatted: File would be reformatted
+   --> tests/test_cycle_program_report.py:971:54
+    |
+970 |         **valid_ai,
+    -         "synthesis": "资金费到达最低档，小账户追涨，后面还会被逼空，属于缩量新高。" + "测" * 240,
+971 +         "synthesis": "资金费到达最低档，小账户追涨，后面还会被逼空，属于缩量新高。"
+972 +         + "测" * 240,
+973 |     }
+    |
+
+2 files would be reformatted, 359 files already formatted

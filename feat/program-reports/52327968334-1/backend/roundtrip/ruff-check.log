@@ -1,0 +1,55 @@
+E501 Line too long (89 > 88)
+    --> backend/library/cycle_program_report.py:1138:71
+     |
+1136 |     if share_pct >= LIQ_PARTICIPATION_PCT:
+1137 |         return (
+1138 |             f"有明显单边强平参与（记录到 {fmt_money(liq_usd)}，占成交 {share_pct:.2f}%；"
+     |                                                                                         ^
+1139 |             "下限，未达 1% 纯逼空/连环强平门槛）"
+1140 |         )
+     |
+
+E501 Line too long (89 > 88)
+    --> backend/library/cycle_program_report.py:2271:80
+     |
+2269 |             entry = (
+2270 |                 f"{leg['id']}：长段 {leg['hours']:.1f} 小时，段内是否藏着转折？"
+2271 |                 f"（持仓最高 {fmt_bj(leg['oi_max_t'])}、最低 {fmt_bj(leg['oi_min_t'])}，"
+     |                                                                                         ^
+2272 |                 f"资金费 {fmt_fr(leg['fr_min'])}~{fmt_fr(leg['fr_max'])}）"
+2273 |             )
+     |
+
+E501 Line too long (90 > 88)
+    --> backend/library/cycle_program_report.py:2425:63
+     |
+2424 |     add("\n## 关键 5 分钟")
+2425 |     add("| 时间 | 涨跌 | 成交（倍数） | 合约净买 | 持仓 | 现货净买 | 爆仓 多/空 | 判断 |")
+     |                                                                                         ^^
+2426 |     add("|---|---|---|---|---|---|---|---|")
+2427 |     for kb in key_bars:
+     |
+
+E501 Line too long (99 > 88)
+    --> backend/library/cycle_program_report.py:2883:72
+     |
+2881 |         ratio = top_check.get("ratio")
+2882 |         if ratio is not None and float(ratio) >= 0.5 and "缩量新高" in txt:
+2883 |             if "不算缩量新高" not in txt and "非缩量新高" not in txt and "不是缩量新高" not in txt:
+     |                                                                                         ^^^^^^^^^^^
+2884 |                 faults.append(
+2885 |                     {
+     |
+
+E501 Line too long (97 > 88)
+   --> tests/test_cycle_program_report.py:971:59
+    |
+969 |     bad_words = {
+970 |         **valid_ai,
+971 |         "synthesis": "资金费到达最低档，小账户追涨，后面还会被逼空，属于缩量新高。" + "测" * 240,
+    |                                                                                          ^^^^^^^^
+972 |     }
+973 |     f_bw = cpr.code_lint(res, bad_words)
+    |
+
+Found 5 errors.
