@@ -92,7 +92,7 @@ def test_partition_covers_repo_tests_disjoint_and_deterministic():
     expected = [f for f in all_repo_tests if f not in shard_tests.BINANCE_PY313_IGNORES]
     discovered = shard_tests.discover_test_files(REPO_ROOT)
     assert discovered == expected
-    assert len(shard_tests.BINANCE_PY313_IGNORES) == 11
+    assert len(shard_tests.BINANCE_PY313_IGNORES) == 12
 
     shards = shard_tests.partition_test_files(discovered, num_shards=3)
     assert list(shards.keys()) == ["suite-1", "suite-2", "suite-3"]
