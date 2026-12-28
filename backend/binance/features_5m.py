@@ -943,6 +943,7 @@ FROM upserted
 
 UPSERT_5M_SQL = _build_upsert_5m_sql()
 
+
 def _build_pass2_patch_5m_sql() -> str:
     spot_calc = _spot_5m_select_sql(
         bucket_expr="p.time",

@@ -1771,9 +1771,10 @@ async def test_5m_spot_sums_share_premium_partial_pass2_bounded_repair_and_spot_
                     coverage, quality, age_seconds, source_flags, is_final
                 ) VALUES (
                     $1, $2, $4, $4, $4, $4,
-                    $3, $3, $3 * 0.5, $3 * 0.5, 0.0,
-                    CASE WHEN $3 > 0 THEN 10 ELSE 0 END,
-                    CASE WHEN $3 > 0 THEN 'VALID' ELSE 'ZERO' END,
+                    $3::double precision, $3::double precision,
+                    $3::double precision * 0.5, $3::double precision * 0.5, 0.0,
+                    CASE WHEN $3::double precision > 0 THEN 10 ELSE 0 END,
+                    CASE WHEN $3::double precision > 0 THEN 'VALID' ELSE 'ZERO' END,
                     1000.0, 100000.0, 'VALID',
                     0.0001, 8, 'VALID',
                     2.0, $4, $4, 'VALID',
