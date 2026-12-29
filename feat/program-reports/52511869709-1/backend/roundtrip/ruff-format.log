@@ -1,0 +1,26 @@
+unformatted: File would be reformatted
+    --> backend/library/cycle_program_eval.py:1457:8
+     |
+1456 |         return "funding_extreme"
+     -     if (
+     -         any(k in s for k in ("ratio", "多空比", "账户多空", "大户持仓"))
+     -         or _RATIO_WORD_RE.search(s)
+     -     ):
+1457 +     if any(
+1458 +         k in s for k in ("ratio", "多空比", "账户多空", "大户持仓")
+1459 +     ) or _RATIO_WORD_RE.search(s):
+1460 |         return "ratio_extreme"
+     |
+
+unformatted: File would be reformatted
+    --> tests/test_cycle_program_report.py:2941:21
+     |
+2940 |             acc, tpos = 0.96, 1.08
+     -         rows.append(
+     -             _bar(ts, o=px, c=nxt, vol=vol, oi=10_000_000.0, acc=acc, tpos=tpos)
+     -         )
+2941 +         rows.append(_bar(ts, o=px, c=nxt, vol=vol, oi=10_000_000.0, acc=acc, tpos=tpos))
+2942 |         px = nxt
+     |
+
+2 files would be reformatted, 361 files already formatted
