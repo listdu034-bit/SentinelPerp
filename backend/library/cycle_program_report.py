@@ -215,8 +215,10 @@ PROGRAM_AI_SYSTEM_PROMPT = (
     "broad_consensus_long）。\n"
     "- rise_driver / fall_driver 按全段汇总与主要大段权重选取：上涨期持仓大增"
     "（如 >+30%）通常应含 leveraged_long_build；下跌期多次伴随强平/负费率剧烈反抽"
-    "且有爆仓数据时优先考虑 squeeze_bounce_bleed；勿因占比极小的早期碎段凑满 2 个标签。\n"
-    "- audit_flags 降噪：若该段已明确写出「本段缺爆仓数据，无法区分平仓里有多少是被强平」，"
+    "且有爆仓数据时优先考虑 squeeze_bounce_bleed；"
+    "勿因占比极小的早期碎段凑满 2 个标签。\n"
+    "- audit_flags 降噪：若该段已明确写出"
+    "「本段缺爆仓数据，无法区分平仓里有多少是被强平」，"
     "不要再报 overclaim_on_missing_data；上涨途中同时出现 shorts_into_rise 与 "
     "external_or_passive_led 并不矛盾，不要报 rule_contradiction；不要重复上报"
     "「交给 AI 的疑点」里已提示的普通长段。\n\n"
@@ -2606,7 +2608,7 @@ def judge_leg(
             and abs(dr) >= 0.5
         ):
             if dr > 0:
-                if book_ok > 0.0:
+                if book_ok_frac > 0.0:
                     notes.insert(0, "放量但价格未突破：买盘被挂单吸收")
                 else:
                     notes.insert(
@@ -2615,7 +2617,7 @@ def judge_leg(
                         "（无盘口数据，无法确认挂单吸收）",
                     )
             else:
-                if book_ok > 0.0:
+                if book_ok_frac > 0.0:
                     notes.insert(0, "放量但价格未跌破：卖盘被挂单吸收")
                 else:
                     notes.insert(
