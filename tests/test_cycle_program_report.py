@@ -491,7 +491,8 @@ def test_ratios_oi_conditioned_and_never_mislabeled_small_accounts():
 
 
 def test_funding_sign_direction_interval_switch_and_init_narrow_cap_guard():
-    """Advisor Bug #1 + INIT 0.005% cap-clamp fix."""
+    """Advisor Bug #1 + Fix 3: cap/floor clamps & intra-leg funding extremes."""
+    t_mid = datetime(2026, 12, 20, 6, 0, tzinfo=UTC)
     # Negative funding narrowing (-0.0794% -> -0.0333%) -> NEVER say 多单拥挤!
     ft_nar = cpr.describe_funding(
         {
@@ -509,18 +510,57 @@ def test_funding_sign_direction_interval_switch_and_init_narrow_cap_guard():
     assert "负费率收窄" in ft_nar and "空头付费压力缓解" in ft_nar
     assert "多单" not in ft_nar and "多头" not in ft_nar
 
-    # Interval switch 4h -> 1h + real -2.0% floor pin
+    # Wide floor clamp (-2.0%): suppress crowding change, say 被交易所上下限压住
     ft_pin = cpr.describe_funding(
         {"fr0": -0.5, "fr1": -2.0, "fr_min": -2.0, "fr_max": -0.5, "ih0": 4, "ih1": 1},
         cap_pct=2.0,
         floor_pct=-2.0,
     )
     assert ft_pin is not None
-    assert "负费率加深" in ft_pin
-    assert "触及下限附近" in ft_pin
+    assert "被交易所上下限压住" in ft_pin
+    assert "不能据此判断拥挤变化" in ft_pin
+    assert "负费率收窄" not in ft_pin
     assert "4h→1h" in ft_pin
 
-    # INIT post-clamp funding_cap = 0.005%: neutral 0.0050% must NOT trigger cap pin!
+    # INIT L13 narrowed floor clamp (-0.0050% with deep discount): NOT 压力缓解!
+    ft_init_clamp = cpr.describe_funding(
+        {
+            "fr0": -1.7681,
+            "fr1": -0.0050,
+            "fr_min": -1.7681,
+            "fr_max": -0.0050,
+            "ih0": 1,
+            "ih1": 4,
+            "bavg": -818.0,
+            "prem1": -51.3,
+        },
+        cap_pct=0.005,
+        floor_pct=-0.005,
+    )
+    assert ft_init_clamp is not None
+    assert "被交易所上下限压住" in ft_init_clamp
+    assert "不能据此判断拥挤变化" in ft_init_clamp
+    assert "压力缓解" not in ft_init_clamp and "负费率收窄" not in ft_init_clamp
+
+    # INIT L7 intra-leg trough (-3.3974%) deeper than both endpoints (-1.46 -> -1.23)
+    ft_l7 = cpr.describe_funding(
+        {
+            "fr0": -1.4652,
+            "fr1": -1.2340,
+            "fr_min": -3.3974,
+            "fr_min_t": t_mid,
+            "fr_max": -1.20,
+            "ih0": 4,
+            "ih1": 4,
+        },
+        cap_pct=2.0,
+        floor_pct=-2.0,
+    )
+    assert ft_l7 is not None
+    assert "压力缓解" not in ft_l7
+    assert "-3.3974%" in ft_l7 and "最低探至" in ft_l7
+
+    # Calm neutral +0.0050% on narrowed cap coin must NOT trigger false cap clamp!
     ft_neutral = cpr.describe_funding(
         {
             "fr0": 0.005,
@@ -529,11 +569,268 @@ def test_funding_sign_direction_interval_switch_and_init_narrow_cap_guard():
             "fr_max": 0.005,
             "ih0": 4,
             "ih1": 4,
+            "bavg": -3.0,
+            "prem1": -0.1,
         },
         cap_pct=0.005,
         floor_pct=-0.005,
     )
-    assert ft_neutral is None
+    assert ft_neutral is not None
+    assert "被交易所上下限压住" not in ft_neutral
+    assert "-0.0071%" in ft_neutral  # intra-leg trough still reported
+
+
+def test_basis_wording_follows_bavg_sign_and_short_attack_missing_confirmation():
+    """Fix 2: opposite-sign basis wick prints 单根最深 only; short_attack warns."""
+    # RESOLV L1 / RIVER L6 pattern: bavg > 0 (+9bp), single wick -64bp
+    _, _, n_pos_wick, _, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=10.0, doi=3.0, delta=200_000.0, dr=2.0, bavg=9.0, bmin=-64.0, bmax=20.0
+        ),
+        has_spot_pair=False,
+    )
+    txt_pos = " ".join(n_pos_wick)
+    assert "单根最深 -64bp" in txt_pos
+    assert "合约被卖得明显低于现货指数" not in txt_pos
+
+    # Same-sign negative bavg (-20bp) with -85bp -> directional discount claim allowed
+    _, _, n_neg, _, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-10.0,
+            doi=-5.0,
+            delta=-200_000.0,
+            dr=-2.0,
+            bavg=-20.0,
+            bmin=-85.0,
+            bmax=5.0,
+        ),
+        has_spot_pair=False,
+    )
+    assert any("合约被卖得明显低于现货指数" in x for x in n_neg)
+
+    # RIVER L13 pattern: short_attack with positive bavg (+12bp) AND positive funding
+    _, s_atk, _, tags_atk, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-3.0,
+            doi=2.9,
+            delta=-1_090_000.0,
+            dr=-4.9,
+            bavg=12.0,
+            bmin=-5.0,
+            bmax=56.0,
+            fr0=0.0244,
+            fr1=0.0099,
+        ),
+        has_spot_pair=False,
+    )
+    assert "short_attack" in tags_atk
+    assert any("缺少负费率/负基差印证" in x for x in s_atk)
+
+
+def test_partial_liq_and_book_coverage_shows_subwindow_with_start_time():
+    """Fix 4: 0 < ok < 1 emits covered sub-window stats with 仅覆盖 HH:MM 起."""
+    t_cov = datetime(2026, 12, 21, 8, 45, tzinfo=UTC)  # 16:45 BJ
+    _, s_part, n_part, tags_part, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-13.7,
+            doi=-10.6,
+            delta=-2_050_000.0,
+            dr=-3.5,
+            vol=59_500_000.0,
+            liq_ok=0.77,
+            liq_first_t=t_cov,
+            liq_covered_vol=20_000_000.0,
+            lliq=309_300.0,
+            sliq=10_000.0,
+            book_ok=0.55,
+            book_first_t=t_cov + timedelta(minutes=50),
+            bid_med=8_300.0,
+            ask_med=9_900.0,
+            bid_min=3_000.0,
+            ask_min=4_000.0,
+        ),
+        has_spot_pair=False,
+    )
+    joined_s = " ".join(s_part)
+    joined_n = " ".join(n_part)
+    assert "long_liquidation" in tags_part
+    assert "仅覆盖 12-21 16:45 起" in joined_s
+    assert "1.55%" in joined_s  # 309.3k / 20M covered vol (not diluted by 59.5M!)
+    assert "本段缺爆仓数据" not in joined_n
+    assert "仅覆盖 12-21 17:35 起" in joined_n
+
+
+def test_library_percentiles_all_9_metrics_including_microstructure():
+    """Fix 1: 和特征库比 ranks all 5 microstructure + 4 price/duration metrics."""
+    cycle = {
+        "id": 525,
+        "rise_pct": 61.6,
+        "fall_pct": 45.9,
+        "hours_up": 17.0,
+        "hours_down": 118.0,
+    }
+    cohort = [
+        {
+            "id": 1,
+            "rise_pct": 30.0,
+            "fall_pct": 20.0,
+            "hours_up": 10.0,
+            "hours_down": 50.0,
+            "oi_coin_pre": 10.0,
+            "peak_oi_coin": 12.0,  # 1.2x
+            "acc_start": 1.0,
+            "min_acc": 0.80,  # 80%
+            "min_tpos": 1.20,
+            "vol_7d_mean": 100.0,
+            "peak_vol": 400.0,  # 4x
+            "max_fr_pct": 0.01,
+        },
+        {
+            "id": 2,
+            "rise_pct": 90.0,
+            "fall_pct": 60.0,
+            "hours_up": 40.0,
+            "hours_down": 200.0,
+            "oi_coin_pre": 10.0,
+            "peak_oi_coin": 30.0,  # 3.0x
+            "acc_start": 1.0,
+            "min_acc": 0.30,  # 30%
+            "min_tpos": 0.70,
+            "vol_7d_mean": 100.0,
+            "peak_vol": 2000.0,  # 20x
+            "max_fr_pct": 0.10,
+        },
+    ]
+    micro = {
+        "peak_oi_coin_vs_pre_start": 1.82,
+        "min_account_ls_vs_start": 0.45,
+        "min_top_position_ls": 0.997,
+        "peak_volume_vs_prior_7d_mean": 6.6,
+        "max_funding_pct": 0.05,
+    }
+    res = cpr.compute_library_percentiles(cycle, cohort, cycle_micro=micro)
+    m = res["metrics"]
+    assert res["reviewed_count"] == 2
+    for key in (
+        "rise_pct",
+        "fall_pct",
+        "hours_up",
+        "hours_down",
+        "peak_oi_coin_vs_pre_start",
+        "min_account_ls_vs_start",
+        "min_top_position_ls",
+        "peak_volume_vs_prior_7d_mean",
+        "max_funding_pct",
+    ):
+        assert m[key]["percentile"] == pytest.approx(50.0)
+        assert m[key]["text"] is not None
+    assert "峰值小时成交" in m["peak_volume_vs_prior_7d_mean"]["text"]
+    assert "45%" in m["min_account_ls_vs_start"]["text"]
+
+
+def test_regime_split_6h_river_blowoff_and_init_chop_crash_respecting_caps():
+    """Fix 6: >=6h legs split on >=1h OI>=10% or price>=th turns while keeping caps."""
+    t0 = datetime(2026, 12, 18, 0, 0, tzinfo=UTC)
+    bars: list[dict] = []
+
+    # RIVER L5 pattern: 22h rise (264 bars): 17h OI-drift down -> 5h +25% OI blowoff
+    px = 1.0
+    for i in range(264):
+        if i < 204:
+            nxt = 1.0 + i * (0.12 / 204.0)  # gentle drift +12%
+            oi_v = 10_500_000.0 - i * (700_000.0 / 204.0)  # 10.5M -> 9.8M
+        else:
+            j = i - 204
+            nxt = 1.12 + (j + 1) * (0.38 / 60.0)  # blowoff -> 1.50
+            oi_v = 9_800_000.0 + (j + 1) * (2_400_000.0 / 60.0)  # 9.8M -> 12.2M (+24%)
+        bars.append(_bar(t0 + i * M5, o=px, c=nxt, vol=500_000.0, oi=oi_v))
+        px = nxt
+
+    # INIT L11 pattern: 9h fall (108 bars): 6h chop/unwind -> 3h +38% OI crash
+    for j in range(108):
+        idx = 264 + j
+        if j < 72:
+            nxt = 1.50 - j * (0.10 / 72.0)  # chop 1.50 -> 1.40
+            oi_v = 12_200_000.0 - j * (1_200_000.0 / 72.0)  # 12.2M -> 11.0M
+        else:
+            k = j - 72
+            nxt = max(0.75, 1.40 - (k + 1) * (0.65 / 36.0))  # crash 1.40 -> 0.75
+            oi_v = 11_000_000.0 + (k + 1) * (4_200_000.0 / 36.0)  # +38% OI surge
+        bars.append(_bar(t0 + idx * M5, o=px, c=nxt, vol=700_000.0, oi=oi_v))
+        px = nxt
+
+    cy = cpr.normalize_5m_rows(bars)
+    seg = cpr.segment_cycle_5m(cy, rise_frac=0.50, fall_frac=0.50)
+    piv = seg["pivots"]
+    peak_idx = seg["peak_idx"]
+    assert peak_idx == 263 and peak_idx in piv
+
+    # Both the 22h rise blowoff (~bar 204) AND the 9h fall crash (~bar 336) were split!
+    assert any(180 <= cut <= 220 for cut in seg["mega_cuts"])
+    assert any(320 <= cut <= 350 for cut in seg["mega_cuts"])
+
+    # Leg caps strictly respected and half-open slices sum to exact 100% volume
+    peak_pos = piv.index(peak_idx)
+    assert peak_pos <= cpr.MAX_RISE_LEGS
+    assert (len(piv) - 1 - peak_pos) <= cpr.MAX_FALL_LEGS
+    leg_vol = sum(
+        sum(r["volume_usd"] for r in cy[(0 if k == 0 else piv[k] + 1) : piv[k + 1] + 1])
+        for k in range(len(piv) - 1)
+    )
+    assert leg_vol == pytest.approx(sum(r["volume_usd"] for r in cy))
+
+
+def test_intraleg_price_extremes_and_30m_launch_ats_jump():
+    """Fix 5 & Fix 7: intra-leg price hi/lo >= th/2 & 30-min ats >= 2x baseline."""
+    start = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+    rows: list[dict] = []
+    # Pre-start 24h baseline: ats = 100k / 500 = $200
+    for i in range(-24 * 12, 0):
+        rows.append(_bar(start + i * M5, o=1.0, c=1.0, vol=100_000.0, trades=500))
+    # 2h rise (24 bars): first 30 min (6 bars) has whale ats = 400k / 500 = $800 (4x!),
+    # remaining 1.5h has retail ats = 100k / 1000 = $100 (dilutes whole-leg ats < 2x!)
+    px = 1.0
+    for i in range(24):
+        nxt = 1.0 + (i + 1) * (0.40 / 24.0)
+        # Bar 10 spikes intra-leg high to 1.55 then settles back (diverges >= th/2)
+        hi = 1.55 if i == 10 else nxt
+        lo = 0.85 if i == 12 else px
+        vol = 400_000.0 if i < 6 else 100_000.0
+        trades = 500 if i < 6 else 1000
+        rows.append(
+            _bar(
+                start + i * M5,
+                o=px,
+                h=hi,
+                low=lo,
+                c=nxt,
+                vol=vol,
+                delta=20_000.0,
+                trades=trades,
+                oi=10_000_000.0 + (i + 1) * 50_000.0,
+            )
+        )
+        px = nxt
+    cycle = {
+        "id": 702,
+        "symbol": "ATS-USDT-SWAP",
+        "direction": "up",
+        "status": "complete",
+        "start_at": start,
+        "start_price": 1.0,
+        "extreme_at": start + 10 * M5,
+        "extreme_price": 1.55,
+        "end_at": start + 2 * HOUR,
+        "rise_pct": 55.0,
+        "fall_pct": 10.0,
+        "hours_up": 2.0,
+        "hours_down": 1.0,
+    }
+    res = cpr.generate_program_report(cycle, rows)
+    md = res["report_md"]
+    assert "30 分钟窗口单笔均额最高冲至" in md
+    assert "大单（均额" in md
+    assert "段内最低" in md
 
 
 def test_book_thinning_positive_pct_exhausted_and_no_unverified_book_claim():
@@ -925,11 +1222,17 @@ def test_full_report_sections_peak_anchored_top2h_and_compact_ai_input():
     assert res["top_check"]["long_crowding_exhaustion"] is True
     assert "多头拥挤衰竭" in md
 
-    # Compact ai_input does NOT duplicate report_md and carries intra-leg extremes
+    # Compact ai_input (Fix 8): <= 12 KB, no report_md or B/S/N prose duplication
     assert "report_md" not in ai_in
-    assert len(json.dumps(ai_in, ensure_ascii=False)) < 15_000
+    raw_bytes = json.dumps(
+        ai_in, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+    assert len(raw_bytes) <= 12_000
     assert ai_in["legs"] and "oi_max_t" in ai_in["legs"][0]
     assert "liq_peak_t" in ai_in["legs"][0]
+    assert "B" not in ai_in["legs"][0]
+    assert "S" not in ai_in["legs"][0]
+    assert "N" not in ai_in["legs"][0]
 
 
 def test_code_lint_numbers_timestamps_banned_words_and_tag_rules():
@@ -1205,6 +1508,44 @@ async def test_db_program_report_end_to_end_readonly_and_cli(tmp_path):
             f5_params,
         )
 
+        # Seed bn.feature_hourly so microstructure cohort percentiles run end-to-end
+        fh_params = []
+        for h_off in range(-24, 9):
+            hr = start + h_off * HOUR
+            vol_h = 1_200_000.0 if h_off < 0 else 10_000_000.0
+            oic_h = 10_000_000.0 if h_off < 0 else 12_400_000.0
+            px_h = 1.0 if h_off < 0 else 1.25
+            fh_params.append(
+                (
+                    sym,
+                    hr,
+                    px_h,
+                    px_h,
+                    px_h,
+                    px_h,
+                    vol_h,
+                    0.0,
+                    oic_h * px_h,
+                    0.0001,
+                    0.0001,
+                    1.2 if h_off < 0 else 0.9,
+                    1.3 if h_off < 0 else 1.0,
+                    60,
+                )
+            )
+        await conn.executemany(
+            """
+            INSERT INTO bn.feature_hourly (
+                symbol, hour, open, high, low, close, volume_usd, delta_usd,
+                oi_usd, funding_avg, funding_last, account_ls_last,
+                top_position_ls_last, minutes
+            ) VALUES (
+                $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14
+            ) ON CONFLICT (symbol, hour) DO NOTHING
+            """,
+            fh_params,
+        )
+
         # Run CLI strictly read-only against DB and inspect generated files
         rc = await cpr.main(
             [
@@ -1221,6 +1562,7 @@ async def test_db_program_report_end_to_end_readonly_and_cli(tmp_path):
         md_path = tmp_path / f"report_{cycle_id}.md"
         json_path = tmp_path / f"ai_input_{cycle_id}.json"
         assert md_path.exists() and json_path.exists()
+        assert json_path.stat().st_size <= 12_000
 
         md_text = md_path.read_text(encoding="utf-8")
         ai_obj = json.loads(json_path.read_text(encoding="utf-8"))
@@ -1228,6 +1570,8 @@ async def test_db_program_report_end_to_end_readonly_and_cli(tmp_path):
         assert "## 逐段走势" in md_text
         assert "## 见顶前后" in md_text
         assert "## 周期结束后到现在" in md_text
+        assert "峰值小时成交" in md_text
+        assert "峰值持仓(币)倍数" in md_text
         assert ai_obj["cycle_id"] == cycle_id
         assert ai_obj["symbol"] == sym
         assert len(ai_obj["legs"]) >= 2
@@ -1243,6 +1587,10 @@ async def test_db_program_report_end_to_end_readonly_and_cli(tmp_path):
                 "DELETE FROM bn.library_cycles WHERE id = $1",
                 cycle_id,
             )
+        await conn.execute(
+            "DELETE FROM bn.feature_hourly WHERE symbol = $1",
+            sym,
+        )
         await conn.execute(
             "DELETE FROM bn.market_features_5m WHERE symbol = $1",
             sym,
