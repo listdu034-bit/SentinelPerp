@@ -1,0 +1,45 @@
+E501 Line too long (90 > 88)
+   --> backend/library/cycle_program_report.py:218:60
+    |
+216 |     "- rise_driver / fall_driver 按全段汇总与主要大段权重选取：上涨期持仓大增"
+217 |     "（如 >+30%）通常应含 leveraged_long_build；下跌期多次伴随强平/负费率剧烈反抽"
+218 |     "且有爆仓数据时优先考虑 squeeze_bounce_bleed；勿因占比极小的早期碎段凑满 2 个标签。\n"
+    |                                                                                         ^^
+219 |     "- audit_flags 降噪：若该段已明确写出「本段缺爆仓数据，无法区分平仓里有多少是被强平」，"
+220 |     "不要再报 overclaim_on_missing_data；上涨途中同时出现 shorts_into_rise 与 "
+    |
+
+E501 Line too long (92 > 88)
+   --> backend/library/cycle_program_report.py:219:55
+    |
+217 |     "（如 >+30%）通常应含 leveraged_long_build；下跌期多次伴随强平/负费率剧烈反抽"
+218 |     "且有爆仓数据时优先考虑 squeeze_bounce_bleed；勿因占比极小的早期碎段凑满 2 个标签。\n"
+219 |     "- audit_flags 降噪：若该段已明确写出「本段缺爆仓数据，无法区分平仓里有多少是被强平」，"
+    |                                                                                          ^^^
+220 |     "不要再报 overclaim_on_missing_data；上涨途中同时出现 shorts_into_rise 与 "
+221 |     "external_or_passive_led 并不矛盾，不要报 rule_contradiction；不要重复上报"
+    |
+
+F821 Undefined name `book_ok`
+    --> backend/library/cycle_program_report.py:2609:20
+     |
+2607 |         ):
+2608 |             if dr > 0:
+2609 |                 if book_ok > 0.0:
+     |                    ^^^^^^^
+2610 |                     notes.insert(0, "放量但价格未突破：买盘被挂单吸收")
+2611 |                 else:
+     |
+
+F821 Undefined name `book_ok`
+    --> backend/library/cycle_program_report.py:2618:20
+     |
+2616 |                     )
+2617 |             else:
+2618 |                 if book_ok > 0.0:
+     |                    ^^^^^^^
+2619 |                     notes.insert(0, "放量但价格未跌破：卖盘被挂单吸收")
+2620 |                 else:
+     |
+
+Found 4 errors.
