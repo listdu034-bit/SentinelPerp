@@ -1,0 +1,18 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Index Scan",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Scan Direction": "Forward",
+      "Index Name": "shadow_bars15_pkey",
+      "Relation Name": "shadow_bars15",
+      "Alias": "shadow_bars15",
+      "Startup Cost": 0.41,
+      "Total Cost": 4.16,
+      "Plan Rows": 1,
+      "Plan Width": 104,
+      "Index Cond": "((symbol = ANY ('{R3VA96ED00-USDT-SWAP,R3VB96ED00-USDT-SWAP}'::text[])) AND (tb >= '2026-12-26 23:00:00+00'::timestamp with time zone) AND (tb <= '2026-12-27 05:45:00+00'::timestamp with time zone))"
+    }
+  }
+]
