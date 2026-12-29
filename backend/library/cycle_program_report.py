@@ -56,8 +56,6 @@ CAP_PIN_MIN_ABS_PCT = 0.05
 FALLBACK_EXTREME_CAP_PCT = 1.8
 MAX_RISE_LEGS = 7
 MAX_FALL_LEGS = 8
-RELAXED_MAX_RISE_LEGS = 9
-RELAXED_MAX_FALL_LEGS = 10
 MAX_RISE_TH = 0.12
 MAX_FALL_TH = 0.15
 MAX_MEGA_SPLITS_PER_LEG = 3
@@ -885,18 +883,25 @@ def _enforce_phase_leg_cap(
     *,
     phase_start: int,
     phase_end: int,
-    base_cap: int,
-    relaxed_cap: int,
+    cap_legs: int,
     th_phase: float,
     peak_idx: int,
     anchors: set[int],
     mega_cuts: set[int],
 ) -> tuple[list[int], bool]:
-    """Prune lowest-amplitude legs first; protect major swings & relax cap if needed."""
-    major_th = min(0.20, 2.0 * th_phase)
+    """Soft leg-cap pruning: only merge |move| < th legs, lowest amplitude first.
 
-    def _classify(in_phase: list[int]) -> list[dict[str, Any]]:
-        out: list[dict[str, Any]] = []
+    A swing whose |move| >= th_phase (or >= 20%) is never merged away regardless
+    of leg count. Returns ``(pivots, cap_exceeded)``.
+    """
+    protect_th = min(th_phase, 0.20)
+
+    while True:
+        in_phase = [p for p in piv if phase_start <= p <= phase_end]
+        if len(in_phase) - 1 <= cap_legs:
+            return piv, False
+
+        cands: list[dict[str, Any]] = []
         for pos in range(1, len(in_phase) - 1):
             x = in_phase[pos]
             if x in anchors:
@@ -913,9 +918,9 @@ def _enforce_phase_leg_cap(
             min_adj = min(m_l, m_r)
             is_regime = x in mega_cuts
 
-            # For real zigzag extrema (not mega_cuts), evaluate swing magnitude
-            # against nearest non-mega_cut neighbours so an adjacent regime split
-            # cannot disguise a major price peak/trough as a tiny leg.
+            # Never merge away a swing whose |move| >= th_phase (or >= 20%).
+            if min_adj >= protect_th:
+                continue
             if not is_regime:
                 zz_l = left_i
                 for q in range(pos - 1, -1, -1):
@@ -933,25 +938,18 @@ def _enforce_phase_leg_cap(
                 p_zr = _pivot_price(
                     cy_rows, zz_r, peak_idx=peak_idx, mega_cuts=mega_cuts
                 )
-                zr_l = (p_x / p_zl - 1.0) if p_zl > 0 else r_l
-                zr_r = (p_zr / p_x - 1.0) if p_x > 0 else r_r
-                zr_m = (p_zr / p_zl - 1.0) if p_zl > 0 else r_m
-                eff_l, eff_r, eff_m = abs(zr_l), abs(zr_r), abs(zr_m)
-                eff_opp = (zr_l > 0 and zr_r < 0) or (zr_l < 0 and zr_r > 0)
-            else:
-                eff_l, eff_r, eff_m = m_l, m_r, m_m
-                eff_opp = (r_l > 0 and r_r < 0) or (r_l < 0 and r_r > 0)
+                eff_l = abs(p_x / p_zl - 1.0) if p_zl > 0 else m_l
+                eff_r = abs(p_zr / p_x - 1.0) if p_x > 0 else m_r
+                eff_m = abs(p_zr / p_zl - 1.0) if p_zl > 0 else m_m
+                eff_min = min(eff_l, eff_r)
+                eff_max = max(eff_l, eff_r)
+                if eff_min >= protect_th or (
+                    eff_max >= protect_th and eff_m < 0.75 * eff_max
+                ):
+                    continue
+            elif max(m_l, m_r) >= protect_th and m_m < 0.75 * max(m_l, m_r):
+                continue
 
-            eff_min = min(eff_l, eff_r)
-            eff_max = max(eff_l, eff_r)
-            cancel_major = eff_max >= major_th and eff_m < 0.75 * eff_max
-            is_major = eff_min >= major_th or cancel_major
-            is_reversal = (
-                eff_opp
-                and eff_max >= max(0.15, th_phase)
-                and eff_min >= 0.12
-                and eff_m < 0.75 * eff_max
-            )
             dur_l_h = (x - left_i) * 5.0 / 60.0
             dur_r_h = (right_i - x) * 5.0 / 60.0
             doi_l = _span_oi_pct(cy_rows, left_i, x)
@@ -973,15 +971,13 @@ def _enforce_phase_leg_cap(
             is_strong_oi = bool(
                 is_regime and dur_l_h >= 2.0 and dur_r_h >= 2.0 and oi_regime_flip
             )
-            if is_major or is_reversal:
-                tier = 3
-            elif is_strong_oi:
+            if is_strong_oi:
                 tier = 2
             elif is_regime:
                 tier = 1
             else:
                 tier = 0
-            out.append(
+            cands.append(
                 {
                     "x": x,
                     "tier": tier,
@@ -990,57 +986,27 @@ def _enforce_phase_leg_cap(
                     "oi_contrast": oi_contrast,
                 }
             )
-        return out
 
-    # Phase A: prune lowest-amplitude non-major legs (Tier 0 & Tier 1) to base_cap
-    while True:
-        in_phase = [p for p in piv if phase_start <= p <= phase_end]
-        if len(in_phase) - 1 <= base_cap:
-            return piv, False
-        cands = _classify(in_phase)
+        if not cands:
+            return piv, True
+
         t0 = [c for c in cands if c["tier"] == 0]
         t1 = [c for c in cands if c["tier"] == 1]
-        if not t0 and not t1:
-            break
-        best0 = min(t0, key=lambda c: (c["min_adj"], c["sum_adj"])) if t0 else None
-        best1 = min(t1, key=lambda c: (c["min_adj"], c["sum_adj"])) if t1 else None
-        prefer_t1 = (
-            best1 is not None
-            and best1["min_adj"] < 0.05
-            and (best0 is None or best1["min_adj"] + 0.01 < best0["min_adj"])
-        )
-        pick = best1 if prefer_t1 else (best0 or best1)
+        if t0 or t1:
+            best0 = min(t0, key=lambda c: (c["min_adj"], c["sum_adj"])) if t0 else None
+            best1 = min(t1, key=lambda c: (c["min_adj"], c["sum_adj"])) if t1 else None
+            prefer_t1 = (
+                best1 is not None
+                and best1["min_adj"] < 0.05
+                and (best0 is None or best1["min_adj"] + 0.01 < best0["min_adj"])
+            )
+            pick = best1 if prefer_t1 else (best0 or best1)
+        else:
+            pick = min(
+                cands, key=lambda c: (c["oi_contrast"], c["min_adj"], c["sum_adj"])
+            )
         if pick is None:
-            break
-        piv.remove(pick["x"])
-        mega_cuts.discard(pick["x"])
-
-    # Phase B: if major swings alone exceed base_cap, relax cap to relaxed_cap
-    in_phase = [p for p in piv if phase_start <= p <= phase_end]
-    if len(in_phase) - 1 <= base_cap:
-        return piv, False
-    cands_a = _classify(in_phase)
-    tier3_xs = {c["x"] for c in cands_a if c["tier"] == 3}
-    major_legs = 1 + sum(1 for x in in_phase[1:-1] if x in anchors or x in tier3_xs)
-    cap_relaxed = major_legs > base_cap
-    target_cap = relaxed_cap if cap_relaxed else base_cap
-
-    while True:
-        in_phase = [p for p in piv if phase_start <= p <= phase_end]
-        if len(in_phase) - 1 <= target_cap:
-            return piv, cap_relaxed
-        cands = _classify(in_phase)
-        if not cands:
-            return piv, cap_relaxed
-        pick = min(
-            cands,
-            key=lambda c: (
-                c["tier"],
-                c["oi_contrast"] if c["tier"] == 2 else c["min_adj"],
-                c["min_adj"],
-                c["sum_adj"],
-            ),
-        )
+            return piv, True
         piv.remove(pick["x"])
         mega_cuts.discard(pick["x"])
 
@@ -1056,7 +1022,7 @@ def segment_cycle_5m(
     """Segment 5m cycle bars into non-overlapping half-open legs (advisor §3).
 
     Returns dict with keys: ``pivots``, ``peak_idx``, ``low_after_peak_idx``,
-    ``anchors``, ``th_rise``, ``th_fall``, ``mega_cuts``, ``cap_relaxed``.
+    ``anchors``, ``th_rise``, ``th_fall``, ``mega_cuts``, ``cap_exceeded``.
     """
     n = len(cy_rows)
     if n == 0:
@@ -1068,7 +1034,7 @@ def segment_cycle_5m(
             "th_rise": 0.04,
             "th_fall": 0.05,
             "mega_cuts": set(),
-            "cap_relaxed": False,
+            "cap_exceeded": False,
         }
     if n == 1:
         return {
@@ -1079,7 +1045,7 @@ def segment_cycle_5m(
             "th_rise": 0.04,
             "th_fall": 0.05,
             "mega_cuts": set(),
-            "cap_relaxed": False,
+            "cap_exceeded": False,
         }
 
     peak = max(range(n), key=lambda i: float(cy_rows[i]["high"]))
@@ -1148,28 +1114,24 @@ def segment_cycle_5m(
         if not did_split:
             break
 
-    # Prune lowest-amplitude legs first; protect major swings & relax cap if needed
-    rise_relaxed_cap = max(rise_cap, RELAXED_MAX_RISE_LEGS)
-    fall_relaxed_cap = max(fall_cap, RELAXED_MAX_FALL_LEGS)
-    piv, rise_relaxed = _enforce_phase_leg_cap(
+    # Soft leg-cap pruning: only merge |move| < th legs, never >= th / >= 20% swings
+    piv, rise_exceeded = _enforce_phase_leg_cap(
         piv,
         cy_rows,
         phase_start=0,
         phase_end=peak,
-        base_cap=rise_cap,
-        relaxed_cap=rise_relaxed_cap,
+        cap_legs=rise_cap,
         th_phase=th_r,
         peak_idx=peak,
         anchors=anchors,
         mega_cuts=mega_cuts,
     )
-    piv, fall_relaxed = _enforce_phase_leg_cap(
+    piv, fall_exceeded = _enforce_phase_leg_cap(
         piv,
         cy_rows,
         phase_start=peak,
         phase_end=n - 1,
-        base_cap=fall_cap,
-        relaxed_cap=fall_relaxed_cap,
+        cap_legs=fall_cap,
         th_phase=th_f,
         peak_idx=peak,
         anchors=anchors,
@@ -1184,7 +1146,7 @@ def segment_cycle_5m(
         "th_rise": th_r,
         "th_fall": th_f,
         "mega_cuts": mega_cuts,
-        "cap_relaxed": rise_relaxed or fall_relaxed,
+        "cap_exceeded": rise_exceeded or fall_exceeded,
     }
 
 
@@ -3150,8 +3112,8 @@ def generate_program_report(
         else:
             ev = f"当前合约资金费上下限被收窄至 ±{cap_s}"
         struct_events.append(ev)
-    if seg_info.get("cap_relaxed"):
-        struct_events.append("本周期波动极大，分段上限放宽")
+    if seg_info.get("cap_exceeded"):
+        struct_events.append(f"本周期波动极大，共 {len(legs)} 段")
 
     # 4) Overview (start -> peak, peak -> end)
     peak_row = cy_rows[peak_idx]

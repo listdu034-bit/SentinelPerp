@@ -946,12 +946,13 @@ def test_settled_cap_2pct_preserved_over_5m_predicted_3_3974():
 
 
 def test_leg_cap_pruning_keeps_major_swings_relaxes_to_10_and_splits_resolv_l10():
-    """Fix round 5 #1 & #3: prune tiny legs first, relax cap to 10, keep RESOLV L10."""
-    # Part A: INIT-like fall with tiny 1.5h/1.1h flat splits + 9 major swings + OI split
+    """Fix round 6: soft caps never merge >=th swings; INIT +22.7% rally stays own."""
+    # Part A: exact INIT-like fall — +22.7% 31h counter-rally (0.2836 -> 0.3480)
+    # followed by 7+ swings >30% (total >10 fall legs) plus tiny <th flat splits.
     t0 = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
     bars: list[dict] = []
-    px = 1.0
-    oi = 80_000_000.0
+    px = 0.158
+    oi = 65_000_000.0
     idx = 0
 
     def _append_seg(
@@ -984,22 +985,24 @@ def test_leg_cap_pruning_keeps_major_swings_relaxes_to_10_and_splits_resolv_l10(
             px, oi = nxt, oi_v
             idx += 1
 
-    _append_seg(24, 2.00, 100_000_000.0, delta_per_bar=20_000.0)  # peak=2.00
-    _append_seg(24, 1.18, 70_000_000.0)  # 1: -41% crash
-    _append_seg(24, 1.55, 72_000_000.0, fr_start=-0.012, fr_end=-0.012)  # 2: +31%
-    # Tiny 1.5h -2.5% + 1.1h +3.3% flat funding-cross noise (must be pruned!)
-    _append_seg(18, 1.51, 73_000_000.0, fr_start=-0.012, fr_end=-0.0007)
-    _append_seg(13, 1.56, 72_500_000.0, fr_start=-0.0007, fr_end=0.00005)
-    # 3: -18% pullback then 4: +25% 10h rally (OI up + net buy -> NOT 抄底!)
-    _append_seg(18, 1.28, 70_000_000.0, delta_per_bar=-10_000.0)
-    _append_seg(120, 1.60, 92_000_000.0, delta_per_bar=30_000.0)
-    _append_seg(24, 0.90, 70_000_000.0, delta_per_bar=-30_000.0)  # 5: -44% crash
-    _append_seg(24, 1.40, 85_000_000.0, delta_per_bar=30_000.0)  # 6: +56% squeeze
-    # 7 & 8: 6h OI unwind (-20% OI) vs 3h +40% OI short-attack crash (-55% price)
-    _append_seg(72, 1.32, 68_000_000.0, delta_per_bar=5_000.0)
-    _append_seg(36, 0.60, 96_000_000.0, delta_per_bar=-40_000.0)
-    _append_seg(18, 1.08, 82_000_000.0, delta_per_bar=35_000.0)  # 9: +80% squeeze
-    _append_seg(18, 0.62, 90_000_000.0, delta_per_bar=-20_000.0)  # 10: -43% dump
+    _append_seg(24, 0.364, 106_000_000.0, delta_per_bar=20_000.0)  # peak=0.364
+    _append_seg(12, 0.244, 103_000_000.0, delta_per_bar=-15_000.0)  # -33% crash
+    _append_seg(18, 0.284, 75_000_000.0, fr_start=-0.008, fr_end=0.00005)  # +16.4%
+    # Tiny <th flat noise (must be pruned to approach cap)
+    _append_seg(18, 0.277, 76_000_000.0, fr_start=-0.0005, fr_end=0.00005)
+    _append_seg(13, 0.284, 75_500_000.0, fr_start=0.00005, fr_end=0.00005)
+    # 31h +22.7% counter-rally (0.284 -> 0.348) with net buy + OI up -> own leg!
+    _append_seg(120, 0.348, 95_000_000.0, delta_per_bar=35_000.0)
+    # Followed by 7 swings >30% (total >10 fall legs -> soft cap exceeded!)
+    _append_seg(24, 0.160, 74_000_000.0, delta_per_bar=-30_000.0)  # -54% crash
+    _append_seg(24, 0.250, 66_000_000.0, delta_per_bar=25_000.0)  # +56% squeeze
+    _append_seg(12, 0.163, 70_000_000.0, delta_per_bar=-35_000.0)  # -35% crash
+    _append_seg(24, 0.226, 63_000_000.0, delta_per_bar=20_000.0)  # +39% bounce
+    _append_seg(24, 0.155, 72_000_000.0, delta_per_bar=-40_000.0)  # -31% crash
+    _append_seg(12, 0.195, 65_000_000.0, delta_per_bar=20_000.0)  # +26% bounce
+    _append_seg(18, 0.108, 88_000_000.0, delta_per_bar=-45_000.0)  # -45% crash
+    _append_seg(14, 0.200, 75_000_000.0, delta_per_bar=35_000.0)  # +85% squeeze
+    _append_seg(18, 0.113, 83_000_000.0, delta_per_bar=-20_000.0)  # -43% dump
 
     cycle = {
         "id": 516,
@@ -1008,26 +1011,30 @@ def test_leg_cap_pruning_keeps_major_swings_relaxes_to_10_and_splits_resolv_l10(
         "status": "complete",
         "start_at": t0,
         "end_at": t0 + (idx - 12) * M5,
-        "rise_pct": 100.0,
+        "rise_pct": 130.0,
         "fall_pct": 70.0,
         "hours_up": 2.0,
-        "hours_down": 36.0,
+        "hours_down": 30.0,
     }
     res = cpr.generate_program_report(cycle, bars)
     md = res["report_md"]
-    assert md.count("本周期波动极大，分段上限放宽") == 1
+    expected_banner = f"本周期波动极大，共 {len(res['legs'])} 段"
+    assert md.count(expected_banner) == 1
+    assert "分段上限放宽" not in md
     fall_legs = [lg for lg in res["legs"] if lg["t0"] >= t0 + 24 * M5]
-    assert 9 <= len(fall_legs) <= cpr.RELAXED_MAX_FALL_LEGS
+    assert len(fall_legs) > 10  # soft cap keeps all >=th swings regardless of count
 
-    # +25% rally (1.28 -> 1.60) stays a separate positive leg (NOT merged as 抄底)
-    rally_legs = [lg for lg in fall_legs if lg["p1"] >= 1.58 and lg["pct"] > 15.0]
+    # +22.7% counter-rally (0.284 -> 0.348) is its own positive leg (NOT 抄底!)
+    rally_legs = [lg for lg in fall_legs if lg["p1"] >= 0.34 and lg["pct"] >= 20.0]
     assert rally_legs
     assert "逆势开多抄底" not in " ".join(rally_legs[0]["B"] + rally_legs[0]["N"])
-    # -41% crash & +56% squeeze stay separate
-    assert any(lg["pct"] <= -30.0 and lg["p1"] <= 0.95 for lg in fall_legs)
-    assert any(lg["pct"] >= 40.0 and lg["p1"] >= 1.35 for lg in fall_legs)
-    # 3h +40% OI short-attack crash stays separate from 6h OI unwind
-    assert any(lg["pct"] <= -45.0 and (lg["doi"] or 0.0) >= 25.0 for lg in fall_legs)
+    # Subsequent -54% crash & +56% squeeze stay separate
+    assert any(
+        lg["p0"] >= 0.34 and lg["p1"] <= 0.17 and lg["pct"] <= -50.0 for lg in fall_legs
+    )
+    assert any(
+        lg["p0"] <= 0.17 and lg["p1"] >= 0.24 and lg["pct"] >= 50.0 for lg in fall_legs
+    )
 
     # Part B: RESOLV L10 (+18.6% rally then 20-min -19.2% crash) stays split
     t1 = datetime(2026, 12, 21, 0, 0, tzinfo=UTC)
@@ -1189,10 +1196,11 @@ def test_fall_threshold_capped_15pct_and_wide_range_never_hengpan():
     seg = cpr.segment_cycle_5m(cy, rise_frac=1.0, fall_frac=0.85)
     assert seg["th_rise"] <= 0.12
     assert seg["th_fall"] <= 0.15
-    assert seg["cap_relaxed"] is True
+    assert seg["cap_exceeded"] is True
     piv = seg["pivots"]
     peak_pos = piv.index(seg["peak_idx"])
-    assert (len(piv) - 1 - peak_pos) <= cpr.RELAXED_MAX_FALL_LEGS
+    # Soft cap: none of the 13 >=22% swings are merged away
+    assert (len(piv) - 1 - peak_pos) == 13
 
     # Wide intra-leg range (>15% or >2*th) must NEVER be labeled 横盘
     lbl_init_l12 = cpr._name_leg(
