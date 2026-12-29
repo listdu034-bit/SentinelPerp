@@ -576,6 +576,157 @@ def test_metric3_c1_c2_c3_c4_window_dedup_90m_typing_and_negation():
     assert cpe.extract_v4_low_vol_high({"volume": "比值 0.35，属缩量新高。"}) is True
 
 
+def test_eval2_b1_tagger_fixes_for_91_265_394_477_and_558():
+    """Eval2 B1: 91/558 profit_take, 265 short_squeeze, 477 passive top, 394 scope."""
+    base = _build_synthetic_cycle_report(
+        with_spot=False, with_book=False, with_liq=False
+    )
+
+    # B1a (Cycle 91 AKE): post_3h OI -5.7% with POSITIVE dr +0.6% (passive_ask_unwind)
+    # and L23 short_attack (+1.5% OI) must NOT emit long_profit_take
+    r91 = copy.deepcopy(base)
+    r91["top_check"]["post_3h"]["doi"] = -5.7
+    r91["top_check"]["post_3h"]["pct"] = -10.0
+    r91["top_check"]["post_3h"]["dr"] = 0.6
+    r91["top_check"]["post_3h"]["tags"] = ["passive_ask_unwind"]
+    r91["legs"][-1]["doi"] = 1.5
+    r91["legs"][-1]["dr"] = -2.0
+    r91["legs"][-1]["tags"] = ["short_attack"]
+    t91 = cpe.infer_program_tags(r91)["tags"]
+    assert "long_profit_take" not in t91["top_signal"]
+
+    # B1a (Cycle 558 AKE): post_3h passive_ask_unwind (dr +0.5%), BUT immediate <=3h
+    # post-top fall leg L18 (0.8h, -22.5%, OI -5.4%, dr -2.5%, voluntary_unwind)
+    # STILL legitimately fires long_profit_take + abrupt_dump
+    r558 = copy.deepcopy(r91)
+    r558["legs"][-1]["hours"] = 0.8
+    r558["legs"][-1]["pct"] = -22.5
+    r558["legs"][-1]["doi"] = -5.4
+    r558["legs"][-1]["dr"] = -2.5
+    r558["legs"][-1]["tags"] = ["voluntary_unwind"]
+    t558 = cpe.infer_program_tags(r558)["tags"]
+    assert "long_profit_take" in t558["top_signal"]
+    assert "abrupt_dump" in t558["top_signal"]
+
+    # B1b (Cycle 265 ZEC): net rise OI -0.1%, L1 +1.9% OI, tiny -1.5%/-1.9% dips
+    # must NOT emit short_squeeze
+    r265 = copy.deepcopy(base)
+    r265["overview"]["rise"]["doi"] = -0.1
+    r265["overview"]["rise"]["delta"] = 500_000.0
+    r265["overview"]["rise"]["dr"] = 1.5
+    r265["overview"]["rise"]["liq_ok"] = 0.0
+    r265["legs"][0]["doi"] = -1.9
+    r265["legs"][0]["dr"] = 1.2
+    r265["legs"][0]["pct"] = 8.0
+    r265["legs"][0]["tags"] = ["short_covering"]
+    t265 = cpe.infer_program_tags(r265)["tags"]
+    assert "short_squeeze" not in t265["rise_driver"]
+
+    # B1c (Cycle 477 BANK): rise OI +84%, overall rise dr +0.1% (<0.5%), early leg
+    # had active_chase_buy, but pre_3h (-1.1%) & peak leg are external_or_passive_led
+    # -> emit spot_or_external_led alongside leveraged_long_build, NOT active_chase_buy
+    r477 = copy.deepcopy(base)
+    r477["overview"]["rise"]["doi"] = 84.0
+    r477["overview"]["rise"]["delta"] = 80_000.0
+    r477["overview"]["rise"]["dr"] = 0.1
+    r477["overview"]["rise"]["liq_ok"] = 0.0
+    early_leg = copy.deepcopy(r477["legs"][0])
+    early_leg["id"] = "L1"
+    early_leg["name"] = "上涨"
+    early_leg["tags"] = ["active_chase_buy"]
+    peak_leg = copy.deepcopy(r477["legs"][0])
+    peak_leg["id"] = "L2"
+    peak_leg["name"] = "冲顶"
+    peak_leg["dr"] = -0.8
+    peak_leg["tags"] = ["external_or_passive_led"]
+    fall_leg = copy.deepcopy(r477["legs"][-1])
+    fall_leg["id"] = "L3"
+    r477["legs"] = [early_leg, peak_leg, fall_leg]
+    r477["top_check"]["pre_3h"]["dr"] = -1.1
+    r477["top_check"]["pre_3h"]["tags"] = ["external_or_passive_led"]
+    t477 = cpe.infer_program_tags(r477)["tags"]
+    assert "leveraged_long_build" in t477["rise_driver"]
+    assert "spot_or_external_led" in t477["rise_driver"]
+    assert "active_chase_buy" not in t477["rise_driver"]
+
+    # B1d (Cycle 394 ARC): distribution_absorption on non-top or >12h distant legs
+    # must NOT leak into top_signal when pre_3h/post_3h have no absorption
+    r394 = copy.deepcopy(base)
+    r394["top_check"]["pre_3h"]["dr"] = 0.2
+    r394["top_check"]["pre_3h"]["tags"] = []
+    r394["top_check"]["post_3h"]["dr"] = -18.7
+    r394["top_check"]["post_3h"]["doi"] = -2.6
+    r394["top_check"]["post_3h"]["pct"] = -6.8
+    r394["top_check"]["post_3h"]["tags"] = ["voluntary_unwind"]
+    r394["legs"][0]["hours"] = 48.0
+    r394["legs"][0]["tags"] = ["distribution_absorption"]
+    r394["legs"][-1]["hours"] = 41.0
+    r394["legs"][-1]["tags"] = ["distribution_absorption"]
+    t394 = cpe.infer_program_tags(r394)["tags"]
+    assert "long_profit_take" in t394["top_signal"]
+    assert "distribution_absorption" not in t394["top_signal"]
+
+
+def test_eval2_b2_event_classifier_specific_metrics_before_generic_price():
+    """Eval2 B2: oi/持仓, acc/tpos/多空比, fr/费率 beat generic 高点/低点/max/min."""
+    # Mis-typed in eval2: ref has oi_coin / acc / funding while value has 低点/最低/max
+    assert (
+        cpe._classify_evidence_event(
+            "P9.oi_coin.min", "低点 51.59M@11-15 15:00", local_prefix="低点 51.59M"
+        )
+        == "oi_extreme"
+    )
+    assert (
+        cpe._classify_evidence_event(
+            "P12.持仓", "最高 5050.19M@11-12 21:00", local_prefix="最高 5050.19M"
+        )
+        == "oi_extreme"
+    )
+    assert (
+        cpe._classify_evidence_event(
+            "P5.acc_min", "最低 0.816@12-11 00:00", local_prefix="最低 0.816"
+        )
+        == "ratio_extreme"
+    )
+    assert (
+        cpe._classify_evidence_event(
+            "P10.多空比", "低点 0.668@11-25 08:00", local_prefix="低点 0.668"
+        )
+        == "ratio_extreme"
+    )
+    assert (
+        cpe._classify_evidence_event(
+            "P14.other",
+            "资金费最低 -0.1747%@12-23 10:00",
+            local_prefix="资金费最低 -0.1747%",
+        )
+        == "funding_extreme"
+    )
+    assert (
+        cpe._classify_evidence_event(
+            "P1.fr_max", "高点 0.0934%@12-19 13:00", local_prefix="高点 0.0934%"
+        )
+        == "funding_extreme"
+    )
+    # Composite price_volume still splits vol max -> volume_peak and lo -> price_extreme
+    assert (
+        cpe._classify_evidence_event(
+            "P1.price_volume",
+            "vol max 12.0M@01-01 02:00, lo 1.00@12-31 22:10",
+            local_prefix="vol max 12.0M",
+        )
+        == "volume_peak"
+    )
+    assert (
+        cpe._classify_evidence_event(
+            "P1.price_volume",
+            "vol max 12.0M@01-01 02:00, lo 1.00@12-31 22:10",
+            local_prefix="lo 1.00",
+        )
+        == "price_extreme"
+    )
+
+
 # ---------------------------------------------------------------------------
 # 4. Real-TimescaleDB read-only CLI integration test
 # ---------------------------------------------------------------------------

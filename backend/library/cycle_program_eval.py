@@ -896,32 +896,61 @@ def infer_program_tags(report: Mapping[str, Any]) -> dict[str, Any]:
             if rise_delta is not None and rise_delta > 0:
                 rise_candidates.append("hybrid_buy_squeeze")
         elif not rise_has_liq:
-            sc_legs = [
+            # B1b (fixes 265, keeps 91/558): require meaningful OI unwind
+            # (net rise OI <= -5% OR a major short_covering leg with OI <= -5%)
+            major_sc_legs = [
                 leg
                 for leg in rise_legs
-                if "short_covering" in (leg.get("tags") or ())
+                if (_finite(leg.get("doi")) or 0.0) <= -5.0
+                and (
+                    "short_covering" in (leg.get("tags") or ())
+                    or (
+                        (_finite(leg.get("dr")) or 0.0) >= 0.5
+                        and (_finite(leg.get("pct")) or 0.0) > 0.0
+                    )
+                )
+            ]
+            any_sc_leg = any(
+                "short_covering" in (leg.get("tags") or ())
                 or (
-                    (_finite(leg.get("doi")) or 0.0) <= -3.0
+                    (_finite(leg.get("doi")) or 0.0) <= -2.0
                     and (_finite(leg.get("dr")) or 0.0) >= 0.5
                     and (_finite(leg.get("pct")) or 0.0) > 0.0
                 )
-            ]
-            sc_vol = sum(float(leg.get("vol") or 0.0) for leg in sc_legs)
-            has_deep_sc = any(
-                (_finite(leg.get("doi")) or 0.0) <= -10.0 for leg in sc_legs
+                for leg in rise_legs
             )
-            if sc_legs and (
-                (rise_doi is not None and rise_doi <= -5.0)
-                or has_deep_sc
-                or (rise_vol > 0 and sc_vol / rise_vol >= 0.30)
-            ):
+            has_major_sc = any(
+                (_finite(leg.get("doi")) or 0.0) <= -10.0
+                or (rise_vol > 0 and float(leg.get("vol") or 0.0) / rise_vol >= 0.15)
+                for leg in major_sc_legs
+            )
+            net_sc = rise_doi is not None and rise_doi <= -5.0 and any_sc_leg
+            if net_sc or has_major_sc:
                 rise_candidates.append("short_squeeze")
 
         # B2: strictly require net rise OI > +5%
         has_oi_build = rise_doi is not None and rise_doi > 5.0
+        # B1c (fixes 477): don't let an early active_chase_buy leg override weak
+        # overall rise taker (< 0.5%) when top push is negative-taker/passive
+        top_push_passive = (
+            pre3 is not None
+            and (
+                (_finite(pre3.get("dr")) or 0.0) < 0.0
+                or "external_or_passive_led" in (pre3.get("tags") or ())
+            )
+        ) or (
+            peak_leg is not None
+            and "external_or_passive_led" in (peak_leg.get("tags") or ())
+        )
+        weak_overall_passive_top = (
+            rise_dr is not None and rise_dr < 0.5 and top_push_passive
+        )
         has_active_buy = (rise_delta is None or rise_delta > 0) and (
             (rise_dr is not None and rise_dr >= 1.0)
-            or any("active_chase_buy" in (leg.get("tags") or ()) for leg in rise_legs)
+            or (
+                any("active_chase_buy" in (leg.get("tags") or ()) for leg in rise_legs)
+                and not weak_overall_passive_top
+            )
         )
         if has_oi_build:
             rise_candidates.append("leveraged_long_build")
@@ -932,7 +961,7 @@ def infer_program_tags(report: Mapping[str, Any]) -> dict[str, Any]:
             or _is_spot_led_slice(pre3)
             or _is_spot_led_slice(peak_leg)
         )
-        if rise_spot_strong:
+        if rise_spot_strong or weak_overall_passive_top:
             rise_candidates.append("spot_or_external_led")
 
         if has_active_buy and "hybrid_buy_squeeze" not in rise_candidates:
@@ -1030,9 +1059,17 @@ def infer_program_tags(report: Mapping[str, Any]) -> dict[str, Any]:
             ):
                 top_candidates.append("short_capitulation")
 
-        top_slices = [
-            x for x in (peak_leg, pre3, post3, first_fall_leg) if x is not None
+        # B1d (fixes 394): only check pre_3h, post_3h, and compact top-adjacent
+        # legs (<= 12h) for distribution_absorption in top_signal
+        top_slices: list[Mapping[str, Any]] = [
+            x for x in (pre3, post3) if x is not None
         ]
+        for adj_leg in (peak_leg, first_fall_leg):
+            if (
+                adj_leg is not None
+                and float(adj_leg.get("hours") or 99.0) <= cpr.LONG_LEG_DETAIL_HOURS
+            ):
+                top_slices.append(adj_leg)
         if (
             any("distribution_absorption" in (x.get("tags") or ()) for x in top_slices)
             or (
@@ -1065,16 +1102,35 @@ def infer_program_tags(report: Mapping[str, Any]) -> dict[str, Any]:
         ):
             top_candidates.append("abrupt_dump")
 
-        # B3: strictly gate long_profit_take on post_3h (or immediate <=6h fall leg)
-        # OI drop <= -2.0%; never fire on positive/flat OI or multi-day later legs
+        # B1a (fixes 91, cleans 558): long_profit_take needs post_3h OI <= -2%,
+        # price down (< 0), AND negative taker / voluntary_unwind (never firing
+        # on passive_ask_unwind with dr > 0); or immediate <=3h post-top unwind
         post3_has_oi = post3 is not None and _finite(post3.get("doi")) is not None
-        if post3_has_oi:
-            if float(post3["doi"]) <= -cpr.OI_CLEAR_PCT:
-                top_candidates.append("long_profit_take")
-        elif (
+        post3_profit_take = bool(
+            post3_has_oi
+            and float(post3["doi"]) <= -cpr.OI_CLEAR_PCT
+            and (_finite(post3.get("pct")) or 0.0) < 0.0
+            and (
+                (_finite(post3.get("dr")) or 0.0) < 0.0
+                or "voluntary_unwind" in (post3.get("tags") or ())
+            )
+        )
+        imm_fall_profit_take = bool(
             first_fall_leg is not None
+            and float(first_fall_leg.get("hours") or 99.0) <= 3.0
+            and "voluntary_unwind" in (first_fall_leg.get("tags") or ())
+            and (_finite(first_fall_leg.get("doi")) or 0.0) <= -cpr.OI_CLEAR_PCT
+            and (_finite(first_fall_leg.get("pct")) or 0.0) < 0.0
+            and (_finite(first_fall_leg.get("dr")) or 0.0) < 0.0
+        )
+        if post3_profit_take or imm_fall_profit_take:
+            top_candidates.append("long_profit_take")
+        elif (
+            not post3_has_oi
+            and first_fall_leg is not None
             and float(first_fall_leg.get("hours") or 99.0) <= 6.0
             and (_finite(first_fall_leg.get("doi")) or 0.0) <= -cpr.OI_CLEAR_PCT
+            and (_finite(first_fall_leg.get("pct")) or 0.0) < 0.0
             and (_finite(first_fall_leg.get("dr")) or 0.0) <= -0.5
         ):
             top_candidates.append("long_profit_take")
@@ -1383,20 +1439,39 @@ def aggregate_tag_agreement(
 # ---------------- Metric 3: Key-event recall (gate: >= 95%) ----------------
 
 
-def _classify_clause(text: str) -> str | None:
+_FR_WORD_RE = re.compile(r"(?<![a-z])fr(?![a-z])")
+_RATIO_WORD_RE = re.compile(r"(?<![a-z])(?:acc|tpos|tacc)(?![a-z])")
+_OI_WORD_RE = re.compile(r"(?<![a-z])oi(?:_coin|_usd)?(?![a-z])")
+_PRICE_WORD_RE = re.compile(r"(?<![a-z])(?:px|price)(?![a-z])")
+_HILO_SHORT_RE = re.compile(r"(?<![a-z])(?:hi|lo)(?![a-z])")
+_GENERIC_PRICE_RE = re.compile(r"(?<![a-z])(?:hi|lo|high|low)(?![a-z])")
+
+
+def _classify_specific_metric(text: str) -> str | None:
+    """Match specific non-generic metric keywords (oi/ratio/funding before price)."""
     s = text.lower()
     if any(k in s for k in ("liq", "爆仓", "强平", "lliq", "sliq")):
         return "liq_peak"
-    if any(k in s for k in ("fund", "fr ", "fr.", "fr_", "费率")):
+    if any(k in s for k in ("fund", "费率", "资金费")) or _FR_WORD_RE.search(s):
         return "funding_extreme"
-    if any(k in s for k in ("ratio", "acc", "tpos", "tacc", "多空比")):
+    if (
+        any(k in s for k in ("ratio", "多空比", "账户多空", "大户持仓"))
+        or _RATIO_WORD_RE.search(s)
+    ):
         return "ratio_extreme"
-    if any(k in s for k in (".oi", "oi ", "oi.", "oi_", "持仓")):
+    if "持仓" in s or _OI_WORD_RE.search(s):
         return "oi_extreme"
     if any(k in s for k in ("vol", "成交")):
         return "volume_peak"
-    if re.search(r"(?<![a-z])(?:hi|lo|high|low|px|price)(?![a-z])", s) or any(
-        k in s for k in ("高点", "低点", "最高", "最低", "价格")
+    if _PRICE_WORD_RE.search(s) or any(k in s for k in ("价格", "币价")):
+        return "price_extreme"
+    return None
+
+
+def _classify_generic_price(text: str) -> str | None:
+    s = text.lower()
+    if _GENERIC_PRICE_RE.search(s) or any(
+        k in s for k in ("高点", "低点", "最高", "最低")
     ):
         return "price_extreme"
     return None
@@ -1408,16 +1483,25 @@ def _classify_evidence_event(
     *,
     local_prefix: str | None = None,
 ) -> str:
-    """Classify an evidence @timestamp using its local clause first, then ref (C4)."""
+    """Classify evidence @timestamp with specific metrics before generic hi/lo (B2)."""
     if local_prefix:
-        hit = _classify_clause(local_prefix)
+        hit = _classify_specific_metric(local_prefix)
         if hit is not None:
             return hit
-    ref_hit = _classify_clause(ref)
+        if _HILO_SHORT_RE.search(local_prefix.lower()):
+            return "price_extreme"
+    ref_hit = _classify_specific_metric(ref)
     if ref_hit is not None:
         return ref_hit
-    val_hit = _classify_clause(value)
-    return val_hit if val_hit is not None else "other_evidence"
+    val_hit = _classify_specific_metric(value)
+    if val_hit is not None:
+        return val_hit
+    for chunk in (local_prefix or "", ref, value):
+        if chunk:
+            gen_hit = _classify_generic_price(chunk)
+            if gen_hit is not None:
+                return gen_hit
+    return "other_evidence"
 
 
 def extract_v4_key_events(
@@ -1548,8 +1632,13 @@ def collect_program_timestamps(
         if cpr._should_show_acc_extremes(leg):
             _add_dt(leg.get("acc_min_t"))
             _add_dt(leg.get("acc_max_t"))
-        if float(leg.get("hours") or 0.0) >= 24.0:
+        if float(leg.get("hours") or 0.0) >= cpr.LONG_LEG_DETAIL_HOURS:
             _add_dt(leg.get("vol_peak_1h_t"))
+
+    pre24 = meta.get("pre24")
+    if isinstance(pre24, Mapping):
+        for k in ("hi_t", "lo_t", "oi_max_t", "oi_min_t", "vol_peak_1h_t"):
+            _add_dt(pre24.get(k))
 
     for kb in report.get("key_bars") or ():
         _add_dt(kb.get("time"))

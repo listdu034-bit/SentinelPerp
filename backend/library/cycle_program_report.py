@@ -60,6 +60,7 @@ MAX_FALL_LEGS = 8
 MAX_RISE_TH = 0.12
 MAX_FALL_TH = 0.15
 MAX_MEGA_SPLITS_PER_LEG = 3
+LONG_LEG_DETAIL_HOURS = 12.0
 MAX_SYNTHESIS_CHARS = 250
 
 AUDIT_ISSUE_TYPES: frozenset[str] = frozenset(
@@ -2787,8 +2788,8 @@ def _midpoint_percentile(
 def _compute_cycle_micro_metrics(
     pre7_rows: Sequence[Mapping[str, Any]],
     cy_rows: Sequence[Mapping[str, Any]],
-) -> dict[str, float | None]:
-    """Compute the 5 microstructure metrics for the target cycle from 5m rows."""
+) -> dict[str, Any]:
+    """Compute the 5 microstructure metrics (plus min ratio timestamps) from 5m rows."""
     oi_pre = _last_valid(pre7_rows, "oi") or _first_valid(cy_rows, "oi")
     cy_ois = [float(r["oi"]) for r in cy_rows if r["oi"] is not None]
     peak_oi_ratio = (max(cy_ois) / oi_pre) if oi_pre and cy_ois else None
@@ -2796,19 +2797,26 @@ def _compute_cycle_micro_metrics(
     acc_start = _last_valid(pre7_rows, "account_ls_ratio") or _first_valid(
         cy_rows, "account_ls_ratio"
     )
-    cy_accs = [
-        float(r["account_ls_ratio"])
+    cy_acc_pairs = [
+        (r["time"], float(r["account_ls_ratio"]))
         for r in cy_rows
         if r["account_ls_ratio"] is not None
     ]
-    min_acc_ratio = (min(cy_accs) / acc_start) if acc_start and cy_accs else None
+    min_acc_pair = min(cy_acc_pairs, key=lambda x: x[1]) if cy_acc_pairs else None
+    min_acc_val = min_acc_pair[1] if min_acc_pair else None
+    min_acc_t = min_acc_pair[0] if min_acc_pair else None
+    min_acc_ratio = (
+        (min_acc_val / acc_start) if acc_start and min_acc_val is not None else None
+    )
 
-    cy_tpos = [
-        float(r["top_position_ls_ratio"])
+    cy_tpos_pairs = [
+        (r["time"], float(r["top_position_ls_ratio"]))
         for r in cy_rows
         if r["top_position_ls_ratio"] is not None
     ]
-    min_tpos = min(cy_tpos) if cy_tpos else None
+    min_tpos_pair = min(cy_tpos_pairs, key=lambda x: x[1]) if cy_tpos_pairs else None
+    min_tpos = min_tpos_pair[1] if min_tpos_pair else None
+    min_tpos_t = min_tpos_pair[0] if min_tpos_pair else None
 
     # Hourly peak volume vs prior 7d hourly mean (apples-to-apples with feature_hourly)
     def _hourly_vols(rows_in: Sequence[Mapping[str, Any]]) -> list[float]:
@@ -2835,7 +2843,10 @@ def _compute_cycle_micro_metrics(
     return {
         "peak_oi_coin_vs_pre_start": peak_oi_ratio,
         "min_account_ls_vs_start": min_acc_ratio,
+        "min_account_ls_value": min_acc_val,
+        "min_account_ls_t": min_acc_t,
         "min_top_position_ls": min_tpos,
+        "min_top_position_ls_t": min_tpos_t,
         "peak_volume_vs_prior_7d_mean": peak_vol_ratio,
         "max_funding_pct": max_fr_pct,
     }
@@ -2857,8 +2868,18 @@ def _format_lib_metric_text(key: str, entry: Mapping[str, Any]) -> str | None:
     if key == "peak_oi_coin_vs_pre_start":
         return f"峰值持仓(币)倍数 {val:.2f}x（高于 {pct:.0f}% 周期）"
     if key == "min_account_ls_vs_start":
+        raw_v = entry.get("raw_value")
+        t_bj = entry.get("time_bj")
+        if raw_v is not None and t_bj:
+            return (
+                f"最低账户多空比 {raw_v:.3f}"
+                f"（{t_bj}，为起点 {val * 100.0:.0f}%，低于 {pct:.0f}% 周期）"
+            )
         return f"最低账户多空比为起点 {val * 100.0:.0f}%（低于 {pct:.0f}% 周期）"
     if key == "min_top_position_ls":
+        t_bj = entry.get("time_bj")
+        if t_bj:
+            return f"最低大户持仓比 {val:.3f}（{t_bj}，低于 {pct:.0f}% 周期）"
         return f"最低大户持仓比 {val:.3f}（低于 {pct:.0f}% 周期）"
     if key == "peak_volume_vs_prior_7d_mean":
         return f"峰值小时成交 {val:.1f}x 前 7 日均值（高于 {pct:.0f}% 周期）"
@@ -2958,6 +2979,17 @@ def compute_library_percentiles(
             "cohort_n": len(cohort),
             "percentile": pct,
         }
+        if key == "min_account_ls_vs_start":
+            raw_acc = _finite(micro.get("min_account_ls_value"))
+            acc_t = micro.get("min_account_ls_t")
+            if raw_acc is not None:
+                entry["raw_value"] = round(raw_acc, 3)
+            if acc_t is not None:
+                entry["time_bj"] = fmt_bj(acc_t)
+        elif key == "min_top_position_ls":
+            tpos_t = micro.get("min_top_position_ls_t")
+            if tpos_t is not None:
+                entry["time_bj"] = fmt_bj(tpos_t)
         entry["text"] = _format_lib_metric_text(key, entry)
         metrics[key] = entry
 
@@ -2968,12 +3000,12 @@ def compute_library_percentiles(
 
 
 def _should_show_acc_extremes(o: Mapping[str, Any]) -> bool:
-    """True when leg >= 24h or account_ls moves >= 15% beyond leg endpoints."""
+    """True when leg >= 12h or account_ls moves >= 15% beyond leg endpoints."""
     acc_min = o.get("acc_min")
     acc_max = o.get("acc_max")
     if acc_min is None or acc_max is None:
         return False
-    if float(o.get("hours") or 0.0) >= 24.0:
+    if float(o.get("hours") or 0.0) >= LONG_LEG_DETAIL_HOURS:
         return True
     eps = [v for v in (o.get("acc0"), o.get("acc1")) if v is not None and v > 0]
     if not eps:
@@ -2993,7 +3025,8 @@ def _compact_leg_for_ai(leg_id: str, o: Mapping[str, Any]) -> dict[str, Any]:
     perp_has = float(o.get("perp_ok", 1.0 if o.get("vol") is not None else 0.0)) > 0.0
     show_acc_ext = _should_show_acc_extremes(o)
     show_vol_1h = (
-        float(o.get("hours") or 0.0) >= 24.0 and o.get("vol_peak_1h") is not None
+        float(o.get("hours") or 0.0) >= LONG_LEG_DETAIL_HOURS
+        and o.get("vol_peak_1h") is not None
     )
 
     raw: dict[str, Any] = {
@@ -3585,12 +3618,26 @@ def generate_program_report(
             if p24.get("perp_ok", 1.0) > 0.0 and p24["vol"] is not None
             else "合约成交未采集"
         )
+        p24_oi_t = (
+            f"（最高在 {fmt_bj(p24['oi_max_t'])}、最低在 {fmt_bj(p24['oi_min_t'])}）"
+            if p24.get("oi_max_t") is not None and p24.get("oi_min_t") is not None
+            else ""
+        )
+        p24_vol1h = (
+            f"，峰值小时成交 {fmt_money(p24['vol_peak_1h'])}"
+            f"（{fmt_bj(p24['vol_peak_1h_t'])}）"
+            if p24.get("vol_peak_1h") is not None
+            and p24.get("vol_peak_1h_t") is not None
+            else ""
+        )
         add(
             f"{fmt_bj(p24['t0'])}–{fmt_bj(p24['t1'])}："
             f"价格 {fmt_price(p24['p0'])}→{fmt_price(p24['p1'])}"
-            f"（{fmt_pct(p24['pct'])}），"
-            f"持仓 {fmt_pct(p24['doi'])}（最高在 {fmt_bj(p24['oi_max_t'])}），"
-            f"{p24_perp_s}，"
+            f"（{fmt_pct(p24['pct'])}，最高 {fmt_price(p24['hi'])}"
+            f"（{fmt_bj(p24['hi_t'])}）、最低 {fmt_price(p24['lo'])}"
+            f"（{fmt_bj(p24['lo_t'])}）），"
+            f"持仓 {fmt_pct(p24['doi'])}{p24_oi_t}，"
+            f"{p24_perp_s}{p24_vol1h}，"
             f"资金费 {fmt_fr(p24['fr1'])}{spot_bit}。"
         )
         for line in [*p24["B"], *p24["S"], *p24["N"]]:
@@ -3680,7 +3727,7 @@ def generate_program_report(
                 f"（{fmt_bj(leg.get('acc_max_t'))}）"
             )
         if (
-            float(leg.get("hours") or 0.0) >= 24.0
+            float(leg.get("hours") or 0.0) >= LONG_LEG_DETAIL_HOURS
             and leg.get("vol_peak_1h") is not None
         ):
             add(

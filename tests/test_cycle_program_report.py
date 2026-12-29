@@ -2896,3 +2896,112 @@ def test_a3_long_leg_acc_extremes_peak_1h_vol_top_5m_vol_and_liq_peak_time():
     kb_times = {kb["time_bj"] for kb in res["key_bars"]}
     assert cpr.fmt_bj(start + 10 * HOUR) in kb_times
     assert any("周期最大 5m 成交" in kb["label"] for kb in res["key_bars"])
+
+
+def test_eval2_a1_a2_a3_lib_min_ratio_times_pre24_extremes_and_12h_threshold():
+    """Eval2 A1 (lib acc/tpos min+time), A2 (pre24 hi/lo/oi_min/vol1h), A3 (>=12h)."""
+    start = datetime(2026, 12, 11, 0, 0, tzinfo=UTC)
+    end = start + 20 * HOUR
+    rows = []
+    # Pre-24h window with distinct hi, lo, oi_max, oi_min, and peak 1h volume
+    for i in range(-24 * 12, 0):
+        ts = start + i * M5
+        o_px, c_px, h_px, l_px = 1.0, 1.0, 1.0, 1.0
+        vol, oi = 80_000.0, 10_000_000.0
+        if i == -18 * 12:
+            h_px = 1.12  # pre24 price high
+        if i == -14 * 12:
+            l_px = 0.91  # pre24 price low
+        if i == -12 * 12:
+            oi = 11_500_000.0  # pre24 OI max
+        if i == -8 * 12:
+            oi = 8_500_000.0  # pre24 OI min
+        if -6 * 12 <= i < -5 * 12:
+            vol = 900_000.0  # pre24 peak hourly vol (10.8M/h)
+        rows.append(
+            _bar(ts, o=o_px, h=h_px, low=l_px, c=c_px, vol=vol, oi=oi, acc=0.97)
+        )
+
+    # 16h rise (produces a ~13h main leg: >= 12h, < 24h -> tests A3 12h threshold!)
+    # plus 4h fall leg; acc hits 0.816 at start + 5h, tpos hits 0.785 at start + 7h
+    px = 1.0
+    for i in range(20 * 12):
+        ts = start + i * M5
+        if i < 16 * 12:
+            nxt = 1.0 + (i + 1) * (0.3 / (16 * 12))
+            vol = 100_000.0
+            if 3 * 12 <= i < 4 * 12:
+                vol = 500_000.0
+            acc = 0.816 if i == 5 * 12 else 0.95
+            tpos = 0.785 if i == 7 * 12 else 1.10
+        else:
+            nxt = max(1.05, 1.3 - (i - 16 * 12 + 1) * (0.25 / (4 * 12)))
+            vol = 110_000.0
+            acc, tpos = 0.96, 1.08
+        rows.append(
+            _bar(ts, o=px, c=nxt, vol=vol, oi=10_000_000.0, acc=acc, tpos=tpos)
+        )
+        px = nxt
+
+    cycle = {
+        "id": 438,
+        "symbol": "ACC-USDT-SWAP",
+        "direction": "up",
+        "kind": "fast",
+        "status": "complete",
+        "start_at": start,
+        "start_price": 1.0,
+        "extreme_at": start + 16 * HOUR,
+        "extreme_price": 1.3,
+        "low_at": end,
+        "low_price": 1.05,
+        "end_at": end,
+        "move_pct": 0.3,
+        "rise_pct": 30.0,
+        "fall_pct": 19.2,
+        "hours_up": 16.0,
+        "hours_down": 4.0,
+    }
+    lib_rows = [
+        {
+            "rise_pct": 40.0,
+            "fall_pct": 25.0,
+            "hours_up": 10.0,
+            "hours_down": 10.0,
+            "peak_oi_coin_vs_pre_start": 1.5,
+            "min_account_ls_vs_start": 0.75,
+            "min_top_position_ls": 0.90,
+            "peak_volume_vs_prior_7d_mean": 10.0,
+            "max_funding_pct": 0.05,
+        },
+        {
+            "rise_pct": 20.0,
+            "fall_pct": 15.0,
+            "hours_up": 20.0,
+            "hours_down": 5.0,
+            "peak_oi_coin_vs_pre_start": 2.0,
+            "min_account_ls_vs_start": 0.95,
+            "min_top_position_ls": 1.20,
+            "peak_volume_vs_prior_7d_mean": 30.0,
+            "max_funding_pct": 0.01,
+        },
+    ]
+    res = cpr.generate_program_report(cycle, rows, library_rows=lib_rows, now=end)
+    md = res["report_md"]
+
+    # A1: cycle-wide min account_ls value + BJ time & min top_position_ls BJ time
+    acc_t_bj = cpr.fmt_bj(start + 5 * HOUR)
+    tpos_t_bj = cpr.fmt_bj(start + 7 * HOUR)
+    assert f"最低账户多空比 0.816（{acc_t_bj}，为起点 84%" in md
+    assert f"最低大户持仓比 0.785（{tpos_t_bj}，" in md
+
+    # A2: pre24 summary prints hi/lo + times, oi_max & oi_min times, peak 1h vol + time
+    assert f"最高 1.12（{cpr.fmt_bj(start - 18 * HOUR)}）" in md
+    assert f"最低 0.91（{cpr.fmt_bj(start - 14 * HOUR)}）" in md
+    assert f"最高在 {cpr.fmt_bj(start - 12 * HOUR)}" in md
+    assert f"最低在 {cpr.fmt_bj(start - 8 * HOUR)}" in md
+    assert f"峰值小时成交 10.80M（{cpr.fmt_bj(start - 6 * HOUR)}）" in md
+
+    # A3-optional: 14h rise leg (>= 12h, < 24h) prints peak 1h vol & acc extremes
+    assert f"段内峰值小时成交 6.00M（{cpr.fmt_bj(start + 3 * HOUR)}）" in md
+    assert f"段内全市场账户多空比最低 0.82（{acc_t_bj}）" in md
