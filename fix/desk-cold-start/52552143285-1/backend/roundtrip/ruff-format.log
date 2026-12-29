@@ -1,0 +1,46 @@
+unformatted: File would be reformatted
+    --> backend/api/routes/desk.py:53:1
+     |
+52   |     return f"SET LOCAL statement_timeout = '{bounded}s'"
+53   +
+54   +
+55   | BINANCE_QUOTES_KEY = "collector:binance:quotes"
+--------------------------------------------------------------------------------
+134  |
+     - def signal_live_stats_lower_bound(
+     -     times: Sequence[datetime], now: datetime
+     - ) -> datetime:
+135  + def signal_live_stats_lower_bound(times: Sequence[datetime], now: datetime) -> datetime:
+136  |     """Constant lower bound for plan-time chunk exclusion: max(min(t), now - 7d)."""
+--------------------------------------------------------------------------------
+141  |
+142  +
+143  | BOT_STATUS_SQL = (
+--------------------------------------------------------------------------------
+1135 |     payload = result.model_dump_json()
+1136 +     await redis.set(venue_cache_key(DESK_CACHE_KEY, venue), payload, ex=DESK_CACHE_TTL)
+1137 |     await redis.set(
+     -         venue_cache_key(DESK_CACHE_KEY, venue), payload, ex=DESK_CACHE_TTL
+     -     )
+     -     await redis.set(
+1138 |         venue_cache_key(DESK_STALE_CACHE_KEY, venue),
+--------------------------------------------------------------------------------
+1151 |     venue: Literal["okx", "binance"] = (
+     -         "binance"
+     -         if bool(getattr(settings, "is_binance_venue", False))
+     -         else "okx"
+1152 +         "binance" if bool(getattr(settings, "is_binance_venue", False)) else "okx"
+1153 |     )
+     |
+
+unformatted: File would be reformatted
+   --> tests/test_desk.py:287:59
+    |
+286 |     assert (
+    -         cache.ttls[f"binance:{desk.DESK_STALE_CACHE_KEY}"]
+    -         == desk.DESK_STALE_CACHE_TTL
+287 +         cache.ttls[f"binance:{desk.DESK_STALE_CACHE_KEY}"] == desk.DESK_STALE_CACHE_TTL
+288 |     )
+    |
+
+2 files would be reformatted, 362 files already formatted
