@@ -2442,9 +2442,7 @@ def _compact_leg_for_ai(leg_id: str, o: Mapping[str, Any]) -> dict[str, Any]:
             else None
         ),
         "liq_peak_t": (
-            fmt_bj(o["liq_peak_t"])
-            if liq_has and o["liq_peak_t"] is not None
-            else None
+            fmt_bj(o["liq_peak_t"]) if liq_has and o["liq_peak_t"] is not None else None
         ),
         "liq_from": (
             fmt_bj(o["liq_first_t"])
