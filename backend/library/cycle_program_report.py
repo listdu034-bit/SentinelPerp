@@ -56,6 +56,8 @@ CAP_PIN_MIN_ABS_PCT = 0.05
 FALLBACK_EXTREME_CAP_PCT = 1.8
 MAX_RISE_LEGS = 7
 MAX_FALL_LEGS = 8
+RELAXED_MAX_RISE_LEGS = 9
+RELAXED_MAX_FALL_LEGS = 10
 MAX_RISE_TH = 0.12
 MAX_FALL_TH = 0.15
 MAX_MEGA_SPLITS_PER_LEG = 3
@@ -869,44 +871,130 @@ def _find_regime_split(
     return None
 
 
+def _span_oi_pct(cy_rows: Sequence[Mapping[str, Any]], a: int, b: int) -> float | None:
+    oi0 = _finite_pos(cy_rows[a].get("oi"))
+    oi1 = _finite_pos(cy_rows[b].get("oi"))
+    if oi0 is None or oi1 is None:
+        return None
+    return (oi1 / oi0 - 1.0) * 100.0
+
+
 def _enforce_phase_leg_cap(
     piv: list[int],
     cy_rows: Sequence[Mapping[str, Any]],
     *,
     phase_start: int,
     phase_end: int,
-    cap_legs: int,
-    protected: set[int],
-) -> list[int]:
-    """Keep legs within [phase_start, phase_end] <= cap_legs by merging smallest."""
-    while True:
-        in_phase = [x for x in piv if phase_start <= x <= phase_end]
-        if len(in_phase) - 1 <= cap_legs:
-            return piv
-        # Candidate removable interior pivots inside this phase
-        droppable = [x for x in in_phase[1:-1] if x not in protected]
-        if not droppable:
-            droppable = [x for x in in_phase[1:-1] if x not in {phase_start, phase_end}]
-        if not droppable:
-            return piv
-        best_x = None
-        best_amp = float("inf")
-        for x in droppable:
-            pos = in_phase.index(x)
+    base_cap: int,
+    relaxed_cap: int,
+    th_phase: float,
+    peak_idx: int,
+    anchors: set[int],
+    mega_cuts: set[int],
+) -> tuple[list[int], bool]:
+    """Prune lowest-amplitude legs first; protect major swings & relax cap if needed."""
+    major_th = min(0.20, 2.0 * th_phase)
+
+    def _classify(in_phase: list[int]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for pos in range(1, len(in_phase) - 1):
+            x = in_phase[pos]
+            if x in anchors:
+                continue
             left_i = in_phase[pos - 1]
             right_i = in_phase[pos + 1]
-            c_left = float(cy_rows[left_i]["close"])
-            c_x = float(cy_rows[x]["close"])
-            c_right = float(cy_rows[right_i]["close"])
-            amp = (abs(c_x / c_left - 1.0) if c_left > 0 else 0.0) + (
-                abs(c_right / c_x - 1.0) if c_x > 0 else 0.0
+            p_l = _pivot_price(cy_rows, left_i, peak_idx=peak_idx, mega_cuts=mega_cuts)
+            p_x = _pivot_price(cy_rows, x, peak_idx=peak_idx, mega_cuts=mega_cuts)
+            p_r = _pivot_price(cy_rows, right_i, peak_idx=peak_idx, mega_cuts=mega_cuts)
+            r_l = (p_x / p_l - 1.0) if p_l > 0 else 0.0
+            r_r = (p_r / p_x - 1.0) if p_x > 0 else 0.0
+            r_m = (p_r / p_l - 1.0) if p_l > 0 else 0.0
+            m_l, m_r, m_m = abs(r_l), abs(r_r), abs(r_m)
+            min_adj = min(m_l, m_r)
+            max_adj = max(m_l, m_r)
+            opposite = (r_l > 0 and r_r < 0) or (r_l < 0 and r_r > 0)
+            cancel_major = max_adj >= major_th and m_m < 0.75 * max_adj
+            is_major = min_adj >= major_th or cancel_major
+            is_reversal = (
+                opposite
+                and max_adj >= max(0.15, th_phase)
+                and min_adj >= 0.12
+                and m_m < 0.75 * max_adj
             )
-            if amp < best_amp:
-                best_amp = amp
-                best_x = x
-        if best_x is None:
-            return piv
-        piv.remove(best_x)
+            is_regime = x in mega_cuts
+            dur_l_h = (x - left_i) * 5.0 / 60.0
+            dur_r_h = (right_i - x) * 5.0 / 60.0
+            doi_l = _span_oi_pct(cy_rows, left_i, x)
+            doi_r = _span_oi_pct(cy_rows, x, right_i)
+            is_strong_oi = bool(
+                is_regime
+                and dur_l_h >= 2.0
+                and dur_r_h >= 2.0
+                and doi_l is not None
+                and doi_r is not None
+                and abs(doi_l - doi_r) >= 15.0
+            )
+            if is_major or is_reversal:
+                tier = 3
+            elif is_strong_oi:
+                tier = 2
+            elif is_regime:
+                tier = 1
+            else:
+                tier = 0
+            out.append(
+                {
+                    "x": x,
+                    "tier": tier,
+                    "min_adj": min_adj,
+                    "sum_adj": m_l + m_r,
+                }
+            )
+        return out
+
+    # Phase A: prune lowest-amplitude non-major legs (Tier 0 & Tier 1) to base_cap
+    while True:
+        in_phase = [p for p in piv if phase_start <= p <= phase_end]
+        if len(in_phase) - 1 <= base_cap:
+            return piv, False
+        cands = _classify(in_phase)
+        t0 = [c for c in cands if c["tier"] == 0]
+        t1 = [c for c in cands if c["tier"] == 1]
+        if not t0 and not t1:
+            break
+        best0 = min(t0, key=lambda c: (c["min_adj"], c["sum_adj"])) if t0 else None
+        best1 = min(t1, key=lambda c: (c["min_adj"], c["sum_adj"])) if t1 else None
+        prefer_t1 = (
+            best1 is not None
+            and best1["min_adj"] < 0.05
+            and (best0 is None or best1["min_adj"] + 0.01 < best0["min_adj"])
+        )
+        pick = best1 if prefer_t1 else (best0 or best1)
+        if pick is None:
+            break
+        piv.remove(pick["x"])
+        mega_cuts.discard(pick["x"])
+
+    # Phase B: if major swings alone exceed base_cap, relax cap to relaxed_cap
+    in_phase = [p for p in piv if phase_start <= p <= phase_end]
+    if len(in_phase) - 1 <= base_cap:
+        return piv, False
+    cands_a = _classify(in_phase)
+    tier3_xs = {c["x"] for c in cands_a if c["tier"] == 3}
+    major_legs = 1 + sum(1 for x in in_phase[1:-1] if x in anchors or x in tier3_xs)
+    cap_relaxed = major_legs > base_cap
+    target_cap = relaxed_cap if cap_relaxed else base_cap
+
+    while True:
+        in_phase = [p for p in piv if phase_start <= p <= phase_end]
+        if len(in_phase) - 1 <= target_cap:
+            return piv, cap_relaxed
+        cands = _classify(in_phase)
+        if not cands:
+            return piv, cap_relaxed
+        pick = min(cands, key=lambda c: (c["tier"], c["min_adj"], c["sum_adj"]))
+        piv.remove(pick["x"])
+        mega_cuts.discard(pick["x"])
 
 
 def segment_cycle_5m(
@@ -920,7 +1008,7 @@ def segment_cycle_5m(
     """Segment 5m cycle bars into non-overlapping half-open legs (advisor §3).
 
     Returns dict with keys: ``pivots``, ``peak_idx``, ``low_after_peak_idx``,
-    ``anchors``, ``th_rise``, ``th_fall``, ``mega_cuts``.
+    ``anchors``, ``th_rise``, ``th_fall``, ``mega_cuts``, ``cap_relaxed``.
     """
     n = len(cy_rows)
     if n == 0:
@@ -932,6 +1020,7 @@ def segment_cycle_5m(
             "th_rise": 0.04,
             "th_fall": 0.05,
             "mega_cuts": set(),
+            "cap_relaxed": False,
         }
     if n == 1:
         return {
@@ -942,6 +1031,7 @@ def segment_cycle_5m(
             "th_rise": 0.04,
             "th_fall": 0.05,
             "mega_cuts": set(),
+            "cap_relaxed": False,
         }
 
     peak = max(range(n), key=lambda i: float(cy_rows[i]["high"]))
@@ -1010,23 +1100,32 @@ def segment_cycle_5m(
         if not did_split:
             break
 
-    # Preserve rise/fall leg caps while keeping anchors & regime splits intact
-    protected = anchors | mega_cuts
-    piv = _enforce_phase_leg_cap(
+    # Prune lowest-amplitude legs first; protect major swings & relax cap if needed
+    rise_relaxed_cap = max(rise_cap, RELAXED_MAX_RISE_LEGS)
+    fall_relaxed_cap = max(fall_cap, RELAXED_MAX_FALL_LEGS)
+    piv, rise_relaxed = _enforce_phase_leg_cap(
         piv,
         cy_rows,
         phase_start=0,
         phase_end=peak,
-        cap_legs=rise_cap,
-        protected=protected,
+        base_cap=rise_cap,
+        relaxed_cap=rise_relaxed_cap,
+        th_phase=th_r,
+        peak_idx=peak,
+        anchors=anchors,
+        mega_cuts=mega_cuts,
     )
-    piv = _enforce_phase_leg_cap(
+    piv, fall_relaxed = _enforce_phase_leg_cap(
         piv,
         cy_rows,
         phase_start=peak,
         phase_end=n - 1,
-        cap_legs=fall_cap,
-        protected=protected,
+        base_cap=fall_cap,
+        relaxed_cap=fall_relaxed_cap,
+        th_phase=th_f,
+        peak_idx=peak,
+        anchors=anchors,
+        mega_cuts=mega_cuts,
     )
 
     return {
@@ -1037,6 +1136,7 @@ def segment_cycle_5m(
         "th_rise": th_r,
         "th_fall": th_f,
         "mega_cuts": mega_cuts,
+        "cap_relaxed": rise_relaxed or fall_relaxed,
     }
 
 
@@ -1418,10 +1518,11 @@ def resolve_wide_cap_floor(
     """Resolve wide-period ``(eff_cap, eff_flr, is_narrow_meta, is_fallback)``.
 
     When ``bn_symbols`` currently has a narrowed cap (``<= CAP_PIN_MIN_ABS_PCT``),
-    use the actual extreme observed across ``public.bn_funding`` settlements and
-    5m predicted funding in the report window whenever
-    ``|observed| >= FALLBACK_EXTREME_CAP_PCT``; only fall back to
-    ``FALLBACK_EXTREME_CAP_PCT`` (with ``is_fallback=True``) otherwise.
+    prefer the actual extreme settled in ``public.bn_funding`` whenever
+    ``settled_max >= FALLBACK_EXTREME_CAP_PCT`` (never let 5m predicted funding
+    replace the settled exchange cap). Fall back to 5m predicted extreme only
+    when no settled extreme reaches ``FALLBACK_EXTREME_CAP_PCT``; otherwise use
+    ``FALLBACK_EXTREME_CAP_PCT`` with ``is_fallback=True``.
     """
     raw_cap = abs(cap_pct) if cap_pct is not None and cap_pct > 0 else 2.0
     raw_flr = -abs(floor_pct) if floor_pct is not None and floor_pct < 0 else -raw_cap
@@ -1429,11 +1530,15 @@ def resolve_wide_cap_floor(
     if not narrow_clamp:
         return raw_cap, raw_flr, False, False
 
-    obs_max = 0.0
+    settled_max = 0.0
     for s in funding_settlements:
         r = _finite(s.get("funding_rate"))
         if r is not None:
-            obs_max = max(obs_max, abs(r) * 100.0)
+            settled_max = max(settled_max, abs(r) * 100.0)
+    if settled_max >= FALLBACK_EXTREME_CAP_PCT:
+        return settled_max, -settled_max, True, False
+
+    pred_max = 0.0
     for row in rows_5m:
         fp = _finite(row.get("funding_pct"))
         if fp is None:
@@ -1441,10 +1546,10 @@ def resolve_wide_cap_floor(
             if fr is not None:
                 fp = fr * 100.0
         if fp is not None:
-            obs_max = max(obs_max, abs(fp))
+            pred_max = max(pred_max, abs(fp))
+    if pred_max >= FALLBACK_EXTREME_CAP_PCT:
+        return pred_max, -pred_max, True, False
 
-    if obs_max >= FALLBACK_EXTREME_CAP_PCT:
-        return obs_max, -obs_max, True, False
     return FALLBACK_EXTREME_CAP_PCT, -FALLBACK_EXTREME_CAP_PCT, True, True
 
 
@@ -1550,15 +1655,19 @@ def _detect_end_cap_clamp(
 
     # Case A: wide cap/floor (or historical ±2% extreme when current cap was narrowed)
     if f1 <= min(-CAP_PIN_MIN_ABS_PCT, 0.9 * eff_flr):
-        obs_mag = max(abs(f1), abs(f0) if f0 is not None else 0.0)
-        bound_mag = max(abs(eff_flr), obs_mag)
-        fb_out = is_fb and obs_mag < FALLBACK_EXTREME_CAP_PCT
-        return -bound_mag, fb_out
+        if is_fb:
+            obs_mag = max(abs(f1), abs(f0) if f0 is not None else 0.0)
+            bound_mag = max(abs(eff_flr), obs_mag)
+            fb_out = obs_mag < FALLBACK_EXTREME_CAP_PCT
+            return -bound_mag, fb_out
+        return eff_flr, False
     if f1 >= max(CAP_PIN_MIN_ABS_PCT, 0.9 * eff_cap):
-        obs_mag = max(abs(f1), abs(f0) if f0 is not None else 0.0)
-        bound_mag = max(abs(eff_cap), obs_mag)
-        fb_out = is_fb and obs_mag < FALLBACK_EXTREME_CAP_PCT
-        return bound_mag, fb_out
+        if is_fb:
+            obs_mag = max(abs(f1), abs(f0) if f0 is not None else 0.0)
+            bound_mag = max(abs(eff_cap), obs_mag)
+            fb_out = obs_mag < FALLBACK_EXTREME_CAP_PCT
+            return bound_mag, fb_out
+        return eff_cap, False
 
     # Case B: narrowed exchange cap/floor clamp — effective ONLY on [narrow_since, inf)
     leg_end = o.get("t1")
@@ -1701,23 +1810,31 @@ def describe_funding(
         and fr_min is not None
         and fr_min <= min(-CAP_PIN_MIN_ABS_PCT, 0.9 * eff_flr)
     ):
-        flr_s = fmt_cap(-max(abs(eff_flr), abs(fr_min)))
-        if is_fb and abs(fr_min) < FALLBACK_EXTREME_CAP_PCT:
-            tag = "参考值下限"
+        if not is_fb and abs(fr_min) > abs(eff_flr) + 1e-4:
+            flr_s = fmt_cap(eff_flr)
+            parts.append(f"段内预测资金费最低 {fmt_fr(fr_min)}（结算下限 {flr_s}）")
         else:
-            tag = "下限"
-        parts.append(f"段内资金费触及下限附近 {fmt_fr(fr_min)}（{tag} {flr_s}）")
+            flr_s = fmt_cap(-max(abs(eff_flr), abs(fr_min)))
+            if is_fb and abs(fr_min) < FALLBACK_EXTREME_CAP_PCT:
+                tag = "参考值下限"
+            else:
+                tag = "下限"
+            parts.append(f"段内资金费触及下限附近 {fmt_fr(fr_min)}（{tag} {flr_s}）")
     if (
         clamped_bound is None
         and fr_max is not None
         and fr_max >= max(CAP_PIN_MIN_ABS_PCT, 0.9 * eff_cap)
     ):
-        cap_s = fmt_cap(max(abs(eff_cap), abs(fr_max)))
-        if is_fb and abs(fr_max) < FALLBACK_EXTREME_CAP_PCT:
-            tag = "参考值上限"
+        if not is_fb and abs(fr_max) > abs(eff_cap) + 1e-4:
+            cap_s = fmt_cap(eff_cap)
+            parts.append(f"段内预测资金费最高 {fmt_fr(fr_max)}（结算上限 +{cap_s}）")
         else:
-            tag = "上限"
-        parts.append(f"段内资金费触及上限附近 {fmt_fr(fr_max)}（{tag} +{cap_s}）")
+            cap_s = fmt_cap(max(abs(eff_cap), abs(fr_max)))
+            if is_fb and abs(fr_max) < FALLBACK_EXTREME_CAP_PCT:
+                tag = "参考值上限"
+            else:
+                tag = "上限"
+            parts.append(f"段内资金费触及上限附近 {fmt_fr(fr_max)}（{tag} +{cap_s}）")
     ih0, ih1 = o.get("ih0"), o.get("ih1")
     if ih0 is not None and ih1 is not None and ih0 != ih1:
         parts.append(
@@ -2957,18 +3074,27 @@ def generate_program_report(
     ]
     if pinned:
         ext_pin = max(pinned, key=lambda r: abs(float(r["funding_pct"])))
-        ext_abs = abs(float(ext_pin["funding_pct"]))
-        shown_cap = max(abs(eff_cap), ext_abs)
-        cap_s = fmt_cap(shown_cap)
-        if wide_is_fallback and ext_abs < FALLBACK_EXTREME_CAP_PCT:
-            cap_lbl = f"参考值 ±{cap_s}"
+        ext_val = float(ext_pin["funding_pct"])
+        ext_abs = abs(ext_val)
+        first_bj = fmt_bj(pinned[0]["time"])
+        if not wide_is_fallback and ext_abs > abs(eff_cap) + 1e-4:
+            cap_s = fmt_cap(abs(eff_cap))
+            dir_s = "最低" if ext_val < 0 else "最高"
+            struct_events.append(
+                f"资金费有 {len(pinned)} 根 5m 贴近极端上下限（结算上下限 ±{cap_s}，"
+                f"首次 {first_bj}，预测资金费{dir_s} {fmt_fr(ext_val)}）"
+            )
         else:
-            cap_lbl = f"±{cap_s}"
-        struct_events.append(
-            f"资金费有 {len(pinned)} 根 5m 贴近极端上下限（{cap_lbl}，"
-            f"首次 {fmt_bj(pinned[0]['time'])}，"
-            f"最极端 {fmt_fr(ext_pin['funding_pct'])}）"
-        )
+            shown_cap = max(abs(eff_cap), ext_abs)
+            cap_s = fmt_cap(shown_cap)
+            if wide_is_fallback and ext_abs < FALLBACK_EXTREME_CAP_PCT:
+                cap_lbl = f"参考值 ±{cap_s}"
+            else:
+                cap_lbl = f"±{cap_s}"
+            struct_events.append(
+                f"资金费有 {len(pinned)} 根 5m 贴近极端上下限（{cap_lbl}，"
+                f"首次 {first_bj}，最极端 {fmt_fr(ext_val)}）"
+            )
     if narrow_cap_clamp and narrow_since is not None:
         cap_s = fmt_cap(abs(cap_pct))
         if narrow_transition_observed:
@@ -2976,6 +3102,8 @@ def generate_program_report(
         else:
             ev = f"当前合约资金费上下限被收窄至 ±{cap_s}"
         struct_events.append(ev)
+    if seg_info.get("cap_relaxed"):
+        struct_events.append("本周期波动极大，分段上限放宽")
 
     # 4) Overview (start -> peak, peak -> end)
     peak_row = cy_rows[peak_idx]

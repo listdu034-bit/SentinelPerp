@@ -876,8 +876,210 @@ def test_wide_cap_uses_observed_extreme_and_fallback_says_cankaozhi():
         floor_pct=-2.0,
     )
     assert ft_intra is not None
-    assert "（下限 -3.3974%）" in ft_intra
-    assert "（下限 -2.00%）" not in ft_intra and "1.80%" not in ft_intra
+    assert "段内预测资金费最低 -3.3974%（结算下限 -2.00%）" in ft_intra
+    assert "1.80%" not in ft_intra
+
+
+def test_settled_cap_2pct_preserved_over_5m_predicted_3_3974():
+    """Fix round 5 #2: settled -2.00% cap beats 5m predicted -3.3974% spike."""
+    settlements = [
+        {"time": datetime(2026, 12, 22, 4, 0, tzinfo=UTC), "funding_rate": -0.0199177},
+        {"time": datetime(2026, 12, 22, 8, 0, tzinfo=UTC), "funding_rate": -0.0200000},
+        {"time": datetime(2026, 12, 22, 12, 0, tzinfo=UTC), "funding_rate": -0.0000500},
+    ]
+    start = datetime(2026, 12, 22, 2, 0, tzinfo=UTC)
+    bars: list[dict] = []
+    for i in range(-12, 0):
+        bars.append(_bar(start + i * M5, o=1.0, c=1.0, vol=100_000.0, fr=-0.001))
+    px = 1.0
+    # 02:00 -> 06:00 UTC rise (48 bars): hits -3.3974% 5m predicted spike mid-leg
+    for i in range(48):
+        nxt = 1.0 + (i + 1) * (0.60 / 48.0)
+        fr_v = -0.033974 if i == 12 else -0.005
+        bars.append(_bar(start + i * M5, o=px, c=nxt, vol=500_000.0, fr=fr_v, fr_iv=1))
+        px = nxt
+    # 06:00 -> 10:00 UTC fall (48 bars): ends sitting right on settled -2.0000% floor
+    for j in range(48):
+        nxt = max(1.05, 1.60 - (j + 1) * (0.55 / 48.0))
+        fr_v = -0.015 if j < 30 else -0.0200000
+        bars.append(
+            _bar(start + (48 + j) * M5, o=px, c=nxt, vol=500_000.0, fr=fr_v, fr_iv=1)
+        )
+        px = nxt
+
+    eff_cap, eff_flr, is_narrow, is_fb = cpr.resolve_wide_cap_floor(
+        cap_pct=0.005,
+        floor_pct=-0.005,
+        funding_settlements=settlements,
+        rows_5m=bars,
+    )
+    assert eff_cap == pytest.approx(2.0)
+    assert eff_flr == pytest.approx(-2.0)
+    assert is_narrow is True and is_fb is False
+
+    cycle = {
+        "id": 516,
+        "symbol": "INIT-USDT-SWAP",
+        "direction": "up",
+        "status": "complete",
+        "start_at": start,
+        "end_at": start + 84 * M5,
+        "rise_pct": 60.0,
+        "fall_pct": 34.4,
+        "hours_up": 4.0,
+        "hours_down": 4.0,
+    }
+    meta = {
+        "symbol": "INIT-USDT-SWAP",
+        "funding_cap": 0.00005,
+        "funding_floor": -0.00005,
+        "funding_interval_hours": 4,
+    }
+    res = cpr.generate_program_report(
+        cycle, bars, symbol_meta=meta, funding_settlements=settlements
+    )
+    md = res["report_md"]
+    assert "结算上下限 ±2.00%" in md
+    assert "预测资金费最低 -3.3974%" in md
+    assert "±3.3974%" not in md
+    assert "资金费被交易所上下限压住（-2.00%）" in md
+
+
+def test_leg_cap_pruning_keeps_major_swings_relaxes_to_10_and_splits_resolv_l10():
+    """Fix round 5 #1 & #3: prune tiny legs first, relax cap to 10, keep RESOLV L10."""
+    # Part A: INIT-like fall with tiny 1.5h/1.1h flat splits + 9 major swings + OI split
+    t0 = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+    bars: list[dict] = []
+    px = 1.0
+    oi = 80_000_000.0
+    idx = 0
+
+    def _append_seg(
+        n_bars: int,
+        p_end: float,
+        oi_end: float,
+        *,
+        delta_per_bar: float = 0.0,
+        fr_start: float = -0.001,
+        fr_end: float = -0.001,
+    ) -> None:
+        nonlocal px, oi, idx
+        p_start, oi_start = px, oi
+        for k in range(n_bars):
+            frac = (k + 1) / float(n_bars)
+            nxt = p_start + (p_end - p_start) * frac
+            oi_v = oi_start + (oi_end - oi_start) * frac
+            fr_v = fr_start + (fr_end - fr_start) * frac
+            bars.append(
+                _bar(
+                    t0 + idx * M5,
+                    o=px,
+                    c=nxt,
+                    vol=500_000.0,
+                    delta=delta_per_bar,
+                    oi=oi_v,
+                    fr=fr_v,
+                )
+            )
+            px, oi = nxt, oi_v
+            idx += 1
+
+    _append_seg(24, 2.00, 100_000_000.0, delta_per_bar=20_000.0)  # peak=2.00
+    _append_seg(24, 1.18, 70_000_000.0)  # 1: -41% crash
+    _append_seg(24, 1.55, 72_000_000.0, fr_start=-0.012, fr_end=-0.012)  # 2: +31%
+    # Tiny 1.5h -2.5% + 1.1h +3.3% flat funding-cross noise (must be pruned!)
+    _append_seg(18, 1.51, 73_000_000.0, fr_start=-0.012, fr_end=-0.0007)
+    _append_seg(13, 1.56, 72_500_000.0, fr_start=-0.0007, fr_end=0.00005)
+    # 3: +23% 10h rally (positive delta + OI up -> must NOT be labeled 抄底!)
+    _append_seg(120, 1.92, 92_000_000.0, delta_per_bar=30_000.0)
+    _append_seg(24, 1.48, 86_000_000.0, delta_per_bar=-25_000.0)  # 4: -23% 2h dump
+    _append_seg(24, 0.89, 70_000_000.0, delta_per_bar=-30_000.0)  # 5: -40% crash
+    _append_seg(24, 1.39, 85_000_000.0, delta_per_bar=30_000.0)  # 6: +56% squeeze
+    # 7 & 8: 6h OI unwind (-20% OI) vs 3h +40% OI short-attack crash (-55% price)
+    _append_seg(72, 1.32, 68_000_000.0, delta_per_bar=5_000.0)
+    _append_seg(36, 0.60, 96_000_000.0, delta_per_bar=-40_000.0)
+    _append_seg(18, 1.08, 82_000_000.0, delta_per_bar=35_000.0)  # 9: +80% squeeze
+    _append_seg(18, 0.62, 90_000_000.0, delta_per_bar=-20_000.0)  # 10: -43% dump
+
+    cycle = {
+        "id": 516,
+        "symbol": "INIT-USDT-SWAP",
+        "direction": "up",
+        "status": "complete",
+        "start_at": t0,
+        "end_at": t0 + (idx - 12) * M5,
+        "rise_pct": 100.0,
+        "fall_pct": 70.0,
+        "hours_up": 2.0,
+        "hours_down": 34.0,
+    }
+    res = cpr.generate_program_report(cycle, bars)
+    md = res["report_md"]
+    assert md.count("本周期波动极大，分段上限放宽") == 1
+    fall_legs = [lg for lg in res["legs"] if lg["t0"] >= t0 + 24 * M5]
+    assert 9 <= len(fall_legs) <= cpr.RELAXED_MAX_FALL_LEGS
+
+    # +23% rally stays a separate positive leg (NOT merged with 2h dump as 抄底)
+    rally_legs = [lg for lg in fall_legs if lg["p1"] >= 1.88 and lg["pct"] > 15.0]
+    assert rally_legs
+    assert "逆势开多抄底" not in " ".join(rally_legs[0]["B"] + rally_legs[0]["N"])
+    # -40% crash & +56% squeeze stay separate
+    assert any(lg["pct"] <= -30.0 and lg["p1"] <= 0.95 for lg in fall_legs)
+    assert any(lg["pct"] >= 40.0 and lg["p1"] >= 1.35 for lg in fall_legs)
+    # 3h +40% OI short-attack crash stays separate from 6h OI unwind
+    assert any(lg["pct"] <= -45.0 and (lg["doi"] or 0.0) >= 25.0 for lg in fall_legs)
+
+    # Part B: RESOLV L10 (+18.6% rally then 20-min -19.2% crash) stays split
+    t1 = datetime(2026, 12, 21, 0, 0, tzinfo=UTC)
+    bars_r: list[dict] = []
+    px_r = 1.0
+    oi_r = 300_000_000.0
+    idx_r = 0
+
+    def _add_r(n_bars: int, p_end: float, oi_end: float, d_bar: float = 0.0) -> None:
+        nonlocal px_r, oi_r, idx_r
+        p0, o0 = px_r, oi_r
+        for k in range(n_bars):
+            frac = (k + 1) / float(n_bars)
+            nxt = p0 + (p_end - p0) * frac
+            ov = o0 + (oi_end - o0) * frac
+            bars_r.append(
+                _bar(t1 + idx_r * M5, o=px_r, c=nxt, vol=400_000.0, delta=d_bar, oi=ov)
+            )
+            px_r, oi_r = nxt, ov
+            idx_r += 1
+
+    _add_r(24, 1.40, 440_000_000.0, 20_000.0)  # peak=1.40
+    _add_r(24, 1.11, 370_000_000.0, -10_000.0)  # L7: -20.7%
+    _add_r(96, 0.95, 330_000_000.0, -15_000.0)  # L8: -14.4%, OI unwind
+    _add_r(96, 0.80, 380_000_000.0, -15_000.0)  # L9: -15.8%, OI buildup
+    _add_r(12, 0.773, 378_000_000.0, -2_000.0)  # tiny pre-dip (-3.4%)
+    _add_r(24, 0.917, 420_000_000.0, 30_000.0)  # L10a: +18.6% rally
+    _add_r(4, 0.741, 415_000_000.0, -25_000.0)  # L10b: 20m -19.2% crash
+    _add_r(36, 0.806, 358_000_000.0, 10_000.0)  # L11: +8.8%, OI -14%
+    _add_r(120, 0.833, 405_000_000.0, -5_000.0)  # L12: flat +13% OI
+    _add_r(120, 0.808, 330_000_000.0, 5_000.0)  # L13: flat -18% OI
+    _add_r(120, 0.766, 375_000_000.0, -10_000.0)  # L14: flat +14% OI
+
+    cy_r = {
+        "id": 525,
+        "symbol": "RESOLV-USDT-SWAP",
+        "direction": "up",
+        "status": "complete",
+        "start_at": t1,
+        "end_at": t1 + (idx_r - 12) * M5,
+        "rise_pct": 40.0,
+        "fall_pct": 47.0,
+        "hours_up": 2.0,
+        "hours_down": 54.0,
+    }
+    res_r = cpr.generate_program_report(cy_r, bars_r)
+    f_r = [lg for lg in res_r["legs"] if lg["t0"] >= t1 + 24 * M5]
+    # The +18.6% rally peak (0.917) and 20m -19.2% crash (0.741) remain separate legs
+    assert any(lg["p1"] >= 0.90 and lg["pct"] >= 12.0 for lg in f_r)
+    assert any(
+        lg["p0"] >= 0.90 and lg["p1"] <= 0.76 and lg["pct"] <= -15.0 for lg in f_r
+    )
 
 
 def test_narrow_cap_mid_interval_5m_switch_init_l15():
@@ -986,9 +1188,10 @@ def test_fall_threshold_capped_15pct_and_wide_range_never_hengpan():
     seg = cpr.segment_cycle_5m(cy, rise_frac=1.0, fall_frac=0.85)
     assert seg["th_rise"] <= 0.12
     assert seg["th_fall"] <= 0.15
+    assert seg["cap_relaxed"] is True
     piv = seg["pivots"]
     peak_pos = piv.index(seg["peak_idx"])
-    assert (len(piv) - 1 - peak_pos) <= cpr.MAX_FALL_LEGS
+    assert (len(piv) - 1 - peak_pos) <= cpr.RELAXED_MAX_FALL_LEGS
 
     # Wide intra-leg range (>15% or >2*th) must NEVER be labeled 横盘
     lbl_init_l12 = cpr._name_leg(
