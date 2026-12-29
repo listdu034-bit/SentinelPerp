@@ -3892,7 +3892,10 @@ async def test_program_mode_archive_restore_cap_claims_feedback_bounds_and_api(r
             {
                 "cycle_id": c1["id"],
                 "task_type": PROGRAM_AI_TASK_TYPE,
-                "error": "rate_limit_exceeded",
+                "error": (
+                    "claude_error(rc=1): You've hit your 5-hour limit "
+                    "· resets 12pm (UTC)"
+                ),
                 "response": None,
             }
         ],
