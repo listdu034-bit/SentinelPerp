@@ -462,7 +462,9 @@ def fmt_fr(v: float | None) -> str:
 def fmt_cap(v: float | None) -> str:
     if v is None or not math.isfinite(v):
         return "—"
-    return f"{v:.2f}%" if abs(v) >= 0.1 else f"{v:.4f}%"
+    if abs(v) < 0.1 or round(abs(v), 2) + 1e-6 < abs(v):
+        return f"{v:.4f}%"
+    return f"{v:.2f}%"
 
 
 def fmt_ratio(v: float | None) -> str:
@@ -1347,6 +1349,46 @@ def _effective_cap_floor(
     return raw_cap, raw_flr, False
 
 
+def resolve_wide_cap_floor(
+    *,
+    cap_pct: float | None,
+    floor_pct: float | None,
+    funding_settlements: Sequence[Mapping[str, Any]] = (),
+    rows_5m: Sequence[Mapping[str, Any]] = (),
+) -> tuple[float, float, bool, bool]:
+    """Resolve wide-period ``(eff_cap, eff_flr, is_narrow_meta, is_fallback)``.
+
+    When ``bn_symbols`` currently has a narrowed cap (``<= CAP_PIN_MIN_ABS_PCT``),
+    use the actual extreme observed across ``public.bn_funding`` settlements and
+    5m predicted funding in the report window whenever
+    ``|observed| >= FALLBACK_EXTREME_CAP_PCT``; only fall back to
+    ``FALLBACK_EXTREME_CAP_PCT`` (with ``is_fallback=True``) otherwise.
+    """
+    raw_cap = abs(cap_pct) if cap_pct is not None and cap_pct > 0 else 2.0
+    raw_flr = -abs(floor_pct) if floor_pct is not None and floor_pct < 0 else -raw_cap
+    narrow_clamp = raw_cap <= CAP_PIN_MIN_ABS_PCT
+    if not narrow_clamp:
+        return raw_cap, raw_flr, False, False
+
+    obs_max = 0.0
+    for s in funding_settlements:
+        r = _finite(s.get("funding_rate"))
+        if r is not None:
+            obs_max = max(obs_max, abs(r) * 100.0)
+    for row in rows_5m:
+        fp = _finite(row.get("funding_pct"))
+        if fp is None:
+            fr = _finite(row.get("funding_rate"))
+            if fr is not None:
+                fp = fr * 100.0
+        if fp is not None:
+            obs_max = max(obs_max, abs(fp))
+
+    if obs_max >= FALLBACK_EXTREME_CAP_PCT:
+        return obs_max, -obs_max, True, False
+    return FALLBACK_EXTREME_CAP_PCT, -FALLBACK_EXTREME_CAP_PCT, True, True
+
+
 def resolve_narrow_cap_since(
     funding_settlements: Sequence[Mapping[str, Any]],
     *,
@@ -1405,22 +1447,36 @@ def _detect_end_cap_clamp(
     cap_pct: float | None,
     floor_pct: float | None,
     narrow_since: datetime | None = None,
-) -> float | None:
-    """Return clamped cap/floor % if leg-end funding sits on exchange cap/floor."""
+    wide_cap_pct: float | None = None,
+    wide_floor_pct: float | None = None,
+    wide_is_fallback: bool | None = None,
+) -> tuple[float | None, bool]:
+    """Return ``(bound_pct, is_fallback)`` if leg-end funding sits on cap/floor."""
     f1 = o.get("fr1")
     if f1 is None:
-        return None
+        return None, False
     f0 = o.get("fr0")
     ih0, ih1 = o.get("ih0"), o.get("ih1")
     bavg = o.get("bavg")
     prem1 = o.get("prem1")
     eff_cap, eff_flr, narrow_clamp = _effective_cap_floor(cap_pct, floor_pct)
+    is_fb = narrow_clamp if wide_is_fallback is None else wide_is_fallback
+    if wide_cap_pct is not None:
+        eff_cap = abs(wide_cap_pct)
+    if wide_floor_pct is not None:
+        eff_flr = -abs(wide_floor_pct)
 
     # Case A: wide cap/floor (or historical ±2% extreme when current cap was narrowed)
     if f1 <= min(-CAP_PIN_MIN_ABS_PCT, 0.9 * eff_flr):
-        return eff_flr
+        obs_mag = max(abs(f1), abs(f0) if f0 is not None else 0.0)
+        bound_mag = max(abs(eff_flr), obs_mag)
+        fb_out = is_fb and obs_mag < FALLBACK_EXTREME_CAP_PCT
+        return -bound_mag, fb_out
     if f1 >= max(CAP_PIN_MIN_ABS_PCT, 0.9 * eff_cap):
-        return eff_cap
+        obs_mag = max(abs(f1), abs(f0) if f0 is not None else 0.0)
+        bound_mag = max(abs(eff_cap), obs_mag)
+        fb_out = is_fb and obs_mag < FALLBACK_EXTREME_CAP_PCT
+        return bound_mag, fb_out
 
     # Case B: narrowed exchange cap/floor clamp — effective ONLY on [narrow_since, inf)
     leg_end = o.get("t1")
@@ -1443,10 +1499,10 @@ def _detect_end_cap_clamp(
         )
         # Negative -0.0050% is NEVER neutral (+0.0050%), valid ONLY >= narrow_since
         if abs(f1 - raw_flr) <= 0.0005 and (f1 < 0 or stressed):
-            return raw_flr
+            return raw_flr, False
         if abs(f1 - raw_cap) <= 0.0005 and stressed:
-            return raw_cap
-    return None
+            return raw_cap, False
+    return None, False
 
 
 def describe_funding(
@@ -1455,6 +1511,9 @@ def describe_funding(
     cap_pct: float | None,
     floor_pct: float | None,
     narrow_since: datetime | None = None,
+    wide_cap_pct: float | None = None,
+    wide_floor_pct: float | None = None,
+    wide_is_fallback: bool | None = None,
 ) -> str | None:
     """Describe funding sign/direction, cap clamps, and intra-leg extremes."""
     f0, f1, ih = o.get("fr0"), o.get("fr1"), o.get("ih1")
@@ -1464,8 +1523,14 @@ def describe_funding(
     fr_max_t = o.get("fr_max_t")
     parts: list[str] = []
 
-    clamped_bound = _detect_end_cap_clamp(
-        o, cap_pct=cap_pct, floor_pct=floor_pct, narrow_since=narrow_since
+    clamped_bound, clamped_is_fb = _detect_end_cap_clamp(
+        o,
+        cap_pct=cap_pct,
+        floor_pct=floor_pct,
+        narrow_since=narrow_since,
+        wide_cap_pct=wide_cap_pct,
+        wide_floor_pct=wide_floor_pct,
+        wide_is_fallback=wide_is_fallback,
     )
     ep_lo = min(f0, f1) if f0 is not None and f1 is not None else None
     ep_hi = max(f0, f1) if f0 is not None and f1 is not None else None
@@ -1477,9 +1542,11 @@ def describe_funding(
     )
 
     if clamped_bound is not None and f0 is not None and f1 is not None:
+        cap_s = fmt_cap(clamped_bound)
+        bound_lbl = f"参考值 {cap_s}" if clamped_is_fb else cap_s
         parts.append(
             f"资金费 {fmt_fr(f0)}→{fmt_fr(f1)}，"
-            f"资金费被交易所上下限压住（{fmt_cap(clamped_bound)}），"
+            f"资金费被交易所上下限压住（{bound_lbl}），"
             "不能据此判断拥挤变化"
         )
     elif f0 is not None and f1 is not None:
@@ -1533,23 +1600,34 @@ def describe_funding(
         t_s = f"（{fmt_bj(fr_max_t)}）" if fr_max_t is not None else ""
         parts.append(f"段内资金费最高触及 {fmt_fr(fr_max)}{t_s}")
 
-    eff_cap, eff_flr, _ = _effective_cap_floor(cap_pct, floor_pct)
+    eff_cap, eff_flr, narrow_clamp = _effective_cap_floor(cap_pct, floor_pct)
+    is_fb = narrow_clamp if wide_is_fallback is None else wide_is_fallback
+    if wide_cap_pct is not None:
+        eff_cap = abs(wide_cap_pct)
+    if wide_floor_pct is not None:
+        eff_flr = -abs(wide_floor_pct)
     if (
         clamped_bound is None
         and fr_min is not None
         and fr_min <= min(-CAP_PIN_MIN_ABS_PCT, 0.9 * eff_flr)
     ):
-        parts.append(
-            f"段内资金费触及下限附近 {fmt_fr(fr_min)}（参考下限 {fmt_cap(eff_flr)}）"
-        )
+        flr_s = fmt_cap(-max(abs(eff_flr), abs(fr_min)))
+        if is_fb and abs(fr_min) < FALLBACK_EXTREME_CAP_PCT:
+            tag = "参考值下限"
+        else:
+            tag = "下限"
+        parts.append(f"段内资金费触及下限附近 {fmt_fr(fr_min)}（{tag} {flr_s}）")
     if (
         clamped_bound is None
         and fr_max is not None
         and fr_max >= max(CAP_PIN_MIN_ABS_PCT, 0.9 * eff_cap)
     ):
-        parts.append(
-            f"段内资金费触及上限附近 {fmt_fr(fr_max)}（参考上限 +{fmt_cap(eff_cap)}）"
-        )
+        cap_s = fmt_cap(max(abs(eff_cap), abs(fr_max)))
+        if is_fb and abs(fr_max) < FALLBACK_EXTREME_CAP_PCT:
+            tag = "参考值上限"
+        else:
+            tag = "上限"
+        parts.append(f"段内资金费触及上限附近 {fmt_fr(fr_max)}（{tag} +{cap_s}）")
     ih0, ih1 = o.get("ih0"), o.get("ih1")
     if ih0 is not None and ih1 is not None and ih0 != ih1:
         parts.append(
@@ -1571,6 +1649,9 @@ def judge_leg(
     cap_pct: float | None = 2.0,
     floor_pct: float | None = -2.0,
     narrow_since: datetime | None = None,
+    wide_cap_pct: float | None = None,
+    wide_floor_pct: float | None = None,
+    wide_is_fallback: bool | None = None,
     book_baseline: tuple[float | None, float | None, int] = (None, None, 0),
     emit_volume_callout: bool = True,
 ) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
@@ -1899,7 +1980,13 @@ def judge_leg(
 
     # 7) Funding (sign vs direction, interval switch, guarded cap/floor pin)
     ft = describe_funding(
-        o, cap_pct=cap_pct, floor_pct=floor_pct, narrow_since=narrow_since
+        o,
+        cap_pct=cap_pct,
+        floor_pct=floor_pct,
+        narrow_since=narrow_since,
+        wide_cap_pct=wide_cap_pct,
+        wide_floor_pct=wide_floor_pct,
+        wide_is_fallback=wide_is_fallback,
     )
     if ft:
         notes.append(ft)
@@ -2150,6 +2237,9 @@ def compute_top_check(
     cap_pct: float | None,
     floor_pct: float | None,
     narrow_since: datetime | None = None,
+    wide_cap_pct: float | None = None,
+    wide_floor_pct: float | None = None,
+    wide_is_fallback: bool | None = None,
 ) -> dict[str, Any]:
     """Compute exact peak-anchored 2h volume ratio & separate ±3h evaluations."""
     peak_row = cy_rows[peak_idx]
@@ -2212,6 +2302,9 @@ def compute_top_check(
             cap_pct=cap_pct,
             floor_pct=floor_pct,
             narrow_since=narrow_since,
+            wide_cap_pct=wide_cap_pct,
+            wide_floor_pct=wide_floor_pct,
+            wide_is_fallback=wide_is_fallback,
             book_baseline=bb,
             emit_volume_callout=False,
         )
@@ -2611,7 +2704,12 @@ def generate_program_report(
     floor_raw = _finite(meta.get("funding_floor"))
     cap_pct = cap_raw * 100.0 if cap_raw is not None else 2.0
     floor_pct = floor_raw * 100.0 if floor_raw is not None else -cap_pct
-    eff_cap, eff_flr, narrow_cap_clamp = _effective_cap_floor(cap_pct, floor_pct)
+    eff_cap, eff_flr, narrow_cap_clamp, wide_is_fallback = resolve_wide_cap_floor(
+        cap_pct=cap_pct,
+        floor_pct=floor_pct,
+        funding_settlements=funding_settlements,
+        rows_5m=rows,
+    )
     narrow_since, narrow_transition_observed = resolve_narrow_cap_since(
         funding_settlements, cap_pct=cap_pct, floor_pct=floor_pct
     )
@@ -2667,6 +2765,9 @@ def generate_program_report(
             cap_pct=cap_pct,
             floor_pct=floor_pct,
             narrow_since=narrow_since,
+            wide_cap_pct=eff_cap,
+            wide_floor_pct=eff_flr,
+            wide_is_fallback=wide_is_fallback,
             book_baseline=bb,
             emit_volume_callout=True,
         )
@@ -2752,8 +2853,15 @@ def generate_program_report(
     ]
     if pinned:
         ext_pin = max(pinned, key=lambda r: abs(float(r["funding_pct"])))
+        ext_abs = abs(float(ext_pin["funding_pct"]))
+        shown_cap = max(abs(eff_cap), ext_abs)
+        cap_s = fmt_cap(shown_cap)
+        if wide_is_fallback and ext_abs < FALLBACK_EXTREME_CAP_PCT:
+            cap_lbl = f"参考值 ±{cap_s}"
+        else:
+            cap_lbl = f"±{cap_s}"
         struct_events.append(
-            f"资金费有 {len(pinned)} 根 5m 贴近极端上下限（参考 ±{fmt_cap(eff_cap)}，"
+            f"资金费有 {len(pinned)} 根 5m 贴近极端上下限（{cap_lbl}，"
             f"首次 {fmt_bj(pinned[0]['time'])}，"
             f"最极端 {fmt_fr(ext_pin['funding_pct'])}）"
         )
@@ -2822,6 +2930,9 @@ def generate_program_report(
             cap_pct=cap_pct,
             floor_pct=floor_pct,
             narrow_since=narrow_since,
+            wide_cap_pct=eff_cap,
+            wide_floor_pct=eff_flr,
+            wide_is_fallback=wide_is_fallback,
             book_baseline=bb_pre,
             emit_volume_callout=True,
         )
@@ -2843,6 +2954,9 @@ def generate_program_report(
         cap_pct=cap_pct,
         floor_pct=floor_pct,
         narrow_since=narrow_since,
+        wide_cap_pct=eff_cap,
+        wide_floor_pct=eff_flr,
+        wide_is_fallback=wide_is_fallback,
     )
 
     # 8) Post-cycle (end -> latest)

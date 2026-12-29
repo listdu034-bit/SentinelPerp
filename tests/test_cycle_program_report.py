@@ -756,6 +756,130 @@ def test_narrow_cap_time_scoped_init_series():
     assert "被交易所上下限压住（-0.0050%）" in post_notes
 
 
+def test_wide_cap_uses_observed_extreme_and_fallback_says_cankaozhi():
+    """Fix round 3: observed wide extreme >= 1.8%, fallback says 参考值, cap >= fr."""
+    # 1) INIT-like: bn_funding settled at -2.00000% -> wide cap is ±2.00%, not ±1.80%
+    settlements_2pct = [
+        {"time": datetime(2026, 12, 22, 4, 0, tzinfo=UTC), "funding_rate": -0.0199177},
+        {"time": datetime(2026, 12, 22, 8, 0, tzinfo=UTC), "funding_rate": -0.0200000},
+        {"time": datetime(2026, 12, 22, 12, 0, tzinfo=UTC), "funding_rate": -0.0000500},
+    ]
+    eff_cap, eff_flr, is_narrow, is_fb = cpr.resolve_wide_cap_floor(
+        cap_pct=0.005, floor_pct=-0.005, funding_settlements=settlements_2pct
+    )
+    assert eff_cap == pytest.approx(2.0)
+    assert eff_flr == pytest.approx(-2.0)
+    assert is_narrow is True and is_fb is False
+
+    # Full report: pre-narrow leg ending at -2.0000% prints (-2.00%), never (-1.80%)
+    start = datetime(2026, 12, 22, 4, 0, tzinfo=UTC)
+    bars_2pct: list[dict] = []
+    for i in range(-12, 0):
+        bars_2pct.append(_bar(start + i * M5, o=1.0, c=1.0, vol=100_000.0, fr=-0.001))
+    px = 1.0
+    for i in range(48):  # 04:00 -> 08:00 UTC rise, ending at -2.0000% floor
+        nxt = 1.0 + (i + 1) * (0.60 / 48.0)
+        fr_v = -0.015 if i < 36 else -0.0200000
+        bars_2pct.append(
+            _bar(start + i * M5, o=px, c=nxt, vol=500_000.0, fr=fr_v, fr_iv=1)
+        )
+        px = nxt
+    for j in range(48):  # 08:00 -> 12:00 UTC fall
+        nxt = max(1.05, 1.60 - (j + 1) * (0.55 / 48.0))
+        bars_2pct.append(
+            _bar(start + (48 + j) * M5, o=px, c=nxt, vol=500_000.0, fr=-0.005, fr_iv=1)
+        )
+        px = nxt
+    cycle = {
+        "id": 516,
+        "symbol": "INIT-USDT-SWAP",
+        "direction": "up",
+        "status": "complete",
+        "start_at": start,
+        "end_at": start + 84 * M5,
+        "rise_pct": 60.0,
+        "fall_pct": 34.4,
+        "hours_up": 4.0,
+        "hours_down": 4.0,
+    }
+    meta_narrow = {
+        "symbol": "INIT-USDT-SWAP",
+        "funding_cap": 0.00005,
+        "funding_floor": -0.00005,
+        "funding_interval_hours": 4,
+    }
+    res_2pct = cpr.generate_program_report(
+        cycle, bars_2pct, symbol_meta=meta_narrow, funding_settlements=settlements_2pct
+    )
+    md_2pct = res_2pct["report_md"]
+    assert "资金费被交易所上下限压住（-2.00%）" in md_2pct
+    assert "贴近极端上下限（±2.00%，" in md_2pct
+    assert "1.80%" not in md_2pct
+
+    # 2) True fallback: nothing >= 1.80% observed (max 1.70%) -> explicitly say 参考值
+    settlements_fb = [
+        {"time": datetime(2026, 12, 22, 8, 0, tzinfo=UTC), "funding_rate": -0.0170},
+        {"time": datetime(2026, 12, 22, 12, 0, tzinfo=UTC), "funding_rate": -0.00005},
+    ]
+    eff_c2, eff_f2, is_n2, is_fb2 = cpr.resolve_wide_cap_floor(
+        cap_pct=0.005, floor_pct=-0.005, funding_settlements=settlements_fb
+    )
+    assert eff_c2 == pytest.approx(1.8)
+    assert eff_f2 == pytest.approx(-1.8)
+    assert is_n2 is True and is_fb2 is True
+
+    bars_fb = [
+        {**b, "funding_rate": -0.0170 if b["funding_rate"] <= -0.015 else -0.005}
+        for b in bars_2pct
+    ]
+    res_fb = cpr.generate_program_report(
+        cycle, bars_fb, symbol_meta=meta_narrow, funding_settlements=settlements_fb
+    )
+    md_fb = res_fb["report_md"]
+    assert "资金费被交易所上下限压住（参考值 -1.80%）" in md_fb
+    assert "贴近极端上下限（参考值 ±1.80%，" in md_fb
+
+    # 3) Same-line invariant: cap printed is never smaller in magnitude than funding
+    ft_2 = cpr.describe_funding(
+        {"fr0": -1.5, "fr1": -2.0, "fr_min": -2.0, "fr_max": -1.5, "ih0": 1, "ih1": 1},
+        cap_pct=0.005,
+        floor_pct=-0.005,
+    )
+    assert ft_2 is not None
+    assert "（-2.00%）" in ft_2 and "1.80%" not in ft_2 and "参考值" not in ft_2
+
+    ft_20049 = cpr.describe_funding(
+        {
+            "fr0": -1.5,
+            "fr1": -2.0049,
+            "fr_min": -2.0049,
+            "fr_max": -1.5,
+            "ih0": 1,
+            "ih1": 1,
+        },
+        cap_pct=0.005,
+        floor_pct=-0.005,
+    )
+    assert ft_20049 is not None
+    assert "（-2.0049%）" in ft_20049
+
+    ft_intra = cpr.describe_funding(
+        {
+            "fr0": -1.4652,
+            "fr1": -1.2340,
+            "fr_min": -3.3974,
+            "fr_max": -1.20,
+            "ih0": 4,
+            "ih1": 4,
+        },
+        cap_pct=2.0,
+        floor_pct=-2.0,
+    )
+    assert ft_intra is not None
+    assert "（下限 -3.3974%）" in ft_intra
+    assert "（下限 -2.00%）" not in ft_intra and "1.80%" not in ft_intra
+
+
 def test_flat_leg_labels_use_phase_hengpan():
     """Fix round 2: |leg move| < th/2 of phase -> 涨段横盘 / 跌段横盘."""
     th_r, th_f = 0.06, 0.05  # half thresholds: 3.0% rise, 2.5% fall
