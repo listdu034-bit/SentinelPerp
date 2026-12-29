@@ -1213,18 +1213,14 @@ def compute_leg_stats(
     hi_row = max(bars, key=lambda r: float(r["high"]))
     lo_row = min(bars, key=lambda r: float(r["low"]))
 
-    perp_rows = [
-        r for r in bars if r.get("perp_ok", r.get("volume_usd") is not None)
-    ]
+    perp_rows = [r for r in bars if r.get("perp_ok", r.get("volume_usd") is not None)]
     perp_ok_frac = len(perp_rows) / n if n > 0 else 0.0
     vol_vals = [
         float(r["volume_usd"]) for r in perp_rows if r["volume_usd"] is not None
     ]
     vol: float | None = sum(vol_vals) if vol_vals else None
     buy_vals = [
-        float(r["buy_volume_usd"])
-        for r in perp_rows
-        if r["buy_volume_usd"] is not None
+        float(r["buy_volume_usd"]) for r in perp_rows if r["buy_volume_usd"] is not None
     ]
     sell_vals = [
         float(r["sell_volume_usd"])
@@ -4480,8 +4476,7 @@ def code_lint(
                     }
                 )
             elif (
-                fl_tag == "long_liq_cascade"
-                and round(fall_lliq_pct, 2) < LIQ_SHOCK_PCT
+                fl_tag == "long_liq_cascade" and round(fall_lliq_pct, 2) < LIQ_SHOCK_PCT
             ):
                 faults.append(
                     {
