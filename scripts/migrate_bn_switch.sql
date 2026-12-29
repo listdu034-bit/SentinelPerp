@@ -300,6 +300,13 @@ BEGIN
             INCLUDING CONSTRAINTS INCLUDING INDEXES
         );
     END IF;
+    IF to_regclass('public.library_cycle_reports_v4_archive') IS NOT NULL THEN
+        CREATE TABLE IF NOT EXISTS bn.library_cycle_reports_v4_archive (
+            LIKE public.library_cycle_reports_v4_archive
+            INCLUDING DEFAULTS INCLUDING GENERATED INCLUDING IDENTITY
+            INCLUDING CONSTRAINTS INCLUDING INDEXES
+        );
+    END IF;
 END
 $bn_cycle_reports_tbl$;
 
@@ -517,6 +524,8 @@ BEGIN
             ('library_review_lessons', 'library_review_lessons_superseded_by_fkey',
                 'FOREIGN KEY (superseded_by) REFERENCES bn.library_review_lessons(id) ON DELETE SET NULL'),
             ('library_cycle_reports', 'library_cycle_reports_cycle_id_fkey',
+                'FOREIGN KEY (cycle_id) REFERENCES bn.library_cycles(id) ON DELETE CASCADE'),
+            ('library_cycle_reports_v4_archive', 'library_cycle_reports_v4_archive_cycle_id_fkey',
                 'FOREIGN KEY (cycle_id) REFERENCES bn.library_cycles(id) ON DELETE CASCADE'),
             ('cvd_backfill_progress', 'cvd_backfill_progress_day_fkey',
                 'FOREIGN KEY (day) REFERENCES bn.cvd_backfill_days(day) ON DELETE CASCADE')

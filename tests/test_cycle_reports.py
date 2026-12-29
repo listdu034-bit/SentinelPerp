@@ -3796,7 +3796,7 @@ async def test_program_mode_archive_restore_cap_claims_feedback_bounds_and_api(r
             hours_up, evaluated_at, copied_through, sources
         ) VALUES (
             $1, 'up', 'fast', 'open', $2, 1.0, $3, $4, 1.6, NULL, 0.6,
-            5.0, $4, $5, ARRAY['1m']::text[]
+            5.0, $4, $5, ARRAY['detector']::text[]
         ) RETURNING id
         """,
         s_open,
@@ -4279,7 +4279,7 @@ async def test_program_mode_archive_restore_cap_claims_feedback_bounds_and_api(r
         == "pending"
     )
 
-    # 12) Feedback (报告有问题) AI-only re-run + feedback_history + boundary invalidation
+    # 12) Feedback (报告有问题) AI-only re-run + history + boundary invalidation
     orig_c1_md = await conn.fetchval(
         "SELECT markdown FROM bn.library_cycle_reports WHERE cycle_id = $1", c1["id"]
     )
@@ -4346,4 +4346,3 @@ async def test_program_mode_archive_restore_cap_claims_feedback_bounds_and_api(r
         now=t_exp + timedelta(minutes=5),
     )
     assert [t["cycle_id"] for t in inv_tasks] == [c1["id"]]
-

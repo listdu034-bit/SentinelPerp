@@ -1921,9 +1921,6 @@ async def _apply_bounds_and_recompute(
         await conn.execute(
             "DELETE FROM library_cycle_analyses WHERE cycle_id = $1", updated["id"]
         )
-        await _invalidate_cycle_report_on_bounds_change(
-            conn, updated["id"], now=now, reopen=True
-        )
     else:
         fall_res = await compute_and_store_fall_label(
             conn, updated, force=True, venue=venue

@@ -2281,10 +2281,14 @@ async def _export_patch_tasks(
 
 def _resolve_writer_mode(writer_mode: str | None = None) -> str:
     mode = (
-        str(writer_mode)
-        if writer_mode is not None
-        else str(get_settings().report_writer_mode or "ai")
-    ).strip().lower()
+        (
+            str(writer_mode)
+            if writer_mode is not None
+            else str(get_settings().report_writer_mode or "ai")
+        )
+        .strip()
+        .lower()
+    )
     if mode not in ("ai", "program"):
         raise ValueError(f"unsupported writer_mode: {mode!r}")
     return mode
@@ -2323,9 +2327,11 @@ def _append_feedback_history(
     raw_hist = (
         audit_dict.get("feedback_history") if isinstance(audit_dict, Mapping) else None
     )
-    hist = [dict(h) for h in raw_hist if isinstance(h, Mapping)] if isinstance(
-        raw_hist, list
-    ) else []
+    hist = (
+        [dict(h) for h in raw_hist if isinstance(h, Mapping)]
+        if isinstance(raw_hist, list)
+        else []
+    )
     if isinstance(fb_entry, Mapping) and fb_entry.get("submitted_at"):
         entry = {
             "note": fb_entry.get("note"),
@@ -2538,17 +2544,13 @@ async def _export_program_report_tasks(
                 stage_rewrite_count = int(ps.get("rewrite_count") or 0)
                 stage_attempts = int(ps.get("attempts") or 0)
                 prior_faults = (
-                    list(ps.get("last_faults") or ())
-                    if stage_rewrite_count > 0
-                    else []
+                    list(ps.get("last_faults") or ()) if stage_rewrite_count > 0 else []
                 )
             elif reuse_live_for_feedback:
                 ai_input = dict(stored_pack["ai_input"])
                 report_md = str(row["report_markdown"])
                 lint_ctx = dict(stored_pack["lint_ctx"])
-                mode = str(
-                    row["report_mode"] or _program_mode_from_lint_ctx(lint_ctx)
-                )
+                mode = str(row["report_mode"] or _program_mode_from_lint_ctx(lint_ctx))
                 stage_rewrite_count = 0
                 stage_attempts = 0
                 prior_faults = []
@@ -3386,9 +3388,7 @@ async def _apply_program_report_response(
                 ps["stage"] = "failed"
                 ps["next_at"] = None
             else:
-                ps["stage"] = (
-                    "pending_rewrite" if p_rewrite_count > 0 else "pending"
-                )
+                ps["stage"] = "pending_rewrite" if p_rewrite_count > 0 else "pending"
                 ps["next_at"] = (now_utc + backoff).isoformat()
             existing_audit["program_stage"] = ps
 
@@ -3410,9 +3410,7 @@ async def _apply_program_report_response(
                     "error": err_msg,
                 },
             )
-        new_status = (
-            "failed" if next_attempts >= MAX_REPORT_ATTEMPTS else "pending"
-        )
+        new_status = "failed" if next_attempts >= MAX_REPORT_ATTEMPTS else "pending"
         existing_audit.pop("prior_status", None)
         await conn.execute(
             "UPDATE library_cycle_reports "
@@ -3544,9 +3542,7 @@ async def _apply_program_report_response(
         "verdict": "fail" if lint_faults else "pass",
         "faults": lint_faults,
         "summary": (
-            f"代码校验发现 {len(lint_faults)} 处问题"
-            if lint_faults
-            else "代码校验通过"
+            f"代码校验发现 {len(lint_faults)} 处问题" if lint_faults else "代码校验通过"
         ),
         "model": item_model,
         "ai_audit_flags": audit_flags,

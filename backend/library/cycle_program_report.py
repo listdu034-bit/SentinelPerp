@@ -221,9 +221,7 @@ def build_program_ai_prompt(
     sections = [
         "## 程序版 5 分钟周期报告（所有数字与时间戳的唯一事实来源）\n"
         + str(report_md or "").strip(),
-        "## 结构化摘要（含段内极值与交 AI 疑点）\n```json\n"
-        + compact_json
-        + "\n```",
+        "## 结构化摘要（含段内极值与交 AI 疑点）\n```json\n" + compact_json + "\n```",
     ]
     if user_feedback_note:
         wrapped = wrap_user_note(user_feedback_note)
@@ -263,9 +261,7 @@ def extract_lint_ctx(report: Mapping[str, Any]) -> dict[str, Any]:
 
     fall_ctx: dict[str, Any] | None = None
     if isinstance(fall_raw, Mapping):
-        fall_ctx = {
-            k: _finite(fall_raw.get(k)) for k in ("vol", "liq_ok", "lliq")
-        }
+        fall_ctx = {k: _finite(fall_raw.get(k)) for k in ("vol", "liq_ok", "lliq")}
 
     top_ctx: dict[str, Any] = {}
     if isinstance(top_raw, Mapping):
@@ -295,6 +291,7 @@ def extract_lint_ctx(report: Mapping[str, Any]) -> dict[str, Any]:
         "top_check": top_ctx,
         "legs": legs_ctx,
     }
+
 
 # ---------------- Read-only SQL queries ----------------
 
