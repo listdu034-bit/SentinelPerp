@@ -50,6 +50,8 @@ logger = logging.getLogger(__name__)
 def _statement_timeout_sql(seconds: int) -> str:
     bounded = max(1, int(seconds))
     return f"SET LOCAL statement_timeout = '{bounded}s'"
+
+
 BINANCE_QUOTES_KEY = "collector:binance:quotes"
 BINANCE_QUOTE_MAX_AGE = timedelta(minutes=15)
 BINANCE_DATA_SINCE = LIVE_MINUTE_START.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -130,14 +132,13 @@ LEFT JOIN LATERAL (
 """
 
 
-def signal_live_stats_lower_bound(
-    times: Sequence[datetime], now: datetime
-) -> datetime:
+def signal_live_stats_lower_bound(times: Sequence[datetime], now: datetime) -> datetime:
     """Constant lower bound for plan-time chunk exclusion: max(min(t), now - 7d)."""
     floor = now - SIGNAL_LOOKBACK
     if not times:
         return floor
     return max(min(times), floor)
+
 
 BOT_STATUS_SQL = (
     "SELECT jev_enabled, allow_long, allow_short, disarm_reason "
@@ -1132,9 +1133,7 @@ async def _store_desk_cache(
     redis, venue: Literal["okx", "binance"], result: DeskResponse
 ) -> None:
     payload = result.model_dump_json()
-    await redis.set(
-        venue_cache_key(DESK_CACHE_KEY, venue), payload, ex=DESK_CACHE_TTL
-    )
+    await redis.set(venue_cache_key(DESK_CACHE_KEY, venue), payload, ex=DESK_CACHE_TTL)
     await redis.set(
         venue_cache_key(DESK_STALE_CACHE_KEY, venue),
         payload,
@@ -1150,9 +1149,7 @@ async def warmup_desk_cache(
     """Build and cache the desk snapshot once in the background at startup."""
     settings = getattr(app.state, "settings", None)
     venue: Literal["okx", "binance"] = (
-        "binance"
-        if bool(getattr(settings, "is_binance_venue", False))
-        else "okx"
+        "binance" if bool(getattr(settings, "is_binance_venue", False)) else "okx"
     )
     database = getattr(app.state, "database", None)
     redis_client = getattr(app.state, "redis", None)

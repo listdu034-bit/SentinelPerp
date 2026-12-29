@@ -1715,6 +1715,6 @@ it('shows 数据延迟 notice and keeps desk panels populated when snapshot is s
   expect(screen.queryByText('交易台数据加载失败')).toBeNull();
   const markets = screen.getByLabelText('行情');
   expect(within(markets).getByText('EDEN')).toBeTruthy();
-  const signals = screen.getByLabelText('规则信号');
+  const signals = screen.getByLabelText('信号记录');
   expect(within(signals).getByText('R1 做多进场')).toBeTruthy();
 });

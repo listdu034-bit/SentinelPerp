@@ -12,6 +12,7 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
+from prometheus_client import REGISTRY
 
 from backend.api.auth import current_user
 from backend.api.dependencies import get_db, get_redis
@@ -149,6 +150,12 @@ def test_desk_http(monkeypatch):
         }
 
 
+def _clear_inprogress_metric() -> None:
+    collector = REGISTRY._names_to_collectors.get("http_requests_inprogress")
+    if collector is not None:
+        REGISTRY.unregister(collector)
+
+
 def test_desk_http_stale_fallback_and_503(monkeypatch):
     """Serve stale snapshot on timeout/statement-timeout; 503 only when none exists."""
 
@@ -156,13 +163,7 @@ def test_desk_http_stale_fallback_and_503(monkeypatch):
     async def _noop_lifespan(_app):
         yield
 
-    app = create_app(Settings(_env_file=None))
-    app.router.lifespan_context = _noop_lifespan
     cache = MemoryCache()
-    app.dependency_overrides[get_db] = lambda: None
-    app.dependency_overrides[get_redis] = lambda: cache
-    app.dependency_overrides[current_user] = lambda: {"username": "operator"}
-
     mode = {"behavior": "timeout"}
 
     async def fake_read_desk(db, redis, now, *, venue="okx"):
@@ -182,63 +183,74 @@ def test_desk_http_stale_fallback_and_503(monkeypatch):
 
     monkeypatch.setattr(desk, "read_desk", fake_read_desk)
 
-    with TestClient(app, raise_server_exceptions=False) as client:
-        # 1) Cold timeout with no stale snapshot -> 503
-        res_503 = client.get("/api/desk")
-        assert res_503.status_code == 503
+    try:
+        _clear_inprogress_metric()
+        app = create_app(Settings(_env_file=None))
+        app.router.lifespan_context = _noop_lifespan
+        app.dependency_overrides[get_db] = lambda: None
+        app.dependency_overrides[get_redis] = lambda: cache
+        app.dependency_overrides[current_user] = lambda: {"username": "operator"}
 
-        # 2) Successful read populates both fresh (10s) and stale (15m) keys
-        mode["behavior"] = "ok"
-        res_ok = client.get("/api/desk")
-        assert res_ok.status_code == 200
-        body_ok = res_ok.json()
-        assert body_ok["stale"] is False
-        assert body_ok["default_symbol"] == "BTC-USDT-SWAP"
-        assert cache.ttls[desk.DESK_CACHE_KEY] == desk.DESK_CACHE_TTL
-        assert cache.ttls[desk.DESK_STALE_CACHE_KEY] == desk.DESK_STALE_CACHE_TTL
+        with TestClient(app, raise_server_exceptions=False) as client:
+            # 1) Cold timeout with no stale snapshot -> 503
+            res_503 = client.get("/api/desk")
+            assert res_503.status_code == 503
 
-        # 3) Expire fresh key; TimeoutError -> 200 stale snapshot
-        cache.values.pop(desk.DESK_CACHE_KEY)
-        mode["behavior"] = "timeout"
-        res_stale = client.get("/api/desk")
-        assert res_stale.status_code == 200
-        body_stale = res_stale.json()
-        assert body_stale["stale"] is True
-        assert body_stale["default_symbol"] == "BTC-USDT-SWAP"
+            # 2) Successful read populates both fresh (10s) and stale (15m) keys
+            mode["behavior"] = "ok"
+            res_ok = client.get("/api/desk")
+            assert res_ok.status_code == 200
+            body_ok = res_ok.json()
+            assert body_ok["stale"] is False
+            assert body_ok["default_symbol"] == "BTC-USDT-SWAP"
+            assert cache.ttls[desk.DESK_CACHE_KEY] == desk.DESK_CACHE_TTL
+            assert cache.ttls[desk.DESK_STALE_CACHE_KEY] == desk.DESK_STALE_CACHE_TTL
 
-        # 4) Postgres statement_timeout (QueryCanceledError) -> 200 stale snapshot
-        mode["behavior"] = "canceled"
-        res_canceled = client.get("/api/desk")
-        assert res_canceled.status_code == 200
-        assert res_canceled.json()["stale"] is True
+            # 3) Expire fresh key; TimeoutError -> 200 stale snapshot
+            cache.values.pop(desk.DESK_CACHE_KEY)
+            mode["behavior"] = "timeout"
+            res_stale = client.get("/api/desk")
+            assert res_stale.status_code == 200
+            body_stale = res_stale.json()
+            assert body_stale["stale"] is True
+            assert body_stale["default_symbol"] == "BTC-USDT-SWAP"
 
-        # 5) Recovery restores stale=False
-        mode["behavior"] = "ok"
-        res_recovered = client.get("/api/desk")
-        assert res_recovered.status_code == 200
-        assert res_recovered.json()["stale"] is False
+            # 4) Postgres statement_timeout (QueryCanceledError) -> 200 stale snapshot
+            mode["behavior"] = "canceled"
+            res_canceled = client.get("/api/desk")
+            assert res_canceled.status_code == 200
+            assert res_canceled.json()["stale"] is True
 
-    # 6) Binance venue isolates stale snapshot under binance: prefix
-    app_bn = create_app(Settings(_env_file=None, venue="binance"))
-    app_bn.router.lifespan_context = _noop_lifespan
-    app_bn.dependency_overrides[get_db] = lambda: None
-    app_bn.dependency_overrides[get_redis] = lambda: cache
-    app_bn.dependency_overrides[current_user] = lambda: {"username": "operator"}
-    with TestClient(app_bn, raise_server_exceptions=False) as client_bn:
-        # OKX stale snapshot must not leak to binance
-        mode["behavior"] = "timeout"
-        assert client_bn.get("/api/desk").status_code == 503
-        mode["behavior"] = "ok"
-        assert client_bn.get("/api/desk").status_code == 200
-        bn_fresh = f"binance:{desk.DESK_CACHE_KEY}"
-        bn_stale = f"binance:{desk.DESK_STALE_CACHE_KEY}"
-        assert bn_fresh in cache.values and bn_stale in cache.values
-        cache.values.pop(bn_fresh)
-        mode["behavior"] = "timeout"
-        res_bn_stale = client_bn.get("/api/desk")
-        assert res_bn_stale.status_code == 200
-        assert res_bn_stale.json()["stale"] is True
-        assert res_bn_stale.json()["header"]["venue"] == "binance"
+            # 5) Recovery restores stale=False
+            mode["behavior"] = "ok"
+            res_recovered = client.get("/api/desk")
+            assert res_recovered.status_code == 200
+            assert res_recovered.json()["stale"] is False
+
+        # 6) Binance venue isolates stale snapshot under binance: prefix
+        _clear_inprogress_metric()
+        app_bn = create_app(Settings(_env_file=None, venue="binance"))
+        app_bn.router.lifespan_context = _noop_lifespan
+        app_bn.dependency_overrides[get_db] = lambda: None
+        app_bn.dependency_overrides[get_redis] = lambda: cache
+        app_bn.dependency_overrides[current_user] = lambda: {"username": "operator"}
+        with TestClient(app_bn, raise_server_exceptions=False) as client_bn:
+            # OKX stale snapshot must not leak to binance
+            mode["behavior"] = "timeout"
+            assert client_bn.get("/api/desk").status_code == 503
+            mode["behavior"] = "ok"
+            assert client_bn.get("/api/desk").status_code == 200
+            bn_fresh = f"binance:{desk.DESK_CACHE_KEY}"
+            bn_stale = f"binance:{desk.DESK_STALE_CACHE_KEY}"
+            assert bn_fresh in cache.values and bn_stale in cache.values
+            cache.values.pop(bn_fresh)
+            mode["behavior"] = "timeout"
+            res_bn_stale = client_bn.get("/api/desk")
+            assert res_bn_stale.status_code == 200
+            assert res_bn_stale.json()["stale"] is True
+            assert res_bn_stale.json()["header"]["venue"] == "binance"
+    finally:
+        _clear_inprogress_metric()
 
 
 async def test_warmup_desk_cache_and_lower_bound(monkeypatch):
@@ -284,8 +296,7 @@ async def test_warmup_desk_cache_and_lower_bound(monkeypatch):
     assert calls == [("binance", desk.DESK_WARMUP_TIMEOUT_SECONDS)]
     assert cache.ttls[f"binance:{desk.DESK_CACHE_KEY}"] == desk.DESK_CACHE_TTL
     assert (
-        cache.ttls[f"binance:{desk.DESK_STALE_CACHE_KEY}"]
-        == desk.DESK_STALE_CACHE_TTL
+        cache.ttls[f"binance:{desk.DESK_STALE_CACHE_KEY}"] == desk.DESK_STALE_CACHE_TTL
     )
 
     async def failing_read_desk(*args, **kwargs):
