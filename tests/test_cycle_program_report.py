@@ -1117,10 +1117,10 @@ def test_funding_intraleg_sign_flip_and_high_vol_absorption():
     assert "放量但价格未突破：买盘被挂单吸收" in txt_abs
     assert "主动买卖与持仓均无明显变化" not in txt_abs
 
-    # Negative-dr high-vol absorption
+    # Negative-dr high-vol absorption (slight-down flat leg failing to break lower)
     _, _, n_abs_dn, _, _ = cpr.judge_leg(
         _make_leg_stats(
-            pct=0.4,
+            pct=-0.4,
             doi=0.2,
             delta=-300_000.0,
             dr=-0.6,
