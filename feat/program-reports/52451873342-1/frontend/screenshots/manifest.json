@@ -1,0 +1,132 @@
+{
+  "manifest": [
+    {
+      "page": "login",
+      "width": 1440,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-1440.png"
+    },
+    {
+      "page": "login",
+      "width": 1440,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-1440.png"
+    },
+    {
+      "page": "desk",
+      "width": 1440,
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/desk-1440.png",
+      "starmapRenderer": "webgl"
+    },
+    {
+      "page": "desk",
+      "width": 1440,
+      "scenario": "health",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/desk-health-1440.png"
+    },
+    {
+      "page": "desk",
+      "width": 1440,
+      "scenario": "observation",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/desk-observation-1440.png"
+    },
+    {
+      "page": "market",
+      "width": 1440,
+      "actual": "/markets/BTC-USDT-SWAP",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-1440.png"
+    },
+    {
+      "page": "market",
+      "width": 1440,
+      "scenario": "reference",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-reference-1440.png"
+    },
+    {
+      "page": "login",
+      "width": 1024,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-1024.png"
+    },
+    {
+      "page": "login",
+      "width": 1024,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-1024.png"
+    },
+    {
+      "page": "desk",
+      "width": 1024,
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/desk-1024.png",
+      "starmapRenderer": "webgl"
+    },
+    {
+      "page": "market",
+      "width": 1024,
+      "actual": "/markets/BTC-USDT-SWAP",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-1024.png"
+    },
+    {
+      "page": "market",
+      "width": 1024,
+      "scenario": "reference",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-reference-1024.png"
+    },
+    {
+      "page": "login",
+      "width": 390,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-390.png"
+    },
+    {
+      "page": "login",
+      "width": 390,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-390.png"
+    },
+    {
+      "page": "desk",
+      "width": 390,
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/desk-390.png",
+      "starmapRenderer": "webgl"
+    },
+    {
+      "page": "desk",
+      "width": 390,
+      "scenario": "health",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/desk-health-390.png"
+    },
+    {
+      "page": "desk",
+      "width": 390,
+      "scenario": "observation",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/desk-observation-390.png"
+    },
+    {
+      "page": "market",
+      "width": 390,
+      "actual": "/markets/BTC-USDT-SWAP",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-390.png"
+    },
+    {
+      "page": "market",
+      "width": 390,
+      "scenario": "reference",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/market-reference-390.png"
+    }
+  ],
+  "failures": [
+    {
+      "width": 1440,
+      "stage": "directional-cycles-list",
+      "error": "page.waitForLoadState: Timeout 15000ms exceeded.\n    at paint (/home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:122:14)\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:880:17"
+    },
+    {
+      "width": 390,
+      "stage": "directional-cycles-list",
+      "error": "page.waitForLoadState: Timeout 15000ms exceeded.\n    at paint (/home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:122:14)\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:880:17"
+    }
+  ],
+  "unexpected": [],
+  "error": "Error: 2 screenshot width(s) failed; inspect failure-*.png/html/json\n[width=1440 stage=directional-cycles-list] page.waitForLoadState: Timeout 15000ms exceeded.\n    at paint (/home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:122:14)\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:880:17\n[width=390 stage=directional-cycles-list] page.waitForLoadState: Timeout 15000ms exceeded.\n    at paint (/home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:122:14)\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:880:17\n    at file:///home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1160:11"
+}
