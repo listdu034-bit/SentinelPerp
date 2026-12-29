@@ -2703,4 +2703,3 @@ def test_code_lint_handles_timestamps_directly_adjacent_to_cjk():
     ai_bad_num["synthesis"] = "12-17 21:10先起涨，成交99.9M。"
     faults_bad_num = cpr.code_lint(report_md, ai_bad_num)
     assert any(f["category"] == "number_mismatch" for f in faults_bad_num)
-

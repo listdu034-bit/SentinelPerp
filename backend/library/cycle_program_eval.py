@@ -882,8 +882,7 @@ def infer_program_tags(report: Mapping[str, Any]) -> dict[str, Any]:
             pre3_sliq_pct >= cpr.LIQ_SHOCK_PCT
             or (pre3 is not None and "short_squeeze" in (pre3.get("tags") or ()))
             or (
-                peak_leg is not None
-                and "short_squeeze" in (peak_leg.get("tags") or ())
+                peak_leg is not None and "short_squeeze" in (peak_leg.get("tags") or ())
             )
         ):
             top_candidates.append("short_capitulation")
@@ -1545,10 +1544,7 @@ def render_eval_summary_md(summary: Mapping[str, Any]) -> str:
     m1_badge = "PASS" if m1["gate_pass"] else "FAIL"
     m3_badge = "PASS" if m3["gate_pass"] else "FAIL"
     m3_pct = f"{m3['recall_pct']:.2f}%" if m3.get("recall_pct") is not None else "—"
-    add(
-        f"- 指标 1 自洽性门槛（0 故障）：**{m1_badge}**"
-        f"（故障数 {m1['fault_count']}）"
-    )
+    add(f"- 指标 1 自洽性门槛（0 故障）：**{m1_badge}**（故障数 {m1['fault_count']}）")
     add(
         f"- 指标 3 关键事件召回门槛（≥ 95%）：**{m3_badge}**"
         f"（{m3['recalled_events']}/{m3['total_events']} = {m3_pct}）"
@@ -1626,8 +1622,7 @@ def render_eval_summary_md(summary: Mapping[str, Any]) -> str:
             )
 
     add(
-        f"\n## 指标 3：关键事件召回（±{int(m3['tolerance_minutes'])} 分钟，"
-        f"目标 ≥ 95%）"
+        f"\n## 指标 3：关键事件召回（±{int(m3['tolerance_minutes'])} 分钟，目标 ≥ 95%）"
     )
     add("| 事件类型 | 总数 | 召回 | 遗漏 | 召回率 |")
     add("|---|---:|---:|---:|---:|")
