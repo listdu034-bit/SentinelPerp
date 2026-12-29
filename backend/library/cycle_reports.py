@@ -21,6 +21,7 @@ import math
 import os
 import re
 import sys
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -44,6 +45,10 @@ from backend.library.cycle_review import is_tempfail_response
 # Next reserved advisory lock after cycle_review.LOCK=420231.
 LOCK = 420232
 REPORT_PROMPT_VERSION = "cycle-report-v4"
+PROGRAM_REPORT_PROMPT_VERSION = "program-v1"
+PROGRAM_AI_TASK_TYPE = "program_report_ai"
+PROGRAM_WRITER_MODEL = "program-v1"
+PROGRAM_HIDDEN_NOTICE = "综合判断未通过自动核对，已隐藏"
 PHASE_FAMILY_KEYS: tuple[str, ...] = FAMILY_KEYS
 DEFAULT_WRITER_MODEL = "claude-opus-5-5"
 DEFAULT_AUDITOR_MODEL = "claude-sonnet-5-5"
@@ -56,6 +61,7 @@ _RESTORABLE_STATUSES: frozenset[str] = frozenset(
     {"pending", "written", "passed", "flagged", "failed"}
 )
 _MAX_PATCH_HISTORY = 5
+_MAX_FEEDBACK_HISTORY = 20
 
 RISE_DRIVER_TAGS: frozenset[str] = frozenset(
     {
@@ -1461,23 +1467,110 @@ def build_auditor_prompt(
     return "\n\n".join(sections)
 
 
-def build_api_report_payload(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
+def build_api_report_payload(
+    row: Mapping[str, Any] | None,
+    *,
+    has_archived_v4: bool = False,
+) -> dict[str, Any] | None:
     """Shape stored library_cycle_reports row for GET /library/cycles/{id}."""
     if row is None:
         return None
     status = str(row.get("status") or "")
+    prompt_version = str(row.get("prompt_version") or "")
+    is_program = prompt_version == PROGRAM_REPORT_PROMPT_VERSION
     report = _decode_json(row.get("report"))
+    markdown_text = str(row.get("markdown") or "")
     user_fb = _decode_json(row.get("user_feedback"))
     feedback_pending = isinstance(user_fb, Mapping) and (
         user_fb.get("resolved_at") is None
     )
+    has_visible_content = (
+        bool(markdown_text.strip()) if is_program else isinstance(report, Mapping)
+    )
     if status not in ("passed", "flagged") and not (
-        feedback_pending and isinstance(report, Mapping)
+        feedback_pending and has_visible_content
     ):
         return None
     pack = _decode_json(row.get("pack")) or {}
-    report = report or {}
+    report = report if isinstance(report, Mapping) else {}
     audit = _decode_json(row.get("audit")) or {}
+    updated_at = row.get("updated_at")
+    updated_iso = (
+        updated_at.astimezone(timezone.utc).isoformat()
+        if isinstance(updated_at, datetime)
+        else updated_at
+    )
+    display_status = (
+        status
+        if status in ("passed", "flagged")
+        else ("flagged" if audit.get("verdict") == "fail" else "passed")
+    )
+
+    if is_program:
+        ai_hidden = display_status == "flagged"
+        tags_raw = report.get("tags") if isinstance(report.get("tags"), Mapping) else {}
+        if ai_hidden:
+            synthesis_out: str | None = None
+            hypotheses_out: list[str] = []
+            tags_out: dict[str, Any] = {
+                "rise_driver": [],
+                "top_signal": [],
+                "fall_driver": [],
+                "crowd_pattern": None,
+            }
+        else:
+            raw_syn = report.get("synthesis")
+            synthesis_out = (
+                str(raw_syn).strip()
+                if isinstance(raw_syn, str) and raw_syn.strip()
+                else None
+            )
+            hypotheses_out = [
+                str(h)
+                for h in (report.get("hypotheses") or ())
+                if isinstance(h, str) and h.strip()
+            ]
+            tags_out = {
+                "rise_driver": list(tags_raw.get("rise_driver") or ()),
+                "top_signal": list(tags_raw.get("top_signal") or ()),
+                "fall_driver": list(tags_raw.get("fall_driver") or ()),
+                "crowd_pattern": tags_raw.get("crowd_pattern"),
+            }
+        return {
+            "format": "program",
+            "prompt_version": prompt_version,
+            "version": int(row.get("version") or 1),
+            "status": display_status,
+            "feedback_pending": feedback_pending,
+            "mode": str(row.get("mode") or "full"),
+            "updated_at": updated_iso,
+            "writer_model": row.get("writer_model"),
+            "auditor_model": row.get("auditor_model"),
+            "has_archived_v4": bool(has_archived_v4),
+            "report_md": markdown_text,
+            "markdown": markdown_text,
+            "synthesis": synthesis_out,
+            "hypotheses": hypotheses_out,
+            "tags": tags_out,
+            "tag_labels": TAG_LABELS_ZH,
+            "ai_hidden": ai_hidden,
+            "ai_hidden_notice": PROGRAM_HIDDEN_NOTICE if ai_hidden else None,
+            "audit_faults": list(audit.get("faults") or ()),
+            "audit_summary": audit.get("summary"),
+            "user_feedback": user_fb if isinstance(user_fb, Mapping) else None,
+            # Keep v4-shape fallback keys present as empty defaults for safe typing
+            "data_quality": [],
+            "data_gaps": {},
+            "reviewed_cohort_count": None,
+            "one_liner": "",
+            "volume": None,
+            "phases": [],
+            "anomalies": [],
+            "watch": [],
+            "data_gaps_note": "",
+            "patch_notes": [],
+        }
+
     pack_by_id = {p["id"]: p for p in pack.get("phases") or ()}
 
     phases_out: list[dict[str, Any]] = []
@@ -1517,22 +1610,15 @@ def build_api_report_payload(row: Mapping[str, Any] | None) -> dict[str, Any] | 
         for n in (raw_patch_notes if isinstance(raw_patch_notes, list) else ())
         if isinstance(n, Mapping)
     ]
-    updated_at = row.get("updated_at")
-    display_status = (
-        status
-        if status in ("passed", "flagged")
-        else ("flagged" if audit.get("verdict") == "fail" else "passed")
-    )
     return {
+        "format": "ai",
+        "prompt_version": prompt_version or None,
+        "has_archived_v4": bool(has_archived_v4),
         "version": int(row.get("version") or 1),
         "status": display_status,
         "feedback_pending": feedback_pending,
         "mode": str(row.get("mode") or pack.get("mode") or "full"),
-        "updated_at": (
-            updated_at.astimezone(timezone.utc).isoformat()
-            if isinstance(updated_at, datetime)
-            else updated_at
-        ),
+        "updated_at": updated_iso,
         "writer_model": row.get("writer_model"),
         "auditor_model": row.get("auditor_model"),
         "data_quality": pack.get("data_quality") or [],
@@ -1561,7 +1647,7 @@ def build_api_report_payload(row: Mapping[str, Any] | None) -> dict[str, Any] | 
         "patch_notes": patch_notes_out,
         "audit_faults": list(audit.get("faults") or ()),
         "audit_summary": audit.get("summary"),
-        "markdown": row.get("markdown") or "",
+        "markdown": markdown_text,
         "user_feedback": user_fb if isinstance(user_fb, Mapping) else None,
     }
 
@@ -1572,6 +1658,7 @@ SELECT r.*, c.symbol, c.status AS cycle_status,
 FROM library_cycle_reports r
 JOIN library_cycles c ON c.id = r.cycle_id
 WHERE r.status = 'written'
+  AND coalesce(r.prompt_version, '') <> 'program-v1'
   AND c.status = 'complete'
   AND c.end_at IS NOT NULL
   AND coalesce(r.last_cycle_status, 'complete') <> 'open'
@@ -1693,6 +1780,216 @@ SELECT count(*)
 FROM library_cycle_reports
 WHERE created_at >= $1::timestamptz - interval '24 hours'
   AND (user_feedback IS NULL OR (user_feedback->>'resolved_at') IS NOT NULL)
+"""
+
+RECENT_PROGRAM_BACKLOG_COUNT_SQL = """
+SELECT count(*)
+FROM library_cycle_reports
+WHERE prompt_version = 'program-v1'
+  AND coalesce(generated_at, updated_at) >= $1::timestamptz - interval '24 hours'
+  AND (user_feedback IS NULL OR (user_feedback->>'resolved_at') IS NOT NULL)
+"""
+
+ARCHIVE_V4_ROW_SQL = """
+INSERT INTO library_cycle_reports_v4_archive (
+    cycle_id,
+    version,
+    status,
+    mode,
+    pack,
+    report,
+    markdown,
+    audit,
+    writer_model,
+    auditor_model,
+    prompt_version,
+    last_cycle_extreme_price,
+    last_cycle_low_price,
+    last_cycle_status,
+    created_at,
+    updated_at,
+    user_feedback,
+    archived_at
+)
+SELECT
+    cycle_id,
+    version,
+    status,
+    mode,
+    pack,
+    report,
+    markdown,
+    CASE
+        WHEN audit IS NOT NULL THEN audit - 'program_stage' - 'prior_status'
+        ELSE NULL
+    END,
+    writer_model,
+    auditor_model,
+    coalesce(prompt_version, 'cycle-report-v4'),
+    last_cycle_extreme_price,
+    last_cycle_low_price,
+    last_cycle_status,
+    created_at,
+    updated_at,
+    user_feedback,
+    $2
+FROM library_cycle_reports
+WHERE id = $1
+  AND prompt_version IS DISTINCT FROM 'program-v1'
+  AND report IS NOT NULL
+ON CONFLICT (cycle_id, prompt_version, version) DO NOTHING
+"""
+
+ELIGIBLE_PROGRAM_WRITE_SQL = """
+WITH base AS (
+    SELECT
+        c.*,
+        r.id AS report_id,
+        r.version AS report_version,
+        r.status AS report_status,
+        r.mode AS report_mode,
+        r.pack AS report_pack,
+        r.report AS report_json,
+        r.markdown AS report_markdown,
+        r.prompt_version AS report_prompt_version,
+        r.rewrite_count,
+        r.attempts AS report_attempts,
+        r.audit AS report_audit,
+        r.user_feedback AS report_user_feedback,
+        r.updated_at AS report_updated_at,
+        r.last_cycle_extreme_price,
+        r.last_cycle_low_price,
+        (r.last_cycle_status = 'open') AS is_stale_open,
+        (
+            r.user_feedback IS NOT NULL
+            AND (r.user_feedback->>'resolved_at') IS NULL
+        ) AS has_open_feedback,
+        (
+            coalesce(r.audit->'program_stage'->>'stage', '') = 'pending_rewrite'
+            OR (
+                r.prompt_version = 'program-v1'
+                AND r.status = 'pending'
+                AND coalesce(r.rewrite_count, 0) > 0
+                AND coalesce(r.last_cycle_status, '') <> 'open'
+            )
+        ) AS is_program_rewrite,
+        (
+            coalesce(r.audit->'program_stage'->>'stage', '') = 'pending'
+        ) AS is_program_stage_pending,
+        (
+            coalesce(r.audit->'program_stage'->>'stage', '') = 'failed'
+            OR (r.prompt_version = 'program-v1' AND r.status = 'failed')
+        ) AS is_program_failed,
+        (
+            (r.audit->>'boundary_invalidated_at') IS NOT NULL
+            OR (
+                r.prompt_version = 'program-v1'
+                AND r.audit ? 'cycle_bounds'
+                AND (
+                    (r.audit->'cycle_bounds'->>'start_at')::timestamptz
+                        IS DISTINCT FROM c.start_at
+                    OR (r.audit->'cycle_bounds'->>'top_at')::timestamptz
+                        IS DISTINCT FROM coalesce(c.top_at, c.extreme_at)
+                    OR (r.audit->'cycle_bounds'->>'end_at')::timestamptz
+                        IS DISTINCT FROM c.end_at
+                )
+            )
+        ) AS is_boundary_stale,
+        (c.start_at >= $4::timestamptz) AS is_live_era
+    FROM library_cycles c
+    LEFT JOIN library_cycle_reports r ON r.cycle_id = c.id
+    WHERE c.direction = 'up'
+      AND c.status = 'complete'
+      AND c.end_at IS NOT NULL
+      AND coalesce(c.end_reason, '') <> 'unverified'
+      AND EXISTS (
+          SELECT 1 FROM library_cycle_reviews rev
+          WHERE rev.cycle_id = c.id
+            AND rev.applied IS TRUE
+            AND (
+                rev.verdict IN ('keep', 'adjust')
+                OR (
+                    rev.verdict = 'merge_next'
+                    AND (rev.new_bounds->>'end_at') IS NOT NULL
+                )
+            )
+      )
+      AND (r.claimed_until IS NULL OR r.claimed_until <= $1::timestamptz)
+      AND (
+          (r.audit->'program_stage'->>'next_at') IS NULL
+          OR (r.audit->'program_stage'->>'next_at')::timestamptz <= $1::timestamptz
+          OR (r.audit->>'boundary_invalidated_at') IS NOT NULL
+      )
+      AND (
+          r.next_at IS NULL
+          OR r.next_at <= $1::timestamptz
+          OR r.last_cycle_status = 'open'
+          OR (r.audit->>'boundary_invalidated_at') IS NOT NULL
+          OR (
+              r.status IN ('passed', 'flagged')
+              AND coalesce(r.prompt_version, '') <> 'program-v1'
+          )
+      )
+)
+SELECT *
+FROM base
+WHERE (
+    (
+        $2::bigint[] IS NOT NULL
+        AND id = ANY($2::bigint[])
+        AND (
+            $6::boolean IS FALSE
+            OR (
+                NOT (
+                    coalesce(report_prompt_version, '') = 'program-v1'
+                    AND report_status IN ('passed', 'flagged')
+                    AND NOT has_open_feedback
+                    AND NOT is_boundary_stale
+                    AND NOT is_program_rewrite
+                    AND NOT is_program_stage_pending
+                )
+                AND NOT (
+                    is_program_failed
+                    AND NOT has_open_feedback
+                    AND NOT is_boundary_stale
+                )
+            )
+        )
+    )
+    OR (
+        $2::bigint[] IS NULL
+        AND (
+            NOT is_program_failed
+            OR has_open_feedback
+            OR is_boundary_stale
+        )
+        AND (
+            has_open_feedback
+            OR is_program_rewrite
+            OR is_program_stage_pending
+            OR is_boundary_stale
+            -- Step 2: brand-new complete cycles always picked up in program mode
+            OR report_id IS NULL
+            OR report_status = 'pending'
+            OR is_stale_open
+            -- Step 3: existing non-program-v1 rows upgraded under allow_backlog
+            OR (
+                $3::boolean IS TRUE
+                AND report_id IS NOT NULL
+                AND coalesce(report_prompt_version, '') <> 'program-v1'
+            )
+        )
+    )
+)
+ORDER BY
+    has_open_feedback DESC,
+    is_program_rewrite DESC,
+    is_boundary_stale DESC,
+    (report_id IS NULL OR report_status = 'pending' OR is_stale_open) DESC,
+    is_live_era DESC,
+    trigger_at DESC,
+    id DESC
+LIMIT $5
 """
 
 ELIGIBLE_PATCH_AUDIT_SQL = """
@@ -1982,6 +2279,452 @@ async def _export_patch_tasks(
     return exported
 
 
+def _resolve_writer_mode(writer_mode: str | None = None) -> str:
+    mode = (
+        str(writer_mode)
+        if writer_mode is not None
+        else str(get_settings().report_writer_mode or "ai")
+    ).strip().lower()
+    if mode not in ("ai", "program"):
+        raise ValueError(f"unsupported writer_mode: {mode!r}")
+    return mode
+
+
+def _cycle_bounds_dict(cycle: Mapping[str, Any]) -> dict[str, str | None]:
+    def _iso(val: Any) -> str | None:
+        if val is None:
+            return None
+        if isinstance(val, datetime):
+            return _as_utc(val).isoformat()
+        return str(val)
+
+    return {
+        "start_at": _iso(cycle.get("start_at")),
+        "top_at": _iso(cycle.get("top_at") or cycle.get("extreme_at")),
+        "end_at": _iso(cycle.get("end_at")),
+    }
+
+
+def _program_mode_from_lint_ctx(lint_ctx: Mapping[str, Any] | None) -> str:
+    ov = lint_ctx.get("overview") if isinstance(lint_ctx, Mapping) else None
+    rise = ov.get("rise") if isinstance(ov, Mapping) else None
+    if isinstance(rise, Mapping) and (
+        float(rise.get("liq_ok") or 0.0) > 0.0
+        or float(rise.get("book_ok") or 0.0) > 0.0
+    ):
+        return "full"
+    return "light"
+
+
+def _append_feedback_history(
+    audit_dict: Mapping[str, Any] | None,
+    fb_entry: Mapping[str, Any] | None,
+) -> list[dict[str, Any]]:
+    raw_hist = (
+        audit_dict.get("feedback_history") if isinstance(audit_dict, Mapping) else None
+    )
+    hist = [dict(h) for h in raw_hist if isinstance(h, Mapping)] if isinstance(
+        raw_hist, list
+    ) else []
+    if isinstance(fb_entry, Mapping) and fb_entry.get("submitted_at"):
+        entry = {
+            "note": fb_entry.get("note"),
+            "submitted_at": fb_entry.get("submitted_at"),
+            "resolved_at": fb_entry.get("resolved_at"),
+        }
+        if not any(
+            h.get("submitted_at") == entry["submitted_at"]
+            and h.get("note") == entry["note"]
+            for h in hist
+        ):
+            hist.append(entry)
+    return hist[-_MAX_FEEDBACK_HISTORY:]
+
+
+async def _reclaim_expired_claims(
+    conn: Any,
+    now_utc: datetime,
+) -> list[int]:
+    """Reclaim rows whose claimed_until lease has expired (SIGKILL / crash recovery).
+
+    Restores normal 'running' rows to their prior_status saved in audit and
+    resets in-flight program_stage/patch_state stages without touching live
+    report columns, attempts, rewrite_count, or generated_at.
+    """
+    rows = await conn.fetch(
+        """
+        SELECT id, cycle_id, status, audit
+        FROM library_cycle_reports
+        WHERE claimed_until IS NOT NULL
+          AND claimed_until <= $1::timestamptz
+        FOR UPDATE
+        """,
+        now_utc,
+    )
+    reclaimed: list[int] = []
+    for row in rows:
+        cur_status = str(row["status"])
+        raw_audit = _decode_json(row["audit"])
+        audit_dict = dict(raw_audit) if isinstance(raw_audit, Mapping) else None
+        audit_changed = False
+        new_status = cur_status
+        if cur_status == "running":
+            new_status = _prior_status_from_audit(audit_dict)
+            if audit_dict is not None and "prior_status" in audit_dict:
+                audit_dict.pop("prior_status", None)
+                audit_changed = True
+        if audit_dict is not None and isinstance(
+            audit_dict.get("program_stage"), Mapping
+        ):
+            ps = dict(audit_dict["program_stage"])
+            if str(ps.get("stage") or "") == "running":
+                ps["stage"] = (
+                    "pending_rewrite"
+                    if int(ps.get("rewrite_count") or 0) > 0
+                    else "pending"
+                )
+                ps["updated_at"] = now_utc.isoformat()
+                audit_dict["program_stage"] = ps
+                audit_changed = True
+        if audit_dict is not None and isinstance(
+            audit_dict.get("patch_state"), Mapping
+        ):
+            ps_patch = dict(audit_dict["patch_state"])
+            p_stage = str(ps_patch.get("stage") or "")
+            if p_stage == "running_write":
+                ps_patch["stage"] = (
+                    "pending_rewrite"
+                    if int(ps_patch.get("rewrite_count") or 0) > 0
+                    else "pending"
+                )
+                ps_patch["updated_at"] = now_utc.isoformat()
+                audit_dict["patch_state"] = ps_patch
+                audit_changed = True
+            elif p_stage == "running_audit":
+                ps_patch["stage"] = "written"
+                ps_patch["updated_at"] = now_utc.isoformat()
+                audit_dict["patch_state"] = ps_patch
+                audit_changed = True
+
+        if audit_changed:
+            await conn.execute(
+                "UPDATE library_cycle_reports "
+                "SET status = $2, claimed_until = NULL, audit = $3::jsonb "
+                "WHERE id = $1",
+                row["id"],
+                new_status,
+                json.dumps(audit_dict, ensure_ascii=False, allow_nan=False),
+            )
+        else:
+            await conn.execute(
+                "UPDATE library_cycle_reports "
+                "SET status = $2, claimed_until = NULL "
+                "WHERE id = $1",
+                row["id"],
+                new_status,
+            )
+        reclaimed.append(int(row["cycle_id"]))
+    return reclaimed
+
+
+async def _export_program_report_tasks(
+    db: Any,
+    limit: int,
+    *,
+    target_ids: list[int] | None,
+    only_incomplete: bool,
+    allow_backlog: bool,
+    cap: int,
+    now_utc: datetime,
+    lease_until: datetime,
+) -> list[dict[str, Any]]:
+    """Build 5m program reports OUTSIDE the write lock, then claim & stage briefly."""
+    from backend.library.cycle_program_report import (
+        AI_OUTPUT_JSON_SCHEMA,
+        LIBRARY_COHORT_SQL,
+        PROGRAM_AI_SYSTEM_PROMPT,
+        _fetch_readonly,
+        build_program_ai_prompt,
+        build_program_report_from_db,
+        extract_lint_ctx,
+    )
+
+    # 1) Short write tx to reclaim any expired leases before selecting candidates
+    async with _acquire(db) as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+            await _reclaim_expired_claims(conn, now_utc)
+
+    # 2) Read-only candidate selection + 5m report building OUTSIDE any write tx/lock
+    prepared: list[dict[str, Any]] = []
+    async with _acquire(db) as conn:
+        if target_ids is None and allow_backlog and cap > 0:
+            recent_24h = int(
+                await conn.fetchval(RECENT_PROGRAM_BACKLOG_COUNT_SQL, now_utc) or 0
+            )
+            remaining_quota = max(0, cap - recent_24h)
+        else:
+            remaining_quota = limit
+
+        rows = await conn.fetch(
+            ELIGIBLE_PROGRAM_WRITE_SQL,
+            now_utc,
+            target_ids,
+            allow_backlog,
+            LIVE_HOURLY_START,
+            limit,
+            bool(only_incomplete),
+        )
+        selected: list[dict[str, Any]] = []
+        backlog_used = 0
+        for row in rows:
+            is_priority = (
+                target_ids is not None
+                or bool(row["has_open_feedback"])
+                or bool(row["is_program_rewrite"])
+                or bool(row["is_boundary_stale"])
+            )
+            if not is_priority:
+                if backlog_used >= remaining_quota:
+                    continue
+                backlog_used += 1
+            selected.append(dict(row))
+
+        if not selected:
+            return []
+
+        cohort: list[dict[str, Any]] | None = None
+        for row in selected:
+            cid = int(row["id"])
+            existing_audit = _decode_json(row["report_audit"]) or {}
+            raw_ps = (
+                existing_audit.get("program_stage")
+                if isinstance(existing_audit, Mapping)
+                else None
+            )
+            ps = dict(raw_ps) if isinstance(raw_ps, Mapping) else {}
+            ps_stage = str(ps.get("stage") or "")
+            is_boundary_stale = bool(row["is_boundary_stale"])
+            has_open_feedback = bool(row["has_open_feedback"])
+            cur_pv = str(row["report_prompt_version"] or "")
+            cur_bounds = _cycle_bounds_dict(row)
+
+            # Reuse staged 5m payload on lint/transport retry if boundaries unchanged
+            reuse_stage = (
+                not is_boundary_stale
+                and ps_stage in ("pending", "pending_rewrite")
+                and isinstance(ps.get("ai_input"), Mapping)
+                and isinstance(ps.get("lint_ctx"), Mapping)
+                and bool(ps.get("report_md"))
+            )
+            # Reuse persisted program-v1 report_md/ai_input/lint_ctx on AI-only feedback
+            stored_pack = _decode_json(row["report_pack"])
+            reuse_live_for_feedback = (
+                not reuse_stage
+                and not is_boundary_stale
+                and has_open_feedback
+                and cur_pv == PROGRAM_REPORT_PROMPT_VERSION
+                and isinstance(stored_pack, Mapping)
+                and isinstance(stored_pack.get("ai_input"), Mapping)
+                and isinstance(stored_pack.get("lint_ctx"), Mapping)
+                and bool(row["report_markdown"])
+            )
+
+            if reuse_stage:
+                ai_input = dict(ps["ai_input"])
+                report_md = str(ps["report_md"])
+                lint_ctx = dict(ps["lint_ctx"])
+                mode = str(ps.get("mode") or _program_mode_from_lint_ctx(lint_ctx))
+                stage_rewrite_count = int(ps.get("rewrite_count") or 0)
+                stage_attempts = int(ps.get("attempts") or 0)
+                prior_faults = (
+                    list(ps.get("last_faults") or ())
+                    if stage_rewrite_count > 0
+                    else []
+                )
+            elif reuse_live_for_feedback:
+                ai_input = dict(stored_pack["ai_input"])
+                report_md = str(row["report_markdown"])
+                lint_ctx = dict(stored_pack["lint_ctx"])
+                mode = str(
+                    row["report_mode"] or _program_mode_from_lint_ctx(lint_ctx)
+                )
+                stage_rewrite_count = 0
+                stage_attempts = 0
+                prior_faults = []
+            else:
+                if cohort is None:
+                    cohort = await _fetch_readonly(conn, LIBRARY_COHORT_SQL)
+                prog = await build_program_report_from_db(
+                    conn, cid, now=now_utc, library_rows=cohort
+                )
+                ai_input = prog["ai_input"]
+                report_md = str(prog["report_md"])
+                lint_ctx = extract_lint_ctx(prog)
+                mode = _program_mode_from_lint_ctx(lint_ctx)
+                stage_rewrite_count = 0
+                stage_attempts = 0
+                prior_faults = []
+
+            user_fb = _decode_json(row["report_user_feedback"])
+            fb_note = (
+                str(user_fb.get("note") or "")
+                if isinstance(user_fb, Mapping) and user_fb.get("resolved_at") is None
+                else None
+            )
+            prepared.append(
+                {
+                    "cycle": row,
+                    "cycle_id": cid,
+                    "symbol": str(row["symbol"]),
+                    "mode": mode,
+                    "ai_input": ai_input,
+                    "report_md": report_md,
+                    "lint_ctx": lint_ctx,
+                    "cycle_bounds": cur_bounds,
+                    "rewrite_count": stage_rewrite_count,
+                    "attempts": stage_attempts,
+                    "prior_faults": prior_faults,
+                    "fb_note": fb_note,
+                }
+            )
+
+    # 3) Short advisory lock only to verify lease & stage non-destructively
+    exported: list[dict[str, Any]] = []
+    async with _acquire(db) as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+            for item in prepared:
+                cid = item["cycle_id"]
+                cycle = item["cycle"]
+                existing = await conn.fetchrow(
+                    "SELECT * FROM library_cycle_reports "
+                    "WHERE cycle_id = $1 FOR UPDATE",
+                    cid,
+                )
+                if (
+                    existing is not None
+                    and existing["claimed_until"] is not None
+                    and existing["claimed_until"] > now_utc
+                ):
+                    continue
+
+                stage_obj = {
+                    "stage": "running",
+                    "target_prompt_version": PROGRAM_REPORT_PROMPT_VERSION,
+                    "mode": item["mode"],
+                    "ai_input": item["ai_input"],
+                    "report_md": item["report_md"],
+                    "lint_ctx": item["lint_ctx"],
+                    "cycle_bounds": item["cycle_bounds"],
+                    "rewrite_count": item["rewrite_count"],
+                    "attempts": item["attempts"],
+                    "last_faults": item["prior_faults"],
+                    "next_at": None,
+                    "updated_at": now_utc.isoformat(),
+                }
+
+                if existing is not None:
+                    existing_audit = dict(_decode_json(existing["audit"]) or {})
+                    existing_audit["program_stage"] = stage_obj
+                    has_live_report = (
+                        existing["status"] in ("passed", "flagged")
+                        and existing["report"] is not None
+                    )
+                    if has_live_report:
+                        # Non-destructive staging: keep live columns untouched
+                        await conn.execute(
+                            "UPDATE library_cycle_reports "
+                            "SET claimed_until = $2, audit = $3::jsonb "
+                            "WHERE id = $1",
+                            existing["id"],
+                            lease_until,
+                            json.dumps(
+                                existing_audit, ensure_ascii=False, allow_nan=False
+                            ),
+                        )
+                    else:
+                        if existing["status"] != "running":
+                            existing_audit["prior_status"] = str(existing["status"])
+                        await conn.execute(
+                            "UPDATE library_cycle_reports "
+                            "SET status = 'running', claimed_until = $2, "
+                            "    audit = $3::jsonb, "
+                            "    last_cycle_extreme_price = $4, "
+                            "    last_cycle_low_price = $5, "
+                            "    last_cycle_status = $6 "
+                            "WHERE id = $1",
+                            existing["id"],
+                            lease_until,
+                            json.dumps(
+                                existing_audit, ensure_ascii=False, allow_nan=False
+                            ),
+                            float(cycle["extreme_price"])
+                            if cycle.get("extreme_price") is not None
+                            else None,
+                            float(cycle["low_price"])
+                            if cycle.get("low_price") is not None
+                            else None,
+                            str(cycle["status"]),
+                        )
+                else:
+                    init_audit = {
+                        "prior_status": "pending",
+                        "program_stage": stage_obj,
+                    }
+                    await conn.execute(
+                        """
+                        INSERT INTO library_cycle_reports (
+                            cycle_id, version, status, mode,
+                            prompt_version, audit, rewrite_count, attempts,
+                            claimed_until, next_at,
+                            last_cycle_extreme_price, last_cycle_low_price,
+                            last_cycle_status, updated_at
+                        ) VALUES (
+                            $1, 1, 'running', $2,
+                            $3, $4::jsonb, 0, 0,
+                            $5, $6,
+                            $7, $8,
+                            $9, $6
+                        )
+                        """,
+                        cid,
+                        item["mode"],
+                        PROGRAM_REPORT_PROMPT_VERSION,
+                        json.dumps(init_audit, ensure_ascii=False, allow_nan=False),
+                        lease_until,
+                        now_utc,
+                        float(cycle["extreme_price"])
+                        if cycle.get("extreme_price") is not None
+                        else None,
+                        float(cycle["low_price"])
+                        if cycle.get("low_price") is not None
+                        else None,
+                        str(cycle["status"]),
+                    )
+
+                exported.append(
+                    {
+                        "task_type": PROGRAM_AI_TASK_TYPE,
+                        "model_role": "auditor",
+                        "cycle_id": cid,
+                        "symbol": item["symbol"],
+                        "mode": item["mode"],
+                        "system_prompt": PROGRAM_AI_SYSTEM_PROMPT,
+                        "user_prompt": build_program_ai_prompt(
+                            item["ai_input"],
+                            item["report_md"],
+                            prior_faults=item["prior_faults"],
+                            user_feedback_note=item["fb_note"],
+                        ),
+                        "json_schema": AI_OUTPUT_JSON_SCHEMA,
+                        "prompt_version": PROGRAM_REPORT_PROMPT_VERSION,
+                        "rewrite_count": item["rewrite_count"],
+                    }
+                )
+    return exported
+
+
 async def export_report_tasks(
     db: Any,
     limit: int,
@@ -1990,6 +2733,7 @@ async def export_report_tasks(
     stage: str = "auto",
     only_incomplete: bool = False,
     patch: bool = False,
+    writer_mode: str | None = None,
     backlog_enabled: bool | None = None,
     daily_cap: int | None = None,
     now: datetime | None = None,
@@ -1998,6 +2742,7 @@ async def export_report_tasks(
     """Claim up to N report write or audit tasks and emit JSONL-ready prompts."""
     if limit <= 0:
         return []
+    mode = _resolve_writer_mode(writer_mode)
     now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
     lease_until = now_utc + lease_duration
     target_ids = [int(cid) for cid in cycle_ids] if cycle_ids else None
@@ -2012,11 +2757,27 @@ async def export_report_tasks(
         if daily_cap is not None
         else int(settings.report_backlog_daily_cap)
     )
+
+    if mode == "program" and not patch:
+        if stage == "audit":
+            return []
+        return await _export_program_report_tasks(
+            db,
+            limit,
+            target_ids=target_ids,
+            only_incomplete=only_incomplete,
+            allow_backlog=allow_backlog,
+            cap=cap,
+            now_utc=now_utc,
+            lease_until=lease_until,
+        )
+
     exported: list[dict[str, Any]] = []
 
     async with _acquire(db) as conn:
         async with conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+            await _reclaim_expired_claims(conn, now_utc)
 
             if patch:
                 return await _export_patch_tasks(
@@ -2550,6 +3311,293 @@ async def _apply_patch_response(
     return "skipped", {"cycle_id": cycle_id, "action": "patch_unknown_task"}
 
 
+async def _apply_program_report_response(
+    conn: Any,
+    row: Mapping[str, Any],
+    item: Mapping[str, Any],
+    *,
+    item_model: str,
+    now_utc: datetime,
+) -> tuple[str, dict[str, Any]]:
+    """Apply one program_report_ai response with code_lint and atomic v4 archive."""
+    from backend.library.cycle_program_report import code_lint
+
+    cycle_id = int(row["cycle_id"])
+    existing_audit = dict(_decode_json(row["audit"]) or {})
+    raw_ps = existing_audit.get("program_stage")
+    ps = dict(raw_ps) if isinstance(raw_ps, Mapping) else {}
+    has_live_report = (
+        row["status"] in ("passed", "flagged") and row["report"] is not None
+    )
+
+    p_rewrite_count = int(ps.get("rewrite_count") or 0)
+    p_attempts = int(ps.get("attempts") or 0)
+
+    if item.get("response") is None and is_tempfail_response(item):
+        err_msg = str(item.get("error") or "rate_limited")[:300]
+        restore_stage = "pending_rewrite" if p_rewrite_count > 0 else "pending"
+        if ps:
+            ps["stage"] = restore_stage
+            ps["next_at"] = now_utc.isoformat()
+            ps["updated_at"] = now_utc.isoformat()
+            existing_audit["program_stage"] = ps
+        if has_live_report:
+            await conn.execute(
+                "UPDATE library_cycle_reports "
+                "SET claimed_until = NULL, audit = $2::jsonb "
+                "WHERE id = $1",
+                row["id"],
+                json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+            )
+            return "tempfail", {
+                "cycle_id": cycle_id,
+                "action": "program_tempfail",
+                "stage": restore_stage,
+                "error": err_msg,
+            }
+        restore_status = _prior_status_from_audit(existing_audit)
+        existing_audit.pop("prior_status", None)
+        await conn.execute(
+            "UPDATE library_cycle_reports "
+            "SET status = $2, claimed_until = NULL, next_at = $3, "
+            "    audit = $4::jsonb "
+            "WHERE id = $1",
+            row["id"],
+            restore_status,
+            now_utc,
+            json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+        )
+        return "tempfail", {
+            "cycle_id": cycle_id,
+            "action": "program_tempfail",
+            "status": restore_status,
+            "error": err_msg,
+        }
+
+    if item.get("error") and item.get("response") is None:
+        err_msg = str(item["error"])[:300]
+        next_attempts = p_attempts + 1
+        backoff = timedelta(minutes=2**next_attempts)
+        if ps:
+            ps["attempts"] = next_attempts
+            ps["last_error"] = err_msg
+            ps["updated_at"] = now_utc.isoformat()
+            if next_attempts >= MAX_REPORT_ATTEMPTS:
+                ps["stage"] = "failed"
+                ps["next_at"] = None
+            else:
+                ps["stage"] = (
+                    "pending_rewrite" if p_rewrite_count > 0 else "pending"
+                )
+                ps["next_at"] = (now_utc + backoff).isoformat()
+            existing_audit["program_stage"] = ps
+
+        if has_live_report:
+            await conn.execute(
+                "UPDATE library_cycle_reports "
+                "SET claimed_until = NULL, audit = $2::jsonb "
+                "WHERE id = $1",
+                row["id"],
+                json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+            )
+            return (
+                ("failed" if next_attempts >= MAX_REPORT_ATTEMPTS else "error"),
+                {
+                    "cycle_id": cycle_id,
+                    "action": "program_error",
+                    "stage": ps.get("stage"),
+                    "attempts": next_attempts,
+                    "error": err_msg,
+                },
+            )
+        new_status = (
+            "failed" if next_attempts >= MAX_REPORT_ATTEMPTS else "pending"
+        )
+        existing_audit.pop("prior_status", None)
+        await conn.execute(
+            "UPDATE library_cycle_reports "
+            "SET status = $2, attempts = $3, claimed_until = NULL, "
+            "    next_at = $4, audit = $5::jsonb, updated_at = $6 "
+            "WHERE id = $1",
+            row["id"],
+            new_status,
+            next_attempts,
+            now_utc + backoff,
+            json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+            now_utc,
+        )
+        return (
+            ("failed" if new_status == "failed" else "error"),
+            {
+                "cycle_id": cycle_id,
+                "action": "program_error",
+                "status": new_status,
+                "attempts": next_attempts,
+                "error": err_msg,
+            },
+        )
+
+    ai_input = ps.get("ai_input")
+    report_md = str(ps.get("report_md") or "")
+    lint_ctx = ps.get("lint_ctx")
+    if (
+        not isinstance(ai_input, Mapping)
+        or not isinstance(lint_ctx, Mapping)
+        or not report_md
+    ):
+        stored_pack = _decode_json(row["pack"])
+        if isinstance(stored_pack, Mapping):
+            ai_input = stored_pack.get("ai_input")
+            lint_ctx = stored_pack.get("lint_ctx")
+        report_md = report_md or str(row["markdown"] or "")
+    if (
+        not isinstance(ai_input, Mapping)
+        or not isinstance(lint_ctx, Mapping)
+        or not report_md
+    ):
+        return "skipped", {"cycle_id": cycle_id, "action": "program_missing_stage"}
+
+    resp = item.get("response")
+    lint_target = {
+        "report_md": report_md,
+        "ai_input": ai_input,
+        "lint_ctx": lint_ctx,
+    }
+    lint_faults = code_lint(lint_target, resp)
+
+    if lint_faults and p_rewrite_count < 1:
+        ps["stage"] = "pending_rewrite"
+        ps["rewrite_count"] = 1
+        ps["last_faults"] = lint_faults
+        ps["next_at"] = None
+        ps["updated_at"] = now_utc.isoformat()
+        existing_audit["program_stage"] = ps
+        if has_live_report:
+            await conn.execute(
+                "UPDATE library_cycle_reports "
+                "SET claimed_until = NULL, audit = $2::jsonb "
+                "WHERE id = $1",
+                row["id"],
+                json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+            )
+        else:
+            existing_audit.pop("prior_status", None)
+            await conn.execute(
+                "UPDATE library_cycle_reports "
+                "SET status = 'pending', rewrite_count = 1, "
+                "    claimed_until = NULL, next_at = $2, "
+                "    audit = $3::jsonb, auditor_model = $4, updated_at = $2 "
+                "WHERE id = $1",
+                row["id"],
+                now_utc,
+                json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+                item_model,
+            )
+        return "requeued_rewrite", {
+            "cycle_id": cycle_id,
+            "action": "program_requeue_rewrite_lint",
+            "fault_count": len(lint_faults),
+        }
+
+    # Commit passed (0 faults) or flagged (faults after retry).
+    # Archive any existing non-program-v1 report in the SAME transaction first.
+    has_archive_tbl = await conn.fetchval(
+        "SELECT to_regclass('library_cycle_reports_v4_archive') IS NOT NULL"
+    )
+    if has_archive_tbl:
+        await conn.execute(ARCHIVE_V4_ROW_SQL, row["id"], now_utc)
+
+    final_status = "flagged" if lint_faults else "passed"
+    raw_flags = resp.get("audit_flags") if isinstance(resp, Mapping) else []
+    audit_flags = (
+        [dict(f) for f in raw_flags if isinstance(f, Mapping)]
+        if isinstance(raw_flags, list)
+        else []
+    )
+    issue_counts = Counter(
+        str(f.get("issue_type") or "") for f in audit_flags if f.get("issue_type")
+    )
+    report_out = {
+        "synthesis": (
+            resp.get("synthesis")
+            if isinstance(resp, Mapping) and isinstance(resp.get("synthesis"), str)
+            else None
+        ),
+        "hypotheses": (
+            [str(h) for h in resp["hypotheses"] if isinstance(h, str)]
+            if isinstance(resp, Mapping) and isinstance(resp.get("hypotheses"), list)
+            else []
+        ),
+        "tags": (
+            dict(resp["tags"])
+            if isinstance(resp, Mapping) and isinstance(resp.get("tags"), Mapping)
+            else {}
+        ),
+        "audit_flags": audit_flags,
+    }
+    resolved_fb_str = _resolve_user_feedback_json(row["user_feedback"], now_utc)
+    resolved_fb_obj = _decode_json(resolved_fb_str) if resolved_fb_str else None
+    feedback_history = _append_feedback_history(existing_audit, resolved_fb_obj)
+
+    new_audit: dict[str, Any] = {
+        "stage": "code_lint",
+        "verdict": "fail" if lint_faults else "pass",
+        "faults": lint_faults,
+        "summary": (
+            f"代码校验发现 {len(lint_faults)} 处问题"
+            if lint_faults
+            else "代码校验通过"
+        ),
+        "model": item_model,
+        "ai_audit_flags": audit_flags,
+        "ai_audit_flags_count": len(audit_flags),
+        "ai_audit_issue_counts": dict(issue_counts),
+        "cycle_bounds": ps.get("cycle_bounds"),
+        "program_generated_at": now_utc.isoformat(),
+    }
+    if feedback_history:
+        new_audit["feedback_history"] = feedback_history
+
+    new_pack = {"ai_input": dict(ai_input), "lint_ctx": dict(lint_ctx)}
+    new_version = int(row["version"] or 1) + (1 if row["report"] is not None else 0)
+    mode_val = str(
+        ps.get("mode") or row["mode"] or _program_mode_from_lint_ctx(lint_ctx)
+    )
+
+    await conn.execute(
+        "UPDATE library_cycle_reports "
+        "SET version = $2, status = $3, mode = $4, "
+        "    pack = $5::jsonb, report = $6::jsonb, markdown = $7, "
+        "    audit = $8::jsonb, writer_model = $9, auditor_model = $10, "
+        "    prompt_version = $11, attempts = 0, rewrite_count = 0, "
+        "    claimed_until = NULL, next_at = $12, "
+        "    user_feedback = coalesce($13::jsonb, user_feedback), "
+        "    generated_at = $12, updated_at = $12 "
+        "WHERE id = $1",
+        row["id"],
+        new_version,
+        final_status,
+        mode_val,
+        json.dumps(new_pack, ensure_ascii=False, allow_nan=False),
+        json.dumps(report_out, ensure_ascii=False, allow_nan=False),
+        report_md,
+        json.dumps(new_audit, ensure_ascii=False, allow_nan=False),
+        PROGRAM_WRITER_MODEL,
+        item_model,
+        PROGRAM_REPORT_PROMPT_VERSION,
+        now_utc,
+        resolved_fb_str,
+    )
+    return final_status, {
+        "cycle_id": cycle_id,
+        "action": (
+            "program_flagged_lint" if final_status == "flagged" else "program_passed"
+        ),
+        "fault_count": len(lint_faults),
+        "audit_flags_count": len(audit_flags),
+    }
+
+
 async def apply_report_responses(
     db: Any,
     items: Sequence[Mapping[str, Any]],
@@ -2576,7 +3624,11 @@ async def apply_report_responses(
         task_type = str(item.get("task_type") or "report_write")
         item_model = str(
             item.get("model")
-            or (auditor_model if task_type == "report_audit" else writer_model)
+            or (
+                auditor_model
+                if task_type in ("report_audit", PROGRAM_AI_TASK_TYPE)
+                else writer_model
+            )
         )
 
         async with _acquire(db) as conn:
@@ -2590,6 +3642,29 @@ async def apply_report_responses(
                 if row is None:
                     skipped += 1
                     details.append({"cycle_id": cycle_id, "action": "skipped"})
+                    continue
+
+                if task_type == PROGRAM_AI_TASK_TYPE:
+                    counter, detail = await _apply_program_report_response(
+                        conn,
+                        row,
+                        item,
+                        item_model=item_model,
+                        now_utc=now_utc,
+                    )
+                    if counter == "passed":
+                        passed += 1
+                    elif counter == "flagged":
+                        flagged += 1
+                    elif counter == "requeued_rewrite":
+                        requeued_rewrite += 1
+                    elif counter == "tempfail":
+                        tempfail += 1
+                    elif counter == "failed":
+                        failed += 1
+                    elif counter == "skipped":
+                        skipped += 1
+                    details.append(detail)
                     continue
 
                 pack = _decode_json(row["pack"])
@@ -2940,7 +4015,8 @@ async def submit_report_feedback(
         async with conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
             row = await conn.fetchrow(
-                "SELECT r.id, r.cycle_id, r.status "
+                "SELECT r.id, r.cycle_id, r.status, r.prompt_version, "
+                "       r.audit, r.user_feedback "
                 "FROM library_cycle_reports r "
                 "JOIN library_cycles c ON c.id = r.cycle_id "
                 "WHERE r.cycle_id = $1 "
@@ -2951,16 +4027,41 @@ async def submit_report_feedback(
             )
             if row is None:
                 return None
-            await conn.execute(
-                "UPDATE library_cycle_reports "
-                "SET status = 'pending', rewrite_count = 0, attempts = 0, "
-                "    claimed_until = NULL, next_at = $2, "
-                "    user_feedback = $3::jsonb, updated_at = $2 "
-                "WHERE id = $1",
-                row["id"],
-                now_utc,
-                json.dumps(fb_payload, ensure_ascii=False),
-            )
+
+            existing_audit = dict(_decode_json(row["audit"]) or {})
+            prev_fb = _decode_json(row["user_feedback"])
+            if isinstance(prev_fb, Mapping) and prev_fb.get("resolved_at") is not None:
+                existing_audit["feedback_history"] = _append_feedback_history(
+                    existing_audit, prev_fb
+                )
+
+            if str(row["prompt_version"] or "") == PROGRAM_REPORT_PROMPT_VERSION:
+                # Non-destructive AI-only re-run: keep live status/markdown visible
+                existing_audit.pop("program_stage", None)
+                await conn.execute(
+                    "UPDATE library_cycle_reports "
+                    "SET rewrite_count = 0, attempts = 0, "
+                    "    claimed_until = NULL, next_at = $2, "
+                    "    audit = $3::jsonb, user_feedback = $4::jsonb "
+                    "WHERE id = $1",
+                    row["id"],
+                    now_utc,
+                    json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+                    json.dumps(fb_payload, ensure_ascii=False),
+                )
+            else:
+                await conn.execute(
+                    "UPDATE library_cycle_reports "
+                    "SET status = 'pending', rewrite_count = 0, attempts = 0, "
+                    "    claimed_until = NULL, next_at = $2, "
+                    "    audit = $3::jsonb, user_feedback = $4::jsonb, "
+                    "    updated_at = $2 "
+                    "WHERE id = $1",
+                    row["id"],
+                    now_utc,
+                    json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+                    json.dumps(fb_payload, ensure_ascii=False),
+                )
     return {
         "cycle_id": int(cycle_id),
         "status": "pending",
@@ -2972,14 +4073,16 @@ async def release_report_claims(
     db: Any,
     cycle_ids: Sequence[int] | None = None,
     *,
+    expired_only: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Release running/claimed report rows, restoring their prior status safely.
 
     For normal running rows, restores prior_status saved in audit (fallback
     'pending') so passed/flagged reports are never hidden by a claim release.
-    For in-flight patch rows, keeps status untouched and resets patch_state.stage.
-    Leaves attempts, rewrite_count, pack, and audit findings untouched.
+    For in-flight program_stage or patch_state rows, keeps status untouched and
+    resets only the staging stage. Leaves attempts, rewrite_count, pack,
+    generated_at, and audit findings untouched.
     """
     now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
     target_ids = [int(cid) for cid in cycle_ids] if cycle_ids else None
@@ -2992,10 +4095,22 @@ async def release_report_claims(
                 SELECT id, cycle_id, status, audit
                 FROM library_cycle_reports
                 WHERE ($1::bigint[] IS NULL OR cycle_id = ANY($1::bigint[]))
-                  AND (status = 'running' OR claimed_until IS NOT NULL)
+                  AND (
+                      (
+                          $2::boolean IS TRUE
+                          AND claimed_until IS NOT NULL
+                          AND claimed_until <= $3::timestamptz
+                      )
+                      OR (
+                          $2::boolean IS FALSE
+                          AND (status = 'running' OR claimed_until IS NOT NULL)
+                      )
+                  )
                 FOR UPDATE
                 """,
                 target_ids,
+                bool(expired_only),
+                now_utc,
             )
             for row in rows:
                 cur_status = str(row["status"])
@@ -3007,6 +4122,19 @@ async def release_report_claims(
                     new_status = _prior_status_from_audit(audit_dict)
                     if audit_dict is not None and "prior_status" in audit_dict:
                         audit_dict.pop("prior_status", None)
+                        audit_changed = True
+                if audit_dict is not None and isinstance(
+                    audit_dict.get("program_stage"), Mapping
+                ):
+                    ps_prog = dict(audit_dict["program_stage"])
+                    if str(ps_prog.get("stage") or "") == "running":
+                        ps_prog["stage"] = (
+                            "pending_rewrite"
+                            if int(ps_prog.get("rewrite_count") or 0) > 0
+                            else "pending"
+                        )
+                        ps_prog["updated_at"] = now_utc.isoformat()
+                        audit_dict["program_stage"] = ps_prog
                         audit_changed = True
                 if audit_dict is not None and isinstance(
                     audit_dict.get("patch_state"), Mapping
@@ -3032,21 +4160,19 @@ async def release_report_claims(
                     await conn.execute(
                         "UPDATE library_cycle_reports "
                         "SET status = $2, claimed_until = NULL, "
-                        "    audit = $3::jsonb, updated_at = $4 "
+                        "    audit = $3::jsonb "
                         "WHERE id = $1",
                         row["id"],
                         new_status,
                         json.dumps(audit_dict, ensure_ascii=False, allow_nan=False),
-                        now_utc,
                     )
                 else:
                     await conn.execute(
                         "UPDATE library_cycle_reports "
-                        "SET status = $2, claimed_until = NULL, updated_at = $3 "
+                        "SET status = $2, claimed_until = NULL "
                         "WHERE id = $1",
                         row["id"],
                         new_status,
-                        now_utc,
                     )
                 released.append(int(row["cycle_id"]))
     return {
@@ -3061,11 +4187,13 @@ async def diagnose_unexported_cycles(
     *,
     only_incomplete: bool = False,
     patch: bool = False,
+    writer_mode: str | None = None,
     now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Explain why targeted cycle IDs were not exported (for stderr logging)."""
     if not cycle_ids:
         return []
+    mode = _resolve_writer_mode(writer_mode)
     now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
     ids = [int(cid) for cid in cycle_ids]
     async with _acquire(db) as conn:
@@ -3094,6 +4222,7 @@ async def diagnose_unexported_cycles(
                 r.prompt_version AS report_prompt_version,
                 r.audit->'patch_state'->>'stage' AS patch_stage,
                 r.audit->'patch_state'->>'target_prompt_version' AS patch_target,
+                r.audit->'program_stage'->>'stage' AS program_stage,
                 r.attempts,
                 r.claimed_until,
                 r.next_at,
@@ -3135,6 +4264,24 @@ async def diagnose_unexported_cycles(
                 reason = f"patch_terminal(stage={r['patch_stage']})"
             else:
                 reason = f"skipped_patch(stage={r['patch_stage']})"
+        elif mode == "program":
+            if (r["program_stage"] or "") == "failed" or (
+                (r["report_prompt_version"] or "") == PROGRAM_REPORT_PROMPT_VERSION
+                and r["report_status"] == "failed"
+            ):
+                reason = f"program_failed(attempts={r['attempts']})"
+            elif (
+                only_incomplete
+                and (r["report_prompt_version"] or "") == PROGRAM_REPORT_PROMPT_VERSION
+                and r["report_status"] in ("passed", "flagged")
+                and r["last_cycle_status"] != "open"
+            ):
+                reason = (
+                    f"already_done(prompt_version={PROGRAM_REPORT_PROMPT_VERSION},"
+                    f"status={r['report_status']})"
+                )
+            else:
+                reason = f"skipped_program(status={r['report_status']})"
         elif r["report_status"] == "failed":
             reason = f"attempts_exhausted(attempts={r['attempts']})"
         elif (
@@ -3215,6 +4362,12 @@ def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--writer-mode",
+        choices=("ai", "program"),
+        default=None,
+        help="override REPORT_WRITER_MODE setting (ai or program)",
+    )
+    parser.add_argument(
         "--apply-responses",
         action="store_true",
         help="read JSONL writer/auditor responses from stdin, lint, and apply",
@@ -3223,6 +4376,11 @@ def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--release-claims",
         action="store_true",
         help="release claimed/running report rows (scoped by --cycle-ids) to pending",
+    )
+    parser.add_argument(
+        "--expired-only",
+        action="store_true",
+        help="with --release-claims, only release claims whose lease already expired",
     )
     return parser.parse_args(argv)
 
@@ -3241,7 +4399,11 @@ async def main(argv: Sequence[str] | None = None) -> int:
     )
     try:
         if args.release_claims:
-            res = await release_report_claims(pool, cycle_ids=target_ids)
+            res = await release_report_claims(
+                pool,
+                cycle_ids=target_ids,
+                expired_only=bool(args.expired_only),
+            )
             print(json.dumps(res, indent=2, ensure_ascii=False))
             return 0
         if args.report_export is not None:
@@ -3252,6 +4414,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
                 stage=args.stage,
                 only_incomplete=args.pending_only,
                 patch=args.patch,
+                writer_mode=args.writer_mode,
             )
             exported_ids = {int(t["cycle_id"]) for t in tasks}
             if target_ids:
@@ -3262,6 +4425,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
                         missing_ids,
                         only_incomplete=args.pending_only,
                         patch=args.patch,
+                        writer_mode=args.writer_mode,
                     )
                     summary = ", ".join(
                         f"{d['cycle_id']}={d['reason']}" for d in reasons

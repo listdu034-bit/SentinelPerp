@@ -1921,6 +1921,9 @@ async def _apply_bounds_and_recompute(
         await conn.execute(
             "DELETE FROM library_cycle_analyses WHERE cycle_id = $1", updated["id"]
         )
+        await _invalidate_cycle_report_on_bounds_change(
+            conn, updated["id"], now=now, reopen=True
+        )
     else:
         fall_res = await compute_and_store_fall_label(
             conn, updated, force=True, venue=venue
@@ -1940,7 +1943,49 @@ async def _apply_bounds_and_recompute(
                     "WHERE cycle_id = $1 AND status IN ('pending', 'running')",
                     updated["id"],
                 )
+    await _invalidate_cycle_report_on_bounds_change(conn, updated["id"], now=through)
     return dict(updated)
+
+
+async def _invalidate_cycle_report_on_bounds_change(
+    conn: Any,
+    cycle_id: int,
+    *,
+    now: datetime,
+    reopen: bool = False,
+) -> None:
+    """Invalidate any deep report row when cycle boundaries change."""
+    has_reports = await conn.fetchval(
+        "SELECT to_regclass('library_cycle_reports') IS NOT NULL"
+    )
+    if not has_reports:
+        return
+    await conn.execute(
+        """
+        UPDATE library_cycle_reports
+        SET status = CASE WHEN $3::boolean THEN status ELSE 'pending' END,
+            rewrite_count = 0,
+            attempts = 0,
+            claimed_until = NULL,
+            next_at = $2,
+            last_cycle_status = CASE
+                WHEN $3::boolean THEN 'open'
+                ELSE last_cycle_status
+            END,
+            audit = jsonb_set(
+                coalesce(audit, '{}'::jsonb) - 'program_stage' - 'prior_status',
+                '{boundary_invalidated_at}',
+                to_jsonb($4::text),
+                true
+            ),
+            updated_at = $2
+        WHERE cycle_id = $1
+        """,
+        int(cycle_id),
+        now,
+        bool(reopen),
+        _as_utc(now).isoformat(),
+    )
 
 
 async def _recompute_rebound_gate(
@@ -2106,6 +2151,9 @@ async def _apply_merge_next(
         await conn.execute(CLEAR_LABELS_SQL, updated["id"])
         await conn.execute(
             "DELETE FROM library_cycle_analyses WHERE cycle_id = $1", updated["id"]
+        )
+        await _invalidate_cycle_report_on_bounds_change(
+            conn, updated["id"], now=now, reopen=True
         )
         updated_dict = await _recompute_rebound_gate(conn, updated)
         columns = await minute_columns(conn)

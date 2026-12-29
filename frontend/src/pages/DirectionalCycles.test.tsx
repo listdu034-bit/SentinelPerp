@@ -1134,3 +1134,165 @@ it('renders DeepReportView (passed & flagged) and submits report-feedback', asyn
   expect(screen.queryByRole('table', { name: '逐段走势' })).toBeNull();
   expect(screen.queryByRole('button', { name: '报告有问题' })).toBeNull();
 });
+
+it('renders ProgramReportView (passed, archived v4 toggle, flagged, feedback_pending)', async () => {
+  const archivedV4 = {
+    format: 'ai' as const,
+    version: 1,
+    status: 'passed' as const,
+    feedback_pending: false,
+    mode: 'full' as const,
+    updated_at: '2026-12-25T08:00:00Z',
+    data_quality: ['full_1m'],
+    one_liner: '旧版 AI 一句话总结：多头追买拉升后获利回落。',
+    phases: [
+      {
+        id: 'P1',
+        start_bj: '12-04 08:00',
+        end_bj: '12-05 07:59',
+        hours: 24,
+        title: '旧版拉升段',
+        price_summary: '0.95→2.05（+116.0%）',
+        oi_coin_summary: '+42.0%',
+        narrative: '旧版逐段描述。',
+        who_buys: '买方',
+        who_sells: '卖方',
+        evidence: [],
+      },
+    ],
+    anomalies: [],
+    tags: {
+      rise_driver: ['active_chase_buy'],
+      top_signal: ['abrupt_dump'],
+      fall_driver: ['voluntary_unwind'],
+      crowd_pattern: 'broad_consensus_long',
+    },
+    hypotheses: [],
+    watch: [],
+    data_gaps_note: '',
+    audit_faults: [],
+  };
+
+  const programReport = {
+    format: 'program' as const,
+    prompt_version: 'program-v1',
+    has_archived_v4: true,
+    version: 2,
+    status: 'passed' as const,
+    feedback_pending: false,
+    mode: 'full' as const,
+    updated_at: '2026-12-29T10:00:00Z',
+    auditor_model: 'claude-sonnet-5-5',
+    data_quality: [],
+    one_liner: '',
+    phases: [],
+    anomalies: [],
+    watch: [],
+    data_gaps_note: '',
+    audit_faults: [],
+    synthesis: '本轮由多头追买与空头回补共同拉升 116%，顶前挂单吸收后持仓回落完成下跌。',
+    hypotheses: ['外部现货买盘可能同步参与，仅凭合约无法单独证实。'],
+    tags: {
+      rise_driver: ['hybrid_buy_squeeze'],
+      top_signal: ['distribution_absorption'],
+      fall_driver: ['long_liq_cascade'],
+      crowd_pattern: 'whale_retail_diverge',
+    },
+    tag_labels: {
+      hybrid_buy_squeeze: '追买 + 逼空混合',
+      distribution_absorption: '挂单吸收派发',
+      long_liq_cascade: '多头强平冲击',
+      whale_retail_diverge: '大户与账户分化',
+    },
+    ai_hidden: false,
+    ai_hidden_notice: null,
+    report_md: [
+      '# BICO 周期 5 分钟程序报告',
+      '',
+      '## 逐段走势',
+      '| 段 | 时间 | 价格 | 持仓（币） |',
+      '|---|---|---|---|',
+      '| L1 主升 | 11-30 08:00–12-03 08:00（72.0h） | 0.113→0.244（+116.0%） | +47.0% |',
+      '',
+      '## 每一段谁在买谁在卖',
+      '',
+      '**L1 主升** 11-30 08:00–12-03 08:00，0.113→0.244（+116.0%）',
+      '- 买方：合约主动净买 +12.50M',
+      '- 卖方：高位挂单承接',
+    ].join('\n'),
+  };
+
+  mock.onGet('/library/cycles/1').reply(200, {
+    ...detail,
+    venue: 'binance',
+    deep_report: programReport,
+    deep_report_status: 'passed',
+  });
+  mock.onGet('/library/cycles/1/archived-report').reply(200, archivedV4);
+  mock.onPost('/library/cycles/1/report-feedback').reply(200, {
+    cycle_id: 1,
+    status: 'pending',
+    user_feedback: {
+      note: '综合判断漏掉顶前分歧',
+      submitted_at: '2026-12-29T10:05:00Z',
+      resolved_at: null,
+    },
+  });
+
+  mountDetail();
+  await screen.findByRole('heading', { name: '综合判断' });
+  expect(screen.getByText(programReport.synthesis)).toBeTruthy();
+  expect(screen.getByText(programReport.hypotheses[0])).toBeTruthy();
+  expect(screen.getByText('追买 + 逼空混合')).toBeTruthy();
+  expect(screen.getByText('挂单吸收派发')).toBeTruthy();
+  expect(screen.getByText('多头强平冲击')).toBeTruthy();
+  expect(screen.getByText('大户与账户分化')).toBeTruthy();
+
+  const progTable = screen.getByRole('table', { name: '逐段走势' });
+  expect(within(progTable).getByText('L1 主升')).toBeTruthy();
+  expect(screen.getByText(/合约主动净买 \+12\.50M/)).toBeTruthy();
+
+  // Toggle archived v4 report on & off
+  fireEvent.click(screen.getByRole('button', { name: '查看旧的 AI 报告' }));
+  expect(await screen.findByText(archivedV4.one_liner)).toBeTruthy();
+  expect(screen.getByText('P1 旧版拉升段')).toBeTruthy();
+  // Read-only archived view does not add a second 报告有问题 button
+  expect(screen.getAllByRole('button', { name: '报告有问题' })).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: '收起旧的 AI 报告' }));
+  expect(screen.queryByText(archivedV4.one_liner)).toBeNull();
+
+  // Submit feedback on program report
+  fireEvent.click(screen.getByRole('button', { name: '报告有问题' }));
+  fireEvent.change(screen.getByLabelText('报告哪里写错了（可选，最多 300 字）'), {
+    target: { value: '综合判断漏掉顶前分歧' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: '确认提交' }));
+  expect(await screen.findByText('已记下，会按你的说明重新生成综合判断')).toBeTruthy();
+
+  // Flagged program report hides synthesis/hypotheses/tags, shows notice + markdown
+  cleanup();
+  client.clear();
+  mock.onGet('/library/cycles/1').reply(200, {
+    ...detail,
+    venue: 'binance',
+    deep_report: {
+      ...programReport,
+      status: 'flagged',
+      feedback_pending: true,
+      has_archived_v4: false,
+      ai_hidden: true,
+      ai_hidden_notice: '综合判断未通过自动核对，已隐藏',
+      synthesis: null,
+      hypotheses: [],
+      tags: { rise_driver: [], top_signal: [], fall_driver: [], crowd_pattern: null },
+    },
+    deep_report_status: 'flagged',
+  });
+  mountDetail();
+  expect(await screen.findByText('综合判断未通过自动核对，已隐藏')).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: '综合判断' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: '原因标签' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '查看旧的 AI 报告' })).toBeNull();
+  expect(screen.getByText('已反馈，等待重新判断')).toBeTruthy();
+  expect(screen.getByRole('table', { name: '逐段走势' })).toBeTruthy();
+});

@@ -3003,3 +3003,113 @@ def test_eval2_a1_a2_a3_lib_min_ratio_times_pre24_extremes_and_12h_threshold():
     # A3-optional: 14h rise leg (>= 12h, < 24h) prints peak 1h vol & acc extremes
     assert f"段内峰值小时成交 6.00M（{cpr.fmt_bj(start + 3 * HOUR)}）" in md
     assert f"段内全市场账户多空比最低 0.82（{acc_t_bj}）" in md
+
+
+def test_code_lint_parity_live_vs_persisted_lint_ctx():
+    """DB-persisted {report_md, ai_input, lint_ctx} matches live code_lint 100%."""
+    start = datetime(2026, 12, 22, 0, 0, tzinfo=UTC)
+    end = start + 10 * HOUR
+    rows = []
+    px = 1.0
+    for i in range(-12, 10 * 12):
+        ts = start + i * M5
+        if i < 0:
+            nxt = 1.0
+            delta = 0.0
+        elif i < 5 * 12:
+            nxt = 1.0 + (i + 1) * (0.4 / (5 * 12))
+            # Negative delta during rise to trigger active_chase_buy lint guard
+            delta = -50_000.0
+        else:
+            nxt = max(1.05, 1.4 - (i - 5 * 12 + 1) * (0.35 / (5 * 12)))
+            delta = -60_000.0
+        rows.append(
+            _bar(
+                ts,
+                o=px,
+                c=nxt,
+                vol=250_000.0,
+                delta=delta,
+                oi=10_000_000.0 + max(0, i) * 10_000.0,
+                fr=0.00005,
+                liq_status="NOT_COLLECTED",
+                book_status="NOT_COLLECTED",
+            )
+        )
+        px = nxt
+
+    cycle = {
+        "id": 910,
+        "symbol": "PARITY-USDT-SWAP",
+        "direction": "up",
+        "kind": "fast",
+        "status": "complete",
+        "start_at": start,
+        "start_price": 1.0,
+        "extreme_at": start + 5 * HOUR,
+        "extreme_price": 1.4,
+        "low_at": end,
+        "low_price": 1.05,
+        "end_at": end,
+        "move_pct": 0.4,
+        "rise_pct": 40.0,
+        "fall_pct": 25.0,
+        "hours_up": 5.0,
+        "hours_down": 5.0,
+    }
+    live = cpr.generate_program_report(cycle, rows, library_rows=[], now=end)
+    lint_ctx = cpr.extract_lint_ctx(live)
+    persisted = json.loads(
+        json.dumps(
+            {
+                "report_md": live["report_md"],
+                "ai_input": live["ai_input"],
+                "lint_ctx": lint_ctx,
+            },
+            ensure_ascii=False,
+        )
+    )
+
+    valid_out = {
+        "audit_flags": [],
+        "synthesis": "价格拉升后回落，上涨期合约主动净买为负，整体缺乏盘口与爆仓记录。",
+        "hypotheses": ["可能由外部现货或挂单驱动，合约成交无法单独证实。"],
+        "tags": {
+            "rise_driver": ["spot_or_external_led"],
+            "top_signal": ["abrupt_dump"],
+            "fall_driver": ["voluntary_unwind"],
+            "crowd_pattern": "broad_consensus_long",
+        },
+    }
+    assert cpr.code_lint(live, valid_out) == []
+    assert cpr.code_lint(persisted, valid_out) == []
+
+    # Deliberately invalid tags across all lint_ctx-dependent hard rules
+    invalid_cases = [
+        {"rise_driver": ["active_chase_buy"]},
+        {"rise_driver": ["short_squeeze"]},
+        {"rise_driver": ["thin_book_spike"]},
+        {"top_signal": ["short_capitulation"]},
+        {"top_signal": ["long_crowding_exhaustion"]},
+        {"fall_driver": ["long_liq_cascade"]},
+    ]
+    for override in invalid_cases:
+        bad = json.loads(json.dumps(valid_out))
+        bad["tags"].update(override)
+        live_faults = cpr.code_lint(live, bad)
+        persisted_faults = cpr.code_lint(persisted, bad)
+        assert live_faults, f"expected fault for {override}"
+        assert persisted_faults == live_faults
+
+    prompt = cpr.build_program_ai_prompt(
+        live["ai_input"],
+        live["report_md"],
+        prior_faults=cpr.code_lint(persisted, bad),
+        user_feedback_note="请更明确说明无盘口数据",
+    )
+    assert "## 程序版 5 分钟周期报告" in prompt
+    assert "## 结构化摘要" in prompt
+    assert "## 用户反馈" in prompt
+    assert "请更明确说明无盘口数据" in prompt
+    assert "## 上次自动核对未通过项" in prompt
+

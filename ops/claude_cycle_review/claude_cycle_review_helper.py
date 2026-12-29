@@ -272,6 +272,105 @@ REPORT_AUDITOR_JSON_SCHEMA: dict[str, Any] = {
     },
 }
 
+PROGRAM_REPORT_AI_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["audit_flags", "synthesis", "hypotheses", "tags"],
+    "properties": {
+        "audit_flags": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["leg_id", "issue_type", "reason"],
+                "properties": {
+                    "leg_id": {"type": "string"},
+                    "issue_type": {
+                        "type": "string",
+                        "enum": [
+                            "hidden_intra_leg_event",
+                            "mislabeled_leg",
+                            "overclaim_on_missing_data",
+                            "rule_contradiction",
+                        ],
+                    },
+                    "reason": {"type": "string"},
+                },
+            },
+        },
+        "synthesis": {"type": "string", "maxLength": 250},
+        "hypotheses": {
+            "type": "array",
+            "items": {"type": "string"},
+            "maxItems": 3,
+        },
+        "tags": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": [
+                "rise_driver",
+                "top_signal",
+                "fall_driver",
+                "crowd_pattern",
+            ],
+            "properties": {
+                "rise_driver": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "active_chase_buy",
+                            "hybrid_buy_squeeze",
+                            "leveraged_long_build",
+                            "short_squeeze",
+                            "spot_or_external_led",
+                            "thin_book_spike",
+                        ],
+                    },
+                    "maxItems": 2,
+                },
+                "top_signal": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "abrupt_dump",
+                            "distribution_absorption",
+                            "long_crowding_exhaustion",
+                            "long_profit_take",
+                            "short_capitulation",
+                        ],
+                    },
+                    "maxItems": 2,
+                },
+                "fall_driver": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "long_liq_cascade",
+                            "short_attack",
+                            "squeeze_bounce_bleed",
+                            "voluntary_unwind",
+                        ],
+                    },
+                    "maxItems": 2,
+                },
+                "crowd_pattern": {
+                    "type": "string",
+                    "enum": [
+                        "broad_consensus_long",
+                        "data_insufficient",
+                        "retail_contrarian",
+                        "retail_fomo_chase",
+                        "whale_retail_diverge",
+                    ],
+                },
+            },
+        },
+    },
+}
+
 SYNTHESIS_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
@@ -442,6 +541,11 @@ def _resolve_task_schema_and_keys(
             explicit if isinstance(explicit, dict) else REPORT_AUDITOR_JSON_SCHEMA,
             ("verdict", "faults"),
         )
+    if task_type == "program_report_ai":
+        return (
+            explicit if isinstance(explicit, dict) else PROGRAM_REPORT_AI_JSON_SCHEMA,
+            ("audit_flags", "synthesis", "hypotheses", "tags"),
+        )
     return (
         explicit if isinstance(explicit, dict) else VERDICT_JSON_SCHEMA,
         ("verdict", "error"),
@@ -454,6 +558,7 @@ async def run_one(
     claude_bin: str,
     model: str,
     auditor_model: str = DEFAULT_AUDITOR_MODEL,
+    program_ai_model: str = "",
     timeout: float,
     limit_hit: asyncio.Event,
 ) -> tuple[dict[str, Any] | None, bool]:
@@ -469,11 +574,12 @@ async def run_one(
     task_type = item.get("task_type")
     attempt = item.get("attempt", 1)
     stage = item.get("stage") or task_type or "initial"
-    chosen_model = (
-        auditor_model
-        if (item.get("model_role") == "auditor" or task_type == "report_audit")
-        else model
-    )
+    if task_type == "program_report_ai":
+        chosen_model = program_ai_model.strip() or auditor_model
+    elif item.get("model_role") == "auditor" or task_type == "report_audit":
+        chosen_model = auditor_model
+    else:
+        chosen_model = model
     model_label = f"{chosen_model}{MODEL_LABEL_SUFFIX}"
     schema, direct_keys = _resolve_task_schema_and_keys(item)
     cmd = build_claude_command(
@@ -667,6 +773,7 @@ async def process_batch(
     claude_bin: str = "claude",
     model: str = DEFAULT_MODEL,
     auditor_model: str = DEFAULT_AUDITOR_MODEL,
+    program_ai_model: str = "",
     parallel: int = DEFAULT_PARALLEL,
     timeout: float = DEFAULT_TIMEOUT,
 ) -> tuple[list[dict[str, Any]], bool]:
@@ -680,6 +787,7 @@ async def process_batch(
                 claude_bin=claude_bin,
                 model=model,
                 auditor_model=auditor_model,
+                program_ai_model=program_ai_model,
                 timeout=timeout,
                 limit_hit=limit_hit,
             )
@@ -721,6 +829,11 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
         "--auditor-model",
         default=DEFAULT_AUDITOR_MODEL,
         help=f"Claude model name for report auditor (default {DEFAULT_AUDITOR_MODEL})",
+    )
+    parser.add_argument(
+        "--program-ai-model",
+        default="",
+        help="optional Claude model override for program_report_ai (default: auditor)",
     )
     parser.add_argument(
         "--claude-bin",
@@ -767,6 +880,7 @@ def main(argv: list[str] | None = None) -> int:
             claude_bin=args.claude_bin,
             model=args.model,
             auditor_model=args.auditor_model,
+            program_ai_model=args.program_ai_model,
             parallel=args.parallel,
             timeout=args.timeout,
         )

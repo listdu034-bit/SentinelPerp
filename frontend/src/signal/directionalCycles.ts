@@ -377,6 +377,14 @@ export interface DeepReportTags {
 }
 
 export interface DeepReport {
+  format?: 'ai' | 'program';
+  prompt_version?: string | null;
+  has_archived_v4?: boolean;
+  archived_at?: string | null;
+  report_md?: string;
+  synthesis?: string | null;
+  ai_hidden?: boolean;
+  ai_hidden_notice?: string | null;
   version: number;
   status: 'passed' | 'flagged';
   feedback_pending?: boolean;

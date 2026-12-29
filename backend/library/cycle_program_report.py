@@ -33,13 +33,17 @@ from backend.library.cycle_reports import (
     CROWD_PATTERN_TAGS,
     FALL_DRIVER_TAGS,
     RISE_DRIVER_TAGS,
+    TAG_LABELS_ZH,
     TOP_SIGNAL_TAGS,
+    sanitize_user_note,
+    wrap_user_note,
 )
 
 UTC = timezone.utc
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 FIVE_MINUTES = timedelta(minutes=5)
 QUERY_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '30s'"
+PROGRAM_REPORT_PROMPT_VERSION = "program-v1"
 
 # Exact status enums in bn.market_features_5m (doc 91 advisor review §1.7)
 TRADE_VALID_STATUSES: frozenset[str] = frozenset({"VALID", "ZERO"})
@@ -154,6 +158,143 @@ BANNED_PHRASES: tuple[tuple[str, str], ...] = (
     ("上次审核", "meta_talk"),
     ("复核发现", "meta_talk"),
 )
+
+
+def _format_tag_vocab_hint() -> str:
+    def _fmt(keys: Sequence[str]) -> str:
+        return "、".join(f"{k}({TAG_LABELS_ZH.get(k, k)})" for k in sorted(keys))
+
+    return (
+        f"- rise_driver（最多 2 个）：{_fmt(RISE_DRIVER_TAGS)}\n"
+        f"- top_signal（最多 2 个）：{_fmt(TOP_SIGNAL_TAGS)}\n"
+        f"- fall_driver（最多 2 个）：{_fmt(FALL_DRIVER_TAGS)}\n"
+        f"- crowd_pattern（必选 1 个）：{_fmt(CROWD_PATTERN_TAGS)}"
+    )
+
+
+PROGRAM_AI_SYSTEM_PROMPT = (
+    "你是加密货币永续合约与现货周期报告的审核与综合判断员。\n"
+    "输入是一份由程序按 5 分钟真实数据生成的周期报告（report_md）与结构化摘要"
+    "（ai_input，时间均为北京时间）。程序报告的所有数字、时间与口径均已确定，"
+    "你只负责：\n"
+    "1. audit_flags：挑出程序规则可能误判、互相矛盾、段内隐藏拐点或在缺失数据上"
+    "过度推断的地方（无问题则输出 []）；不要把正常的长段提示强行当错误。\n"
+    "2. synthesis（综合判断，严格 ≤ 250 字，纯中文）：用 2–4 句话把起涨、"
+    "主升/换手、见顶、下跌与人群分化串成因果主线。\n"
+    "3. hypotheses（推测，最多 3 条）：针对数据证明不了或存在分歧的现象给出有界"
+    "推测，每条必须明确边界（不编造未采集数据）。\n"
+    "4. tags：从固定词表选择 rise_driver（≤2）、top_signal（≤2）、"
+    "fall_driver（≤2）、crowd_pattern（1个）。\n\n"
+    "硬性校验规则（违反将被程序自动打回）：\n"
+    "- synthesis 和 hypotheses 中出现的每一个数字与时间（MM-DD HH:MM / MM-DD / "
+    "HH:MM）必须原样来自程序报告或 ai_input，严禁自行心算、四舍五入出新数字或"
+    "编造时间戳。\n"
+    "- 严禁预测未来走势或给交易建议（禁止：后面还会被逼空、接下来一定会、必然继续、"
+    "建议做多/做空、可以抄底/做空、逢高做空、逢低做多）。\n"
+    "- 严禁口径错误（禁止：最低档/资金费地板/费率底线、用杠杆做多/高杠杆做多、"
+    "小账户、全网无现货；不要在正文中提及上次复核/上次审核/复核发现）。\n"
+    "- 若 top_check.ratio >= 0.50，严禁写「缩量新高」。\n"
+    "- 标签硬规则：上涨期合约主动净买 <= 0 时禁选 active_chase_buy；"
+    "无爆仓数据时禁选 short_squeeze / hybrid_buy_squeeze / short_capitulation / "
+    "long_liq_cascade / squeeze_bounce_bleed；"
+    "空爆占成交 < 1% 禁选 short_squeeze / short_capitulation；"
+    "多爆占成交 < 1% 禁选 long_liq_cascade；"
+    "无盘口数据时禁选 thin_book_spike；"
+    "最高资金费率未超过中性值禁选 long_crowding_exhaustion。\n\n"
+    "标签词表：\n"
+    f"{_format_tag_vocab_hint()}\n\n"
+    "只输出严格符合 JSON Schema 的单个 JSON 对象，不要输出额外解释或 Markdown 代码块。"
+)
+
+
+def build_program_ai_prompt(
+    ai_input: Mapping[str, Any],
+    report_md: str,
+    *,
+    prior_faults: Sequence[Mapping[str, Any]] | None = None,
+    user_feedback_note: str | None = None,
+) -> str:
+    """Build user prompt for the single program-report AI synthesis/audit call."""
+    compact_json = json.dumps(
+        ai_input, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    )
+    sections = [
+        "## 程序版 5 分钟周期报告（所有数字与时间戳的唯一事实来源）\n"
+        + str(report_md or "").strip(),
+        "## 结构化摘要（含段内极值与交 AI 疑点）\n```json\n"
+        + compact_json
+        + "\n```",
+    ]
+    if user_feedback_note:
+        wrapped = wrap_user_note(user_feedback_note)
+        fb_hdr = (
+            "## 用户反馈（权威纠偏，仅更新综合判断、推测与标签）\n"
+            "用户标记本报告判断有问题，请在严格遵守上述数字与词表规则的前提下落实：\n"
+        )
+        sections.append(fb_hdr + (wrapped or sanitize_user_note(user_feedback_note)))
+    if prior_faults:
+        fault_lines = [
+            "## 上次自动核对未通过项（最后一次重写机会，须逐条修正；"
+            "输出正文中不要提及核对/复核/重试等元话术）"
+        ]
+        for flt in prior_faults:
+            fault_lines.append(
+                f"- [{flt.get('category', 'other')}] {flt.get('location', '')}："
+                f"{flt.get('detail', '')}"
+            )
+        sections.append("\n".join(fault_lines))
+    return "\n\n".join(sections)
+
+
+def extract_lint_ctx(report: Mapping[str, Any]) -> dict[str, Any]:
+    """Extract minimal raw numeric fields required by code_lint for DB persistence."""
+    overview = report.get("overview")
+    rise_raw = overview.get("rise") if isinstance(overview, Mapping) else None
+    fall_raw = overview.get("fall") if isinstance(overview, Mapping) else None
+    top_raw = report.get("top_check")
+    legs_raw = report.get("legs") or ()
+
+    rise_ctx: dict[str, Any] | None = None
+    if isinstance(rise_raw, Mapping):
+        rise_ctx = {
+            k: _finite(rise_raw.get(k))
+            for k in ("delta", "vol", "liq_ok", "book_ok", "sliq", "fr_max", "ih1")
+        }
+
+    fall_ctx: dict[str, Any] | None = None
+    if isinstance(fall_raw, Mapping):
+        fall_ctx = {
+            k: _finite(fall_raw.get(k)) for k in ("vol", "liq_ok", "lliq")
+        }
+
+    top_ctx: dict[str, Any] = {}
+    if isinstance(top_raw, Mapping):
+        pre3_raw = top_raw.get("pre_3h")
+        pre3_ctx = (
+            {k: _finite(pre3_raw.get(k)) for k in ("sliq", "vol", "liq_ok")}
+            if isinstance(pre3_raw, Mapping)
+            else None
+        )
+        top_ctx = {
+            "ratio": _finite(top_raw.get("ratio")),
+            "fr_top_max": _finite(top_raw.get("fr_top_max")),
+            "pre_3h": pre3_ctx,
+        }
+
+    legs_ctx = [
+        {
+            "id": str(leg.get("id") or ""),
+            "fr_max": _finite(leg.get("fr_max")),
+        }
+        for leg in legs_raw
+        if isinstance(leg, Mapping)
+    ]
+
+    return {
+        "overview": {"rise": rise_ctx, "fall": fall_ctx},
+        "top_check": top_ctx,
+        "legs": legs_ctx,
+    }
 
 # ---------------- Read-only SQL queries ----------------
 
@@ -4155,9 +4296,24 @@ def code_lint(
     else:
         report_md = str(report.get("report_md") or "")
         ai_input = report.get("ai_input")
-        overview = report.get("overview") or {}
-        top_check = report.get("top_check") or {}
-        legs = report.get("legs") or ()
+        lint_ctx = report.get("lint_ctx")
+        ctx_src = lint_ctx if isinstance(lint_ctx, Mapping) else {}
+        overview = (
+            report.get("overview")
+            if isinstance(report.get("overview"), Mapping)
+            else (ctx_src.get("overview") or {})
+        )
+        top_check = (
+            report.get("top_check")
+            if isinstance(report.get("top_check"), Mapping)
+            else (ctx_src.get("top_check") or {})
+        )
+        legs = (
+            report.get("legs")
+            if isinstance(report.get("legs"), Sequence)
+            and not isinstance(report.get("legs"), (str, bytes))
+            else (ctx_src.get("legs") or ())
+        )
 
     # 1) Required top-level fields & schema
     for field in ("audit_flags", "synthesis", "hypotheses", "tags"):

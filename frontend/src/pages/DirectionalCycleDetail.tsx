@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { m2Http } from '../m2';
 import CycleBarsChart from '../signal/CycleBarsChart';
+import ProgramReportMarkdown from '../signal/ProgramReportMarkdown';
 import { CycleTypeTag, FallTypeTag } from './DirectionalCycles';
 import {
   PRE_LIVE_DATA_NOTE,
@@ -62,10 +63,12 @@ export function DeepReportView({
   report,
   cycleId,
   onFeedbackSuccess,
+  readOnly = false,
 }: {
   report: DeepReport;
   cycleId: string;
   onFeedbackSuccess: () => void;
+  readOnly?: boolean;
 }) {
   const [fbOpen, setFbOpen] = useState(false);
   const [fbNote, setFbNote] = useState('');
@@ -97,24 +100,26 @@ export function DeepReportView({
         {report.mode === 'light' && (
           <span className="cycle-type-tag">轻量模式（无爆仓/盘口）</span>
         )}
-        {feedbackPending ? (
-          <span className="cycle-flagged-badge">已反馈，等待重写</span>
-        ) : (
-          <button
-            className="sg-button cycle-flag-btn"
-            type="button"
-            onClick={() => setFbOpen(open => !open)}
-          >
-            报告有问题
-          </button>
+        {!readOnly && (
+          feedbackPending ? (
+            <span className="cycle-flagged-badge">已反馈，等待重写</span>
+          ) : (
+            <button
+              className="sg-button cycle-flag-btn"
+              type="button"
+              onClick={() => setFbOpen(open => !open)}
+            >
+              报告有问题
+            </button>
+          )
         )}
       </div>
 
-      {fbSentId === cycleId && (
+      {!readOnly && fbSentId === cycleId && (
         <p className="cycle-feedback-toast" role="status">已记下，会按你的说明重写报告</p>
       )}
 
-      {fbOpen && !feedbackPending && (
+      {!readOnly && fbOpen && !feedbackPending && (
         <form
           className="sg-panel cycle-feedback-box"
           onSubmit={event => {
@@ -319,6 +324,242 @@ export function DeepReportView({
               </li>
             ))}
           </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ProgramReportView({
+  report,
+  cycleId,
+  onFeedbackSuccess,
+}: {
+  report: DeepReport;
+  cycleId: string;
+  onFeedbackSuccess: () => void;
+}) {
+  const [fbOpen, setFbOpen] = useState(false);
+  const [fbNote, setFbNote] = useState('');
+  const [fbSentId, setFbSentId] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+
+  const submitReportFeedback = useMutation({
+    mutationFn: (note: string) =>
+      m2Http.post(
+        `/library/cycles/${encodeURIComponent(cycleId)}/report-feedback`,
+        note.trim() ? { note: note.trim() } : {},
+      ),
+    onSuccess: () => {
+      setFbOpen(false);
+      setFbNote('');
+      setFbSentId(cycleId);
+      onFeedbackSuccess();
+    },
+  });
+
+  const archivedQuery = useQuery({
+    queryKey: ['library', 'cycle-archived-report', cycleId],
+    queryFn: ({ signal }) =>
+      libraryGet<DeepReport>(
+        `/cycles/${encodeURIComponent(cycleId)}/archived-report`,
+        signal,
+      ),
+    enabled: Boolean(showArchived && report.has_archived_v4),
+  });
+
+  const feedbackPending = Boolean(
+    report.feedback_pending ||
+      (report.user_feedback && !report.user_feedback.resolved_at) ||
+      fbSentId === cycleId,
+  );
+  const labels = report.tag_labels;
+  const aiHidden = Boolean(report.status === 'flagged' || report.ai_hidden);
+  const markdownBody = report.report_md ?? report.markdown ?? '';
+
+  return (
+    <div className="cycle-deep-report cycle-program-report">
+      <div className="cycle-deep-report-meta">
+        <span>时间均为北京时间 · 持仓按币数（oi_coin）计 · 5 分钟程序报告</span>
+        {report.mode === 'light' && (
+          <span className="cycle-type-tag">轻量模式（无爆仓/盘口）</span>
+        )}
+        {feedbackPending ? (
+          <span className="cycle-flagged-badge">已反馈，等待重新判断</span>
+        ) : (
+          <button
+            className="sg-button cycle-flag-btn"
+            type="button"
+            onClick={() => setFbOpen(open => !open)}
+          >
+            报告有问题
+          </button>
+        )}
+      </div>
+
+      {fbSentId === cycleId && (
+        <p className="cycle-feedback-toast" role="status">
+          已记下，会按你的说明重新生成综合判断
+        </p>
+      )}
+
+      {fbOpen && !feedbackPending && (
+        <form
+          className="sg-panel cycle-feedback-box"
+          onSubmit={event => {
+            event.preventDefault();
+            submitReportFeedback.mutate(fbNote);
+          }}
+        >
+          <label htmlFor="report-feedback-note">
+            报告哪里写错了（可选，最多 300 字）
+          </label>
+          <p className="cycle-tracking">
+            提交后会自动重新生成综合判断与标签；程序规则或数据问题会记录供代码修正。
+          </p>
+          <textarea
+            id="report-feedback-note"
+            rows={2}
+            maxLength={300}
+            value={fbNote}
+            placeholder="例如：综合判断漏掉了顶前大户转空，或标签未体现逼空"
+            onChange={event => setFbNote(event.target.value.slice(0, 300))}
+          />
+          <div className="cycle-feedback-actions">
+            <span className="cycle-feedback-count">{fbNote.length}/300</span>
+            <button
+              className="sg-button"
+              type="button"
+              disabled={submitReportFeedback.isPending}
+              onClick={() => setFbOpen(false)}
+            >
+              取消
+            </button>
+            <button
+              className="sg-button cycle-flag-btn"
+              type="submit"
+              disabled={submitReportFeedback.isPending}
+            >
+              {submitReportFeedback.isPending ? '提交中…' : '确认提交'}
+            </button>
+          </div>
+          {submitReportFeedback.isError && <p role="alert">提交失败，请重试。</p>}
+        </form>
+      )}
+
+      {aiHidden ? (
+        <div className="cycle-report-warning" role="alert">
+          <strong>自动核对提示：</strong>
+          <span>{report.ai_hidden_notice || '综合判断未通过自动核对，已隐藏'}</span>
+        </div>
+      ) : (
+        <>
+          {report.synthesis && (
+            <div className="cycle-report-block">
+              <h3>综合判断</h3>
+              <p className="cycle-report-oneliner">{report.synthesis}</p>
+            </div>
+          )}
+
+          {report.hypotheses.length > 0 && (
+            <div className="cycle-report-block">
+              <h3>推测（数据证明不了）</h3>
+              <ul className="cycle-report-list">
+                {report.hypotheses.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="cycle-report-block">
+            <h3>原因标签</h3>
+            <dl className="cycle-report-tags">
+              <div>
+                <dt>上涨</dt>
+                <dd>
+                  {report.tags.rise_driver.length > 0
+                    ? report.tags.rise_driver.map(t => (
+                        <span key={t} className="cycle-type-tag">
+                          {tagText(t, labels)}
+                        </span>
+                      ))
+                    : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt>见顶</dt>
+                <dd>
+                  {report.tags.top_signal.length > 0
+                    ? report.tags.top_signal.map(t => (
+                        <span key={t} className="cycle-type-tag">
+                          {tagText(t, labels)}
+                        </span>
+                      ))
+                    : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt>下跌</dt>
+                <dd>
+                  {report.tags.fall_driver.length > 0
+                    ? report.tags.fall_driver.map(t => (
+                        <span key={t} className="cycle-type-tag">
+                          {tagText(t, labels)}
+                        </span>
+                      ))
+                    : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt>人群</dt>
+                <dd>
+                  {report.tags.crowd_pattern ? (
+                    <span className="cycle-type-tag">
+                      {tagText(report.tags.crowd_pattern, labels)}
+                    </span>
+                  ) : (
+                    '—'
+                  )}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </>
+      )}
+
+      {markdownBody && (
+        <div className="cycle-program-body">
+          <ProgramReportMarkdown markdown={markdownBody} />
+        </div>
+      )}
+
+      {report.has_archived_v4 && (
+        <div className="cycle-archived-section">
+          <button
+            className="sg-button cycle-archived-toggle"
+            type="button"
+            aria-expanded={showArchived}
+            onClick={() => setShowArchived(open => !open)}
+          >
+            {showArchived ? '收起旧的 AI 报告' : '查看旧的 AI 报告'}
+          </button>
+          {showArchived && (
+            <div className="sg-panel cycle-archived-v4">
+              {archivedQuery.isPending ? (
+                <p role="status">读取旧的 AI 报告…</p>
+              ) : archivedQuery.isError || !archivedQuery.data ? (
+                <p role="alert">旧的 AI 报告暂时无法读取。</p>
+              ) : (
+                <DeepReportView
+                  report={archivedQuery.data}
+                  cycleId={cycleId}
+                  onFeedbackSuccess={onFeedbackSuccess}
+                  readOnly
+                />
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -559,11 +800,19 @@ export default function DirectionalCycleDetail() {
               )}
             </header>
             {cycle.deep_report ? (
-              <DeepReportView
-                report={cycle.deep_report}
-                cycleId={String(cycle.id)}
-                onFeedbackSuccess={() => client.invalidateQueries({ queryKey: key })}
-              />
+              cycle.deep_report.format === 'program' ? (
+                <ProgramReportView
+                  report={cycle.deep_report}
+                  cycleId={String(cycle.id)}
+                  onFeedbackSuccess={() => client.invalidateQueries({ queryKey: key })}
+                />
+              ) : (
+                <DeepReportView
+                  report={cycle.deep_report}
+                  cycleId={String(cycle.id)}
+                  onFeedbackSuccess={() => client.invalidateQueries({ queryKey: key })}
+                />
+              )
             ) : (
               <>
                 {regenerate.isError && <p role="alert">暂时无法提交，请重试。</p>}
