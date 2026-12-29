@@ -3347,7 +3347,7 @@ async def _apply_program_report_response(
     now_utc: datetime,
 ) -> tuple[str, dict[str, Any]]:
     """Apply one program_report_ai response with code_lint and atomic v4 archive."""
-    from backend.library.cycle_program_report import code_lint
+    from backend.library.cycle_program_report import PROGRAM_REPORT_REV, code_lint
 
     cycle_id = int(row["cycle_id"])
     has_archive_tbl = await conn.fetchval(
@@ -3580,6 +3580,7 @@ async def _apply_program_report_response(
             f"代码校验发现 {len(lint_faults)} 处问题" if lint_faults else "代码校验通过"
         ),
         "model": item_model,
+        "program_rev": PROGRAM_REPORT_REV,
         "ai_audit_flags": audit_flags,
         "ai_audit_flags_count": len(audit_flags),
         "ai_audit_issue_counts": dict(issue_counts),

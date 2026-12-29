@@ -4041,6 +4041,7 @@ async def test_program_mode_archive_restore_cap_claims_feedback_bounds_and_api(r
     assert c1_prog["version"] == 2
     assert c1_prog["generated_at"] == t_commit
     c1_aud = json.loads(c1_prog["audit"])
+    assert c1_aud["program_rev"] == "program-v1.1"
     assert c1_aud["ai_audit_flags_count"] == 1
     assert c1_aud["ai_audit_issue_counts"] == {"hidden_intra_leg_event": 1}
     assert "program_stage" not in c1_aud
