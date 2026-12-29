@@ -891,7 +891,11 @@ def infer_program_tags(report: Mapping[str, Any]) -> dict[str, Any]:
             else:
                 rise_candidates.append("short_squeeze")
         elif rise_has_liq and any(
-            "short_squeeze" in (leg.get("tags") or ()) for leg in rise_legs
+            any(
+                t in (leg.get("tags") or ())
+                for t in ("short_squeeze", "short_liq_participation")
+            )
+            for leg in rise_legs
         ):
             if rise_delta is not None and rise_delta > 0:
                 rise_candidates.append("hybrid_buy_squeeze")
@@ -1190,7 +1194,10 @@ def infer_program_tags(report: Mapping[str, Any]) -> dict[str, Any]:
             for i, leg in enumerate(fall_legs[:-1]):
                 if (
                     (_finite(leg.get("pct")) or 0.0) >= 5.0
-                    and "short_squeeze" in (leg.get("tags") or ())
+                    and any(
+                        t in (leg.get("tags") or ())
+                        for t in ("short_squeeze", "short_liq_participation")
+                    )
                     and any(
                         (_finite(nxt.get("pct")) or 0.0) <= -5.0
                         for nxt in fall_legs[i + 1 :]

@@ -1717,6 +1717,7 @@ WITH eligible AS (
                 )
             )
       )
+      AND coalesce(r.prompt_version, '') <> 'program-v1'
       AND (r.claimed_until IS NULL OR r.claimed_until <= $1::timestamptz)
       AND (
           r.next_at IS NULL
@@ -2009,6 +2010,7 @@ FROM library_cycle_reports r
 JOIN library_cycles c ON c.id = r.cycle_id
 WHERE r.status IN ('passed', 'flagged')
   AND r.report IS NOT NULL
+  AND coalesce(r.prompt_version, '') <> 'program-v1'
   AND c.status = 'complete'
   AND c.end_at IS NOT NULL
   AND coalesce(r.last_cycle_status, 'complete') <> 'open'
@@ -2061,6 +2063,7 @@ WITH eligible AS (
       )
       AND r.report IS NOT NULL
       AND r.status IN ('passed', 'flagged')
+      AND coalesce(r.prompt_version, '') <> 'program-v1'
       AND coalesce(r.last_cycle_status, 'complete') <> 'open'
       AND (r.claimed_until IS NULL OR r.claimed_until <= $1::timestamptz)
       AND (
@@ -3344,7 +3347,7 @@ async def _apply_program_report_response(
     now_utc: datetime,
 ) -> tuple[str, dict[str, Any]]:
     """Apply one program_report_ai response with code_lint and atomic v4 archive."""
-    from backend.library.cycle_program_report import code_lint
+    from backend.library.cycle_program_report import PROGRAM_REPORT_REV, code_lint
 
     cycle_id = int(row["cycle_id"])
     has_archive_tbl = await conn.fetchval(
@@ -3577,6 +3580,7 @@ async def _apply_program_report_response(
             f"代码校验发现 {len(lint_faults)} 处问题" if lint_faults else "代码校验通过"
         ),
         "model": item_model,
+        "program_rev": PROGRAM_REPORT_REV,
         "ai_audit_flags": audit_flags,
         "ai_audit_flags_count": len(audit_flags),
         "ai_audit_issue_counts": dict(issue_counts),
@@ -3693,6 +3697,21 @@ async def apply_report_responses(
                     elif counter == "skipped":
                         skipped += 1
                     details.append(detail)
+                    continue
+
+                if str(row["prompt_version"] or "") == PROGRAM_REPORT_PROMPT_VERSION:
+                    log.warning(
+                        "Skipping ai-mode %s response for program-v1 cycle_id=%s",
+                        task_type,
+                        cycle_id,
+                    )
+                    skipped += 1
+                    details.append(
+                        {
+                            "cycle_id": cycle_id,
+                            "action": "skipped_program_v1",
+                        }
+                    )
                     continue
 
                 pack = _decode_json(row["pack"])
@@ -4285,6 +4304,10 @@ async def diagnose_unexported_cycles(
         elif r["claimed_until"] is not None and r["claimed_until"] > now_utc:
             until_s = r["claimed_until"].astimezone(timezone.utc).isoformat()
             reason = f"claimed(status={r['report_status']},until={until_s})"
+        elif (mode != "program" or patch) and (
+            r["report_prompt_version"] or ""
+        ) == PROGRAM_REPORT_PROMPT_VERSION:
+            reason = "program_v1_waits_for_program_mode"
         elif patch:
             if not r["has_report"] or r["report_status"] not in ("passed", "flagged"):
                 reason = f"not_patchable(status={r['report_status']})"

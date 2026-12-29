@@ -319,15 +319,17 @@ def test_liquidation_three_tiers_and_exact_status_enums():
     )
     assert "short_squeeze" not in tags
 
-    # 0.2%..1% (0.4%) -> qualified lower-bound participation
+    # 0.2%..1% (0.4%) -> qualified lower-bound participation (NOT short_squeeze)
     b, _, _, tags, _ = cpr.judge_leg(
         _make_leg_stats(
             pct=8.0, doi=-5.0, delta=100_000.0, dr=1.0, liq_ok=1.0, sliq=40_000.0
         ),
         has_spot_pair=False,
     )
-    assert "short_squeeze" in tags
-    assert any("未达 1%" in x and "下限" in x for x in b)
+    assert "short_liq_participation" in tags
+    assert "short_squeeze" not in tags
+    assert any("空单强平参与" in x and "未达 1%" in x and "下限" in x for x in b)
+    assert not any("空单被强平推升" in x for x in b)
 
     # >=1% (1.5%) -> significant liquidation shock
     b, _, _, tags, _ = cpr.judge_leg(
@@ -337,7 +339,28 @@ def test_liquidation_three_tiers_and_exact_status_enums():
         has_spot_pair=False,
     )
     assert "short_squeeze" in tags
-    assert any("显著强平冲击" in x and "下限" in x for x in b)
+    assert any("空单被强平推升" in x and "显著强平冲击" in x and "下限" in x for x in b)
+
+    # Down-leg mirror: 0.2%..<1% -> long_liq_participation; >=1% -> long_liquidation
+    _, s_part_dn, _, tags_dn_part, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-8.0, doi=-5.0, delta=-100_000.0, dr=-1.0, liq_ok=1.0, lliq=40_000.0
+        ),
+        has_spot_pair=False,
+    )
+    assert "long_liq_participation" in tags_dn_part
+    assert "long_liquidation" not in tags_dn_part
+    assert any("多单强平参与" in x and "未达 1%" in x for x in s_part_dn)
+    assert not any("多单被强平砸下" in x for x in s_part_dn)
+
+    _, s_shock_dn, _, tags_dn_shock, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-8.0, doi=-5.0, delta=-100_000.0, dr=-1.0, liq_ok=1.0, lliq=150_000.0
+        ),
+        has_spot_pair=False,
+    )
+    assert "long_liquidation" in tags_dn_shock
+    assert any("多单被强平砸下" in x and "显著强平冲击" in x for x in s_shock_dn)
 
     # Exact status masks: book MISSING != VALID; liq OBSERVED/NONE_OBSERVED == ok
     t0 = datetime(2026, 12, 22, 0, 0, tzinfo=UTC)
@@ -1312,7 +1335,29 @@ def test_funding_intraleg_sign_flip_and_high_vol_absorption():
     assert "负费率加深" not in ft_flip
     assert "段内资金费最高触及" not in ft_flip
 
-    # #6 RESOLV L4: 1364x vol + +468.4k net buy (dr +0.76%) -> absorption, not flat
+    # #6 RESOLV L4: 1364x vol + +468.4k net buy (dr +0.76%)
+    # With book_ok == 0 -> softened wording (no 被挂单吸收 assertion)
+    _, _, n_abs_nobook, _, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-0.7,
+            doi=0.3,
+            delta=468_400.0,
+            dr=0.76,
+            vol=61_280_000.0,
+            vx=1364.1,
+            book_ok=0.0,
+        ),
+        has_spot_pair=False,
+    )
+    txt_abs_nb = " ".join(n_abs_nobook)
+    assert (
+        "放量但价格未突破：主动买盘未能推高价格（无盘口数据，无法确认挂单吸收）"
+        in txt_abs_nb
+    )
+    assert "买盘被挂单吸收" not in txt_abs_nb
+    assert "主动买卖与持仓均无明显变化" not in txt_abs_nb
+
+    # With book_ok > 0 -> orderbook absorption wording allowed
     _, _, n_abs, _, _ = cpr.judge_leg(
         _make_leg_stats(
             pct=-0.7,
@@ -1321,6 +1366,7 @@ def test_funding_intraleg_sign_flip_and_high_vol_absorption():
             dr=0.76,
             vol=61_280_000.0,
             vx=1364.1,
+            book_ok=1.0,
         ),
         has_spot_pair=False,
     )
@@ -1328,7 +1374,26 @@ def test_funding_intraleg_sign_flip_and_high_vol_absorption():
     assert "放量但价格未突破：买盘被挂单吸收" in txt_abs
     assert "主动买卖与持仓均无明显变化" not in txt_abs
 
-    # Negative-dr high-vol absorption (slight-down flat leg failing to break lower)
+    # Negative-dr high-vol absorption: book_ok == 0 vs book_ok > 0
+    _, _, n_abs_dn_nb, _, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-0.4,
+            doi=0.2,
+            delta=-300_000.0,
+            dr=-0.6,
+            vol=50_000_000.0,
+            vx=25.0,
+            book_ok=0.0,
+        ),
+        has_spot_pair=False,
+    )
+    txt_abs_dn_nb = " ".join(n_abs_dn_nb)
+    assert (
+        "放量但价格未跌破：主动卖盘未能压低价格（无盘口数据，无法确认挂单吸收）"
+        in txt_abs_dn_nb
+    )
+    assert "卖盘被挂单吸收" not in txt_abs_dn_nb
+
     _, _, n_abs_dn, _, _ = cpr.judge_leg(
         _make_leg_stats(
             pct=-0.4,
@@ -1337,6 +1402,7 @@ def test_funding_intraleg_sign_flip_and_high_vol_absorption():
             dr=-0.6,
             vol=50_000_000.0,
             vx=25.0,
+            book_ok=1.0,
         ),
         has_spot_pair=False,
     )
@@ -1367,11 +1433,16 @@ def test_absorption_move_gate_basis_10bp_spot_decouple_clamped_and_liq_0_5pct():
     txt_l15 = " ".join(n_l15)
     assert "放量但价格未跌破" not in txt_l15 and "被挂单吸收" not in txt_l15
 
-    # Wide-range leg (name contains 宽幅震荡) still allows absorption wording
+    # Wide-range leg (name contains 宽幅震荡) still allows absorption wording with book
     _, _, n_rng, _, _ = cpr.judge_leg(
         {
             **_make_leg_stats(
-                pct=-5.5, doi=0.2, delta=400_000.0, dr=0.8, vol=50_000_000.0
+                pct=-5.5,
+                doi=0.2,
+                delta=400_000.0,
+                dr=0.8,
+                vol=50_000_000.0,
+                book_ok=1.0,
             ),
             "vx": 50.0,
             "name": "跌段宽幅震荡",
@@ -1435,7 +1506,7 @@ def test_absorption_move_gate_basis_10bp_spot_decouple_clamped_and_liq_0_5pct():
     assert "指数与币安现货脱节" in txt_l21
     assert "合约买盘明显领先现货指数" not in txt_l21
 
-    # #3 INIT L29: short_liq 266k = 0.64% of 41.5M vol with OI=-0.5% (> -2% threshold!)
+    # #3 INIT L29: short_liq 266k = 0.64% of 41.5M vol (<1% -> short_liq_participation)
     b_l29, _, _, tags_l29, _ = cpr.judge_leg(
         _make_leg_stats(
             pct=57.1,
@@ -1449,8 +1520,10 @@ def test_absorption_move_gate_basis_10bp_spot_decouple_clamped_and_liq_0_5pct():
         ),
         has_spot_pair=False,
     )
-    assert "short_squeeze" in tags_l29
-    assert any("空单被强平推升" in x and "0.64%" in x for x in b_l29)
+    assert "short_liq_participation" in tags_l29
+    assert "short_squeeze" not in tags_l29
+    assert any("空单强平参与" in x and "0.64%" in x for x in b_l29)
+    assert not any("空单被强平推升" in x for x in b_l29)
 
 
 def test_group_consecutive_ai_questions_and_20_leg_banner_threshold():
@@ -3112,3 +3185,63 @@ def test_code_lint_parity_live_vs_persisted_lint_ctx():
     assert "## 用户反馈" in prompt
     assert "请更明确说明无盘口数据" in prompt
     assert "## 上次自动核对未通过项" in prompt
+
+
+def test_canary_fix1_system_prompt_rules_and_liq_hard_lint_gate():
+    """Canary fix 1: system prompt encodes the 4 advisor rules; lint keeps 1% gate."""
+    sys_p = cpr.PROGRAM_AI_SYSTEM_PROMPT
+    assert cpr.PROGRAM_REPORT_PROMPT_VERSION == "program-v1"
+    assert cpr.PROGRAM_REPORT_REV == "program-v1.1"
+    # Rule 1: abrupt_dump boundary
+    assert "abrupt_dump" in sys_p and "≥15%" in sys_p and "long_profit_take" in sys_p
+    # Rule 2: crowd_pattern anchored on rise period
+    assert "crowd_pattern 以上涨期（起涨→见顶）为主判断" in sys_p
+    # Rule 3: whole-phase overview scope + driver weighting
+    assert "overview" in sys_p and "L1" in sys_p and "见顶后 3 小时" in sys_p
+    assert "leveraged_long_build" in sys_p and ">+30%" in sys_p
+    assert "squeeze_bounce_bleed" in sys_p
+    # Rule 4: audit_flags noise suppression
+    assert "overclaim_on_missing_data" in sys_p
+    assert "shorts_into_rise" in sys_p and "external_or_passive_led" in sys_p
+    assert "交给 AI 的疑点" in sys_p
+
+    # Hard code_lint gate still rejects short_squeeze / long_liq_cascade at 0.6% (< 1%)
+    persisted_06 = {
+        "report_md": "# TEST\n",
+        "ai_input": {},
+        "lint_ctx": {
+            "overview": {
+                "rise": {
+                    "delta": 100_000.0,
+                    "vol": 10_000_000.0,
+                    "liq_ok": 1.0,
+                    "book_ok": 1.0,
+                    "sliq": 60_000.0,
+                    "fr_max": 0.01,
+                    "ih1": 8,
+                },
+                "fall": {
+                    "vol": 10_000_000.0,
+                    "liq_ok": 1.0,
+                    "lliq": 60_000.0,
+                },
+            },
+            "top_check": {"ratio": 0.6, "fr_top_max": 0.01, "pre_3h": None},
+            "legs": [],
+        },
+    }
+    bad_liq = {
+        "audit_flags": [],
+        "synthesis": "拉升后回落。",
+        "hypotheses": [],
+        "tags": {
+            "rise_driver": ["short_squeeze"],
+            "top_signal": [],
+            "fall_driver": ["long_liq_cascade"],
+            "crowd_pattern": "broad_consensus_long",
+        },
+    }
+    faults = cpr.code_lint(persisted_06, bad_liq)
+    locs = {f["location"] for f in faults}
+    assert "tags.rise_driver" in locs
+    assert "tags.fall_driver" in locs

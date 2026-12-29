@@ -4041,6 +4041,7 @@ async def test_program_mode_archive_restore_cap_claims_feedback_bounds_and_api(r
     assert c1_prog["version"] == 2
     assert c1_prog["generated_at"] == t_commit
     c1_aud = json.loads(c1_prog["audit"])
+    assert c1_aud["program_rev"] == "program-v1.1"
     assert c1_aud["ai_audit_flags_count"] == 1
     assert c1_aud["ai_audit_issue_counts"] == {"hidden_intra_leg_event": 1}
     assert "program_stage" not in c1_aud
@@ -4639,3 +4640,226 @@ async def test_program_mode_fails_closed_when_v4_archive_table_missing(rep_db, c
         assert row_after["markdown"] == "# old v4"
     finally:
         await conn.execute(mig_sql)
+
+
+@pytest.mark.asyncio
+async def test_ai_mode_skips_program_v1_export_patch_apply_and_diagnose(rep_db):
+    """ai mode never exports, patches, or overwrites prompt_version='program-v1'."""
+    conn, symbols = rep_db
+    t0 = LIVE_HOURLY_START + 144 * HOUR
+    now = t0 + 16 * HOUR
+    s1 = f"SKIP1-{uuid4().hex[:6]}-USDT-SWAP"
+    s2 = f"SKIP2-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([s1, s2])
+
+    for sym in (s1, s2):
+        await _write_hourly_rows(conn, sym, t0, range(-12, 16))
+        await _write_5m_bars(conn, sym, t0, hours_after=16, positive_delta=True)
+
+    c1 = await _insert_reviewed_cycle(conn, s1, start_at=t0)
+    c2 = await _insert_reviewed_cycle(conn, s2, start_at=t0 + HOUR)
+
+    prog_pack = {
+        "ai_input": {"cycle_id": c1["id"], "overview": {"rise": {}}},
+        "lint_ctx": {"overview": {"rise": None, "fall": None}, "top_check": {}},
+    }
+    prog_rep = {
+        "synthesis": "5 分钟程序报告综合判断。",
+        "hypotheses": ["外部现货可能参与。"],
+        "tags": {
+            "rise_driver": ["spot_or_external_led"],
+            "top_signal": ["abrupt_dump"],
+            "fall_driver": ["voluntary_unwind"],
+            "crowd_pattern": "broad_consensus_long",
+        },
+        "audit_flags": [],
+    }
+    prog_audit = {
+        "stage": "code_lint",
+        "verdict": "pass",
+        "faults": [],
+        "patch_state": {
+            "stage": "written",
+            "target_prompt_version": REPORT_PROMPT_VERSION,
+        },
+    }
+    # c1: program-v1 with changed last_cycle_extreme_price, last_cycle_status='open',
+    #     and open user feedback (报告有问题)
+    await conn.execute(
+        """
+        INSERT INTO bn.library_cycle_reports (
+            cycle_id, version, status, mode, pack, report, markdown, audit,
+            writer_model, auditor_model, prompt_version,
+            last_cycle_extreme_price, last_cycle_low_price, last_cycle_status,
+            created_at, updated_at, generated_at
+        ) VALUES (
+            $1, 2, 'passed', 'full', $2::jsonb, $3::jsonb,
+            '# program v1 md', $4::jsonb, 'program-v1', 'claude-sonnet-5-5',
+            $5, 9.99, 0.01, 'open', $6, $6, $6
+        )
+        """,
+        c1["id"],
+        json.dumps(prog_pack, ensure_ascii=False),
+        json.dumps(prog_rep, ensure_ascii=False),
+        json.dumps(prog_audit, ensure_ascii=False),
+        PROGRAM_REPORT_PROMPT_VERSION,
+        now - HOUR,
+    )
+    await submit_report_feedback(conn, c1["id"], "综合判断需细化", now=now)
+
+    # c2: program-v1 passed complete row (checks patch write/audit + targeted ai export)
+    await conn.execute(
+        """
+        INSERT INTO bn.library_cycle_reports (
+            cycle_id, version, status, mode, pack, report, markdown, audit,
+            writer_model, auditor_model, prompt_version,
+            last_cycle_extreme_price, last_cycle_low_price, last_cycle_status,
+            created_at, updated_at, generated_at
+        ) VALUES (
+            $1, 2, 'passed', 'full', $2::jsonb, $3::jsonb,
+            '# program v1 c2', $4::jsonb, 'program-v1', 'claude-sonnet-5-5',
+            $5, $6, $7, 'complete', $8, $8, $8
+        )
+        """,
+        c2["id"],
+        json.dumps(prog_pack, ensure_ascii=False),
+        json.dumps(prog_rep, ensure_ascii=False),
+        json.dumps(prog_audit, ensure_ascii=False),
+        PROGRAM_REPORT_PROMPT_VERSION,
+        float(c2["extreme_price"]),
+        float(c2["low_price"]),
+        now - HOUR,
+    )
+
+    c1_before = dict(
+        await conn.fetchrow(
+            "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", c1["id"]
+        )
+    )
+    c2_before = dict(
+        await conn.fetchrow(
+            "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", c2["id"]
+        )
+    )
+
+    # 1) All ai-mode exports skip both program-v1 rows (write, backlog, targeted, patch)
+    assert (
+        await export_report_tasks(
+            conn, 10, writer_mode="ai", backlog_enabled=True, now=now
+        )
+        == []
+    )
+    assert (
+        await export_report_tasks(
+            conn,
+            10,
+            cycle_ids=[c1["id"], c2["id"]],
+            only_incomplete=False,
+            writer_mode="ai",
+            backlog_enabled=True,
+            now=now,
+        )
+        == []
+    )
+    assert (
+        await export_report_tasks(
+            conn,
+            10,
+            cycle_ids=[c1["id"], c2["id"]],
+            only_incomplete=True,
+            writer_mode="ai",
+            backlog_enabled=True,
+            now=now,
+        )
+        == []
+    )
+    assert (
+        await export_report_tasks(conn, 10, stage="audit", writer_mode="ai", now=now)
+        == []
+    )
+    assert (
+        await export_report_tasks(conn, 10, patch=True, writer_mode="ai", now=now) == []
+    )
+    assert (
+        await export_report_tasks(
+            conn,
+            10,
+            cycle_ids=[c1["id"], c2["id"]],
+            patch=True,
+            writer_mode="ai",
+            now=now,
+        )
+        == []
+    )
+
+    # Diagnose in ai mode (and patch mode) explains program-v1 waits for program mode
+    diag_ai = await diagnose_unexported_cycles(
+        conn, [c1["id"], c2["id"]], writer_mode="ai", now=now
+    )
+    assert all(d["reason"] == "program_v1_waits_for_program_mode" for d in diag_ai)
+    diag_patch = await diagnose_unexported_cycles(
+        conn, [c2["id"]], patch=True, writer_mode="ai", now=now
+    )
+    assert diag_patch == [
+        {"cycle_id": c2["id"], "reason": "program_v1_waits_for_program_mode"}
+    ]
+
+    # 2) Stray ai-mode v4 write/audit/patch responses for program-v1 rows are skipped
+    stray_res = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c1["id"],
+                "task_type": "report_write",
+                "response": {"one_liner": "stray v4"},
+            },
+            {
+                "cycle_id": c1["id"],
+                "task_type": "report_audit",
+                "response": {"verdict": "pass", "faults": [], "summary": "ok"},
+            },
+            {
+                "cycle_id": c2["id"],
+                "task_type": "report_write",
+                "patch": True,
+                "response": {"one_liner": "stray patch"},
+            },
+            {
+                "cycle_id": c2["id"],
+                "task_type": "report_audit",
+                "patch": True,
+                "response": {"verdict": "pass", "faults": [], "summary": "ok"},
+            },
+        ],
+        now=now + timedelta(minutes=1),
+    )
+    assert stray_res["skipped"] == 4
+    assert stray_res["written"] == 0
+    assert stray_res["passed"] == 0
+    assert all(d["action"] == "skipped_program_v1" for d in stray_res["details"])
+
+    # Both rows completely untouched; c1 open feedback remains pending & report visible
+    c1_after = dict(
+        await conn.fetchrow(
+            "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", c1["id"]
+        )
+    )
+    c2_after = dict(
+        await conn.fetchrow(
+            "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", c2["id"]
+        )
+    )
+    assert c1_after == c1_before
+    assert c2_after == c2_before
+    c1_payload = build_api_report_payload(c1_after)
+    assert c1_payload is not None
+    assert c1_payload["format"] == "program"
+    assert c1_payload["feedback_pending"] is True
+    assert c1_payload["synthesis"] == prog_rep["synthesis"]
+
+    # 3) Program mode still picks up c1 (open feedback / stale open) cleanly
+    prog_tasks = await export_report_tasks(
+        conn, 5, writer_mode="program", backlog_enabled=False, now=now
+    )
+    assert [t["cycle_id"] for t in prog_tasks] == [c1["id"]]
+    assert prog_tasks[0]["task_type"] == PROGRAM_AI_TASK_TYPE

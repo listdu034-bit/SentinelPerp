@@ -44,6 +44,7 @@ SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 FIVE_MINUTES = timedelta(minutes=5)
 QUERY_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '30s'"
 PROGRAM_REPORT_PROMPT_VERSION = "program-v1"
+PROGRAM_REPORT_REV = "program-v1.1"
 
 # Exact status enums in bn.market_features_5m (doc 91 advisor review §1.7)
 TRADE_VALID_STATUSES: frozenset[str] = frozenset({"VALID", "ZERO"})
@@ -189,6 +190,9 @@ PROGRAM_AI_SYSTEM_PROMPT = (
     "- synthesis 和 hypotheses 中出现的每一个数字与时间（MM-DD HH:MM / MM-DD / "
     "HH:MM）必须原样来自程序报告或 ai_input，严禁自行心算、四舍五入出新数字或"
     "编造时间戳。\n"
+    "- synthesis 写「起涨/上涨期间」「下跌期间」的总持仓、总净买时，必须引用"
+    "「一句话」（overview）的全段汇总数字；若引用某单段（如 L1）或「见顶后 3 小时」"
+    "的数字，必须明确写出「L1」「见顶后 3 小时」，严禁把单段数字写成整个上涨/下跌期。\n"
     "- 严禁预测未来走势或给交易建议（禁止：后面还会被逼空、接下来一定会、必然继续、"
     "建议做多/做空、可以抄底/做空、逢高做空、逢低做多）。\n"
     "- 严禁口径错误（禁止：最低档/资金费地板/费率底线、用杠杆做多/高杠杆做多、"
@@ -200,7 +204,24 @@ PROGRAM_AI_SYSTEM_PROMPT = (
     "空爆占成交 < 1% 禁选 short_squeeze / short_capitulation；"
     "多爆占成交 < 1% 禁选 long_liq_cascade；"
     "无盘口数据时禁选 thin_book_spike；"
-    "最高资金费率未超过中性值禁选 long_crowding_exhaustion。\n\n"
+    "最高资金费率未超过中性值禁选 long_crowding_exhaustion。\n"
+    "- top_signal 的 abrupt_dump 仅用于见顶后紧接首段或 3 小时内快速急跌"
+    "（如 ≥15% 且数小时内未反抽接近前高）；若顶后 3 小时跌幅较小（如 <10%）且很快"
+    "反抽逼近前高，或为持续十余小时的温和减仓回落（无急跌关键 5m 柱），禁选 "
+    "abrupt_dump，可留空 [] 或仅选 long_profit_take。\n"
+    "- crowd_pattern 以上涨期（起涨→见顶）为主判断，不得只看下跌末段的账户多空比"
+    "（例如上涨期全市场账户多空比大幅下行至 <1、下跌 10 余天后才回升到 >2，"
+    "应按上涨期标 retail_contrarian 或 whale_retail_diverge，严禁标 "
+    "broad_consensus_long）。\n"
+    "- rise_driver / fall_driver 按全段汇总与主要大段权重选取：上涨期持仓大增"
+    "（如 >+30%）通常应含 leveraged_long_build；下跌期多次伴随强平/负费率剧烈反抽"
+    "且有爆仓数据时优先考虑 squeeze_bounce_bleed；"
+    "勿因占比极小的早期碎段凑满 2 个标签。\n"
+    "- audit_flags 降噪：若该段已明确写出"
+    "「本段缺爆仓数据，无法区分平仓里有多少是被强平」，"
+    "不要再报 overclaim_on_missing_data；上涨途中同时出现 shorts_into_rise 与 "
+    "external_or_passive_led 并不矛盾，不要报 rule_contradiction；不要重复上报"
+    "「交给 AI 的疑点」里已提示的普通长段。\n\n"
     "标签词表：\n"
     f"{_format_tag_vocab_hint()}\n\n"
     "只输出严格符合 JSON Schema 的单个 JSON 对象，不要输出额外解释或 Markdown 代码块。"
@@ -2157,8 +2178,12 @@ def judge_leg(
             if sliq_hit:
                 tier = describe_liq_tier(float(o["sliq"]), liq_denom)
                 if tier:
-                    buyers.append(f"空单被强平推升{liq_cov_tag}：" + tier)
-                    tags.append("short_squeeze")
+                    if round(sliq_share, 2) >= LIQ_SHOCK_PCT:
+                        buyers.append(f"空单被强平推升{liq_cov_tag}：" + tier)
+                        tags.append("short_squeeze")
+                    else:
+                        buyers.append(f"空单强平参与{liq_cov_tag}：" + tier)
+                        tags.append("short_liq_participation")
         if oi_up and dr is not None and dr >= 1.0:
             prefix = "新开多单主动追买" if oi_clear_up else "小幅加仓配合主动追买"
             buyers.append(
@@ -2251,8 +2276,12 @@ def judge_leg(
             if lliq_hit:
                 tier = describe_liq_tier(float(o["lliq"]), liq_denom)
                 if tier:
-                    sellers.append(f"多单被强平砸下{liq_cov_tag}：" + tier)
-                    tags.append("long_liquidation")
+                    if round(lliq_share, 2) >= LIQ_SHOCK_PCT:
+                        sellers.append(f"多单被强平砸下{liq_cov_tag}：" + tier)
+                        tags.append("long_liquidation")
+                    else:
+                        sellers.append(f"多单强平参与{liq_cov_tag}：" + tier)
+                        tags.append("long_liq_participation")
         if oi_up and dr is not None and dr <= -1.0:
             confirm = ""
             bavg_v = o.get("bavg")
@@ -2579,9 +2608,23 @@ def judge_leg(
             and abs(dr) >= 0.5
         ):
             if dr > 0:
-                notes.insert(0, "放量但价格未突破：买盘被挂单吸收")
+                if book_ok_frac > 0.0:
+                    notes.insert(0, "放量但价格未突破：买盘被挂单吸收")
+                else:
+                    notes.insert(
+                        0,
+                        "放量但价格未突破：主动买盘未能推高价格"
+                        "（无盘口数据，无法确认挂单吸收）",
+                    )
             else:
-                notes.insert(0, "放量但价格未跌破：卖盘被挂单吸收")
+                if book_ok_frac > 0.0:
+                    notes.insert(0, "放量但价格未跌破：卖盘被挂单吸收")
+                else:
+                    notes.insert(
+                        0,
+                        "放量但价格未跌破：主动卖盘未能压低价格"
+                        "（无盘口数据，无法确认挂单吸收）",
+                    )
         else:
             notes.insert(0, "主动买卖与持仓均无明显变化，本段以价格波动为主")
 
