@@ -56,7 +56,9 @@ CAP_PIN_MIN_ABS_PCT = 0.05
 FALLBACK_EXTREME_CAP_PCT = 1.8
 MAX_RISE_LEGS = 7
 MAX_FALL_LEGS = 8
-MAX_MEGA_SPLITS_PER_LEG = 2
+MAX_RISE_TH = 0.12
+MAX_FALL_TH = 0.15
+MAX_MEGA_SPLITS_PER_LEG = 3
 MAX_SYNTHESIS_CHARS = 250
 
 AUDIT_ISSUE_TYPES: frozenset[str] = frozenset(
@@ -714,18 +716,20 @@ def _segment_span(
     b: int,
     threshold: float,
     cap_legs: int,
+    *,
+    max_th: float = MAX_FALL_TH,
 ) -> tuple[list[int], float]:
-    """Run high/low zigzag on rows[a..b] inclusive, scaling threshold until <= cap."""
+    """Run high/low zigzag on rows[a..b] inclusive, scaling threshold up to max_th."""
     if b <= a:
-        return [a], threshold
+        return [a], min(threshold, max_th)
     highs = [float(rows[i]["high"]) for i in range(a, b + 1)]
     lows = [float(rows[i]["low"]) for i in range(a, b + 1)]
-    th = threshold
+    th = min(threshold, max_th)
     while True:
         piv = [a + idx for idx in zigzag_hl(highs, lows, th)]
-        if len(piv) - 1 <= cap_legs or th > 0.5:
+        if len(piv) - 1 <= cap_legs or th >= max_th:
             return piv, th
-        th *= 1.2
+        th = min(max_th, th * 1.2)
 
 
 def _find_regime_split(
@@ -742,9 +746,62 @@ def _find_regime_split(
     if n <= 2 * margin + 1:
         return None
 
-    # 1) Interior OI turn: >= 1h sub-window on either side has |OI change| >= 10%
+    # 1) Interior OI turn:
+    #    1a) Reversal (V-bottom / inverted-V top) via prefix/suffix OI extrema so
+    #        opposite >=10% OI swings split at the turning bar instead of cancelling.
+    #    1b) Monotonic / one-sided >=10% OI shift at global interior min/max.
     oi_pts = [(i, float(r["oi"])) for i, r in enumerate(seg) if r["oi"] is not None]
     if len(oi_pts) > 10:
+        m_pts = len(oi_pts)
+        pref_max = [0.0] * m_pts
+        pref_min = [0.0] * m_pts
+        cur_hi = -float("inf")
+        cur_lo = float("inf")
+        for k, (_, val) in enumerate(oi_pts):
+            cur_hi = max(cur_hi, val)
+            cur_lo = min(cur_lo, val)
+            pref_max[k] = cur_hi
+            pref_min[k] = cur_lo
+        suff_max = [0.0] * m_pts
+        suff_min = [0.0] * m_pts
+        cur_hi = -float("inf")
+        cur_lo = float("inf")
+        for k in range(m_pts - 1, -1, -1):
+            val = oi_pts[k][1]
+            cur_hi = max(cur_hi, val)
+            cur_lo = min(cur_lo, val)
+            suff_max[k] = cur_hi
+            suff_min[k] = cur_lo
+
+        best_rev_score = 0.0
+        best_rev_idx: int | None = None
+        for k in range(1, m_pts - 1):
+            idx, val = oi_pts[k]
+            if not (margin < idx < n - margin) or val <= 0:
+                continue
+            l_hi = pref_max[k - 1]
+            r_hi = suff_max[k + 1]
+            if l_hi > 0:
+                drop_l = (l_hi - val) / l_hi
+                rise_r = (r_hi - val) / val
+                if min(drop_l, rise_r) >= 0.08 and max(drop_l, rise_r) >= 0.10:
+                    sc = min(drop_l, rise_r) * 2.0 + max(drop_l, rise_r)
+                    if sc > best_rev_score:
+                        best_rev_score = sc
+                        best_rev_idx = idx
+            l_lo = pref_min[k - 1]
+            r_lo = suff_min[k + 1]
+            if l_lo > 0:
+                rise_l = (val - l_lo) / l_lo
+                drop_r = (val - r_lo) / val
+                if min(rise_l, drop_r) >= 0.08 and max(rise_l, drop_r) >= 0.10:
+                    sc = min(rise_l, drop_r) * 2.0 + max(rise_l, drop_r)
+                    if sc > best_rev_score:
+                        best_rev_score = sc
+                        best_rev_idx = idx
+        if best_rev_idx is not None:
+            return a + best_rev_idx
+
         oi_start = oi_pts[0][1]
         oi_end = oi_pts[-1][1]
         imax, max_oi = max(oi_pts, key=lambda x: x[1])
@@ -890,11 +947,13 @@ def segment_cycle_5m(
     peak = max(range(n), key=lambda i: float(cy_rows[i]["high"]))
     low_after = min(range(peak, n), key=lambda i: float(cy_rows[i]["low"]))
 
-    th_r0 = min(0.12, max(0.04, 0.15 * math.log(1.0 + max(rise_frac, 0.01))))
-    th_f0 = min(0.12, max(0.05, 0.18 * max(fall_frac, 0.01)))
+    th_r0 = min(MAX_RISE_TH, max(0.04, 0.15 * math.log(1.0 + max(rise_frac, 0.01))))
+    th_f0 = min(MAX_FALL_TH, max(0.05, 0.18 * max(fall_frac, 0.01)))
 
-    piv_r, th_r = _segment_span(cy_rows, 0, peak, th_r0, rise_cap)
-    piv_f, th_f = _segment_span(cy_rows, peak, n - 1, th_f0, fall_cap)
+    piv_r, th_r = _segment_span(cy_rows, 0, peak, th_r0, rise_cap, max_th=MAX_RISE_TH)
+    piv_f, th_f = _segment_span(
+        cy_rows, peak, n - 1, th_f0, fall_cap, max_th=MAX_FALL_TH
+    )
 
     anchors: set[int] = {0, peak, n - 1}
     # Protect low_after_peak as an anchor if post-low bounce >= th_f and away from end
@@ -1394,16 +1453,18 @@ def resolve_narrow_cap_since(
     *,
     cap_pct: float | None,
     floor_pct: float | None,
+    rows_5m: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[datetime | None, bool]:
     """Return ``(narrow_since, transition_observed)`` for a narrowed funding cap.
 
     For a narrowed cap ``c`` (``|cap| <= CAP_PIN_MIN_ABS_PCT``), ``narrow_since``
-    is the first settled funding time in ``public.bn_funding`` strictly after the
-    last settlement with ``|rate_pct| > c``. If all settlements in the report
-    window are already within ``±c``, returns ``(earliest_time, False)``.
+    is the first 5m bar (or settlement if ``rows_5m`` is empty) strictly after
+    the last bar (settled OR 5m predicted) with ``|rate_pct| > c``. If all
+    observations in the report window are already within ``±c``, returns
+    ``(earliest_time, False)``.
     """
     _, _, narrow_clamp = _effective_cap_floor(cap_pct, floor_pct)
-    if not narrow_clamp or not funding_settlements:
+    if not narrow_clamp or (not funding_settlements and not rows_5m):
         return None, False
 
     limit_pct = max(
@@ -1425,20 +1486,41 @@ def resolve_narrow_cap_since(
         if prev is None or rate_abs_pct > prev:
             by_time[ts] = rate_abs_pct
 
+    bar_times_set: set[datetime] = set()
+    for row in rows_5m:
+        t_raw = row.get("time")
+        fp = _finite(row.get("funding_pct"))
+        if fp is None:
+            fr = _finite(row.get("funding_rate"))
+            if fr is not None:
+                fp = fr * 100.0
+        if t_raw is None or fp is None:
+            continue
+        ts = _as_utc(t_raw)
+        bar_times_set.add(ts)
+        rate_abs_pct = abs(fp)
+        prev = by_time.get(ts)
+        if prev is None or rate_abs_pct > prev:
+            by_time[ts] = rate_abs_pct
+
     if not by_time:
         return None, False
 
-    times = sorted(by_time)
+    all_times = sorted(by_time)
+    bar_times = sorted(bar_times_set)
     eps = 1e-5  # percent units (1e-7 decimal)
-    wide_times = [t for t in times if by_time[t] > limit_pct + eps]
+    wide_times = [t for t in all_times if by_time[t] > limit_pct + eps]
     if wide_times:
         last_wide = max(wide_times)
-        for t in times:
+        for t in bar_times:
+            if t > last_wide:
+                return t, True
+        for t in all_times:
             if t > last_wide:
                 return t, True
         return None, False
 
-    return times[0], False
+    return (bar_times[0] if bar_times else all_times[0]), False
 
 
 def _detect_end_cap_clamp(
@@ -1541,6 +1623,7 @@ def describe_funding(
         fr_max is not None and ep_hi is not None and fr_max > ep_hi + 0.005
     )
 
+    flipped_pos_to_neg = False
     if clamped_bound is not None and f0 is not None and f1 is not None:
         cap_s = fmt_cap(clamped_bound)
         bound_lbl = f"参考值 {cap_s}" if clamped_is_fb else cap_s
@@ -1551,7 +1634,14 @@ def describe_funding(
         )
     elif f0 is not None and f1 is not None:
         nu = neutral_funding_pct(ih)
-        if abs(f1 - f0) >= 0.005:
+        if f0 < 0 and f1 < 0 and fr_max is not None and fr_max > 0:
+            t_s = f" 于 {fmt_bj(fr_max_t)}" if fr_max_t is not None else ""
+            parts.append(
+                f"资金费段内由正转负 {fmt_fr(f0)}→{fmt_fr(f1)}"
+                f"（最高 +{fmt_fr(fr_max)}{t_s}）"
+            )
+            flipped_pos_to_neg = True
+        elif abs(f1 - f0) >= 0.005:
             if f0 < 0 and f1 < 0:
                 if f1 > f0:
                     if fr_min is not None and fr_min < ep_lo - 0.05:
@@ -1596,7 +1686,7 @@ def describe_funding(
     if deep_intra_low and fr_min is not None:
         t_s = f"（{fmt_bj(fr_min_t)}）" if fr_min_t is not None else ""
         parts.append(f"段内资金费最低探至 {fmt_fr(fr_min)}{t_s}")
-    if deep_intra_high and fr_max is not None:
+    if deep_intra_high and fr_max is not None and not flipped_pos_to_neg:
         t_s = f"（{fmt_bj(fr_max_t)}）" if fr_max_t is not None else ""
         parts.append(f"段内资金费最高触及 {fmt_fr(fr_max)}{t_s}")
 
@@ -2079,7 +2169,8 @@ def judge_leg(
         v_tag = "显著放量" if vx >= 10.0 else "明显缩量"
         notes.append(f"每 5 分钟成交为起涨前 7 天中位的 {vx:.1f} 倍（{v_tag}）")
 
-    # Flat fallback ONLY when neither OI nor delta nor any directional rule fired
+    # Flat fallback ONLY when neither OI nor delta nor any directional rule fired;
+    # suppress when high volume (>=20x) + directional net flow (>=0.5%) absorbed
     if (
         not buyers
         and not sellers
@@ -2087,7 +2178,13 @@ def judge_leg(
         and (doi is None or abs(doi) < OI_BORDERLINE_PCT)
         and (dr is None or abs(dr) < 1.0)
     ):
-        notes.insert(0, "主动买卖与持仓均无明显变化，本段以价格波动为主")
+        if vx is not None and vx >= 20.0 and dr is not None and abs(dr) >= 0.5:
+            if dr > 0:
+                notes.insert(0, "放量但价格未突破：买盘被挂单吸收")
+            else:
+                notes.insert(0, "放量但价格未跌破：卖盘被挂单吸收")
+        else:
+            notes.insert(0, "主动买卖与持仓均无明显变化，本段以价格波动为主")
 
     return buyers, sellers, notes, tags, questions
 
@@ -2102,8 +2199,15 @@ def _name_leg(
 ) -> str:
     pct = float(o.get("pct") or 0.0)
     in_rise = b_idx <= peak_idx
-    phase_th_pct = (th_rise if in_rise else th_fall) * 100.0
+    phase_th = th_rise if in_rise else th_fall
+    phase_th_pct = phase_th * 100.0
+    hi = _finite_pos(o.get("hi"))
+    lo = _finite_pos(o.get("lo"))
+    intra_range = (hi / lo - 1.0) if (hi is not None and lo is not None) else 0.0
+    wide_intra = intra_range > 0.15 or intra_range > 2.0 * phase_th
     if abs(pct) < 0.5 * phase_th_pct:
+        if wide_intra:
+            return "涨段宽幅震荡" if in_rise else "跌段宽幅震荡"
         return "涨段横盘" if in_rise else "跌段横盘"
     up = pct > 0.0
     if b_idx == peak_idx:
@@ -2711,7 +2815,7 @@ def generate_program_report(
         rows_5m=rows,
     )
     narrow_since, narrow_transition_observed = resolve_narrow_cap_since(
-        funding_settlements, cap_pct=cap_pct, floor_pct=floor_pct
+        funding_settlements, cap_pct=cap_pct, floor_pct=floor_pct, rows_5m=rows
     )
 
     rise_raw = _finite(cycle.get("rise_pct")) or 0.0
@@ -3118,15 +3222,18 @@ def generate_program_report(
         div_th = float(leg.get("phase_th") or th_f) / 2.0
         ep_hi = max(float(leg["p0"]), float(leg["p1"]))
         ep_lo = min(float(leg["p0"]), float(leg["p1"]))
+        hi_v = float(leg["hi"])
+        lo_v = float(leg["lo"])
+        intra_range = (hi_v / lo_v - 1.0) if lo_v > 0 else 0.0
+        abs_move = abs(float(leg.get("pct") or 0.0)) / 100.0
+        show_both_ext = intra_range > 0.0 and intra_range > 1.5 * abs_move
         px_ext_parts: list[str] = []
-        if ep_hi > 0 and (float(leg["hi"]) / ep_hi - 1.0) >= div_th:
-            px_ext_parts.append(
-                f"段内最高 {fmt_price(leg['hi'])}（{fmt_bj(leg['hi_t'])}）"
-            )
-        if ep_lo > 0 and (1.0 - float(leg["lo"]) / ep_lo) >= div_th:
-            px_ext_parts.append(
-                f"段内最低 {fmt_price(leg['lo'])}（{fmt_bj(leg['lo_t'])}）"
-            )
+        if show_both_ext or (ep_hi > 0 and (hi_v / ep_hi - 1.0) >= div_th):
+            hi_s = fmt_price(hi_v)
+            px_ext_parts.append(f"段内最高 {hi_s}（{fmt_bj(leg['hi_t'])}）")
+        if show_both_ext or (ep_lo > 0 and (1.0 - lo_v / ep_lo) >= div_th):
+            lo_s = fmt_price(lo_v)
+            px_ext_parts.append(f"段内最低 {lo_s}（{fmt_bj(leg['lo_t'])}）")
         px_ext = ("；" + "、".join(px_ext_parts)) if px_ext_parts else ""
         add(
             f"\n**{leg['id']} {leg['name']}** "

@@ -880,6 +880,266 @@ def test_wide_cap_uses_observed_extreme_and_fallback_says_cankaozhi():
     assert "（下限 -2.00%）" not in ft_intra and "1.80%" not in ft_intra
 
 
+def test_narrow_cap_mid_interval_5m_switch_init_l15():
+    """Fix round 4 #1: 5m predicted funding detects mid-interval cap narrowing."""
+    # Settled rates at 10:00 UTC (18:00 BJ) and 12:00 UTC (20:00 BJ),
+    # while 5m predicted funding flips to -0.0050% at 10:15 UTC (18:15 BJ).
+    settlements = [
+        {"time": datetime(2026, 12, 22, 10, 0, tzinfo=UTC), "funding_rate": -0.0110568},
+        {"time": datetime(2026, 12, 22, 12, 0, tzinfo=UTC), "funding_rate": -0.0000500},
+    ]
+    start = datetime(2026, 12, 22, 5, 0, tzinfo=UTC)
+    switch_t = datetime(2026, 12, 22, 10, 15, tzinfo=UTC)  # 18:15 BJ
+    bars: list[dict] = []
+    for i in range(-12, 0):
+        bars.append(_bar(start + i * M5, o=1.0, c=1.0, vol=100_000.0, fr=-0.015))
+    px = 1.0
+    # 05:00 -> 09:00 UTC rise (48 bars): 1.0 -> 1.60
+    for i in range(48):
+        nxt = 1.0 + (i + 1) * (0.60 / 48.0)
+        bars.append(
+            _bar(start + i * M5, o=px, c=nxt, vol=500_000.0, fr=-0.015, fr_iv=1)
+        )
+        px = nxt
+    # 09:00 -> 11:00 UTC fall (24 bars, 17:00-19:00 BJ): crosses 18:15 BJ switch!
+    for j in range(24):
+        ts = start + (48 + j) * M5
+        nxt = max(1.05, 1.60 - (j + 1) * (0.55 / 24.0))
+        fr_v = -0.017681 if ts < switch_t else -0.0000500
+        bars.append(_bar(ts, o=px, c=nxt, vol=500_000.0, fr=fr_v, fr_iv=1))
+        px = nxt
+    # 11:00 -> 12:05 UTC post-end bars (still -0.0050%)
+    for j in range(13):
+        ts = start + (72 + j) * M5
+        bars.append(_bar(ts, o=px, c=px, vol=100_000.0, fr=-0.0000500, fr_iv=4))
+
+    ns, obs = cpr.resolve_narrow_cap_since(
+        settlements, cap_pct=0.005, floor_pct=-0.005, rows_5m=bars
+    )
+    assert ns == switch_t and obs is True
+
+    cycle = {
+        "id": 516,
+        "symbol": "INIT-USDT-SWAP",
+        "direction": "up",
+        "status": "complete",
+        "start_at": start,
+        "end_at": start + 60 * M5,  # +1h = 11:00 UTC (19:00 BJ), before 20:00 settled
+        "rise_pct": 60.0,
+        "fall_pct": 34.4,
+        "hours_up": 4.0,
+        "hours_down": 2.0,
+    }
+    meta = {
+        "symbol": "INIT-USDT-SWAP",
+        "funding_cap": 0.00005,
+        "funding_floor": -0.00005,
+        "funding_interval_hours": 4,
+    }
+    res = cpr.generate_program_report(
+        cycle, bars, symbol_meta=meta, funding_settlements=settlements
+    )
+    md = res["report_md"]
+    assert "资金费上下限自 12-22 18:15 起被收窄至 ±0.0050%" in md
+    fall_legs = [lg for lg in res["legs"] if lg["t1"] >= switch_t]
+    assert fall_legs
+    fall_notes = " ".join(" ".join(lg["N"]) for lg in fall_legs)
+    assert "被交易所上下限压住（-0.0050%）" in fall_notes
+    assert "负费率收窄" not in fall_notes and "压力缓解" not in fall_notes
+
+
+def test_fall_threshold_capped_15pct_and_wide_range_never_hengpan():
+    """Fix round 4 #2 & #3: th_fall<=15%, no 横盘 on wide range, both hi & lo shown."""
+    t0 = datetime(2026, 12, 18, 0, 0, tzinfo=UTC)
+    bars: list[dict] = []
+    # 2h rise: 1.0 -> 2.0
+    px = 1.0
+    for i in range(24):
+        nxt = 1.0 + (i + 1) * (1.0 / 24.0)
+        bars.append(_bar(t0 + i * M5, o=px, c=nxt, vol=500_000.0))
+        px = nxt
+    # Wild fall with 10 alternating >=22% swings + a deep -41%/+31% swing
+    waypoints = [
+        1.55,
+        1.92,
+        1.48,
+        1.85,
+        1.42,
+        1.78,
+        1.05,  # -41% crash low
+        1.38,  # +31% bounce
+        1.08,
+        1.34,
+        1.04,
+        1.28,
+        0.95,
+    ]
+    idx = 24
+    for wp in waypoints:
+        for k in range(6):
+            nxt = px + (wp - px) * ((k + 1) / 6.0)
+            bars.append(_bar(t0 + idx * M5, o=px, c=nxt, vol=400_000.0))
+            idx += 1
+        px = wp
+
+    cy = cpr.normalize_5m_rows(bars)
+    seg = cpr.segment_cycle_5m(cy, rise_frac=1.0, fall_frac=0.85)
+    assert seg["th_rise"] <= 0.12
+    assert seg["th_fall"] <= 0.15
+    piv = seg["pivots"]
+    peak_pos = piv.index(seg["peak_idx"])
+    assert (len(piv) - 1 - peak_pos) <= cpr.MAX_FALL_LEGS
+
+    # Wide intra-leg range (>15% or >2*th) must NEVER be labeled 横盘
+    lbl_init_l12 = cpr._name_leg(
+        {"pct": -1.5, "hi": 0.25, "lo": 0.163},
+        12,
+        peak_idx=5,
+        th_rise=0.08,
+        th_fall=0.12,
+    )
+    assert "横盘" not in lbl_init_l12 and lbl_init_l12 == "跌段宽幅震荡"
+
+    lbl_2x_th = cpr._name_leg(
+        {"pct": 1.0, "hi": 1.14, "lo": 1.00},
+        2,
+        peak_idx=5,
+        th_rise=0.06,
+        th_fall=0.08,
+    )
+    assert "横盘" not in lbl_2x_th and lbl_2x_th == "涨段宽幅震荡"
+
+    lbl_true_flat = cpr._name_leg(
+        {"pct": 1.0, "hi": 1.05, "lo": 1.00},
+        2,
+        peak_idx=5,
+        th_rise=0.06,
+        th_fall=0.08,
+    )
+    assert lbl_true_flat == "涨段横盘"
+
+    # Item #3: intra-leg range > 1.5 * |move| prints BOTH 段内最高 and 段内最低
+    b2: list[dict] = []
+    for i in range(12):  # 1h rise 1.0 -> 1.80 (peak at bar 11)
+        p0 = 1.0 + i * (0.80 / 12.0)
+        p1 = 1.0 + (i + 1) * (0.80 / 12.0)
+        b2.append(_bar(t0 + i * M5, o=p0, c=p1, vol=500_000.0))
+    # 2h fall 1.80 -> 1.74 (-3.3%) with intra-leg 1.79 / 1.67 (range 7.2% > 1.5*3.3%,
+    # both < th_f=9% zigzag split & < div_th=4.5% endpoint divergence!)
+    for j in range(24):
+        p0 = 1.78 - j * (0.04 / 24.0)
+        p1 = 1.78 - (j + 1) * (0.04 / 24.0)
+        hi_v = 1.79 if j == 6 else None
+        lo_v = 1.67 if j == 16 else None
+        b2.append(_bar(t0 + (12 + j) * M5, o=p0, h=hi_v, low=lo_v, c=p1, vol=400_000.0))
+    c2 = {
+        "id": 525,
+        "symbol": "RESOLV-USDT-SWAP",
+        "direction": "up",
+        "status": "complete",
+        "start_at": t0,
+        "end_at": t0 + 24 * M5,
+        "rise_pct": 80.0,
+        "fall_pct": 50.0,
+        "hours_up": 1.0,
+        "hours_down": 2.0,
+    }
+    res2 = cpr.generate_program_report(c2, b2)
+    md2 = res2["report_md"]
+    assert "段内最高 1.79" in md2 and "段内最低 1.67" in md2
+
+
+def test_oi_reversal_regime_split_at_turning_bar():
+    """Fix round 4 #4: >=10% OI reversal splits at turning bar so OI doesn't cancel."""
+    t0 = datetime(2026, 12, 21, 0, 0, tzinfo=UTC)
+    bars: list[dict] = []
+    # 2h rise: 1.0 -> 1.50, OI -> 407.4M
+    px = 1.0
+    for i in range(24):
+        nxt = 1.0 + (i + 1) * (0.50 / 24.0)
+        oi_v = 300_000_000.0 + (i + 1) * (107_400_000.0 / 24.0)
+        bars.append(_bar(t0 + i * M5, o=px, c=nxt, vol=500_000.0, oi=oi_v))
+        px = nxt
+    # 16h fall leg (192 bars): gentle price drift 1.50 -> 1.44 while OI drops -10%
+    # (407.4M -> 366.8M at bar 95) then rallies +10.1% (-> 403.7M, net OI -0.9%!)
+    turn_rel = 95
+    for j in range(192):
+        nxt = 1.50 - (j + 1) * (0.06 / 192.0)
+        if j <= turn_rel:
+            oi_v = 407_400_000.0 - (j / turn_rel) * 40_600_000.0
+        else:
+            frac = (j - turn_rel) / (191 - turn_rel)
+            oi_v = 366_800_000.0 + frac * 36_900_000.0
+        bars.append(_bar(t0 + (24 + j) * M5, o=px, c=nxt, vol=400_000.0, oi=oi_v))
+        px = nxt
+
+    cy = cpr.normalize_5m_rows(bars)
+    seg = cpr.segment_cycle_5m(cy, rise_frac=0.50, fall_frac=0.04)
+    expected_cut = 23 + turn_rel  # peak=23, fall starts at 24..215
+    assert any(abs(cut - expected_cut) <= 2 for cut in seg["mega_cuts"])
+
+
+def test_funding_intraleg_sign_flip_and_high_vol_absorption():
+    """Fix round 4 #5 & #6: intra-leg funding sign flip + high-vol absorption."""
+    # #5 INIT L11: -0.3659% -> -0.6143% but spiked to +0.2685% at 12-22 02:00 BJ
+    ft_flip = cpr.describe_funding(
+        {
+            "fr0": -0.3659,
+            "fr1": -0.6143,
+            "fr_min": -0.6143,
+            "fr_max": 0.2685,
+            "fr_max_t": datetime(2026, 12, 21, 18, 0, tzinfo=UTC),
+            "ih0": 1,
+            "ih1": 1,
+        },
+        cap_pct=2.0,
+        floor_pct=-2.0,
+    )
+    assert ft_flip is not None
+    assert "资金费段内由正转负" in ft_flip
+    assert "最高 +0.2685% 于 12-22 02:00" in ft_flip
+    assert "负费率加深" not in ft_flip
+    assert "段内资金费最高触及" not in ft_flip
+
+    # #6 RESOLV L4: 1364x vol + +468.4k net buy (dr +0.76%) -> absorption, not flat
+    _, _, n_abs, _, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-0.7,
+            doi=0.3,
+            delta=468_400.0,
+            dr=0.76,
+            vol=61_280_000.0,
+            vx=1364.1,
+        ),
+        has_spot_pair=False,
+    )
+    txt_abs = " ".join(n_abs)
+    assert "放量但价格未突破：买盘被挂单吸收" in txt_abs
+    assert "主动买卖与持仓均无明显变化" not in txt_abs
+
+    # Negative-dr high-vol absorption
+    _, _, n_abs_dn, _, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=0.4,
+            doi=0.2,
+            delta=-300_000.0,
+            dr=-0.6,
+            vol=50_000_000.0,
+            vx=25.0,
+        ),
+        has_spot_pair=False,
+    )
+    assert "放量但价格未跌破：卖盘被挂单吸收" in " ".join(n_abs_dn)
+    assert "主动买卖与持仓均无明显变化" not in " ".join(n_abs_dn)
+
+    # Low-volume flat leg keeps standard flat wording
+    _, _, n_flat, _, _ = cpr.judge_leg(
+        _make_leg_stats(pct=0.2, doi=0.2, delta=5_000.0, dr=0.6, vx=5.0),
+        has_spot_pair=False,
+    )
+    assert "主动买卖与持仓均无明显变化" in " ".join(n_flat)
+
+
 def test_flat_leg_labels_use_phase_hengpan():
     """Fix round 2: |leg move| < th/2 of phase -> 涨段横盘 / 跌段横盘."""
     th_r, th_f = 0.06, 0.05  # half thresholds: 3.0% rise, 2.5% fall
@@ -1972,6 +2232,15 @@ async def test_db_program_report_end_to_end_readonly_and_cli(tmp_path):
             WHERE symbol = $1
             """,
             sym,
+        )
+        await conn.execute(
+            """
+            UPDATE bn.market_features_5m
+            SET funding_rate = -0.00005
+            WHERE symbol = $1 AND time >= $2
+            """,
+            sym,
+            start + 6 * HOUR,
         )
         await conn.executemany(
             """
