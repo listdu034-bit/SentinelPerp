@@ -1018,9 +1018,8 @@ def test_leg_cap_pruning_keeps_major_swings_relaxes_to_10_and_splits_resolv_l10(
     }
     res = cpr.generate_program_report(cycle, bars)
     md = res["report_md"]
-    expected_banner = f"本周期波动极大，共 {len(res['legs'])} 段"
-    assert md.count(expected_banner) == 1
     assert "分段上限放宽" not in md
+    assert "本周期波动极大" not in md  # 13 legs < 20 threshold
     fall_legs = [lg for lg in res["legs"] if lg["t0"] >= t0 + 24 * M5]
     assert len(fall_legs) > 10  # soft cap keeps all >=th swings regardless of count
 
@@ -1350,6 +1349,176 @@ def test_funding_intraleg_sign_flip_and_high_vol_absorption():
         has_spot_pair=False,
     )
     assert "主动买卖与持仓均无明显变化" in " ".join(n_flat)
+
+
+def test_absorption_move_gate_basis_10bp_spot_decouple_clamped_and_liq_0_5pct():
+    """Fix round 7 #1, #2, #3: absorption gate, basis/clamp rules, >=0.5% liq."""
+    # #1 INIT L15 (-32.1% 主跌, vx=30x, dr=-0.8%, doi=-0.5%) must NOT say 价格未跌破
+    _, _, n_l15, _, _ = cpr.judge_leg(
+        {
+            **_make_leg_stats(
+                pct=-32.1, doi=-0.5, delta=-400_000.0, dr=-0.8, vol=50_000_000.0
+            ),
+            "vx": 30.0,
+            "name": "主跌",
+        },
+        has_spot_pair=False,
+    )
+    txt_l15 = " ".join(n_l15)
+    assert "放量但价格未跌破" not in txt_l15 and "被挂单吸收" not in txt_l15
+
+    # Wide-range leg (name contains 宽幅震荡) still allows absorption wording
+    _, _, n_rng, _, _ = cpr.judge_leg(
+        {
+            **_make_leg_stats(
+                pct=-5.5, doi=0.2, delta=400_000.0, dr=0.8, vol=50_000_000.0
+            ),
+            "vx": 50.0,
+            "name": "跌段宽幅震荡",
+        },
+        has_spot_pair=False,
+    )
+    assert "放量但价格未突破：买盘被挂单吸收" in " ".join(n_rng)
+
+    # #2 INIT L33: clamp-pinned -0.0050% + bavg=+2bp + two-sided +136/-115bp + -51% spot
+    narrow_at = datetime(2026, 12, 22, 10, 15, tzinfo=UTC)
+    _, s_l33, n_l33, _, _ = cpr.judge_leg(
+        {
+            **_make_leg_stats(
+                pct=-28.7,
+                doi=11.2,
+                delta=-2_000_000.0,
+                dr=-2.0,
+                vol=100_000_000.0,
+                bavg=2.0,
+                bmin=-115.0,
+                bmax=136.0,
+                fr0=-0.0050,
+                fr1=-0.0050,
+                spot_ok=1.0,
+                prem0=-50.0,
+                prem1=-51.3,
+                prem_min=-51.3,
+                prem_max=-45.0,
+            ),
+            "t1": narrow_at + timedelta(hours=1),
+        },
+        has_spot_pair=True,
+        cap_pct=0.005,
+        floor_pct=-0.005,
+        narrow_since=narrow_at,
+    )
+    all_l33 = " ".join(s_l33 + n_l33)
+    assert "负费率/负基差印证空头主导" not in all_l33
+    assert "合约买盘明显领先现货指数" not in all_l33
+    assert "基差两向剧烈摆动（最高 +136bp / 最低 -115bp，段均 +2bp）" in all_l33
+
+    # #2 INIT L21: bavg=+138bp with spot discount -30.3% <= -10% -> 指数与币安现货脱节
+    _, _, n_l21, _, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-17.1,
+            doi=-3.0,
+            delta=-500_000.0,
+            dr=-1.5,
+            bavg=138.0,
+            bmin=-20.0,
+            bmax=200.0,
+            spot_ok=1.0,
+            prem0=-25.0,
+            prem1=-30.3,
+            prem_min=-30.3,
+            prem_max=-15.0,
+        ),
+        has_spot_pair=True,
+    )
+    txt_l21 = " ".join(n_l21)
+    assert "指数与币安现货脱节" in txt_l21
+    assert "合约买盘明显领先现货指数" not in txt_l21
+
+    # #3 INIT L29: short_liq 266k = 0.64% of 41.5M vol with OI=-0.5% (> -2% threshold!)
+    b_l29, _, _, tags_l29, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=57.1,
+            doi=-0.5,
+            delta=300_000.0,
+            dr=0.7,
+            vol=41_500_000.0,
+            liq_ok=1.0,
+            sliq=266_000.0,
+            lliq=10_000.0,
+        ),
+        has_spot_pair=False,
+    )
+    assert "short_squeeze" in tags_l29
+    assert any("空单被强平推升" in x and "0.64%" in x for x in b_l29)
+
+
+def test_group_consecutive_ai_questions_and_20_leg_banner_threshold():
+    """Fix round 7 #4 & #5: consecutive question ranges + >=20 legs banner gate."""
+    q_spot = "合约相对币安现货价差显著偏离且未被拉平，套利受阻原因？"
+    q_push = "上涨但合约未见主动追买，且非币安现货主力，推力在哪？"
+    t_m = datetime(2026, 12, 21, 0, 0, tzinfo=UTC)
+    legs = []
+    for i in range(1, 34):
+        qs = []
+        if i == 3:
+            qs.append(q_push)
+        if i >= 12:
+            qs.append(q_spot)
+        if i == 17:
+            qs.append(q_push)
+        legs.append(
+            {
+                "id": f"L{i}",
+                "Q": qs,
+                "hours": 30.8 if i == 17 else 2.0,
+                "oi_max_t": t_m,
+                "oi_min_t": t_m,
+                "fr_min": -0.05,
+                "fr_max": 0.05,
+            }
+        )
+    grouped = cpr._group_leg_questions(legs)
+    assert f"L12–L33（共 22 段）：{q_spot}" in grouped
+    assert f"L3：{q_push}" in grouped
+    assert f"L17：{q_push}" in grouped
+    assert any(g.startswith("L17：长段 30.8 小时") for g in grouped)
+    assert sum(1 for g in grouped if q_spot in g) == 1
+
+    # #5: 20+ legs triggers 本周期波动极大，共 N 段 once (16 legs does NOT)
+    t0 = datetime(2026, 12, 18, 0, 0, tzinfo=UTC)
+    bars: list[dict] = []
+    px = 1.0
+    idx = 0
+    for _ in range(24):
+        nxt = px + 1.0 / 24.0
+        bars.append(_bar(t0 + idx * M5, o=px, c=nxt, vol=500_000.0))
+        px = nxt
+        idx += 1
+    # 20 alternating >=25% fall swings -> 21 total legs (>=20)
+    wps = [1.45, 1.90] * 10
+    for wp in wps:
+        p0 = px
+        for k in range(6):
+            nxt = p0 + (wp - p0) * ((k + 1) / 6.0)
+            bars.append(_bar(t0 + idx * M5, o=px, c=nxt, vol=400_000.0))
+            px = nxt
+            idx += 1
+    cy = {
+        "id": 999,
+        "symbol": "WILD-USDT-SWAP",
+        "direction": "up",
+        "status": "complete",
+        "start_at": t0,
+        "end_at": t0 + (idx - 12) * M5,
+        "rise_pct": 100.0,
+        "fall_pct": 50.0,
+        "hours_up": 2.0,
+        "hours_down": 10.0,
+    }
+    res21 = cpr.generate_program_report(cy, bars)
+    assert len(res21["legs"]) >= 20
+    assert res21["report_md"].count(f"本周期波动极大，共 {len(res21['legs'])} 段") == 1
 
 
 def test_flat_leg_labels_use_phase_hengpan():

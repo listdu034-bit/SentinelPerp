@@ -1906,8 +1906,33 @@ def judge_leg(
     oi_clear_dn = doi is not None and doi <= -OI_CLEAR_PCT
     dr_val = dr if dr is not None else 0.0
 
+    clamped_bound, _ = _detect_end_cap_clamp(
+        o,
+        cap_pct=cap_pct,
+        floor_pct=floor_pct,
+        narrow_since=narrow_since,
+        wide_cap_pct=wide_cap_pct,
+        wide_floor_pct=wide_floor_pct,
+        wide_is_fallback=wide_is_fallback,
+    )
+    funding_clamped = clamped_bound is not None
+
     # 1) Core price x OI_coin x perp_delta x liquidation backbone
     if up:
+        if (
+            liq_has
+            and liq_denom > 0
+            and o["sliq"] >= 2.0 * max(float(o["lliq"]), 1.0)
+        ):
+            sliq_share = float(o["sliq"]) / liq_denom * 100.0
+            sliq_hit = sliq_share >= 0.5 or (
+                oi_clear_dn and sliq_share >= LIQ_PARTICIPATION_PCT
+            )
+            if sliq_hit:
+                tier = describe_liq_tier(float(o["sliq"]), liq_denom)
+                if tier:
+                    buyers.append(f"空单被强平推升{liq_cov_tag}：" + tier)
+                    tags.append("short_squeeze")
         if oi_up and dr is not None and dr >= 1.0:
             prefix = "新开多单主动追买" if oi_clear_up else "小幅加仓配合主动追买"
             buyers.append(
@@ -1928,15 +1953,6 @@ def judge_leg(
             )
             tags.append("two_way_build")
         elif oi_dn:
-            if (
-                oi_clear_dn
-                and liq_has
-                and o["sliq"] >= 2.0 * max(float(o["lliq"]), 1.0)
-            ):
-                tier = describe_liq_tier(float(o["sliq"]), liq_denom)
-                if tier:
-                    buyers.append(f"空单被强平推升{liq_cov_tag}：" + tier)
-                    tags.append("short_squeeze")
             if dr is not None and dr >= 0.5:
                 buyers.append(
                     f"空头主动买回平仓（{_oi_strength_label(doi)}，"
@@ -2001,18 +2017,32 @@ def judge_leg(
                 f"（{sdr:+.1f}%，现货占成交 {share:.0f}%）"
             )
     else:
+        if (
+            liq_has
+            and liq_denom > 0
+            and o["lliq"] >= 2.0 * max(float(o["sliq"]), 1.0)
+        ):
+            lliq_share = float(o["lliq"]) / liq_denom * 100.0
+            lliq_hit = lliq_share >= 0.5 or (
+                oi_clear_dn and lliq_share >= LIQ_PARTICIPATION_PCT
+            )
+            if lliq_hit:
+                tier = describe_liq_tier(float(o["lliq"]), liq_denom)
+                if tier:
+                    sellers.append(f"多单被强平砸下{liq_cov_tag}：" + tier)
+                    tags.append("long_liquidation")
         if oi_up and dr is not None and dr <= -1.0:
             confirm = ""
-            if (o.get("fr1") is not None and o["fr1"] < 0) or (
-                o.get("bavg") is not None and o["bavg"] <= -15
+            bavg_v = o.get("bavg")
+            fr1_v = o.get("fr1")
+            if (
+                not funding_clamped
+                and bavg_v is not None
+                and bavg_v < 0
+                and ((fr1_v is not None and fr1_v < 0) or bavg_v <= -15)
             ):
                 confirm = "（负费率/负基差印证空头主导）"
-            elif (
-                o.get("bavg") is not None
-                and o["bavg"] > 0
-                and o.get("fr1") is not None
-                and o["fr1"] > 0
-            ):
+            elif bavg_v is not None and bavg_v > 0 and fr1_v is not None and fr1_v > 0:
                 confirm = "（但段均基差与资金费均为正，缺少负费率/负基差印证）"
             prefix = "新开空单主动打压" if oi_clear_up else "小幅加仓配合主动砸盘"
             sellers.append(
@@ -2034,15 +2064,6 @@ def judge_leg(
             )
             tags.append("two_way_build")
         elif oi_dn:
-            if (
-                oi_clear_dn
-                and liq_has
-                and o["lliq"] >= 2.0 * max(float(o["sliq"]), 1.0)
-            ):
-                tier = describe_liq_tier(float(o["lliq"]), liq_denom)
-                if tier:
-                    sellers.append(f"多单被强平砸下{liq_cov_tag}：" + tier)
-                    tags.append("long_liquidation")
             if dr is not None and dr <= -0.5:
                 confirm = ""
                 fr0, fr1, ih1 = o.get("fr0"), o.get("fr1"), o.get("ih1")
@@ -2139,23 +2160,41 @@ def judge_leg(
             )
             questions.append("合约相对币安现货价差显著偏离且未被拉平，套利受阻原因？")
 
-    # 5) Mark-index basis (directional wording strictly follows bavg sign!)
+    # 5) Mark-index basis (directional wording needs |bavg| >= 10bp & no spot decouple)
     if o.get("bmin") is not None and o.get("bmax") is not None:
         bmin, bmax = float(o["bmin"]), float(o["bmax"])
         bavg = o.get("bavg")
+        prem_min_v = o.get("prem_min")
+        spot_deep_disc = (
+            spot_ok and prem_min_v is not None and float(prem_min_v) <= -10.0
+        )
         if bmin <= -50.0 or bmax >= 50.0:
             mean_s = f"{bavg:+.0f}bp" if bavg is not None else "—"
-            if bavg is not None and bavg < 0 and bmin <= -50.0:
+            if bavg is not None and bavg <= -10.0 and bmin <= -50.0:
                 extra = f"，另单根最高 {bmax:+.0f}bp" if bmax >= 50.0 else ""
                 notes.append(
                     f"合约标记价相对指数价折价最深 {bmin:+.0f}bp"
                     f"（段均 {mean_s}{extra}）：合约被卖得明显低于现货指数"
                 )
-            elif bavg is not None and bavg > 0 and bmax >= 50.0:
+            elif bavg is not None and bavg >= 10.0 and bmax >= 50.0:
                 extra = f"，另单根最深 {bmin:+.0f}bp" if bmin <= -50.0 else ""
+                if spot_deep_disc:
+                    tail = "指数与币安现货脱节"
+                else:
+                    tail = "合约买盘明显领先现货指数"
                 notes.append(
                     f"合约标记价相对指数价溢价最深 {bmax:+.0f}bp"
-                    f"（段均 {mean_s}{extra}）：合约买盘明显领先现货指数"
+                    f"（段均 {mean_s}{extra}）：{tail}"
+                )
+            elif (
+                bavg is not None
+                and abs(bavg) < 10.0
+                and bmax >= 50.0
+                and bmin <= -50.0
+            ):
+                notes.append(
+                    f"基差两向剧烈摆动（最高 {bmax:+.0f}bp / "
+                    f"最低 {bmin:+.0f}bp，段均 {mean_s}）"
                 )
             else:
                 ext_b = bmin if abs(bmin) >= abs(bmax) else bmax
@@ -2297,7 +2336,13 @@ def judge_leg(
         notes.append(f"每 5 分钟成交为起涨前 7 天中位的 {vx:.1f} 倍（{v_tag}）")
 
     # Flat fallback ONLY when neither OI nor delta nor any directional rule fired;
-    # suppress when high volume (>=20x) + directional net flow (>=0.5%) absorbed
+    # absorption wording ONLY when |pct| < 5% or leg is 横盘/宽幅震荡
+    leg_name = str(o.get("name") or "")
+    is_small_move = (
+        (pct is not None and abs(float(pct)) < 5.0)
+        or "横盘" in leg_name
+        or "宽幅震荡" in leg_name
+    )
     if (
         not buyers
         and not sellers
@@ -2305,7 +2350,13 @@ def judge_leg(
         and (doi is None or abs(doi) < OI_BORDERLINE_PCT)
         and (dr is None or abs(dr) < 1.0)
     ):
-        if vx is not None and vx >= 20.0 and dr is not None and abs(dr) >= 0.5:
+        if (
+            is_small_move
+            and vx is not None
+            and vx >= 20.0
+            and dr is not None
+            and abs(dr) >= 0.5
+        ):
             if dr > 0:
                 notes.insert(0, "放量但价格未突破：买盘被挂单吸收")
             else:
@@ -2882,6 +2933,57 @@ def _compact_leg_for_ai(leg_id: str, o: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in raw.items() if v is not None and v != []}
 
 
+def _group_leg_questions(legs: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Group identical consecutive per-leg AI questions into range lines."""
+    per_q: dict[str, list[int]] = {}
+    first_order: dict[str, int] = {}
+    seq = 0
+
+    for idx, leg in enumerate(legs):
+        seen_in_leg: set[str] = set()
+        leg_qs = list(leg.get("Q") or ())
+        if float(leg.get("hours") or 0.0) > 24.0:
+            oi_hi_bj = fmt_bj(leg.get("oi_max_t"))
+            oi_lo_bj = fmt_bj(leg.get("oi_min_t"))
+            leg_qs.append(
+                f"长段 {float(leg['hours']):.1f} 小时，段内是否藏着转折？"
+                f"（持仓最高 {oi_hi_bj}、最低 {oi_lo_bj}，"
+                f"资金费 {fmt_fr(leg.get('fr_min'))}~{fmt_fr(leg.get('fr_max'))}）"
+            )
+        for q in leg_qs:
+            if q in seen_in_leg:
+                continue
+            seen_in_leg.add(q)
+            if q not in per_q:
+                per_q[q] = []
+                first_order[q] = seq
+                seq += 1
+            per_q[q].append(idx)
+
+    runs: list[tuple[int, int, int, str]] = []
+    for q, indices in per_q.items():
+        run_start = indices[0]
+        run_prev = indices[0]
+        for idx in indices[1:]:
+            if idx == run_prev + 1:
+                run_prev = idx
+            else:
+                runs.append((run_start, first_order[q], run_prev, q))
+                run_start = idx
+                run_prev = idx
+        runs.append((run_start, first_order[q], run_prev, q))
+
+    runs.sort(key=lambda item: (item[0], item[1]))
+    out: list[str] = []
+    for start_i, _, end_i, q in runs:
+        if start_i == end_i:
+            out.append(f"{legs[start_i]['id']}：{q}")
+        else:
+            cnt = end_i - start_i + 1
+            out.append(f"{legs[start_i]['id']}–{legs[end_i]['id']}（共 {cnt} 段）：{q}")
+    return out
+
+
 # ---------------- Main pure report generator ----------------
 
 
@@ -3112,7 +3214,7 @@ def generate_program_report(
         else:
             ev = f"当前合约资金费上下限被收窄至 ±{cap_s}"
         struct_events.append(ev)
-    if seg_info.get("cap_exceeded"):
+    if seg_info.get("cap_exceeded") and len(legs) >= 20:
         struct_events.append(f"本周期波动极大，共 {len(legs)} 段")
 
     # 4) Overview (start -> peak, peak -> end)
@@ -3215,23 +3317,8 @@ def generate_program_report(
             base_ats=base_ats,
         )
 
-    # 9) Questions for AI (deduplicated)
-    questions: list[str] = []
-    for leg in legs:
-        for q in leg["Q"]:
-            entry = f"{leg['id']}：{q}"
-            if entry not in questions:
-                questions.append(entry)
-        if leg["hours"] > 24.0:
-            oi_hi_bj = fmt_bj(leg["oi_max_t"])
-            oi_lo_bj = fmt_bj(leg["oi_min_t"])
-            entry = (
-                f"{leg['id']}：长段 {leg['hours']:.1f} 小时，段内是否藏着转折？"
-                f"（持仓最高 {oi_hi_bj}、最低 {oi_lo_bj}，"
-                f"资金费 {fmt_fr(leg['fr_min'])}~{fmt_fr(leg['fr_max'])}）"
-            )
-            if entry not in questions:
-                questions.append(entry)
+    # 9) Questions for AI (group identical consecutive leg questions into ranges)
+    questions = _group_leg_questions(legs)
 
     # 10) Render Chinese Markdown report (Beijing time, signal-only, zero boilerplate)
     lines: list[str] = []
