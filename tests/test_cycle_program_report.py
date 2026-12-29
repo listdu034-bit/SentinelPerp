@@ -698,7 +698,7 @@ def test_narrow_cap_time_scoped_init_series():
                 delta=40_000.0,
                 oi=10_000_000.0 + (i + 1) * 50_000.0,
                 fr=fr_val,
-                ih=4,
+                fr_iv=4,
             )
         )
         px = nxt
@@ -718,7 +718,7 @@ def test_narrow_cap_time_scoped_init_series():
                 delta=-40_000.0,
                 oi=12_400_000.0 - (j + 1) * 30_000.0,
                 fr=fr_val,
-                ih=ih_val,
+                fr_iv=ih_val,
             )
         )
         px = nxt
