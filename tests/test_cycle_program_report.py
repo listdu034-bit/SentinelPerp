@@ -808,13 +808,13 @@ def test_intraleg_price_extremes_and_30m_launch_ats_jump():
             )
         )
         px = nxt
-    # 1h fall (12 bars): 1.55 -> 1.50 with bar 30 intra-leg dip to 1.44
-    # (rebound 1.44->1.50 is +4.17% < th_f=5%, so it stays inside L2 and
-    # diverges 4.0% >= th_f/2=2.5% below endpoint 1.50 -> prints 段内最低!)
+    # 1h fall (12 bars): 1.55 -> 1.50 with bar 30 intra-leg dip to 1.455
+    # (post-dip high 1.521/1.455-1 = +4.5% < th_f=5%, so it stays inside L2 and
+    # diverges 3.0% >= th_f/2=2.5% below endpoint 1.50 -> prints 段内最低!)
     for j in range(12):
         idx = 24 + j
         nxt = 1.55 - (j + 1) * (0.05 / 12.0)
-        lo = 1.44 if j == 6 else min(px, nxt)
+        lo = 1.455 if j == 6 else min(px, nxt)
         rows.append(
             _bar(
                 start + idx * M5,
