@@ -14,7 +14,7 @@ import {
   deskLiveFixture,
   deskTime,
 } from '../frontend/e2e/fixtures/desk.mjs';
-import { directionalCycles, directionalDetail, directionalDetailBars, directionalOpenCycles, directionalRules, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
+import { directionalArchivedV4, directionalCycles, directionalDetail, directionalDetailBars, directionalDetailProgram, directionalOpenCycles, directionalRules, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 import {
   freshDeskBalanceFixture,
   freshDeskChartFixture,
@@ -233,6 +233,11 @@ try {
         if (path === '/api/library/cycles/1/bars') {
           return reply(directionalDetailBars(url.searchParams.get('tf') || '1h'));
         }
+        if (path === '/api/library/cycles/2') return reply(directionalDetailProgram);
+        if (path === '/api/library/cycles/2/bars') {
+          return reply({ ...directionalDetailBars(url.searchParams.get('tf') || '1h'), cycle_id: 2, symbol: 'BLUR-USDT-SWAP' });
+        }
+        if (path === '/api/library/cycles/2/archived-report') return reply(directionalArchivedV4);
         if (path === '/api/settings/ai-config/status') return reply({ configured: true, ai_enabled: true, provider: 'deepseek', model: 'deepseek-v4-pro', base_url: 'https://api.deepseek.com/v1', masked_api_key: '••••demo', embeddings_enabled: false });
         if (path === '/api/exchanges' && request.method() === 'GET') return reply(exchangeFixture(true));
         if (path === '/api/exchanges/okx/contracts' && request.method() === 'GET' && url.searchParams.get('env') === 'live') {
@@ -873,6 +878,7 @@ try {
         for (const [scenario, path, ready] of [
           ['list', '/library', width === 390 ? '.cycle-card' : '.cycle-table-wrap tbody tr'],
           ['detail', '/library/cycles/1', '.cycle-bars-chart canvas'],
+          ['detail-program', '/library/cycles/2', '.cycle-program-report'],
         ]) {
           evidence.stage = `directional-cycles-${scenario}`;
           await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
@@ -951,6 +957,22 @@ try {
             await page.getByRole('heading', { name: 'AI 分析' }).waitFor();
             await page.getByRole('table', { name: '逐段走势' }).waitFor();
             await page.getByRole('button', { name: '报告有问题' }).waitFor();
+          }
+          if (scenario === 'detail-program') {
+            await page.getByRole('heading', { name: '综合判断' }).waitFor();
+            await page.getByRole('heading', { name: '原因标签' }).waitFor();
+            await page.getByText('追买 + 逼空混合', { exact: true }).waitFor();
+            await page.getByRole('table', { name: /逐段走势/ }).waitFor();
+            await page.getByRole('table', { name: '关键 5 分钟' }).waitFor();
+            if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+              throw new Error(`Program report page horizontal overflow at ${width}px`);
+            }
+            const toggleBtn = page.getByRole('button', { name: '查看旧的 AI 报告' });
+            await toggleBtn.click();
+            await page.getByText(/本轮从 0\.113 拉升至 0\.244/).waitFor();
+            if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+              throw new Error(`Program report archived toggle horizontal overflow at ${width}px`);
+            }
           }
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
             throw new Error('Directional cycle page horizontal overflow');

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import logging
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -32,6 +33,9 @@ from backend.library.cycle_report_pack import (
 from backend.library.cycle_reports import (
     AUDITOR_SYSTEM_PROMPT,
     PHASE_FAMILY_KEYS,
+    PROGRAM_AI_TASK_TYPE,
+    PROGRAM_HIDDEN_NOTICE,
+    PROGRAM_REPORT_PROMPT_VERSION,
     REPORT_AUDITOR_JSON_SCHEMA,
     REPORT_PROMPT_VERSION,
     REPORT_WRITER_JSON_SCHEMA,
@@ -49,6 +53,12 @@ from backend.library.cycle_reports import (
     submit_report_feedback,
 )
 from backend.library.cycle_reports import arguments as report_cli_arguments
+from backend.library.cycle_review import (
+    _apply_bounds_and_recompute,
+    _cycle_bounds_changed,
+    _invalidate_cycle_report_on_bounds_change,
+)
+from scripts.restore_v4_report import restore_v4_reports
 
 UTC = timezone.utc
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -1016,6 +1026,7 @@ async def rep_db():
     symbols: list[str] = []
     try:
         await conn.execute("SET search_path TO bn, public")
+        await conn.execute("DELETE FROM bn.library_cycle_reports_v4_archive")
         await conn.execute("DELETE FROM bn.library_cycle_reports")
         await conn.execute("DELETE FROM bn.library_cycle_feedback")
         await conn.execute("DELETE FROM bn.library_cycle_reviews")
@@ -1023,6 +1034,7 @@ async def rep_db():
         yield conn, symbols
     finally:
         await conn.execute("SET search_path TO bn, public")
+        await conn.execute("DELETE FROM bn.library_cycle_reports_v4_archive")
         await conn.execute("DELETE FROM bn.library_cycle_reports")
         await conn.execute("DELETE FROM bn.library_cycle_feedback")
         await conn.execute("DELETE FROM bn.library_cycle_reviews")
@@ -1034,6 +1046,10 @@ async def rep_db():
             )
             await conn.execute(
                 "DELETE FROM bn.market_features_1m WHERE symbol = ANY($1::text[])",
+                symbols,
+            )
+            await conn.execute(
+                "DELETE FROM bn.market_features_5m WHERE symbol = ANY($1::text[])",
                 symbols,
             )
         await conn.close()
@@ -3454,3 +3470,1172 @@ async def test_db_patch_mode_non_destructive_lifecycle_and_release_restores_stat
     diag_map = {d["cycle_id"]: d["reason"] for d in diag}
     assert diag_map[c_pass["id"]].startswith("already_upgraded")
     assert diag_map[c_fail["id"]].startswith("patch_terminal")
+
+
+def test_program_report_helper_schema_and_auditor_routing(monkeypatch):
+    """Ops helper routes program_report_ai to auditor model + direct keys."""
+    helper = _load_helper_module()
+    item = {
+        "cycle_id": 77,
+        "symbol": "PROG-USDT-SWAP",
+        "task_type": PROGRAM_AI_TASK_TYPE,
+        "model_role": "auditor",
+        "prompt_version": PROGRAM_REPORT_PROMPT_VERSION,
+        "system_prompt": "sys",
+        "user_prompt": "usr",
+    }
+    schema, keys = helper._resolve_task_schema_and_keys(item)
+    assert keys == ("audit_flags", "synthesis", "hypotheses", "tags")
+    assert set(schema["required"]) == {"audit_flags", "synthesis", "hypotheses", "tags"}
+
+    seen_cmds: list[list[str]] = []
+
+    class _FakeProc:
+        returncode = 0
+
+        async def communicate(self, _stdin: bytes):
+            payload = {
+                "audit_flags": [],
+                "synthesis": "拉升后回落。",
+                "hypotheses": [],
+                "tags": {
+                    "rise_driver": ["active_chase_buy"],
+                    "top_signal": ["abrupt_dump"],
+                    "fall_driver": ["voluntary_unwind"],
+                    "crowd_pattern": "broad_consensus_long",
+                },
+            }
+            return json.dumps({"result": json.dumps(payload)}).encode("utf-8"), b""
+
+    async def _fake_exec(*cmd, **_kwargs):
+        seen_cmds.append(list(cmd))
+        return _FakeProc()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
+    out, hit = asyncio.run(
+        helper.run_one(
+            item,
+            claude_bin="claude",
+            model="claude-opus-5-5",
+            auditor_model="claude-sonnet-5-5",
+            timeout=30,
+            limit_hit=asyncio.Event(),
+        )
+    )
+    assert hit is False and out is not None
+    assert out["task_type"] == PROGRAM_AI_TASK_TYPE
+    assert out["prompt_version"] == PROGRAM_REPORT_PROMPT_VERSION
+    assert out["model"].startswith("claude-sonnet-5-5")
+    assert "--model" in seen_cmds[0]
+    assert seen_cmds[0][seen_cmds[0].index("--model") + 1] == "claude-sonnet-5-5"
+
+    # Optional program_ai_model override takes precedence
+    seen_cmds.clear()
+    out2, _ = asyncio.run(
+        helper.run_one(
+            item,
+            claude_bin="claude",
+            model="claude-opus-5-5",
+            auditor_model="claude-sonnet-5-5",
+            program_ai_model="claude-haiku-5-5",
+            timeout=30,
+            limit_hit=asyncio.Event(),
+        )
+    )
+    assert out2 is not None and out2["model"].startswith("claude-haiku-5-5")
+    assert seen_cmds[0][seen_cmds[0].index("--model") + 1] == "claude-haiku-5-5"
+
+    # Check ops script/service wiring for REPORT_PARALLEL and expired-claim startup
+    script_txt = SCRIPT_PATH.read_text(encoding="utf-8")
+    service_txt = SERVICE_PATH.read_text(encoding="utf-8")
+    assert 'REPORT_PARALLEL="${REPORT_PARALLEL:-1}"' in script_txt
+    assert '--parallel "$REPORT_PARALLEL"' in script_txt
+    assert "--release-claims --expired-only" in script_txt
+    assert "REPORT_PARALLEL=1" in service_txt
+
+    # CLI flags and Settings default stay ai
+    assert Settings().report_writer_mode == "ai"
+    parsed_cli = report_cli_arguments(
+        ["--report-export", "2", "--writer-mode", "program", "--expired-only"]
+    )
+    assert parsed_cli.writer_mode == "program"
+    assert parsed_cli.expired_only is True
+
+
+def test_build_api_report_payload_program_passed_flagged_and_feedback_pending():
+    """build_api_report_payload handles program passed, flagged, feedback_pending."""
+    now = datetime(2026, 12, 29, 10, 0, tzinfo=UTC)
+    base_row = {
+        "version": 2,
+        "status": "passed",
+        "mode": "full",
+        "prompt_version": PROGRAM_REPORT_PROMPT_VERSION,
+        "markdown": "# TEST 周期 5 分钟程序报告\n\n## 一句话\n涨 50%。\n",
+        "report": {
+            "synthesis": "多头主动买盘推动拉升，高位派发后回落。",
+            "hypotheses": ["可能存在外部现货配合。"],
+            "tags": {
+                "rise_driver": ["active_chase_buy"],
+                "top_signal": ["distribution_absorption"],
+                "fall_driver": ["voluntary_unwind"],
+                "crowd_pattern": "broad_consensus_long",
+            },
+            "audit_flags": [
+                {
+                    "leg_id": "L2",
+                    "issue_type": "hidden_intra_leg_event",
+                    "reason": "段内中段出现插针",
+                }
+            ],
+        },
+        "audit": {"stage": "code_lint", "verdict": "pass", "faults": []},
+        "writer_model": "program-v1",
+        "auditor_model": "claude-sonnet-5-5",
+        "updated_at": now,
+        "user_feedback": None,
+    }
+
+    p_pass = build_api_report_payload(base_row, has_archived_v4=True)
+    assert p_pass is not None
+    assert p_pass["format"] == "program"
+    assert p_pass["has_archived_v4"] is True
+    assert p_pass["ai_hidden"] is False
+    assert p_pass["ai_hidden_notice"] is None
+    assert p_pass["synthesis"] == "多头主动买盘推动拉升，高位派发后回落。"
+    assert p_pass["hypotheses"] == ["可能存在外部现货配合。"]
+    assert p_pass["tags"]["rise_driver"] == ["active_chase_buy"]
+    assert "# TEST 周期 5 分钟程序报告" in p_pass["report_md"]
+    assert "audit_flags" not in p_pass  # not exposed as user-facing warning
+
+    # Flagged hides ALL AI fields and sets notice, while keeping report_md
+    flagged_row = {
+        **base_row,
+        "status": "flagged",
+        "audit": {
+            "stage": "code_lint",
+            "verdict": "fail",
+            "faults": [
+                {"category": "tags_mismatch", "location": "tags", "detail": "x"}
+            ],
+        },
+    }
+    p_flag = build_api_report_payload(flagged_row, has_archived_v4=False)
+    assert p_flag is not None
+    assert p_flag["format"] == "program"
+    assert p_flag["status"] == "flagged"
+    assert p_flag["ai_hidden"] is True
+    assert p_flag["ai_hidden_notice"] == PROGRAM_HIDDEN_NOTICE
+    assert p_flag["synthesis"] is None
+    assert p_flag["hypotheses"] == []
+    assert p_flag["tags"] == {
+        "rise_driver": [],
+        "top_signal": [],
+        "fall_driver": [],
+        "crowd_pattern": None,
+    }
+    assert "# TEST 周期 5 分钟程序报告" in p_flag["report_md"]
+
+    # feedback_pending keeps program report visible even if status were pending
+    fb_row = {
+        **base_row,
+        "status": "pending",
+        "user_feedback": {
+            "note": "修正标签",
+            "submitted_at": now.isoformat(),
+            "resolved_at": None,
+        },
+    }
+    p_fb = build_api_report_payload(fb_row, has_archived_v4=True)
+    assert p_fb is not None
+    assert p_fb["feedback_pending"] is True
+    assert p_fb["status"] == "passed"
+    assert p_fb["synthesis"] == base_row["report"]["synthesis"]
+
+
+async def _write_5m_bars(
+    conn,
+    symbol: str,
+    start: datetime,
+    hours_before: int = 2,
+    hours_after: int = 10,
+    *,
+    positive_delta: bool = True,
+) -> None:
+    m5 = timedelta(minutes=5)
+    rows = []
+    px = 1.0
+    for idx in range(-hours_before * 12, hours_after * 12):
+        ts = start + idx * m5
+        if idx < 0:
+            nxt = 1.0
+            vol = 100_000.0
+            delta = 10_000.0
+        elif idx < 5 * 12:
+            nxt = 1.0 + (idx + 1) * (0.6 / (5 * 12))
+            vol = 300_000.0
+            delta = 90_000.0 if positive_delta else -90_000.0
+        else:
+            nxt = max(1.05, 1.6 - (idx - 5 * 12 + 1) * (0.5 / (5 * 12)))
+            vol = 220_000.0
+            delta = -60_000.0
+        hi = max(px, nxt) * 1.004
+        lo = min(px, nxt) * 0.996
+        oi = 10_000_000.0 + max(0, idx) * 20_000.0
+        rows.append(
+            (
+                symbol,
+                ts,
+                px,
+                hi,
+                lo,
+                nxt,
+                vol / nxt,
+                vol,
+                (vol + delta) / 2.0,
+                (vol - delta) / 2.0,
+                delta,
+                120,
+                vol / 120.0,
+                "VALID",
+                oi,
+                oi * nxt,
+                "VALID",
+                0.0001,
+                8,
+                "VALID",
+                5.0,
+                5.0,
+                1.0,
+                9.0,
+                nxt * 1.0005,
+                nxt,
+                "VALID",
+                1.1,
+                "VALID",
+                1.3,
+                "VALID",
+                1.2,
+                "VALID",
+                0.0,
+                0.0,
+                0,
+                0,
+                0,
+                0.0,
+                "NONE_OBSERVED",
+                50_000.0,
+                50_000.0,
+                40_000.0,
+                40_000.0,
+                120_000.0,
+                120_000.0,
+                0.05,
+                0.05,
+                2.0,
+                4.0,
+                0,
+                0,
+                "VALID",
+                "NO_SPOT_PAIR",
+            )
+        )
+        px = nxt
+
+    await conn.executemany(
+        """
+        INSERT INTO bn.market_features_5m (
+            symbol, time, open, high, low, close, volume, volume_usd,
+            buy_volume_usd, sell_volume_usd, delta_usd, trade_count,
+            avg_trade_size_usd, trade_status, oi, oi_usd, oi_status,
+            funding_rate, funding_interval_hours, funding_status,
+            basis_mark_index_bps_avg, basis_mark_index_bps_last,
+            basis_mark_index_bps_min, basis_mark_index_bps_max,
+            mark_close, index_close, basis_status,
+            account_ls_ratio, account_ls_status,
+            top_position_ls_ratio, top_position_ls_status,
+            top_account_ls_ratio, top_account_ls_status,
+            long_liq_usd, short_liq_usd, liq_count, long_liq_count,
+            short_liq_count, liq_max_single_usd, liq_status,
+            bid_depth_10bps_usd_avg, ask_depth_10bps_usd_avg,
+            bid_depth_10bps_usd_min, ask_depth_10bps_usd_min,
+            bid_depth_10_avg, ask_depth_10_avg,
+            obi_10bps_avg, obi_avg, spread_bps_avg, spread_bps_max,
+            bid_exhausted_minutes, ask_exhausted_minutes, book_status,
+            spot_status
+        ) VALUES (
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+            $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27,
+            $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40,
+            $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54
+        )
+        """,
+        rows,
+    )
+
+
+@pytest.mark.asyncio
+async def test_program_mode_archive_restore_cap_claims_feedback_bounds_and_api(rep_db):
+    """End-to-end DB test for doc 92 program-mode wiring, archive, cap, claims, API."""
+    conn, symbols = rep_db
+    t0 = LIVE_HOURLY_START + 72 * HOUR
+    now = t0 + 16 * HOUR
+
+    s1 = f"PG1-{uuid4().hex[:6]}-USDT-SWAP"
+    s2 = f"PG2-{uuid4().hex[:6]}-USDT-SWAP"
+    s3 = f"PG3-{uuid4().hex[:6]}-USDT-SWAP"
+    s_open = f"PGOP-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([s1, s2, s3, s_open])
+
+    for sym, pos_d in ((s1, False), (s2, True), (s3, True), (s_open, True)):
+        await _write_hourly_rows(conn, sym, t0, range(-12, 16))
+        await _write_5m_bars(conn, sym, t0, hours_after=16, positive_delta=pos_d)
+
+    c1 = await _insert_reviewed_cycle(conn, s1, start_at=t0)
+    c2 = await _insert_reviewed_cycle(conn, s2, start_at=t0 + HOUR)
+    c3 = await _insert_reviewed_cycle(conn, s3, start_at=t0 + 2 * HOUR)
+    c_open_id = await conn.fetchval(
+        """
+        INSERT INTO bn.library_cycles (
+            symbol, direction, kind, status, start_at, start_price,
+            trigger_at, extreme_at, extreme_price, end_at, move_pct,
+            hours_up, evaluated_at, copied_through, sources
+        ) VALUES (
+            $1, 'up', 'fast', 'open', $2, 1.0, $3, $4, 1.6, NULL, 0.6,
+            5.0, $4, $5, ARRAY['detector']::text[]
+        ) RETURNING id
+        """,
+        s_open,
+        t0,
+        t0 + HOUR,
+        t0 + 5 * HOUR,
+        now,
+    )
+
+    # Seed existing v4 passed reports on c1 and c2 with OLD created_at (10 days ago)
+    old_ts = now - timedelta(days=10)
+    old_v4_pack = {"mode": "full", "phases": [], "data_quality": ["full_1m"]}
+    old_v4_rep = {
+        "one_liner": "旧版 v4 一句话总结",
+        "phases": [],
+        "anomalies": [],
+        "tags": {
+            "rise_driver": ["spot_or_external_led"],
+            "top_signal": ["abrupt_dump"],
+            "fall_driver": ["voluntary_unwind"],
+            "crowd_pattern": "broad_consensus_long",
+        },
+        "hypotheses": [],
+        "watch": [],
+        "data_gaps_note": "",
+    }
+    old_v4_audit = {"stage": "claude_auditor", "verdict": "pass", "faults": []}
+    for cid in (c1["id"], c2["id"]):
+        await conn.execute(
+            """
+            INSERT INTO bn.library_cycle_reports (
+                cycle_id, version, status, mode, pack, report, markdown, audit,
+                writer_model, auditor_model, prompt_version, last_cycle_status,
+                created_at, updated_at
+            ) VALUES (
+                $1, 1, 'passed', 'full', $2::jsonb, $3::jsonb, $4, $5::jsonb,
+                'claude-opus-5-5', 'claude-sonnet-5-5', $6, 'complete', $7, $7
+            )
+            """,
+            cid,
+            json.dumps(old_v4_pack, ensure_ascii=False),
+            json.dumps(old_v4_rep, ensure_ascii=False),
+            "# old v4 markdown",
+            json.dumps(old_v4_audit, ensure_ascii=False),
+            REPORT_PROMPT_VERSION,
+            old_ts,
+        )
+
+    # 1) Default ai mode unchanged: backlog_enabled=False returns []
+    assert await export_report_tasks(conn, 5, backlog_enabled=False, now=now) == []
+
+    # 2) Step 2 (program mode, backlog_enabled=False): picks up brand-new c3 only!
+    #    Existing v4 c1/c2 wait for backlog_enabled=True; open cycle excluded.
+    step2 = await export_report_tasks(
+        conn, 5, writer_mode="program", backlog_enabled=False, now=now
+    )
+    assert [t["cycle_id"] for t in step2] == [c3["id"]]
+    assert step2[0]["task_type"] == PROGRAM_AI_TASK_TYPE
+    assert step2[0]["model_role"] == "auditor"
+    assert step2[0]["prompt_version"] == PROGRAM_REPORT_PROMPT_VERSION
+    assert (
+        await export_report_tasks(
+            conn, 5, cycle_ids=[c_open_id], writer_mode="program", now=now
+        )
+        == []
+    )
+
+    # 3) Targeted canary on existing v4 c1 with --pending-only: INCLUDED!
+    #    Staged non-destructively so live v4 columns stay untouched while running.
+    t_c1 = await export_report_tasks(
+        conn,
+        2,
+        cycle_ids=[c1["id"]],
+        only_incomplete=True,
+        writer_mode="program",
+        backlog_enabled=False,
+        now=now,
+    )
+    assert [t["cycle_id"] for t in t_c1] == [c1["id"]]
+    c1_running = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", c1["id"]
+    )
+    assert c1_running["status"] == "passed"
+    assert c1_running["prompt_version"] == REPORT_PROMPT_VERSION
+    assert c1_running["markdown"] == "# old v4 markdown"
+    assert json.loads(c1_running["report"])["one_liner"] == "旧版 v4 一句话总结"
+    assert json.loads(c1_running["audit"])["program_stage"]["stage"] == "running"
+
+    # 4) Tempfail (rate limit) releases claim without consuming attempts or rewrite
+    res_tf = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c1["id"],
+                "task_type": PROGRAM_AI_TASK_TYPE,
+                "error": (
+                    "claude_error(rc=1): You've hit your 5-hour limit "
+                    "· resets 12pm (UTC)"
+                ),
+                "response": None,
+            }
+        ],
+        now=now + timedelta(minutes=1),
+    )
+    assert res_tf["tempfail"] == 1
+    c1_after_tf = await conn.fetchrow(
+        "SELECT status, claimed_until, audit FROM bn.library_cycle_reports "
+        "WHERE cycle_id = $1",
+        c1["id"],
+    )
+    assert c1_after_tf["status"] == "passed"
+    assert c1_after_tf["claimed_until"] is None
+    ps_tf = json.loads(c1_after_tf["audit"])["program_stage"]
+    assert ps_tf["attempts"] == 0 and ps_tf["rewrite_count"] == 0
+
+    # Re-export c1 -> transport timeout increments attempts (not rewrite_count)
+    await export_report_tasks(
+        conn,
+        2,
+        cycle_ids=[c1["id"]],
+        writer_mode="program",
+        now=now + timedelta(minutes=2),
+    )
+    res_err = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c1["id"],
+                "task_type": PROGRAM_AI_TASK_TYPE,
+                "error": "TimeoutError: claude -p exceeded 600s",
+                "response": None,
+            }
+        ],
+        now=now + timedelta(minutes=3),
+    )
+    assert res_err["failed"] == 0
+    ps_err = json.loads(
+        await conn.fetchval(
+            "SELECT audit::text FROM bn.library_cycle_reports WHERE cycle_id = $1",
+            c1["id"],
+        )
+    )["program_stage"]
+    assert ps_err["attempts"] == 1 and ps_err["rewrite_count"] == 0
+
+    # 5) Code lint fails on invalid tag (c1 negative rise delta -> invalid)
+    await export_report_tasks(
+        conn,
+        2,
+        cycle_ids=[c1["id"]],
+        writer_mode="program",
+        now=now + timedelta(minutes=10),
+    )
+    bad_ai = {
+        "audit_flags": [],
+        "synthesis": "上涨期间多头主导拉升，随后见顶回落。",
+        "hypotheses": ["合约数据外可能有现货配合。"],
+        "tags": {
+            "rise_driver": ["active_chase_buy"],
+            "top_signal": ["abrupt_dump"],
+            "fall_driver": ["voluntary_unwind"],
+            "crowd_pattern": "broad_consensus_long",
+        },
+    }
+    res_bad = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c1["id"],
+                "task_type": PROGRAM_AI_TASK_TYPE,
+                "model": "claude-sonnet-5-5",
+                "response": bad_ai,
+            }
+        ],
+        now=now + timedelta(minutes=11),
+    )
+    assert res_bad["requeued_rewrite"] == 1
+    # Live v4 STILL intact during lint retry!
+    assert (
+        await conn.fetchval(
+            "SELECT prompt_version FROM bn.library_cycle_reports WHERE cycle_id = $1",
+            c1["id"],
+        )
+        == REPORT_PROMPT_VERSION
+    )
+
+    # Re-export lint retry includes fault list
+    t_rw = await export_report_tasks(
+        conn,
+        2,
+        cycle_ids=[c1["id"]],
+        only_incomplete=True,
+        writer_mode="program",
+        now=now + timedelta(minutes=12),
+    )
+    assert len(t_rw) == 1
+    assert "上次自动核对未通过项" in t_rw[0]["user_prompt"]
+    assert "active_chase_buy" in t_rw[0]["user_prompt"]
+
+    # Valid AI response WITH non-empty audit_flags -> passed + archives v4
+    good_ai = {
+        "audit_flags": [
+            {
+                "leg_id": "L1",
+                "issue_type": "hidden_intra_leg_event",
+                "reason": "段内中段成交略有放大",
+            }
+        ],
+        "synthesis": "上涨期间合约主动净买为负，随后见顶回落并伴随减仓。",
+        "hypotheses": ["可能由外部现货推动，本系统无币安现货数据。"],
+        "tags": {
+            "rise_driver": ["spot_or_external_led"],
+            "top_signal": ["abrupt_dump"],
+            "fall_driver": ["voluntary_unwind"],
+            "crowd_pattern": "broad_consensus_long",
+        },
+    }
+    t_commit = now + timedelta(minutes=13)
+    res_ok = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c1["id"],
+                "task_type": PROGRAM_AI_TASK_TYPE,
+                "model": "claude-sonnet-5-5",
+                "response": good_ai,
+            }
+        ],
+        now=t_commit,
+    )
+    assert res_ok["passed"] == 1
+
+    c1_prog = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", c1["id"]
+    )
+    assert c1_prog["status"] == "passed"
+    assert c1_prog["prompt_version"] == PROGRAM_REPORT_PROMPT_VERSION
+    assert c1_prog["version"] == 2
+    assert c1_prog["generated_at"] == t_commit
+    c1_aud = json.loads(c1_prog["audit"])
+    assert c1_aud["ai_audit_flags_count"] == 1
+    assert c1_aud["ai_audit_issue_counts"] == {"hidden_intra_leg_event": 1}
+    assert "program_stage" not in c1_aud
+    assert "lint_ctx" in json.loads(c1_prog["pack"])
+
+    # Archive table has exact full v4 row (without program_stage)
+    arch_rows = await conn.fetch(
+        "SELECT * FROM bn.library_cycle_reports_v4_archive WHERE cycle_id = $1",
+        c1["id"],
+    )
+    assert len(arch_rows) == 1
+    assert arch_rows[0]["prompt_version"] == REPORT_PROMPT_VERSION
+    assert arch_rows[0]["version"] == 1
+    assert arch_rows[0]["markdown"] == "# old v4 markdown"
+    assert "program_stage" not in json.loads(arch_rows[0]["audit"])
+
+    # --pending-only now skips c1 (program-v1 + passed), and ELIGIBLE_AUDIT_SQL skips it
+    assert (
+        await export_report_tasks(
+            conn,
+            2,
+            cycle_ids=[c1["id"]],
+            only_incomplete=True,
+            writer_mode="program",
+            now=t_commit + timedelta(minutes=1),
+        )
+        == []
+    )
+    assert (
+        await export_report_tasks(
+            conn,
+            5,
+            stage="audit",
+            writer_mode="ai",
+            now=t_commit + timedelta(minutes=1),
+        )
+        == []
+    )
+
+    # 6) Rollback SQL safety guard refuses to drop non-empty archive table!
+    rb_sql = (
+        REPO_ROOT / "scripts" / "rollback_library_cycle_reports_v4_archive.sql"
+    ).read_text(encoding="utf-8")
+    rb_body = rb_sql.replace("BEGIN;", "").replace("COMMIT;", "")
+    with pytest.raises(asyncpg.RaiseError, match="Refusing to drop non-empty"):
+        async with conn.transaction():
+            await conn.execute(rb_body)
+
+    # 7) Restore script round-trip + archive idempotency on re-upgrade
+    rest = await restore_v4_reports(conn, cycle_ids=[c1["id"]])
+    assert rest["restored"] == 1 and rest["cycle_ids"] == [c1["id"]]
+    c1_restored = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", c1["id"]
+    )
+    assert c1_restored["prompt_version"] == REPORT_PROMPT_VERSION
+    assert c1_restored["version"] == 1
+    assert c1_restored["markdown"] == "# old v4 markdown"
+    assert c1_restored["created_at"] == old_ts
+    assert c1_restored["updated_at"] == old_ts
+    assert c1_restored["generated_at"] is None
+
+    # Re-upgrade restored c1 -> ON CONFLICT DO NOTHING keeps exactly 1 archive row
+    await export_report_tasks(
+        conn,
+        2,
+        cycle_ids=[c1["id"]],
+        writer_mode="program",
+        now=t_commit + timedelta(minutes=2),
+    )
+    res_reup = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c1["id"],
+                "task_type": PROGRAM_AI_TASK_TYPE,
+                "model": "claude-sonnet-5-5",
+                "response": good_ai,
+            }
+        ],
+        now=t_commit + timedelta(minutes=3),
+    )
+    assert res_reup["passed"] == 1
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_reports_v4_archive "
+            "WHERE cycle_id = $1",
+            c1["id"],
+        )
+        == 1
+    )
+
+    # 8) Flagged path on c3 (fails lint twice -> flagged, API hides AI fields)
+    bad_c3 = {
+        "audit_flags": [],
+        "synthesis": "拉升后在 99-99 99:99 见顶，涨幅 99999%。",
+        "hypotheses": [],
+        "tags": {
+            "rise_driver": ["active_chase_buy"],
+            "top_signal": ["abrupt_dump"],
+            "fall_driver": ["voluntary_unwind"],
+            "crowd_pattern": "broad_consensus_long",
+        },
+    }
+    assert (
+        await apply_report_responses(
+            conn,
+            [
+                {
+                    "cycle_id": c3["id"],
+                    "task_type": PROGRAM_AI_TASK_TYPE,
+                    "response": bad_c3,
+                }
+            ],
+            now=t_commit + timedelta(minutes=4),
+        )
+    )["requeued_rewrite"] == 1
+    await export_report_tasks(
+        conn,
+        2,
+        cycle_ids=[c3["id"]],
+        writer_mode="program",
+        now=t_commit + timedelta(minutes=5),
+    )
+    assert (
+        await apply_report_responses(
+            conn,
+            [
+                {
+                    "cycle_id": c3["id"],
+                    "task_type": PROGRAM_AI_TASK_TYPE,
+                    "response": bad_c3,
+                }
+            ],
+            now=t_commit + timedelta(minutes=6),
+        )
+    )["flagged"] == 1
+    # Brand-new c3 had no v4 report, so archive table has no row for c3
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_reports_v4_archive "
+            "WHERE cycle_id = $1",
+            c3["id"],
+        )
+        == 0
+    )
+
+    # 9) HTTP API routes: program passed + archived v4 endpoint + program flagged
+    app_bn = FastAPI()
+    app_bn.state.settings = SimpleNamespace(venue="binance")
+    app_bn.include_router(library_cycles_router)
+    app_bn.dependency_overrides[get_db] = lambda: conn
+    app_bn.dependency_overrides[get_redis] = lambda: None
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_bn), base_url="http://test"
+    ) as cli:
+        r_c1 = await cli.get(f"/library/cycles/{c1['id']}")
+        assert r_c1.status_code == 200
+        d1 = r_c1.json()["deep_report"]
+        assert d1["format"] == "program"
+        assert d1["has_archived_v4"] is True
+        assert d1["synthesis"] == good_ai["synthesis"]
+        assert d1["report_md"]
+
+        r_arch = await cli.get(f"/library/cycles/{c1['id']}/archived-report")
+        assert r_arch.status_code == 200
+        arch_json = r_arch.json()
+        assert arch_json["format"] == "ai"
+        assert arch_json["one_liner"] == "旧版 v4 一句话总结"
+        assert arch_json["archived_at"] is not None
+
+        r_c3 = await cli.get(f"/library/cycles/{c3['id']}")
+        assert r_c3.status_code == 200
+        d3 = r_c3.json()["deep_report"]
+        assert d3["format"] == "program"
+        assert d3["status"] == "flagged"
+        assert d3["ai_hidden"] is True
+        assert d3["ai_hidden_notice"] == PROGRAM_HIDDEN_NOTICE
+        assert d3["synthesis"] is None
+        assert d3["tags"]["rise_driver"] == []
+        assert d3["report_md"]
+        r_c3_arch = await cli.get(f"/library/cycles/{c3['id']}/archived-report")
+        assert r_c3_arch.status_code == 404
+
+    # 10) Daily cap on pre-existing rows: 2 generated in 24h -> cap=2 blocks c2!
+    t_cap = t_commit + timedelta(minutes=10)
+    assert (
+        await export_report_tasks(
+            conn,
+            5,
+            writer_mode="program",
+            backlog_enabled=True,
+            daily_cap=2,
+            now=t_cap,
+        )
+        == []
+    )
+    # Raising daily_cap=3 picks up existing v4 c2!
+    t_c2 = await export_report_tasks(
+        conn,
+        5,
+        writer_mode="program",
+        backlog_enabled=True,
+        daily_cap=3,
+        now=t_cap,
+    )
+    assert [t["cycle_id"] for t in t_c2] == [c2["id"]]
+
+    # 11) Expired-claim auto-recovery & release_report_claims(expired_only=True)
+    #     Fresh lease on c2 is untouched by expired_only=True
+    rel_none = await release_report_claims(
+        conn, expired_only=True, now=t_cap + timedelta(minutes=5)
+    )
+    assert rel_none["released"] == 0
+    #     After lease expires (35m later), export auto-reclaims c2 cleanly
+    t_exp = t_cap + timedelta(minutes=35)
+    t_c2_reclaimed = await export_report_tasks(
+        conn,
+        5,
+        writer_mode="program",
+        backlog_enabled=True,
+        daily_cap=3,
+        now=t_exp,
+    )
+    assert [t["cycle_id"] for t in t_c2_reclaimed] == [c2["id"]]
+    #     Also verify expired normal status='running' row auto-reclaims cleanly
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports "
+        "SET status = 'running', claimed_until = $2, "
+        "    audit = jsonb_set("
+        "        coalesce(audit, '{}'::jsonb), "
+        "        '{prior_status}', '\"pending\"'::jsonb"
+        "    ) "
+        "WHERE cycle_id = $1",
+        c3["id"],
+        t_exp - timedelta(minutes=5),
+    )
+    rel_exp = await release_report_claims(conn, expired_only=True, now=t_exp)
+    assert c3["id"] in rel_exp["cycle_ids"]
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycle_reports WHERE cycle_id = $1",
+            c3["id"],
+        )
+        == "pending"
+    )
+    # Restore c3 back to flagged so Step 12 tests c1 feedback/bounds in isolation
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports SET status = 'flagged' WHERE cycle_id = $1",
+        c3["id"],
+    )
+
+    # 12) Feedback (报告有问题) AI-only re-run + history + boundary invalidation
+    orig_c1_md = await conn.fetchval(
+        "SELECT markdown FROM bn.library_cycle_reports WHERE cycle_id = $1", c1["id"]
+    )
+    fb_res = await submit_report_feedback(
+        conn, c1["id"], "请补充高位派发原因", now=t_exp + timedelta(minutes=1)
+    )
+    assert fb_res is not None
+    # Live c1 program report remains visible with feedback_pending=True!
+    c1_fb_row = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", c1["id"]
+    )
+    assert c1_fb_row["status"] == "passed"
+    assert build_api_report_payload(dict(c1_fb_row))["feedback_pending"] is True
+
+    # Export feedback task reuses stored report_md (AI-only re-run)
+    fb_tasks = await export_report_tasks(
+        conn,
+        2,
+        writer_mode="program",
+        backlog_enabled=False,
+        now=t_exp + timedelta(minutes=2),
+    )
+    assert [t["cycle_id"] for t in fb_tasks] == [c1["id"]]
+    assert "请补充高位派发原因" in fb_tasks[0]["user_prompt"]
+    assert orig_c1_md.strip() in fb_tasks[0]["user_prompt"]
+
+    res_fb_ok = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c1["id"],
+                "task_type": PROGRAM_AI_TASK_TYPE,
+                "model": "claude-sonnet-5-5",
+                "response": good_ai,
+            }
+        ],
+        now=t_exp + timedelta(minutes=3),
+    )
+    assert res_fb_ok["passed"] == 1
+    c1_fb_done = await conn.fetchrow(
+        "SELECT audit FROM bn.library_cycle_reports WHERE cycle_id = $1", c1["id"]
+    )
+    hist = json.loads(c1_fb_done["audit"]).get("feedback_history") or []
+    assert len(hist) == 1 and hist[0]["note"] == "请补充高位派发原因"
+    # program-v1 row was NEVER archived into v4_archive!
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM bn.library_cycle_reports_v4_archive "
+            "WHERE cycle_id = $1 AND prompt_version = 'program-v1'",
+            c1["id"],
+        )
+        == 0
+    )
+
+    # Boundary invalidation (adjust / merge_next) forces full regeneration
+    await _invalidate_cycle_report_on_bounds_change(
+        conn, c1["id"], now=t_exp + timedelta(minutes=4)
+    )
+    inv_tasks = await export_report_tasks(
+        conn,
+        2,
+        writer_mode="program",
+        backlog_enabled=False,
+        now=t_exp + timedelta(minutes=5),
+    )
+    assert [t["cycle_id"] for t in inv_tasks] == [c1["id"]]
+
+
+@pytest.mark.asyncio
+async def test_bounds_invalidation_preserves_live_report_and_ai_mode(rep_db):
+    """Unchanged bounds leave report untouched; changed bounds keep live/ai intact."""
+    conn, symbols = rep_db
+    t0 = LIVE_HOURLY_START + 96 * HOUR
+    now = t0 + 220 * HOUR
+    sym = f"BNDI-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.append(sym)
+
+    await _write_hourly_rows(conn, sym, t0, range(-24, 24))
+    await _write_5m_bars(conn, sym, t0, hours_after=16, positive_delta=True)
+    cyc = await _insert_reviewed_cycle(conn, sym, start_at=t0)
+
+    # Pure unit checks for _cycle_bounds_changed
+    assert _cycle_bounds_changed(cyc, dict(cyc)) is False
+    assert _cycle_bounds_changed(cyc, {**cyc, "end_at": cyc["end_at"] + HOUR}) is True
+    assert _cycle_bounds_changed(cyc, {**cyc, "extreme_price": 1.75}) is True
+
+    old_ts = now - timedelta(days=3)
+    v4_pack = {"mode": "full", "phases": [], "data_quality": ["full_1m"]}
+    v4_rep = {
+        "one_liner": "边界未变前仍展示的旧报告",
+        "phases": [],
+        "anomalies": [],
+        "tags": {
+            "rise_driver": ["active_chase_buy"],
+            "top_signal": ["abrupt_dump"],
+            "fall_driver": ["voluntary_unwind"],
+            "crowd_pattern": "broad_consensus_long",
+        },
+        "hypotheses": [],
+        "watch": [],
+        "data_gaps_note": "",
+    }
+    v4_audit = {"stage": "claude_auditor", "verdict": "pass", "faults": []}
+    await conn.execute(
+        """
+        INSERT INTO bn.library_cycle_reports (
+            cycle_id, version, status, mode, pack, report, markdown, audit,
+            writer_model, auditor_model, prompt_version, attempts,
+            rewrite_count, last_cycle_extreme_price, last_cycle_low_price,
+            last_cycle_status, created_at, updated_at
+        ) VALUES (
+            $1, 1, 'passed', 'full', $2::jsonb, $3::jsonb, '# v4 live',
+            $4::jsonb, 'claude-opus-5-5', 'claude-sonnet-5-5', $5, 1,
+            0, $6, $7, 'complete', $8, $8
+        )
+        """,
+        cyc["id"],
+        json.dumps(v4_pack, ensure_ascii=False),
+        json.dumps(v4_rep, ensure_ascii=False),
+        json.dumps(v4_audit, ensure_ascii=False),
+        REPORT_PROMPT_VERSION,
+        float(cyc["extreme_price"]),
+        float(cyc["low_price"]),
+        old_ts,
+    )
+
+    # 1) Unchanged bounds -> _apply_bounds_and_recompute leaves report untouched
+    same_bounds = {
+        "start_at": cyc["start_at"].isoformat(),
+        "start_price": float(cyc["start_price"]),
+        "extreme_at": cyc["extreme_at"].isoformat(),
+        "extreme_price": float(cyc["extreme_price"]),
+        "low_at": cyc["low_at"].isoformat(),
+        "low_price": float(cyc["low_price"]),
+        "end_at": cyc["end_at"].isoformat(),
+    }
+    await _apply_bounds_and_recompute(
+        conn, cyc, same_bounds, now, venue="binance", reset_analysis=False
+    )
+    row_same = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", cyc["id"]
+    )
+    assert row_same["status"] == "passed"
+    assert row_same["attempts"] == 1
+    assert row_same["rewrite_count"] == 0
+    assert row_same["claimed_until"] is None
+    assert row_same["updated_at"] == old_ts
+    assert "boundary_invalidated_at" not in json.loads(row_same["audit"])
+
+    # 2) Changed bounds (end_at/low_at +1h, same prices) -> sets ONLY
+    #    audit.boundary_invalidated_at; live report stays visible; ai mode unchanged
+    shifted_bounds = {
+        **same_bounds,
+        "low_at": (cyc["low_at"] + HOUR).isoformat(),
+        "end_at": (cyc["end_at"] + HOUR).isoformat(),
+    }
+    await _apply_bounds_and_recompute(
+        conn, cyc, shifted_bounds, now, venue="binance", reset_analysis=False
+    )
+    row_changed = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", cyc["id"]
+    )
+    assert row_changed["status"] == "passed"
+    assert row_changed["attempts"] == 1
+    assert row_changed["rewrite_count"] == 0
+    assert row_changed["claimed_until"] is None
+    assert row_changed["updated_at"] == old_ts
+    assert row_changed["last_cycle_status"] == "complete"
+    aud_changed = json.loads(row_changed["audit"])
+    assert aud_changed["boundary_invalidated_at"] == now.isoformat()
+    assert aud_changed["verdict"] == "pass"
+
+    # Live report still served by build_api_report_payload and HTTP API
+    api_payload = build_api_report_payload(dict(row_changed))
+    assert api_payload is not None
+    assert api_payload["one_liner"] == "边界未变前仍展示的旧报告"
+
+    app_bn = FastAPI()
+    app_bn.state.settings = SimpleNamespace(venue="binance")
+    app_bn.include_router(library_cycles_router)
+    app_bn.dependency_overrides[get_db] = lambda: conn
+    app_bn.dependency_overrides[get_redis] = lambda: None
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_bn), base_url="http://test"
+    ) as cli:
+        resp = await cli.get(f"/library/cycles/{cyc['id']}")
+        assert resp.status_code == 200
+        assert resp.json()["deep_report"]["one_liner"] == "边界未变前仍展示的旧报告"
+
+    # Default ai mode export unchanged vs main (does NOT re-export passed complete row)
+    assert (
+        await export_report_tasks(
+            conn, 5, writer_mode="ai", backlog_enabled=True, now=now
+        )
+        == []
+    )
+    # Program mode picks up boundary-stale cycle automatically
+    prog_tasks = await export_report_tasks(
+        conn, 5, writer_mode="program", backlog_enabled=False, now=now
+    )
+    assert [t["cycle_id"] for t in prog_tasks] == [cyc["id"]]
+
+    # 3) merge_next reopen sets last_cycle_status='open' + boundary_invalidated_at
+    #    without altering status, attempts, rewrite_count, or claimed_until
+    await _invalidate_cycle_report_on_bounds_change(
+        conn, cyc["id"], now=now + HOUR, reopen=True
+    )
+    row_reopen = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", cyc["id"]
+    )
+    assert row_reopen["status"] == "passed"
+    assert row_reopen["attempts"] == 1
+    assert row_reopen["rewrite_count"] == 0
+    assert row_reopen["last_cycle_status"] == "open"
+    assert row_reopen["claimed_until"] is not None  # untouched from program export
+
+
+@pytest.mark.asyncio
+async def test_program_mode_fails_closed_when_v4_archive_table_missing(rep_db, caplog):
+    """Program export & apply log + skip with zero row changes if archive missing."""
+    conn, symbols = rep_db
+    t0 = LIVE_HOURLY_START + 120 * HOUR
+    now = t0 + 16 * HOUR
+    s_v4 = f"NOARC1-{uuid4().hex[:6]}-USDT-SWAP"
+    s_new = f"NOARC2-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([s_v4, s_new])
+
+    for sym in (s_v4, s_new):
+        await _write_hourly_rows(conn, sym, t0, range(-12, 16))
+        await _write_5m_bars(conn, sym, t0, hours_after=16, positive_delta=True)
+
+    c_v4 = await _insert_reviewed_cycle(conn, s_v4, start_at=t0)
+    c_new = await _insert_reviewed_cycle(conn, s_new, start_at=t0 + HOUR)
+
+    # Seed an existing v4 row with an in-flight program_stage ready to apply
+    staged_audit = {
+        "stage": "claude_auditor",
+        "verdict": "pass",
+        "faults": [],
+        "program_stage": {
+            "stage": "running",
+            "target_prompt_version": PROGRAM_REPORT_PROMPT_VERSION,
+            "mode": "full",
+            "ai_input": {"cycle_id": c_v4["id"], "overview": {"rise": {}}},
+            "report_md": "# staged md\n",
+            "lint_ctx": {"overview": {"rise": None, "fall": None}, "top_check": {}},
+            "rewrite_count": 0,
+            "attempts": 0,
+            "last_faults": [],
+        },
+    }
+    await conn.execute(
+        """
+        INSERT INTO bn.library_cycle_reports (
+            cycle_id, version, status, mode, pack, report, markdown, audit,
+            writer_model, auditor_model, prompt_version, last_cycle_status,
+            created_at, updated_at
+        ) VALUES (
+            $1, 1, 'passed', 'full', '{}'::jsonb, '{"one_liner":"v4"}'::jsonb,
+            '# old v4', $2::jsonb, 'claude-opus-5-5', 'claude-sonnet-5-5',
+            $3, 'complete', $4, $4
+        )
+        """,
+        c_v4["id"],
+        json.dumps(staged_audit, ensure_ascii=False),
+        REPORT_PROMPT_VERSION,
+        now - timedelta(days=2),
+    )
+
+    mig_sql = (
+        REPO_ROOT / "scripts" / "migrate_library_cycle_reports_v4_archive.sql"
+    ).read_text(encoding="utf-8")
+    try:
+        await conn.execute("DROP TABLE IF EXISTS bn.library_cycle_reports_v4_archive")
+        await conn.execute(
+            "DROP TABLE IF EXISTS public.library_cycle_reports_v4_archive"
+        )
+
+        with caplog.at_level(logging.ERROR, logger="backend.library.cycle_reports"):
+            exported = await export_report_tasks(
+                conn, 5, writer_mode="program", backlog_enabled=True, now=now
+            )
+            assert exported == []
+
+            diag = await diagnose_unexported_cycles(
+                conn, [c_v4["id"], c_new["id"]], writer_mode="program", now=now
+            )
+            assert all(d["reason"] == "missing_v4_archive_table" for d in diag)
+
+            # No row created for c_new and c_v4 untouched
+            assert (
+                await conn.fetchval(
+                    "SELECT count(*) FROM bn.library_cycle_reports WHERE cycle_id = $1",
+                    c_new["id"],
+                )
+                == 0
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT claimed_until FROM bn.library_cycle_reports "
+                    "WHERE cycle_id = $1",
+                    c_v4["id"],
+                )
+                is None
+            )
+
+            # Apply also refuses (skipped, zero DB changes, never commits program-v1)
+            res = await apply_report_responses(
+                conn,
+                [
+                    {
+                        "cycle_id": c_v4["id"],
+                        "task_type": PROGRAM_AI_TASK_TYPE,
+                        "model": "claude-sonnet-5-5",
+                        "response": {
+                            "audit_flags": [],
+                            "synthesis": "拉升后回落。",
+                            "hypotheses": [],
+                            "tags": {
+                                "rise_driver": ["spot_or_external_led"],
+                                "top_signal": ["abrupt_dump"],
+                                "fall_driver": ["voluntary_unwind"],
+                                "crowd_pattern": "broad_consensus_long",
+                            },
+                        },
+                    }
+                ],
+                now=now,
+            )
+            assert res["skipped"] == 1
+            assert res["passed"] == 0
+            assert res["details"][0]["action"] == "missing_v4_archive_table"
+
+        assert any(
+            "library_cycle_reports_v4_archive" in rec.message for rec in caplog.records
+        )
+        row_after = await conn.fetchrow(
+            "SELECT status, prompt_version, markdown FROM bn.library_cycle_reports "
+            "WHERE cycle_id = $1",
+            c_v4["id"],
+        )
+        assert row_after["status"] == "passed"
+        assert row_after["prompt_version"] == REPORT_PROMPT_VERSION
+        assert row_after["markdown"] == "# old v4"
+    finally:
+        await conn.execute(mig_sql)

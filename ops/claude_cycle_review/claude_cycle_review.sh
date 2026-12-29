@@ -8,6 +8,7 @@ COMPOSE_FILE="${COMPOSE_FILE:-/root/SentinelPerp/docker-compose.yml}"
 EXPORT_BATCH="${EXPORT_BATCH:-3}"
 REPORT_BATCH="${REPORT_BATCH:-2}"
 PARALLEL="${PARALLEL:-2}"
+REPORT_PARALLEL="${REPORT_PARALLEL:-1}"
 CALL_TIMEOUT="${CALL_TIMEOUT:-600}"
 IDLE_SLEEP="${IDLE_SLEEP:-600}"
 LIMIT_SLEEP="${LIMIT_SLEEP:-1800}"
@@ -19,6 +20,7 @@ export PATH="/root/.local/bin:${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/
 CLAUDE_MODEL="${CLAUDE_MODEL:-claude-opus-5-5}"
 REPORT_WRITER_MODEL="${REPORT_WRITER_MODEL:-claude-opus-5-5}"
 REPORT_AUDITOR_MODEL="${REPORT_AUDITOR_MODEL:-claude-sonnet-5-5}"
+REPORT_PROGRAM_AI_MODEL="${REPORT_PROGRAM_AI_MODEL:-}"
 CLAUDE_BIN="${CLAUDE_BIN:-/root/.local/bin/claude}"
 
 mkdir -p "$LOG_DIR"
@@ -133,14 +135,19 @@ print(",".join(ids))
     log "report step=$step exported $rcount task(s) ids=$batch_ids"
 
     local rc=0
+    local helper_cmd=(
+      python3 "$HELPER"
+      --parallel "$REPORT_PARALLEL"
+      --timeout "$CALL_TIMEOUT"
+      --model "$REPORT_WRITER_MODEL"
+      --auditor-model "$REPORT_AUDITOR_MODEL"
+      --claude-bin "$CLAUDE_BIN"
+    )
+    if [[ -n "$REPORT_PROGRAM_AI_MODEL" ]]; then
+      helper_cmd+=(--program-ai-model "$REPORT_PROGRAM_AI_MODEL")
+    fi
     set +e
-    python3 "$HELPER" \
-      --parallel "$PARALLEL" \
-      --timeout "$CALL_TIMEOUT" \
-      --model "$REPORT_WRITER_MODEL" \
-      --auditor-model "$REPORT_AUDITOR_MODEL" \
-      --claude-bin "$CLAUDE_BIN" \
-      < "$REPORT_EXP_TMP" > "$REPORT_RESP_TMP" 2>> "$LOG_FILE"
+    "${helper_cmd[@]}" < "$REPORT_EXP_TMP" > "$REPORT_RESP_TMP" 2>> "$LOG_FILE"
     rc=$?
     set -e
 
@@ -297,7 +304,12 @@ run_lessons_step() {
   return 0
 }
 
-log "started compose=$COMPOSE_FILE batch=$EXPORT_BATCH parallel=$PARALLEL timeout=${CALL_TIMEOUT}s model=$CLAUDE_MODEL"
+log "started compose=$COMPOSE_FILE batch=$EXPORT_BATCH parallel=$PARALLEL report_parallel=$REPORT_PARALLEL timeout=${CALL_TIMEOUT}s model=$CLAUDE_MODEL"
+
+# Release any expired report claims left behind by an unclean prior kill/reboot.
+docker compose -f "$COMPOSE_FILE" exec -T api \
+  python -m backend.library.cycle_reports --release-claims --expired-only \
+  >> "$LOG_FILE" 2>&1 || true
 
 while (( STOP == 0 )); do
   EXPORT_TMP=$(mktemp /tmp/claude_cycle_export.XXXXXX.jsonl)

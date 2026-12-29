@@ -2,6 +2,7 @@
 
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -669,7 +670,21 @@ async def cycle_detail(
             )
             if rep_row is not None:
                 deep_report_status = str(rep_row["status"])
-                deep_report = build_api_report_payload(dict(rep_row))
+                has_archived_v4 = False
+                if await db.fetchval(
+                    "SELECT to_regclass('library_cycle_reports_v4_archive') IS NOT NULL"
+                ):
+                    has_archived_v4 = bool(
+                        await db.fetchval(
+                            "SELECT EXISTS ("
+                            "SELECT 1 FROM library_cycle_reports_v4_archive "
+                            "WHERE cycle_id = $1)",
+                            cycle_id,
+                        )
+                    )
+                deep_report = build_api_report_payload(
+                    dict(rep_row), has_archived_v4=has_archived_v4
+                )
         cycle["deep_report"] = deep_report
         cycle["deep_report_status"] = deep_report_status
     cycle["hourly"] = [
@@ -782,6 +797,40 @@ async def submit_cycle_feedback(
         "note": stored_note,
         "updated": updated,
     }
+
+
+@router.get("/{cycle_id}/archived-report")
+async def get_archived_v4_report(
+    cycle_id: int,
+    db: DB,
+    request: Request = None,  # type: ignore[assignment]
+):
+    venue = request_venue(request) if request is not None else "okx"
+    if venue != "binance":
+        raise HTTPException(404, "Archived report not found")
+    if not await db.fetchval(
+        "SELECT to_regclass('library_cycle_reports_v4_archive') IS NOT NULL"
+    ):
+        raise HTTPException(404, "Archived report not found")
+    arch_row = await db.fetchrow(
+        "SELECT * FROM library_cycle_reports_v4_archive "
+        "WHERE cycle_id = $1 "
+        "ORDER BY archived_at DESC, version DESC "
+        "LIMIT 1",
+        cycle_id,
+    )
+    if arch_row is None:
+        raise HTTPException(404, "Archived report not found")
+    payload = build_api_report_payload(dict(arch_row), has_archived_v4=False)
+    if payload is None:
+        raise HTTPException(404, "Archived report not found")
+    archived_at = arch_row.get("archived_at")
+    payload["archived_at"] = (
+        archived_at.astimezone(timezone.utc).isoformat()
+        if isinstance(archived_at, datetime)
+        else archived_at
+    )
+    return payload
 
 
 @router.post("/{cycle_id}/report-feedback")

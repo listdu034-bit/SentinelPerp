@@ -191,6 +191,8 @@ services:
       REDIS_URL: redis://redis:6379/0
       OPENAI_KEY_FILE: /app/settings/openai-key.enc
       FORWARDED_ALLOW_IPS: "*" # 仅在 8000 绑定本机且外部流量只经 Nginx 时安全。
+      REPORT_WRITER_MODE: ${REPORT_WRITER_MODE:-ai}
+      REPORT_PROGRAM_AI_MODEL: ${REPORT_PROGRAM_AI_MODEL:-}
     depends_on:
       timescaledb:
         condition: service_healthy
