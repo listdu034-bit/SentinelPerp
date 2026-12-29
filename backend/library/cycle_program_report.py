@@ -462,7 +462,7 @@ def fmt_fr(v: float | None) -> str:
 def fmt_cap(v: float | None) -> str:
     if v is None or not math.isfinite(v):
         return "—"
-    if abs(v) < 0.1 or round(abs(v), 2) + 1e-6 < abs(v):
+    if abs(v) < 0.1 or abs(abs(v) - round(abs(v), 2)) > 1e-6:
         return f"{v:.4f}%"
     return f"{v:.2f}%"
 
