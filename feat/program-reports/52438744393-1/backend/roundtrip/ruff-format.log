@@ -1,0 +1,25 @@
+unformatted: File would be reformatted
+    --> backend/library/cycle_program_report.py:2445:36
+     |
+2444 |         "liq_peak_t": (
+     -             fmt_bj(o["liq_peak_t"])
+     -             if liq_has and o["liq_peak_t"] is not None
+     -             else None
+2445 +             fmt_bj(o["liq_peak_t"]) if liq_has and o["liq_peak_t"] is not None else None
+2446 |         ),
+     |
+
+unformatted: File would be reformatted
+    --> tests/test_cycle_program_report.py:1227:28
+     |
+1226 |     assert "report_md" not in ai_in
+     -     raw_bytes = json.dumps(
+     -         ai_in, ensure_ascii=False, separators=(",", ":")
+     -     ).encode("utf-8")
+1227 +     raw_bytes = json.dumps(ai_in, ensure_ascii=False, separators=(",", ":")).encode(
+1228 +         "utf-8"
+1229 +     )
+1230 |     assert len(raw_bytes) <= 12_000
+     |
+
+2 files would be reformatted, 359 files already formatted
