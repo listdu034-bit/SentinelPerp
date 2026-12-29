@@ -990,11 +990,11 @@ def test_leg_cap_pruning_keeps_major_swings_relaxes_to_10_and_splits_resolv_l10(
     # Tiny 1.5h -2.5% + 1.1h +3.3% flat funding-cross noise (must be pruned!)
     _append_seg(18, 1.51, 73_000_000.0, fr_start=-0.012, fr_end=-0.0007)
     _append_seg(13, 1.56, 72_500_000.0, fr_start=-0.0007, fr_end=0.00005)
-    # 3: +23% 10h rally (positive delta + OI up -> must NOT be labeled 抄底!)
-    _append_seg(120, 1.92, 92_000_000.0, delta_per_bar=30_000.0)
-    _append_seg(24, 1.48, 86_000_000.0, delta_per_bar=-25_000.0)  # 4: -23% 2h dump
-    _append_seg(24, 0.89, 70_000_000.0, delta_per_bar=-30_000.0)  # 5: -40% crash
-    _append_seg(24, 1.39, 85_000_000.0, delta_per_bar=30_000.0)  # 6: +56% squeeze
+    # 3: -18% pullback then 4: +25% 10h rally (OI up + net buy -> NOT 抄底!)
+    _append_seg(18, 1.28, 70_000_000.0, delta_per_bar=-10_000.0)
+    _append_seg(120, 1.60, 92_000_000.0, delta_per_bar=30_000.0)
+    _append_seg(24, 0.90, 70_000_000.0, delta_per_bar=-30_000.0)  # 5: -44% crash
+    _append_seg(24, 1.40, 85_000_000.0, delta_per_bar=30_000.0)  # 6: +56% squeeze
     # 7 & 8: 6h OI unwind (-20% OI) vs 3h +40% OI short-attack crash (-55% price)
     _append_seg(72, 1.32, 68_000_000.0, delta_per_bar=5_000.0)
     _append_seg(36, 0.60, 96_000_000.0, delta_per_bar=-40_000.0)
@@ -1011,7 +1011,7 @@ def test_leg_cap_pruning_keeps_major_swings_relaxes_to_10_and_splits_resolv_l10(
         "rise_pct": 100.0,
         "fall_pct": 70.0,
         "hours_up": 2.0,
-        "hours_down": 34.0,
+        "hours_down": 36.0,
     }
     res = cpr.generate_program_report(cycle, bars)
     md = res["report_md"]
@@ -1019,11 +1019,11 @@ def test_leg_cap_pruning_keeps_major_swings_relaxes_to_10_and_splits_resolv_l10(
     fall_legs = [lg for lg in res["legs"] if lg["t0"] >= t0 + 24 * M5]
     assert 9 <= len(fall_legs) <= cpr.RELAXED_MAX_FALL_LEGS
 
-    # +23% rally stays a separate positive leg (NOT merged with 2h dump as 抄底)
-    rally_legs = [lg for lg in fall_legs if lg["p1"] >= 1.88 and lg["pct"] > 15.0]
+    # +25% rally (1.28 -> 1.60) stays a separate positive leg (NOT merged as 抄底)
+    rally_legs = [lg for lg in fall_legs if lg["p1"] >= 1.58 and lg["pct"] > 15.0]
     assert rally_legs
     assert "逆势开多抄底" not in " ".join(rally_legs[0]["B"] + rally_legs[0]["N"])
-    # -40% crash & +56% squeeze stay separate
+    # -41% crash & +56% squeeze stay separate
     assert any(lg["pct"] <= -30.0 and lg["p1"] <= 0.95 for lg in fall_legs)
     assert any(lg["pct"] >= 40.0 and lg["p1"] >= 1.35 for lg in fall_legs)
     # 3h +40% OI short-attack crash stays separate from 6h OI unwind
@@ -1178,11 +1178,12 @@ def test_fall_threshold_capped_15pct_and_wide_range_never_hengpan():
     ]
     idx = 24
     for wp in waypoints:
+        p_start = px
         for k in range(6):
-            nxt = px + (wp - px) * ((k + 1) / 6.0)
+            nxt = p_start + (wp - p_start) * ((k + 1) / 6.0)
             bars.append(_bar(t0 + idx * M5, o=px, c=nxt, vol=400_000.0))
+            px = nxt
             idx += 1
-        px = wp
 
     cy = cpr.normalize_5m_rows(bars)
     seg = cpr.segment_cycle_5m(cy, rise_frac=1.0, fall_frac=0.85)

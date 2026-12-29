@@ -911,28 +911,67 @@ def _enforce_phase_leg_cap(
             r_m = (p_r / p_l - 1.0) if p_l > 0 else 0.0
             m_l, m_r, m_m = abs(r_l), abs(r_r), abs(r_m)
             min_adj = min(m_l, m_r)
-            max_adj = max(m_l, m_r)
-            opposite = (r_l > 0 and r_r < 0) or (r_l < 0 and r_r > 0)
-            cancel_major = max_adj >= major_th and m_m < 0.75 * max_adj
-            is_major = min_adj >= major_th or cancel_major
-            is_reversal = (
-                opposite
-                and max_adj >= max(0.15, th_phase)
-                and min_adj >= 0.12
-                and m_m < 0.75 * max_adj
-            )
             is_regime = x in mega_cuts
+
+            # For real zigzag extrema (not mega_cuts), evaluate swing magnitude
+            # against nearest non-mega_cut neighbours so an adjacent regime split
+            # cannot disguise a major price peak/trough as a tiny leg.
+            if not is_regime:
+                zz_l = left_i
+                for q in range(pos - 1, -1, -1):
+                    if in_phase[q] not in mega_cuts:
+                        zz_l = in_phase[q]
+                        break
+                zz_r = right_i
+                for q in range(pos + 1, len(in_phase)):
+                    if in_phase[q] not in mega_cuts:
+                        zz_r = in_phase[q]
+                        break
+                p_zl = _pivot_price(
+                    cy_rows, zz_l, peak_idx=peak_idx, mega_cuts=mega_cuts
+                )
+                p_zr = _pivot_price(
+                    cy_rows, zz_r, peak_idx=peak_idx, mega_cuts=mega_cuts
+                )
+                zr_l = (p_x / p_zl - 1.0) if p_zl > 0 else r_l
+                zr_r = (p_zr / p_x - 1.0) if p_x > 0 else r_r
+                zr_m = (p_zr / p_zl - 1.0) if p_zl > 0 else r_m
+                eff_l, eff_r, eff_m = abs(zr_l), abs(zr_r), abs(zr_m)
+                eff_opp = (zr_l > 0 and zr_r < 0) or (zr_l < 0 and zr_r > 0)
+            else:
+                eff_l, eff_r, eff_m = m_l, m_r, m_m
+                eff_opp = (r_l > 0 and r_r < 0) or (r_l < 0 and r_r > 0)
+
+            eff_min = min(eff_l, eff_r)
+            eff_max = max(eff_l, eff_r)
+            cancel_major = eff_max >= major_th and eff_m < 0.75 * eff_max
+            is_major = eff_min >= major_th or cancel_major
+            is_reversal = (
+                eff_opp
+                and eff_max >= max(0.15, th_phase)
+                and eff_min >= 0.12
+                and eff_m < 0.75 * eff_max
+            )
             dur_l_h = (x - left_i) * 5.0 / 60.0
             dur_r_h = (right_i - x) * 5.0 / 60.0
             doi_l = _span_oi_pct(cy_rows, left_i, x)
             doi_r = _span_oi_pct(cy_rows, x, right_i)
-            is_strong_oi = bool(
-                is_regime
-                and dur_l_h >= 2.0
-                and dur_r_h >= 2.0
-                and doi_l is not None
+            oi_contrast = (
+                abs(doi_l - doi_r) if doi_l is not None and doi_r is not None else 0.0
+            )
+            oi_regime_flip = bool(
+                doi_l is not None
                 and doi_r is not None
-                and abs(doi_l - doi_r) >= 15.0
+                and (
+                    (doi_l * doi_r < 0.0 and oi_contrast >= 15.0)
+                    or (
+                        min(abs(doi_l), abs(doi_r)) < 3.0
+                        and max(abs(doi_l), abs(doi_r)) >= 20.0
+                    )
+                )
+            )
+            is_strong_oi = bool(
+                is_regime and dur_l_h >= 2.0 and dur_r_h >= 2.0 and oi_regime_flip
             )
             if is_major or is_reversal:
                 tier = 3
@@ -948,6 +987,7 @@ def _enforce_phase_leg_cap(
                     "tier": tier,
                     "min_adj": min_adj,
                     "sum_adj": m_l + m_r,
+                    "oi_contrast": oi_contrast,
                 }
             )
         return out
@@ -992,7 +1032,15 @@ def _enforce_phase_leg_cap(
         cands = _classify(in_phase)
         if not cands:
             return piv, cap_relaxed
-        pick = min(cands, key=lambda c: (c["tier"], c["min_adj"], c["sum_adj"]))
+        pick = min(
+            cands,
+            key=lambda c: (
+                c["tier"],
+                c["oi_contrast"] if c["tier"] == 2 else c["min_adj"],
+                c["min_adj"],
+                c["sum_adj"],
+            ),
+        )
         piv.remove(pick["x"])
         mega_cuts.discard(pick["x"])
 
