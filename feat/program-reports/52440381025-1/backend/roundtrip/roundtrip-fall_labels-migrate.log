@@ -1,0 +1,11 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_fall_labels.sql:8: NOTICE:  column "fall_type" of relation "library_cycles" already exists, skipping
+psql:/task-scripts/migrate_fall_labels.sql:8: NOTICE:  column "fall_type_basis" of relation "library_cycles" already exists, skipping
+psql:/task-scripts/migrate_fall_labels.sql:8: NOTICE:  column "fall_metrics" of relation "library_cycles" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_fall_labels.sql:30: NOTICE:  relation "idx_library_cycles_fall_type" already exists, skipping
+COMMIT
