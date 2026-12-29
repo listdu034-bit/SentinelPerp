@@ -789,12 +789,9 @@ def test_intraleg_price_extremes_and_30m_launch_ats_jump():
         rows.append(_bar(start + i * M5, o=1.0, c=1.0, vol=100_000.0, trades=500))
     # 2h rise (24 bars): first 30 min (6 bars) has whale ats = 400k / 500 = $800 (4x!),
     # remaining 1.5h has retail ats = 100k / 1000 = $100 (dilutes whole-leg ats < 2x!)
-    # Bar 3 has a -5% intra-leg dip (0.95 < p0=1.0): >= th/2 (~3.3%) but < th (~6.6%),
-    # so it stays inside the rise leg and must be reported as 段内最低!
     px = 1.0
     for i in range(24):
         nxt = 1.0 + (i + 1) * (0.55 / 24.0)
-        lo = 0.95 if i == 3 else px
         vol = 400_000.0 if i < 6 else 100_000.0
         trades = 500 if i < 6 else 1000
         rows.append(
@@ -802,12 +799,33 @@ def test_intraleg_price_extremes_and_30m_launch_ats_jump():
                 start + i * M5,
                 o=px,
                 h=nxt,
-                low=lo,
+                low=px,
                 c=nxt,
                 vol=vol,
                 delta=20_000.0,
                 trades=trades,
                 oi=10_000_000.0 + (i + 1) * 50_000.0,
+            )
+        )
+        px = nxt
+    # 1h fall (12 bars): 1.55 -> 1.50 with bar 30 intra-leg dip to 1.44
+    # (rebound 1.44->1.50 is +4.17% < th_f=5%, so it stays inside L2 and
+    # diverges 4.0% >= th_f/2=2.5% below endpoint 1.50 -> prints 段内最低!)
+    for j in range(12):
+        idx = 24 + j
+        nxt = 1.55 - (j + 1) * (0.05 / 12.0)
+        lo = 1.44 if j == 6 else min(px, nxt)
+        rows.append(
+            _bar(
+                start + idx * M5,
+                o=px,
+                h=max(px, nxt),
+                low=lo,
+                c=nxt,
+                vol=100_000.0,
+                delta=-5_000.0,
+                trades=1000,
+                oi=11_200_000.0,
             )
         )
         px = nxt
@@ -1530,8 +1548,6 @@ async def test_db_program_report_end_to_end_readonly_and_cli(tmp_path):
                     0.0001,
                     1.2 if h_off < 0 else 0.9,
                     1.3 if h_off < 0 else 1.0,
-                    60,
-                    60,
                 )
             )
         await conn.executemany(
@@ -1539,9 +1555,11 @@ async def test_db_program_report_end_to_end_readonly_and_cli(tmp_path):
             INSERT INTO bn.feature_hourly (
                 symbol, hour, open, high, low, close, volume_usd, delta_usd,
                 oi_usd, funding_avg, funding_last, account_ls_last,
-                top_position_ls_last, minutes, final_minutes
+                top_position_ls_last, minutes, final_minutes, trade_minutes,
+                oi_minutes, funding_minutes, basis_minutes, obi_minutes
             ) VALUES (
-                $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15
+                $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,
+                60,60,60,60,60,60,60
             ) ON CONFLICT (symbol, hour) DO NOTHING
             """,
             fh_params,
