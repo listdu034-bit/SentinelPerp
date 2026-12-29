@@ -1,0 +1,579 @@
+The files belonging to this database system will be owned by user "postgres".
+This user must also own the server process.
+
+The database cluster will be initialized with locale "en_US.utf8".
+The default database encoding has accordingly been set to "UTF8".
+The default text search configuration will be set to "english".
+
+Data page checksums are disabled.
+
+fixing permissions on existing directory /var/lib/postgresql/data ... ok
+creating subdirectories ... ok
+selecting dynamic shared memory implementation ... posix
+selecting default max_connections ... 100
+selecting default shared_buffers ... 128MB
+selecting default time zone ... UTC
+creating configuration files ... ok
+running bootstrap script ... ok
+sh: locale: not found
+2026-12-29 03:43:32.543 UTC [35] WARNING:  no usable system locales were found
+performing post-bootstrap initialization ... ok
+syncing data to disk ... ok
+
+
+Success. You can now start the database server using:
+
+    pg_ctl -D /var/lib/postgresql/data -l logfile start
+
+initdb: warning: enabling "trust" authentication for local connections
+initdb: hint: You can change this by editing pg_hba.conf or using the option -A, or --auth-local and --auth-host, the next time you run initdb.
+waiting for server to start....2026-12-29 03:43:33.216 UTC [41] LOG:  starting PostgreSQL 15.10 on x86_64-pc-linux-musl, compiled by gcc (Alpine 13.2.1_git20240309) 13.2.1 20240309, 64-bit
+2026-12-29 03:43:33.217 UTC [41] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2026-12-29 03:43:33.220 UTC [44] LOG:  database system was shut down at 2026-12-29 03:43:32 UTC
+2026-12-29 03:43:33.225 UTC [41] LOG:  database system is ready to accept connections
+2026-12-29 03:43:33.227 UTC [47] LOG:  TimescaleDB background worker launcher connected to shared catalogs
+ done
+server started
+CREATE DATABASE
+
+
+/usr/local/bin/docker-entrypoint.sh: sourcing /docker-entrypoint-initdb.d/000_install_timescaledb.sh
+CREATE EXTENSION
+2026-12-29 03:43:33.932 UTC [63] LOG:  the "timescaledb" extension is not up-to-date
+2026-12-29 03:43:33.932 UTC [63] HINT:  The most up-to-date version is 2.32.3, the installed version is 2.17.2.
+CREATE EXTENSION
+2026-12-29 03:43:33.970 UTC [71] ERROR:  TimescaleDB background worker connected to template database, exiting
+2026-12-29 03:43:33.973 UTC [41] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 71) exited with exit code 1
+CREATE EXTENSION
+
+/usr/local/bin/docker-entrypoint.sh: running /docker-entrypoint-initdb.d/001_timescaledb_tune.sh
+[37;1mUsing postgresql.conf at this path:
+[0m/var/lib/postgresql/data/postgresql.conf
+
+[37;1mWriting backup to:
+[0m/tmp/timescaledb_tune.backup202612290343
+
+[37;1mRecommendations based on 3.00 GB of available memory and 4 CPUs for PostgreSQL 15
+shared_buffers = 768MB
+effective_cache_size = 2304MB
+maintenance_work_mem = 384MB
+work_mem = 3932kB
+timescaledb.max_background_workers = 16
+max_worker_processes = 23
+max_parallel_workers_per_gather = 2
+max_parallel_workers = 4
+wal_buffers = 16MB
+min_wal_size = 512MB
+default_statistics_target = 100
+random_page_cost = 1.1
+checkpoint_completion_target = 0.9
+max_connections = 50
+max_locks_per_transaction = 128
+autovacuum_max_workers = 10
+autovacuum_naptime = 10
+default_toast_compression = lz4
+jit = off
+effective_io_concurrency = 256
+timescaledb.last_tuned = '2026-12-29T03:43:34Z'
+timescaledb.last_tuned_version = '0.18.0'
+[0m[37;1mSaving changes to: /var/lib/postgresql/data/postgresql.conf
+
+waiting for server to shut down....2026-12-29 03:43:34.177 UTC [41] LOG:  received fast shutdown request
+2026-12-29 03:43:34.177 UTC [41] LOG:  aborting any active transactions
+2026-12-29 03:43:34.177 UTC [74] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-29 03:43:34.177 UTC [59] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-29 03:43:34.179 UTC [47] FATAL:  terminating background worker "TimescaleDB Background Worker Launcher" due to administrator command
+2026-12-29 03:43:34.181 UTC [41] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 74) exited with exit code 1
+2026-12-29 03:43:34.181 UTC [89] FATAL:  terminating background worker "Job History Log Retention Policy [3]" due to administrator command
+2026-12-29 03:43:34.181 UTC [89] CONTEXT:  PL/pgSQL function _timescaledb_functions.policy_job_stat_history_retention(integer,jsonb) line 5 at statement block
+2026-12-29 03:43:34.183 UTC [41] LOG:  background worker "TimescaleDB Background Worker Launcher" (PID 47) exited with exit code 1
+2026-12-29 03:43:34.183 UTC [41] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 59) exited with exit code 1
+2026-12-29 03:43:34.183 UTC [41] LOG:  background worker "logical replication launcher" (PID 48) exited with exit code 1
+2026-12-29 03:43:34.184 UTC [41] LOG:  background worker "Job History Log Retention Policy [3]" (PID 89) exited with exit code 1
+2026-12-29 03:43:34.251 UTC [88] FATAL:  terminating background worker "Telemetry Reporter [1]" due to administrator command
+2026-12-29 03:43:34.254 UTC [41] LOG:  background worker "Telemetry Reporter [1]" (PID 88) exited with exit code 1
+2026-12-29 03:43:34.254 UTC [42] LOG:  shutting down
+2026-12-29 03:43:34.254 UTC [42] LOG:  checkpoint starting: shutdown immediate
+2026-12-29 03:43:34.339 UTC [42] LOG:  checkpoint complete: wrote 1722 buffers (5.3%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.073 s, sync=0.011 s, total=0.085 s; sync files=769, longest=0.007 s, average=0.001 s; distance=9719 kB, estimate=9719 kB
+2026-12-29 03:43:34.351 UTC [41] LOG:  database system is shut down
+ done
+server stopped
+
+PostgreSQL init process complete; ready for start up.
+
+[0m2026-12-29 03:43:34.407 UTC [1] LOG:  starting PostgreSQL 15.10 on x86_64-pc-linux-musl, compiled by gcc (Alpine 13.2.1_git20240309) 13.2.1 20240309, 64-bit
+2026-12-29 03:43:34.408 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
+2026-12-29 03:43:34.408 UTC [1] LOG:  listening on IPv6 address "::", port 5432
+2026-12-29 03:43:34.409 UTC [1] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2026-12-29 03:43:34.411 UTC [94] LOG:  database system was shut down at 2026-12-29 03:43:34 UTC
+2026-12-29 03:43:34.489 UTC [1] LOG:  database system is ready to accept connections
+2026-12-29 03:43:34.490 UTC [97] LOG:  TimescaleDB background worker launcher connected to shared catalogs
+2026-12-29 03:43:36.124 UTC [99] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-29 03:43:36.126 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 99) exited with exit code 1
+2026-12-29 03:43:36.297 UTC [130] LOG:  the "timescaledb" extension is not up-to-date
+2026-12-29 03:43:36.297 UTC [130] HINT:  The most up-to-date version is 2.32.3, the installed version is 2.17.2.
+2026-12-29 03:43:41.530 UTC [129] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-29 03:43:41.532 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 129) exited with exit code 1
+2026-12-29 03:44:04.024 UTC [1269] ERROR:  canceling statement due to lock timeout
+2026-12-29 03:44:04.024 UTC [1269] CONTEXT:  while updating tuple (0,2) in relation "market_features_1m"
+2026-12-29 03:44:04.024 UTC [1269] STATEMENT:  UPDATE market_features_1m SET mark_close=$3,index_close=$4,basis_mark_index_bps=$5,basis_status=$6,revision_count=revision_count+1 WHERE time=$1 AND symbol=$2 AND basis_status IS NULL
+2026-12-29 03:44:06.027 UTC [1269] ERROR:  canceling statement due to lock timeout
+2026-12-29 03:44:06.027 UTC [1269] CONTEXT:  while updating tuple (0,2) in relation "market_features_1m"
+2026-12-29 03:44:06.027 UTC [1269] STATEMENT:  UPDATE market_features_1m SET mark_close=$3,index_close=$4,basis_mark_index_bps=$5,basis_status=$6,revision_count=revision_count+1 WHERE time=$1 AND symbol=$2 AND basis_status IS NULL
+2026-12-29 03:44:08.030 UTC [1269] ERROR:  canceling statement due to lock timeout
+2026-12-29 03:44:08.030 UTC [1269] CONTEXT:  while updating tuple (0,2) in relation "market_features_1m"
+2026-12-29 03:44:08.030 UTC [1269] STATEMENT:  UPDATE market_features_1m SET mark_close=$3,index_close=$4,basis_mark_index_bps=$5,basis_status=$6,revision_count=revision_count+1 WHERE time=$1 AND symbol=$2 AND basis_status IS NULL
+2026-12-29 03:44:10.032 UTC [1269] ERROR:  canceling statement due to lock timeout
+2026-12-29 03:44:10.032 UTC [1269] CONTEXT:  while updating tuple (0,2) in relation "market_features_1m"
+2026-12-29 03:44:10.032 UTC [1269] STATEMENT:  UPDATE market_features_1m SET mark_close=$3,index_close=$4,basis_mark_index_bps=$5,basis_status=$6,revision_count=revision_count+1 WHERE time=$1 AND symbol=$2 AND basis_status IS NULL
+2026-12-29 03:44:10.494 UTC [1279] WARNING:  failed to launch job 1003 "Retention Policy [1003]": out of background workers
+2026-12-29 03:44:10.494 UTC [1279] WARNING:  failed to launch job 1004 "Retention Policy [1004]": out of background workers
+2026-12-29 03:44:10.494 UTC [1279] WARNING:  failed to launch job 1005 "Retention Policy [1005]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1006 "Retention Policy [1006]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1007 "Refresh Continuous Aggregate Policy [1007]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1008 "Retention Policy [1008]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1009 "Refresh Continuous Aggregate Policy [1009]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1010 "Retention Policy [1010]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1011 "Refresh Continuous Aggregate Policy [1011]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1012 "Retention Policy [1012]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1013 "Refresh Continuous Aggregate Policy [1013]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1014 "Retention Policy [1014]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1015 "Refresh Continuous Aggregate Policy [1015]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1016 "Retention Policy [1016]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1017 "Refresh Continuous Aggregate Policy [1017]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1018 "Retention Policy [1018]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1019 "Refresh Continuous Aggregate Policy [1019]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1020 "Retention Policy [1020]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1021 "Refresh Continuous Aggregate Policy [1021]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1022 "Retention Policy [1022]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1023 "Retention Policy [1023]": out of background workers
+2026-12-29 03:44:10.495 UTC [1279] WARNING:  failed to launch job 1024 "Retention Policy [1024]": out of background workers
+2026-12-29 03:44:10.496 UTC [1279] WARNING:  failed to launch job 1025 "Retention Policy [1025]": out of background workers
+2026-12-29 03:44:10.496 UTC [1279] WARNING:  failed to launch job 1026 "Retention Policy [1026]": out of background workers
+2026-12-29 03:44:10.615 UTC [1291] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-11-01 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-29 03:44:10.616 UTC [1290] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-31 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:44:10.617 UTC [1291] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_25"
+2026-12-29 03:44:10.618 UTC [1289] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-31 03:45:00+00, 2026-12-29 03:35:00+00 ]
+2026-12-29 03:44:10.618 UTC [1290] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_24"
+2026-12-29 03:44:10.620 UTC [1289] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_23"
+2026-12-29 03:44:10.621 UTC [1291] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_25"
+2026-12-29 03:44:10.622 UTC [1290] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_24"
+2026-12-29 03:44:10.625 UTC [1289] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_23"
+2026-12-29 03:44:10.638 UTC [1280] LOG:  the "timescaledb" extension is not up-to-date
+2026-12-29 03:44:10.638 UTC [1280] HINT:  The most up-to-date version is 2.32.3, the installed version is 2.17.2.
+2026-12-29 03:44:12.614 UTC [1294] LOG:  continuous aggregate refresh (individual invalidation) on "candles_1h" in window [ 2026-12-23 04:00:00+00, 2026-12-29 03:00:00+00 ]
+2026-12-29 03:44:12.615 UTC [1294] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_9"
+2026-12-29 03:44:12.618 UTC [1295] LOG:  continuous aggregate refresh (individual invalidation) on "funding_daily" in window [ 2026-12-24 00:00:00+00, 2026-12-29 00:00:00+00 ]
+2026-12-29 03:44:12.618 UTC [1294] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_9"
+2026-12-29 03:44:12.619 UTC [1295] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_14"
+2026-12-29 03:44:12.621 UTC [1295] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_14"
+2026-12-29 03:44:12.660 UTC [1278] ERROR:  canceling statement due to lock timeout
+2026-12-29 03:44:12.660 UTC [1278] STATEMENT:  -- Stop the old API before applying: its SELECT * model rejects the new fields.
+	BEGIN;
+	SET LOCAL lock_timeout = '2s';
+	ALTER TABLE market_features_1m
+	    ADD COLUMN IF NOT EXISTS mark_close DOUBLE PRECISION,
+	    ADD COLUMN IF NOT EXISTS index_close DOUBLE PRECISION,
+	    ADD COLUMN IF NOT EXISTS basis_mark_index_bps DOUBLE PRECISION,
+	    ADD COLUMN IF NOT EXISTS basis_status TEXT;
+	-- Exact-minute queue: a merged range must not sweep pre-step NULL feature rows.
+	CREATE TABLE IF NOT EXISTS basis_feature_invalidations (
+	    time TIMESTAMPTZ NOT NULL,
+	    symbol TEXT NOT NULL,
+	    generation BIGINT NOT NULL DEFAULT 0,
+	    pending_since TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	    PRIMARY KEY (time,symbol)
+	);
+	COMMIT;
+	
+2026-12-29 03:44:12.728 UTC [1297] LOG:  continuous aggregate refresh (individual invalidation) on "oi_daily" in window [ 2026-12-24 00:00:00+00, 2026-12-29 00:00:00+00 ]
+2026-12-29 03:44:12.730 UTC [1297] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_13"
+2026-12-29 03:44:12.732 UTC [1297] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_13"
+2026-12-29 03:44:12.803 UTC [1278] ERROR:  cached plan must not change result type
+2026-12-29 03:44:12.803 UTC [1278] STATEMENT:  SELECT * FROM market_features_1m WHERE symbol='META-USDT-SWAP' ORDER BY time LIMIT 1
+2026-12-29 03:44:12.822 UTC [1277] LOG:  TimescaleDB background worker scheduler for database 24627 will be stopped
+2026-12-29 03:44:12.822 UTC [1277] STATEMENT:  DROP DATABASE IF EXISTS "basis_ddl_943b6d449d8d478aadc6b306d2ed70e5" WITH (FORCE)
+2026-12-29 03:44:12.822 UTC [1279] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-29 03:44:12.824 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 1279) exited with exit code 1
+2026-12-29 03:44:12.826 UTC [92] LOG:  checkpoint starting: immediate force wait
+2026-12-29 03:44:12.938 UTC [92] LOG:  checkpoint complete: wrote 2605 buffers (7.9%); 0 WAL file(s) added, 0 removed, 2 recycled; write=0.090 s, sync=0.019 s, total=0.113 s; sync files=2050, longest=0.010 s, average=0.001 s; distance=26485 kB, estimate=26485 kB
+2026-12-29 03:44:17.502 UTC [1314] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_37"
+2026-12-29 03:44:17.502 UTC [1314] STATEMENT:  CALL public.refresh_continuous_aggregate('bn.market_features_status_1h', $1::timestamptz, $2::timestamptz)
+2026-12-29 03:44:17.508 UTC [1314] LOG:  inserted 2 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_37"
+2026-12-29 03:44:17.508 UTC [1314] STATEMENT:  CALL public.refresh_continuous_aggregate('bn.market_features_status_1h', $1::timestamptz, $2::timestamptz)
+2026-12-29 03:44:20.087 UTC [1316] ERROR:  duplicate key value violates unique constraint "history_progress_pkey"
+2026-12-29 03:44:20.087 UTC [1316] DETAIL:  Key (symbol, day)=(BNHSCH88D57A-USDT-SWAP, 2026-12-10) already exists.
+2026-12-29 03:44:20.087 UTC [1316] STATEMENT:  INSERT INTO bn.history_progress (symbol, day, state) VALUES ($1, $2, 'pending')
+2026-12-29 03:44:20.088 UTC [1316] ERROR:  new row for relation "history_progress" violates check constraint "history_progress_state_check"
+2026-12-29 03:44:20.088 UTC [1316] DETAIL:  Failing row contains (BNHSCH88D57A-USDT-SWAP, 2026-12-15, running, 0, {}, null, 2026-12-29 03:44:20.088211+00).
+2026-12-29 03:44:20.088 UTC [1316] STATEMENT:  INSERT INTO bn.history_progress (symbol, day, state) VALUES ($1, $2, 'running')
+2026-12-29 03:44:20.088 UTC [1316] ERROR:  new row for relation "history_progress" violates check constraint "history_progress_rows_check"
+2026-12-29 03:44:20.088 UTC [1316] DETAIL:  Failing row contains (BNHSCH88D57A-USDT-SWAP, 2026-12-16, done, -1, {}, null, 2026-12-29 03:44:20.088667+00).
+2026-12-29 03:44:20.088 UTC [1316] STATEMENT:  INSERT INTO bn.history_progress (symbol, day, state, rows) VALUES ($1, $2, 'done', -1)
+2026-12-29 03:44:22.801 UTC [1319] ERROR:  new row for relation "bn_symbols" violates check constraint "bn_symbols_symbol_check"
+2026-12-29 03:44:22.801 UTC [1319] DETAIL:  Failing row contains (bad_id, BADUSDT, BAD, active, TRADING, null, 2026-12-21 05:00:00+00, 2026-12-21 05:00:00+00, null, null, null, null, null, null, null, null, null, slow, 2026-12-21 05:00:00+00, null, null, null, null, 2026-12-21 05:00:00+00).
+2026-12-29 03:44:22.801 UTC [1319] STATEMENT:  INSERT INTO bn_symbols (symbol, binance_symbol, display_name, status, exchange_status, first_seen_at, last_seen_at, ratio_tier, tier_since, updated_at) VALUES ('bad_id', 'BADUSDT', 'BAD', 'active', 'TRADING', $1, $1, 'slow', $1, $1)
+2026-12-29 03:44:59.879 UTC [1342] ERROR:  relation "bn_symbols" does not exist at character 15
+2026-12-29 03:44:59.879 UTC [1342] STATEMENT:  SELECT 1 FROM bn_symbols LIMIT 0
+2026-12-29 03:46:57.144 UTC [1426] WARNING:  failed to launch job 1003 "Retention Policy [1003]": out of background workers
+2026-12-29 03:46:57.145 UTC [1426] WARNING:  failed to launch job 1004 "Retention Policy [1004]": out of background workers
+2026-12-29 03:46:57.145 UTC [1426] WARNING:  failed to launch job 1005 "Retention Policy [1005]": out of background workers
+2026-12-29 03:46:57.145 UTC [1426] WARNING:  failed to launch job 1006 "Retention Policy [1006]": out of background workers
+2026-12-29 03:46:57.145 UTC [1426] WARNING:  failed to launch job 1007 "Refresh Continuous Aggregate Policy [1007]": out of background workers
+2026-12-29 03:46:57.145 UTC [1426] WARNING:  failed to launch job 1008 "Retention Policy [1008]": out of background workers
+2026-12-29 03:46:57.145 UTC [1426] WARNING:  failed to launch job 1009 "Refresh Continuous Aggregate Policy [1009]": out of background workers
+2026-12-29 03:46:57.145 UTC [1426] WARNING:  failed to launch job 1010 "Retention Policy [1010]": out of background workers
+2026-12-29 03:46:57.145 UTC [1426] WARNING:  failed to launch job 1011 "Refresh Continuous Aggregate Policy [1011]": out of background workers
+2026-12-29 03:46:57.145 UTC [1426] WARNING:  failed to launch job 1012 "Retention Policy [1012]": out of background workers
+2026-12-29 03:46:57.145 UTC [1426] WARNING:  failed to launch job 1013 "Refresh Continuous Aggregate Policy [1013]": out of background workers
+2026-12-29 03:46:57.145 UTC [1426] WARNING:  failed to launch job 1014 "Retention Policy [1014]": out of background workers
+2026-12-29 03:46:57.145 UTC [1426] WARNING:  failed to launch job 1015 "Refresh Continuous Aggregate Policy [1015]": out of background workers
+2026-12-29 03:46:57.145 UTC [1426] WARNING:  failed to launch job 1016 "Retention Policy [1016]": out of background workers
+2026-12-29 03:46:57.146 UTC [1426] WARNING:  failed to launch job 1017 "Refresh Continuous Aggregate Policy [1017]": out of background workers
+2026-12-29 03:46:57.146 UTC [1426] WARNING:  failed to launch job 1018 "Retention Policy [1018]": out of background workers
+2026-12-29 03:46:57.146 UTC [1426] WARNING:  failed to launch job 1019 "Refresh Continuous Aggregate Policy [1019]": out of background workers
+2026-12-29 03:46:57.146 UTC [1426] WARNING:  failed to launch job 1020 "Retention Policy [1020]": out of background workers
+2026-12-29 03:46:57.146 UTC [1426] WARNING:  failed to launch job 1021 "Refresh Continuous Aggregate Policy [1021]": out of background workers
+2026-12-29 03:46:57.146 UTC [1426] WARNING:  failed to launch job 1022 "Retention Policy [1022]": out of background workers
+2026-12-29 03:46:57.146 UTC [1426] WARNING:  failed to launch job 1023 "Retention Policy [1023]": out of background workers
+2026-12-29 03:46:57.148 UTC [1426] WARNING:  failed to launch job 1024 "Retention Policy [1024]": out of background workers
+2026-12-29 03:46:57.148 UTC [1426] WARNING:  failed to launch job 1025 "Retention Policy [1025]": out of background workers
+2026-12-29 03:46:57.148 UTC [1426] WARNING:  failed to launch job 1026 "Retention Policy [1026]": out of background workers
+2026-12-29 03:46:57.153 UTC [1426] WARNING:  failed to launch job 1028 "Retention Policy [1028]": out of background workers
+2026-12-29 03:46:57.547 UTC [1441] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_status_1h" in window [ 2026-12-25 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:46:57.549 UTC [1441] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_30"
+2026-12-29 03:46:57.552 UTC [1441] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_30"
+2026-12-29 03:46:57.569 UTC [1443] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-31 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:46:57.571 UTC [1443] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_32"
+2026-12-29 03:46:57.575 UTC [1443] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_32"
+2026-12-29 03:46:57.577 UTC [1444] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-31 03:50:00+00, 2026-12-29 03:40:00+00 ]
+2026-12-29 03:46:57.578 UTC [1442] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-11-01 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-29 03:46:57.578 UTC [1444] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_31"
+2026-12-29 03:46:57.580 UTC [1442] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_33"
+2026-12-29 03:46:57.582 UTC [1444] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_31"
+2026-12-29 03:46:57.583 UTC [1442] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_33"
+2026-12-29 03:46:57.723 UTC [1446] WARNING:  failed to launch job 1002 "Retention Policy [1002]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1003 "Retention Policy [1003]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1004 "Retention Policy [1004]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1005 "Retention Policy [1005]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1006 "Retention Policy [1006]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1007 "Refresh Continuous Aggregate Policy [1007]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1008 "Retention Policy [1008]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1009 "Refresh Continuous Aggregate Policy [1009]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1010 "Retention Policy [1010]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1011 "Refresh Continuous Aggregate Policy [1011]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1012 "Retention Policy [1012]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1013 "Refresh Continuous Aggregate Policy [1013]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1014 "Retention Policy [1014]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1015 "Refresh Continuous Aggregate Policy [1015]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1016 "Retention Policy [1016]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1017 "Refresh Continuous Aggregate Policy [1017]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1018 "Retention Policy [1018]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1019 "Refresh Continuous Aggregate Policy [1019]": out of background workers
+2026-12-29 03:46:57.724 UTC [1446] WARNING:  failed to launch job 1020 "Retention Policy [1020]": out of background workers
+2026-12-29 03:46:57.725 UTC [1446] WARNING:  failed to launch job 1021 "Refresh Continuous Aggregate Policy [1021]": out of background workers
+2026-12-29 03:46:57.725 UTC [1446] WARNING:  failed to launch job 1022 "Retention Policy [1022]": out of background workers
+2026-12-29 03:46:57.726 UTC [1446] WARNING:  failed to launch job 1023 "Retention Policy [1023]": out of background workers
+2026-12-29 03:46:57.727 UTC [1446] WARNING:  failed to launch job 1024 "Retention Policy [1024]": out of background workers
+2026-12-29 03:46:57.727 UTC [1446] WARNING:  failed to launch job 1025 "Retention Policy [1025]": out of background workers
+2026-12-29 03:46:57.727 UTC [1446] WARNING:  failed to launch job 1026 "Retention Policy [1026]": out of background workers
+2026-12-29 03:46:57.739 UTC [1446] WARNING:  failed to launch job 1028 "Retention Policy [1028]": out of background workers
+2026-12-29 03:46:57.911 UTC [1446] WARNING:  failed to launch job 1032 "Retention Policy [1032]": out of background workers
+2026-12-29 03:46:57.911 UTC [1446] WARNING:  failed to launch job 1031 "Retention Policy [1031]": out of background workers
+2026-12-29 03:46:58.078 UTC [1458] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_status_1h" in window [ 2026-12-25 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:46:58.080 UTC [1458] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_30"
+2026-12-29 03:46:58.083 UTC [1458] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_30"
+2026-12-29 03:46:58.435 UTC [1460] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-11-01 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-29 03:46:58.436 UTC [1461] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-31 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:46:58.437 UTC [1460] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_42"
+2026-12-29 03:46:58.438 UTC [1461] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_41"
+2026-12-29 03:46:58.438 UTC [1462] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-31 03:50:00+00, 2026-12-29 03:40:00+00 ]
+2026-12-29 03:46:58.440 UTC [1462] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_40"
+2026-12-29 03:46:58.443 UTC [1460] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_42"
+2026-12-29 03:46:58.448 UTC [1462] FATAL:  terminating background worker "Refresh Continuous Aggregate Policy [1047]" due to administrator command
+2026-12-29 03:46:58.448 UTC [1462] CONTEXT:  SQL statement "INSERT INTO _timescaledb_internal._materialized_hypertable_40 SELECT * FROM _timescaledb_internal._partial_view_40 AS I WHERE I."time" >= $1 AND I."time" < $2 ;"
+2026-12-29 03:46:58.450 UTC [1461] LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_41"
+2026-12-29 03:46:58.452 UTC [1] LOG:  background worker "Refresh Continuous Aggregate Policy [1047]" (PID 1462) exited with exit code 1
+2026-12-29 03:46:58.918 UTC [1463] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-11-01 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-29 03:46:58.919 UTC [1465] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-31 03:50:00+00, 2026-12-29 03:40:00+00 ]
+2026-12-29 03:46:58.920 UTC [1463] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_51"
+2026-12-29 03:46:58.920 UTC [1464] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-31 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:46:58.921 UTC [1465] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_49"
+2026-12-29 03:46:58.922 UTC [1464] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_50"
+2026-12-29 03:46:58.926 UTC [1463] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_51"
+2026-12-29 03:46:58.931 UTC [1465] FATAL:  terminating background worker "Refresh Continuous Aggregate Policy [1056]" due to administrator command
+2026-12-29 03:46:58.931 UTC [1465] CONTEXT:  SQL statement "INSERT INTO _timescaledb_internal._materialized_hypertable_49 SELECT * FROM _timescaledb_internal._partial_view_49 AS I WHERE I."time" >= $1 AND I."time" < $2 ;"
+2026-12-29 03:46:58.933 UTC [1464] LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_50"
+2026-12-29 03:46:58.935 UTC [1] LOG:  background worker "Refresh Continuous Aggregate Policy [1056]" (PID 1465) exited with exit code 1
+2026-12-29 03:46:59.332 UTC [1468] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-31 03:50:00+00, 2026-12-29 03:40:00+00 ]
+2026-12-29 03:46:59.333 UTC [1466] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-11-01 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-29 03:46:59.334 UTC [1468] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_58"
+2026-12-29 03:46:59.334 UTC [1467] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-31 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:46:59.335 UTC [1466] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_60"
+2026-12-29 03:46:59.336 UTC [1467] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_59"
+2026-12-29 03:46:59.340 UTC [1466] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_60"
+2026-12-29 03:46:59.345 UTC [1468] FATAL:  terminating background worker "Refresh Continuous Aggregate Policy [1065]" due to administrator command
+2026-12-29 03:46:59.345 UTC [1468] CONTEXT:  SQL statement "INSERT INTO _timescaledb_internal._materialized_hypertable_58 SELECT * FROM _timescaledb_internal._partial_view_58 AS I WHERE I."time" >= $1 AND I."time" < $2 ;"
+2026-12-29 03:46:59.348 UTC [1467] LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_59"
+2026-12-29 03:46:59.350 UTC [1] LOG:  background worker "Refresh Continuous Aggregate Policy [1065]" (PID 1468) exited with exit code 1
+2026-12-29 03:46:59.787 UTC [1469] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-11-01 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-29 03:46:59.788 UTC [1471] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-31 03:50:00+00, 2026-12-29 03:40:00+00 ]
+2026-12-29 03:46:59.789 UTC [1469] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_69"
+2026-12-29 03:46:59.789 UTC [1470] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-31 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:46:59.790 UTC [1471] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_67"
+2026-12-29 03:46:59.791 UTC [1470] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_68"
+2026-12-29 03:46:59.795 UTC [1469] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_69"
+2026-12-29 03:46:59.800 UTC [1471] FATAL:  terminating background worker "Refresh Continuous Aggregate Policy [1074]" due to administrator command
+2026-12-29 03:46:59.800 UTC [1471] CONTEXT:  SQL statement "INSERT INTO _timescaledb_internal._materialized_hypertable_67 SELECT * FROM _timescaledb_internal._partial_view_67 AS I WHERE I."time" >= $1 AND I."time" < $2 ;"
+2026-12-29 03:46:59.803 UTC [1470] LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_68"
+2026-12-29 03:46:59.804 UTC [1] LOG:  background worker "Refresh Continuous Aggregate Policy [1074]" (PID 1471) exited with exit code 1
+2026-12-29 03:47:00.066 UTC [1475] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-11-01 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-29 03:47:00.067 UTC [1474] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-31 03:50:00+00, 2026-12-29 03:40:00+00 ]
+2026-12-29 03:47:00.068 UTC [1475] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_72"
+2026-12-29 03:47:00.068 UTC [1476] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-31 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:47:00.069 UTC [1474] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_70"
+2026-12-29 03:47:00.070 UTC [1476] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_71"
+2026-12-29 03:47:00.074 UTC [1475] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_72"
+2026-12-29 03:47:00.078 UTC [1474] FATAL:  terminating background worker "Refresh Continuous Aggregate Policy [1077]" due to administrator command
+2026-12-29 03:47:00.078 UTC [1474] CONTEXT:  SQL statement "INSERT INTO _timescaledb_internal._materialized_hypertable_70 SELECT * FROM _timescaledb_internal._partial_view_70 AS I WHERE I."time" >= $1 AND I."time" < $2 ;"
+2026-12-29 03:47:00.082 UTC [1476] LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_71"
+2026-12-29 03:47:00.082 UTC [1] LOG:  background worker "Refresh Continuous Aggregate Policy [1077]" (PID 1474) exited with exit code 1
+2026-12-29 03:47:00.083 UTC [1476] FATAL:  terminating background worker "Refresh Continuous Aggregate Policy [1078]" due to administrator command
+2026-12-29 03:47:00.083 UTC [1476] CONTEXT:  SQL statement "SELECT "time" FROM _timescaledb_internal._materialized_hypertable_71 AS I WHERE I."time" >= $1  ORDER BY 1 DESC LIMIT 1;"
+2026-12-29 03:47:00.087 UTC [1] LOG:  background worker "Refresh Continuous Aggregate Policy [1078]" (PID 1476) exited with exit code 1
+2026-12-29 03:47:00.128 UTC [1477] LOG:  continuous aggregate refresh (individual invalidation) on "candles_5m" in window [ 2026-12-23 03:50:00+00, 2026-12-29 03:45:00+00 ]
+2026-12-29 03:47:00.130 UTC [1477] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_8"
+2026-12-29 03:47:00.132 UTC [1477] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_8"
+2026-12-29 03:47:00.284 UTC [1480] LOG:  continuous aggregate refresh (individual invalidation) on "funding_daily" in window [ 2026-12-24 00:00:00+00, 2026-12-29 00:00:00+00 ]
+2026-12-29 03:47:00.285 UTC [1480] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_14"
+2026-12-29 03:47:00.288 UTC [1480] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_14"
+2026-12-29 03:47:00.424 UTC [1484] LOG:  continuous aggregate refresh (individual invalidation) on "orderbook_hourly" in window [ 2026-12-23 04:00:00+00, 2026-12-29 03:00:00+00 ]
+2026-12-29 03:47:00.425 UTC [1484] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_12"
+2026-12-29 03:47:00.428 UTC [1484] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_12"
+2026-12-29 03:47:00.481 UTC [1487] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-31 03:50:00+00, 2026-12-29 03:40:00+00 ]
+2026-12-29 03:47:00.482 UTC [1485] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-11-01 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-29 03:47:00.483 UTC [1487] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_79"
+2026-12-29 03:47:00.483 UTC [1486] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-31 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:47:00.484 UTC [1485] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_81"
+2026-12-29 03:47:00.485 UTC [1486] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_80"
+2026-12-29 03:47:00.489 UTC [1485] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_81"
+2026-12-29 03:47:00.495 UTC [1487] FATAL:  terminating background worker "Refresh Continuous Aggregate Policy [1086]" due to administrator command
+2026-12-29 03:47:00.495 UTC [1487] CONTEXT:  SQL statement "INSERT INTO _timescaledb_internal._materialized_hypertable_79 SELECT * FROM _timescaledb_internal._partial_view_79 AS I WHERE I."time" >= $1 AND I."time" < $2 ;"
+2026-12-29 03:47:00.506 UTC [1] LOG:  background worker "Refresh Continuous Aggregate Policy [1086]" (PID 1487) exited with exit code 1
+2026-12-29 03:47:00.506 UTC [1486] FATAL:  terminating background worker "Refresh Continuous Aggregate Policy [1087]" due to administrator command
+2026-12-29 03:47:00.506 UTC [1486] CONTEXT:  SQL statement "INSERT INTO _timescaledb_internal._materialized_hypertable_80 SELECT * FROM _timescaledb_internal._partial_view_80 AS I WHERE I."time" >= $1 AND I."time" < $2 ;"
+2026-12-29 03:47:00.510 UTC [1] LOG:  background worker "Refresh Continuous Aggregate Policy [1087]" (PID 1486) exited with exit code 1
+2026-12-29 03:47:00.565 UTC [1489] LOG:  continuous aggregate refresh (individual invalidation) on "oi_daily" in window [ 2026-12-24 00:00:00+00, 2026-12-29 00:00:00+00 ]
+2026-12-29 03:47:00.566 UTC [1491] LOG:  continuous aggregate refresh (individual invalidation) on "candles_1h" in window [ 2026-12-23 04:00:00+00, 2026-12-29 03:00:00+00 ]
+2026-12-29 03:47:00.567 UTC [1489] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_13"
+2026-12-29 03:47:00.568 UTC [1491] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_9"
+2026-12-29 03:47:00.570 UTC [1489] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_13"
+2026-12-29 03:47:00.571 UTC [1491] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_9"
+2026-12-29 03:47:00.686 UTC [1494] LOG:  continuous aggregate refresh (individual invalidation) on "liquidations_daily" in window [ 2026-12-24 00:00:00+00, 2026-12-29 00:00:00+00 ]
+2026-12-29 03:47:00.688 UTC [1494] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_15"
+2026-12-29 03:47:00.691 UTC [1494] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_15"
+2026-12-29 03:47:00.728 UTC [1496] LOG:  continuous aggregate refresh (individual invalidation) on "trades_hourly" in window [ 2026-12-23 04:00:00+00, 2026-12-29 03:00:00+00 ]
+2026-12-29 03:47:00.729 UTC [1496] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_11"
+2026-12-29 03:47:00.732 UTC [1496] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_11"
+2026-12-29 03:47:00.883 UTC [1501] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-11-01 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-29 03:47:00.884 UTC [1503] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-31 03:50:00+00, 2026-12-29 03:40:00+00 ]
+2026-12-29 03:47:00.885 UTC [1501] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_90"
+2026-12-29 03:47:00.886 UTC [1502] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-31 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:47:00.886 UTC [1503] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_88"
+2026-12-29 03:47:00.887 UTC [1502] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_89"
+2026-12-29 03:47:00.891 UTC [1501] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_90"
+2026-12-29 03:47:00.896 UTC [1503] FATAL:  terminating background worker "Refresh Continuous Aggregate Policy [1095]" due to administrator command
+2026-12-29 03:47:00.896 UTC [1503] CONTEXT:  SQL statement "INSERT INTO _timescaledb_internal._materialized_hypertable_88 SELECT * FROM _timescaledb_internal._partial_view_88 AS I WHERE I."time" >= $1 AND I."time" < $2 ;"
+2026-12-29 03:47:00.901 UTC [1] LOG:  background worker "Refresh Continuous Aggregate Policy [1095]" (PID 1503) exited with exit code 1
+2026-12-29 03:47:00.902 UTC [1502] FATAL:  terminating background worker "Refresh Continuous Aggregate Policy [1096]" due to administrator command
+2026-12-29 03:47:00.902 UTC [1502] CONTEXT:  SQL statement "INSERT INTO _timescaledb_internal._materialized_hypertable_89 SELECT * FROM _timescaledb_internal._partial_view_89 AS I WHERE I."time" >= $1 AND I."time" < $2 ;"
+2026-12-29 03:47:00.905 UTC [1] LOG:  background worker "Refresh Continuous Aggregate Policy [1096]" (PID 1502) exited with exit code 1
+2026-12-29 03:47:01.207 UTC [1509] LOG:  continuous aggregate refresh (individual invalidation) on "candles_1d" in window [ 2026-12-24 00:00:00+00, 2026-12-29 00:00:00+00 ]
+2026-12-29 03:47:01.208 UTC [1509] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_10"
+2026-12-29 03:47:01.211 UTC [1509] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_10"
+2026-12-29 03:47:01.287 UTC [1510] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-11-01 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-29 03:47:01.288 UTC [1511] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-31 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:47:01.289 UTC [1510] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_99"
+2026-12-29 03:47:01.289 UTC [1512] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-31 03:50:00+00, 2026-12-29 03:40:00+00 ]
+2026-12-29 03:47:01.290 UTC [1511] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_98"
+2026-12-29 03:47:01.291 UTC [1512] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_97"
+2026-12-29 03:47:01.294 UTC [1510] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_99"
+2026-12-29 03:47:01.299 UTC [1512] FATAL:  terminating background worker "Refresh Continuous Aggregate Policy [1104]" due to administrator command
+2026-12-29 03:47:01.299 UTC [1512] CONTEXT:  SQL statement "INSERT INTO _timescaledb_internal._materialized_hypertable_97 SELECT * FROM _timescaledb_internal._partial_view_97 AS I WHERE I."time" >= $1 AND I."time" < $2 ;"
+2026-12-29 03:47:01.302 UTC [1511] LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_98"
+2026-12-29 03:47:01.303 UTC [1] LOG:  background worker "Refresh Continuous Aggregate Policy [1104]" (PID 1512) exited with exit code 1
+2026-12-29 03:47:01.797 UTC [1514] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-11-01 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-29 03:47:01.798 UTC [1515] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-31 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:47:01.799 UTC [1514] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_108"
+2026-12-29 03:47:01.799 UTC [1516] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-31 03:50:00+00, 2026-12-29 03:40:00+00 ]
+2026-12-29 03:47:01.800 UTC [1515] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_107"
+2026-12-29 03:47:01.801 UTC [1516] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_106"
+2026-12-29 03:47:01.805 UTC [1514] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_108"
+2026-12-29 03:47:01.810 UTC [1516] FATAL:  terminating background worker "Refresh Continuous Aggregate Policy [1113]" due to administrator command
+2026-12-29 03:47:01.810 UTC [1516] CONTEXT:  SQL statement "INSERT INTO _timescaledb_internal._materialized_hypertable_106 SELECT * FROM _timescaledb_internal._partial_view_106 AS I WHERE I."time" >= $1 AND I."time" < $2 ;"
+2026-12-29 03:47:01.814 UTC [1] LOG:  background worker "Refresh Continuous Aggregate Policy [1113]" (PID 1516) exited with exit code 1
+2026-12-29 03:47:01.814 UTC [1515] LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_107"
+2026-12-29 03:47:01.814 UTC [1515] FATAL:  terminating background worker "Refresh Continuous Aggregate Policy [1114]" due to administrator command
+2026-12-29 03:47:01.820 UTC [1] LOG:  background worker "Refresh Continuous Aggregate Policy [1114]" (PID 1515) exited with exit code 1
+2026-12-29 03:47:02.062 UTC [1424] LOG:  TimescaleDB background worker scheduler for database 29804 will be stopped
+2026-12-29 03:47:02.062 UTC [1424] STATEMENT:  DROP DATABASE IF EXISTS "drop_features_upgraded_ddb2e7fc03d346dd92de2e1743ef1b48" WITH (FORCE)
+2026-12-29 03:47:02.062 UTC [1426] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-29 03:47:02.065 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 1426) exited with exit code 1
+2026-12-29 03:47:02.067 UTC [92] LOG:  checkpoint starting: immediate force wait
+2026-12-29 03:47:02.291 UTC [92] LOG:  checkpoint complete: wrote 4124 buffers (12.6%); 0 WAL file(s) added, 0 removed, 15 recycled; write=0.183 s, sync=0.017 s, total=0.225 s; sync files=2534, longest=0.004 s, average=0.001 s; distance=237514 kB, estimate=237514 kB
+2026-12-29 03:47:02.343 UTC [1424] LOG:  TimescaleDB background worker scheduler for database 31752 will be stopped
+2026-12-29 03:47:02.343 UTC [1424] STATEMENT:  DROP DATABASE IF EXISTS "drop_features_fresh_21d1e18e7037465097270a85354b973a" WITH (FORCE)
+2026-12-29 03:47:02.343 UTC [1446] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-29 03:47:02.346 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 1446) exited with exit code 1
+2026-12-29 03:47:02.347 UTC [92] LOG:  checkpoint starting: immediate force wait
+2026-12-29 03:47:02.350 UTC [92] LOG:  checkpoint complete: wrote 3 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=3, longest=0.001 s, average=0.001 s; distance=1 kB, estimate=213763 kB
+2026-12-29 03:47:08.189 UTC [1562] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_max_notional_usdt_check"
+2026-12-29 03:47:08.189 UTC [1562] DETAIL:  Failing row contains (okx, live, f, 0.05, 2, 0.03, null, null, null, 2026-12-29 03:47:08.183033+00, f, 2, rule_top2, 1, 1, 1, 24, f, f, 101, 0, null, null, null).
+2026-12-29 03:47:08.189 UTC [1562] STATEMENT:  UPDATE trade_bot_settings SET max_notional_usdt = 101 WHERE exchange='okx' AND env='live'
+2026-12-29 03:47:08.260 UTC [1563] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_auto_leverage_check"
+2026-12-29 03:47:08.260 UTC [1563] DETAIL:  Failing row contains (okx, live, f, 0.05, 2, 0.03, null, null, null, 2026-12-29 03:47:08.252093+00, f, 2, rule_top2, f, f, 100, 0, null, null, null, 1, 1, 24, 0).
+2026-12-29 03:47:08.260 UTC [1563] STATEMENT:  UPDATE trade_bot_settings SET auto_leverage = $1 WHERE exchange='okx' AND env='live'
+2026-12-29 03:47:08.264 UTC [1563] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_auto_leverage_check"
+2026-12-29 03:47:08.264 UTC [1563] DETAIL:  Failing row contains (okx, live, f, 0.05, 2, 0.03, null, null, null, 2026-12-29 03:47:08.252093+00, f, 2, rule_top2, f, f, 100, 0, null, null, null, 1, 1, 24, 21).
+2026-12-29 03:47:08.264 UTC [1563] STATEMENT:  UPDATE trade_bot_settings SET auto_leverage = $1 WHERE exchange='okx' AND env='live'
+2026-12-29 03:47:08.328 UTC [1564] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_auto_leverage_check"
+2026-12-29 03:47:08.328 UTC [1564] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.03, null, null, null, 2026-12-29 03:47:08.323815+00, f, 5, jev, f, f, 100, 0, null, null, null, 0, 1, 1, 24).
+2026-12-29 03:47:08.328 UTC [1564] STATEMENT:  UPDATE trade_bot_settings SET auto_leverage = $1 WHERE exchange='okx' AND env='live'
+2026-12-29 03:47:08.328 UTC [1564] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_auto_leverage_check"
+2026-12-29 03:47:08.328 UTC [1564] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.03, null, null, null, 2026-12-29 03:47:08.323815+00, f, 5, jev, f, f, 100, 0, null, null, null, 21, 1, 1, 24).
+2026-12-29 03:47:08.328 UTC [1564] STATEMENT:  UPDATE trade_bot_settings SET auto_leverage = $1 WHERE exchange='okx' AND env='live'
+2026-12-29 03:47:08.330 UTC [1564] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_jev_max_positions_check"
+2026-12-29 03:47:08.330 UTC [1564] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.03, null, null, null, 2026-12-29 03:47:08.323815+00, f, 0, jev, f, f, 100, 0, null, null, null, 20, 1, 1, 24).
+2026-12-29 03:47:08.330 UTC [1564] STATEMENT:  UPDATE trade_bot_settings SET jev_max_positions = $1 WHERE exchange='okx' AND env='live'
+2026-12-29 03:47:08.330 UTC [1564] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_jev_max_positions_check"
+2026-12-29 03:47:08.330 UTC [1564] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.03, null, null, null, 2026-12-29 03:47:08.323815+00, f, 6, jev, f, f, 100, 0, null, null, null, 20, 1, 1, 24).
+2026-12-29 03:47:08.330 UTC [1564] STATEMENT:  UPDATE trade_bot_settings SET jev_max_positions = $1 WHERE exchange='okx' AND env='live'
+2026-12-29 03:47:08.425 UTC [1565] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_long_leverage_check"
+2026-12-29 03:47:08.425 UTC [1565] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.05, null, null, null, 2026-12-29 03:47:08.409334+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 0, 4, 12).
+2026-12-29 03:47:08.425 UTC [1565] STATEMENT:  UPDATE trade_bot_settings SET long_leverage = $1
+2026-12-29 03:47:08.425 UTC [1565] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_long_leverage_check"
+2026-12-29 03:47:08.425 UTC [1565] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.05, null, null, null, 2026-12-29 03:47:08.409334+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 21, 4, 12).
+2026-12-29 03:47:08.425 UTC [1565] STATEMENT:  UPDATE trade_bot_settings SET long_leverage = $1
+2026-12-29 03:47:08.426 UTC [1565] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_short_leverage_check"
+2026-12-29 03:47:08.426 UTC [1565] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.05, null, null, null, 2026-12-29 03:47:08.409334+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 7, 0, 12).
+2026-12-29 03:47:08.426 UTC [1565] STATEMENT:  UPDATE trade_bot_settings SET short_leverage = $1
+2026-12-29 03:47:08.426 UTC [1565] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_short_leverage_check"
+2026-12-29 03:47:08.426 UTC [1565] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.05, null, null, null, 2026-12-29 03:47:08.409334+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 7, 21, 12).
+2026-12-29 03:47:08.426 UTC [1565] STATEMENT:  UPDATE trade_bot_settings SET short_leverage = $1
+2026-12-29 03:47:08.427 UTC [1565] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_daily_loss_pct_check"
+2026-12-29 03:47:08.427 UTC [1565] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.005, null, null, null, 2026-12-29 03:47:08.409334+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 7, 4, 12).
+2026-12-29 03:47:08.427 UTC [1565] STATEMENT:  UPDATE trade_bot_settings SET daily_loss_pct = $1
+2026-12-29 03:47:08.427 UTC [1565] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_daily_loss_pct_check"
+2026-12-29 03:47:08.427 UTC [1565] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.21, null, null, null, 2026-12-29 03:47:08.409334+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 7, 4, 12).
+2026-12-29 03:47:08.427 UTC [1565] STATEMENT:  UPDATE trade_bot_settings SET daily_loss_pct = $1
+2026-12-29 03:47:08.428 UTC [1565] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_cooldown_hours_check"
+2026-12-29 03:47:08.428 UTC [1565] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.05, null, null, null, 2026-12-29 03:47:08.409334+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 7, 4, 0).
+2026-12-29 03:47:08.428 UTC [1565] STATEMENT:  UPDATE trade_bot_settings SET cooldown_hours = $1
+2026-12-29 03:47:08.428 UTC [1565] ERROR:  new row for relation "trade_bot_settings" violates check constraint "trade_bot_settings_cooldown_hours_check"
+2026-12-29 03:47:08.428 UTC [1565] DETAIL:  Failing row contains (okx, live, f, 0.05, 5, 0.05, null, null, null, 2026-12-29 03:47:08.409334+00, f, 5, jev, f, f, 100, 0, null, null, null, 6, 7, 4, 169).
+2026-12-29 03:47:08.428 UTC [1565] STATEMENT:  UPDATE trade_bot_settings SET cooldown_hours = $1
+2026-12-29 03:47:11.573 UTC [1575] WARNING:  failed to launch job 1003 "Retention Policy [1003]": out of background workers
+2026-12-29 03:47:11.573 UTC [1575] WARNING:  failed to launch job 1004 "Retention Policy [1004]": out of background workers
+2026-12-29 03:47:11.573 UTC [1575] WARNING:  failed to launch job 1005 "Retention Policy [1005]": out of background workers
+2026-12-29 03:47:11.573 UTC [1575] WARNING:  failed to launch job 1006 "Retention Policy [1006]": out of background workers
+2026-12-29 03:47:11.573 UTC [1575] WARNING:  failed to launch job 1007 "Refresh Continuous Aggregate Policy [1007]": out of background workers
+2026-12-29 03:47:11.573 UTC [1575] WARNING:  failed to launch job 1008 "Retention Policy [1008]": out of background workers
+2026-12-29 03:47:11.573 UTC [1575] WARNING:  failed to launch job 1009 "Refresh Continuous Aggregate Policy [1009]": out of background workers
+2026-12-29 03:47:11.573 UTC [1575] WARNING:  failed to launch job 1010 "Retention Policy [1010]": out of background workers
+2026-12-29 03:47:11.573 UTC [1575] WARNING:  failed to launch job 1011 "Refresh Continuous Aggregate Policy [1011]": out of background workers
+2026-12-29 03:47:11.573 UTC [1575] WARNING:  failed to launch job 1012 "Retention Policy [1012]": out of background workers
+2026-12-29 03:47:11.574 UTC [1575] WARNING:  failed to launch job 1013 "Refresh Continuous Aggregate Policy [1013]": out of background workers
+2026-12-29 03:47:11.574 UTC [1575] WARNING:  failed to launch job 1014 "Retention Policy [1014]": out of background workers
+2026-12-29 03:47:11.574 UTC [1575] WARNING:  failed to launch job 1015 "Refresh Continuous Aggregate Policy [1015]": out of background workers
+2026-12-29 03:47:11.574 UTC [1575] WARNING:  failed to launch job 1016 "Retention Policy [1016]": out of background workers
+2026-12-29 03:47:11.574 UTC [1575] WARNING:  failed to launch job 1017 "Refresh Continuous Aggregate Policy [1017]": out of background workers
+2026-12-29 03:47:11.574 UTC [1575] WARNING:  failed to launch job 1018 "Retention Policy [1018]": out of background workers
+2026-12-29 03:47:11.574 UTC [1575] WARNING:  failed to launch job 1019 "Refresh Continuous Aggregate Policy [1019]": out of background workers
+2026-12-29 03:47:11.574 UTC [1575] WARNING:  failed to launch job 1020 "Retention Policy [1020]": out of background workers
+2026-12-29 03:47:11.574 UTC [1575] WARNING:  failed to launch job 1021 "Refresh Continuous Aggregate Policy [1021]": out of background workers
+2026-12-29 03:47:11.574 UTC [1575] WARNING:  failed to launch job 1022 "Retention Policy [1022]": out of background workers
+2026-12-29 03:47:11.574 UTC [1575] WARNING:  failed to launch job 1023 "Retention Policy [1023]": out of background workers
+2026-12-29 03:47:11.574 UTC [1575] WARNING:  failed to launch job 1024 "Retention Policy [1024]": out of background workers
+2026-12-29 03:47:11.574 UTC [1575] WARNING:  failed to launch job 1025 "Retention Policy [1025]": out of background workers
+2026-12-29 03:47:11.659 UTC [1582] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-31 03:50:00+00, 2026-12-29 03:40:00+00 ]
+2026-12-29 03:47:11.661 UTC [1582] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_20"
+2026-12-29 03:47:11.662 UTC [1583] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-31 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:47:11.664 UTC [1583] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_21"
+2026-12-29 03:47:11.666 UTC [1582] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_20"
+2026-12-29 03:47:11.668 UTC [1584] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-11-01 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-29 03:47:11.668 UTC [1583] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_21"
+2026-12-29 03:47:11.670 UTC [1584] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_22"
+2026-12-29 03:47:11.674 UTC [1584] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_22"
+2026-12-29 03:47:13.701 UTC [1586] ERROR:  canceling statement due to lock timeout
+2026-12-29 03:47:13.701 UTC [1586] STATEMENT:  -- Nullable additions only: old rows mean not evaluated; no data rewrite/backfill.
+	BEGIN;
+	SET LOCAL lock_timeout = '2s';
+	ALTER TABLE market_features_1m
+	    ADD COLUMN IF NOT EXISTS trade_status TEXT,
+	    ADD COLUMN IF NOT EXISTS book_status TEXT,
+	    ADD COLUMN IF NOT EXISTS oi_status TEXT,
+	    ADD COLUMN IF NOT EXISTS funding_status TEXT,
+	    ADD COLUMN IF NOT EXISTS liq_status TEXT,
+	    ADD COLUMN IF NOT EXISTS oi_time TIMESTAMPTZ,
+	    ADD COLUMN IF NOT EXISTS funding_time TIMESTAMPTZ,
+	    ADD COLUMN IF NOT EXISTS book_time TIMESTAMPTZ;
+	COMMIT;
+	
+2026-12-29 03:47:13.879 UTC [1573] LOG:  TimescaleDB background worker scheduler for database 38537 will be stopped
+2026-12-29 03:47:13.879 UTC [1573] STATEMENT:  DROP DATABASE IF EXISTS "source_upgrade_16239c0b8f9245aa883060c25a047d1b" WITH (FORCE)
+2026-12-29 03:47:13.879 UTC [1575] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-29 03:47:13.881 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 1575) exited with exit code 1
+2026-12-29 03:47:13.883 UTC [92] LOG:  checkpoint starting: immediate force wait
+2026-12-29 03:47:13.974 UTC [92] LOG:  checkpoint complete: wrote 2064 buffers (6.3%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.047 s, sync=0.027 s, total=0.092 s; sync files=1504, longest=0.018 s, average=0.001 s; distance=27166 kB, estimate=195103 kB
+2026-12-29 03:47:14.328 UTC [1596] WARNING:  failed to launch job 1003 "Retention Policy [1003]": out of background workers
+2026-12-29 03:47:14.328 UTC [1596] WARNING:  failed to launch job 1004 "Retention Policy [1004]": out of background workers
+2026-12-29 03:47:14.328 UTC [1596] WARNING:  failed to launch job 1005 "Retention Policy [1005]": out of background workers
+2026-12-29 03:47:14.328 UTC [1596] WARNING:  failed to launch job 1006 "Retention Policy [1006]": out of background workers
+2026-12-29 03:47:14.328 UTC [1596] WARNING:  failed to launch job 1007 "Refresh Continuous Aggregate Policy [1007]": out of background workers
+2026-12-29 03:47:14.328 UTC [1596] WARNING:  failed to launch job 1008 "Retention Policy [1008]": out of background workers
+2026-12-29 03:47:14.328 UTC [1596] WARNING:  failed to launch job 1009 "Refresh Continuous Aggregate Policy [1009]": out of background workers
+2026-12-29 03:47:14.328 UTC [1596] WARNING:  failed to launch job 1010 "Retention Policy [1010]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1011 "Refresh Continuous Aggregate Policy [1011]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1012 "Retention Policy [1012]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1013 "Refresh Continuous Aggregate Policy [1013]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1014 "Retention Policy [1014]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1015 "Refresh Continuous Aggregate Policy [1015]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1016 "Retention Policy [1016]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1017 "Refresh Continuous Aggregate Policy [1017]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1018 "Retention Policy [1018]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1019 "Refresh Continuous Aggregate Policy [1019]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1020 "Retention Policy [1020]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1021 "Refresh Continuous Aggregate Policy [1021]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1022 "Retention Policy [1022]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1023 "Retention Policy [1023]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1024 "Retention Policy [1024]": out of background workers
+2026-12-29 03:47:14.329 UTC [1596] WARNING:  failed to launch job 1025 "Retention Policy [1025]": out of background workers
+2026-12-29 03:47:14.412 UTC [1604] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1h" in window [ 2026-10-31 04:00:00+00, 2026-12-29 02:00:00+00 ]
+2026-12-29 03:47:14.413 UTC [1605] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_1d" in window [ 2026-11-01 00:00:00+00, 2026-12-28 00:00:00+00 ]
+2026-12-29 03:47:14.414 UTC [1604] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_21"
+2026-12-29 03:47:14.415 UTC [1603] LOG:  continuous aggregate refresh (individual invalidation) on "market_features_5m" in window [ 2026-10-31 03:50:00+00, 2026-12-29 03:40:00+00 ]
+2026-12-29 03:47:14.415 UTC [1605] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_22"
+2026-12-29 03:47:14.417 UTC [1603] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_20"
+2026-12-29 03:47:14.419 UTC [1604] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_21"
+2026-12-29 03:47:14.419 UTC [1605] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_22"
+2026-12-29 03:47:14.422 UTC [1603] LOG:  inserted 0 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_20"
+2026-12-29 03:47:14.460 UTC [1595] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_20"
+2026-12-29 03:47:14.460 UTC [1595] STATEMENT:  CALL refresh_continuous_aggregate('market_features_5m', $1::timestamptz, $2::timestamptz)
+2026-12-29 03:47:14.467 UTC [1595] LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_20"
+2026-12-29 03:47:14.467 UTC [1595] STATEMENT:  CALL refresh_continuous_aggregate('market_features_5m', $1::timestamptz, $2::timestamptz)
+2026-12-29 03:47:14.470 UTC [1595] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_21"
+2026-12-29 03:47:14.470 UTC [1595] STATEMENT:  CALL refresh_continuous_aggregate('market_features_1h', $1::timestamptz, $2::timestamptz)
+2026-12-29 03:47:14.476 UTC [1595] LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_21"
+2026-12-29 03:47:14.476 UTC [1595] STATEMENT:  CALL refresh_continuous_aggregate('market_features_1h', $1::timestamptz, $2::timestamptz)
+2026-12-29 03:47:14.479 UTC [1595] LOG:  deleted 0 row(s) from materialization table "_timescaledb_internal._materialized_hypertable_22"
+2026-12-29 03:47:14.479 UTC [1595] STATEMENT:  CALL refresh_continuous_aggregate('market_features_1d', $1::timestamptz, $2::timestamptz)
+2026-12-29 03:47:14.485 UTC [1595] LOG:  inserted 1 row(s) into materialization table "_timescaledb_internal._materialized_hypertable_22"
+2026-12-29 03:47:14.485 UTC [1595] STATEMENT:  CALL refresh_continuous_aggregate('market_features_1d', $1::timestamptz, $2::timestamptz)
+2026-12-29 03:47:14.492 UTC [1595] ERROR:  cached plan must not change result type
+2026-12-29 03:47:14.492 UTC [1595] STATEMENT:  SELECT * FROM market_features_1m
+2026-12-29 03:47:14.564 UTC [1594] LOG:  TimescaleDB background worker scheduler for database 39396 will be stopped
+2026-12-29 03:47:14.564 UTC [1594] STATEMENT:  DROP DATABASE IF EXISTS "source_rollback_a7db74ff2fa9445ab779a86fc33ee1c9" WITH (FORCE)
+2026-12-29 03:47:14.565 UTC [1596] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2026-12-29 03:47:14.567 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 1596) exited with exit code 1
+2026-12-29 03:47:14.569 UTC [92] LOG:  checkpoint starting: immediate force wait
+2026-12-29 03:47:14.573 UTC [92] LOG:  checkpoint complete: wrote 101 buffers (0.3%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.002 s, sync=0.001 s, total=0.005 s; sync files=80, longest=0.001 s, average=0.001 s; distance=7088 kB, estimate=176302 kB
