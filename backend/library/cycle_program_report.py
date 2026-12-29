@@ -1919,11 +1919,7 @@ def judge_leg(
 
     # 1) Core price x OI_coin x perp_delta x liquidation backbone
     if up:
-        if (
-            liq_has
-            and liq_denom > 0
-            and o["sliq"] >= 2.0 * max(float(o["lliq"]), 1.0)
-        ):
+        if liq_has and liq_denom > 0 and o["sliq"] >= 2.0 * max(float(o["lliq"]), 1.0):
             sliq_share = float(o["sliq"]) / liq_denom * 100.0
             sliq_hit = sliq_share >= 0.5 or (
                 oi_clear_dn and sliq_share >= LIQ_PARTICIPATION_PCT
@@ -2017,11 +2013,7 @@ def judge_leg(
                 f"（{sdr:+.1f}%，现货占成交 {share:.0f}%）"
             )
     else:
-        if (
-            liq_has
-            and liq_denom > 0
-            and o["lliq"] >= 2.0 * max(float(o["sliq"]), 1.0)
-        ):
+        if liq_has and liq_denom > 0 and o["lliq"] >= 2.0 * max(float(o["sliq"]), 1.0):
             lliq_share = float(o["lliq"]) / liq_denom * 100.0
             lliq_hit = lliq_share >= 0.5 or (
                 oi_clear_dn and lliq_share >= LIQ_PARTICIPATION_PCT
@@ -2187,10 +2179,7 @@ def judge_leg(
                     f"（段均 {mean_s}{extra}）：{tail}"
                 )
             elif (
-                bavg is not None
-                and abs(bavg) < 10.0
-                and bmax >= 50.0
-                and bmin <= -50.0
+                bavg is not None and abs(bavg) < 10.0 and bmax >= 50.0 and bmin <= -50.0
             ):
                 notes.append(
                     f"基差两向剧烈摆动（最高 {bmax:+.0f}bp / "
