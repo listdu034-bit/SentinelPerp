@@ -66,6 +66,7 @@ async def lifespan(app):
     app.state.discovery, app.state.catalog_lock = discovery, asyncio.Lock()
     publisher = None
     balance_task = None
+    desk_warmup_task = None
     runtime = None
     try:
         is_binance = bool(getattr(settings, "is_binance_venue", False))
@@ -82,13 +83,14 @@ async def lifespan(app):
         runtime.start()
         publisher = asyncio.create_task(websocket.market_publisher(app))
         balance_task = asyncio.create_task(balance_snapshot_loop(app))
+        desk_warmup_task = asyncio.create_task(desk.warmup_desk_cache(app))
         yield
     finally:
         try:
             if runtime:
                 await runtime.close()
         finally:
-            for bg_task in (balance_task, publisher):
+            for bg_task in (desk_warmup_task, balance_task, publisher):
                 if bg_task:
                     bg_task.cancel()
                     with suppress(asyncio.CancelledError):

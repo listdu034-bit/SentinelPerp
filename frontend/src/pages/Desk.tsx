@@ -801,7 +801,7 @@ export default function Desk() {
   const selected = resolveCoin(data, selection);
   const symbol = selected?.symbol;
   const chartQuery = useDeskChart(symbol, bar);
-  const status = isError ? '交易台数据加载失败' : !data ? '加载交易台数据…' : undefined;
+  const status = isError && !data ? '交易台数据加载失败' : !data ? '加载交易台数据…' : undefined;
   const tradingDisabled = Boolean(
     data?.header.trading_disabled_reason?.trim()
     || isDeskTradingDisabled(deskLive),
@@ -823,6 +823,15 @@ export default function Desk() {
         <span className="dn-venue-badge">币安</span>
         <span className="dn-venue-text">{freshNotice}</span>
         {venueAccumulating && <span className="dn-venue-pill">积累中</span>}
+      </div>
+    )}
+    {data?.stale && (
+      <div className="dn-stale-bar" data-desk-stale="true" role="status">
+        <span className="dn-stale-badge">数据延迟</span>
+        <span className="dn-stale-text">
+          实时刷新暂时超时，当前展示最近一次快照
+          {data.generated_at ? `（${beijing(data.generated_at)}）` : ''}
+        </span>
       </div>
     )}
     {isError && <div className="dn-alert" role="alert">交易台数据加载失败</div>}

@@ -2,12 +2,14 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from math import isfinite
 from statistics import median
 from typing import Any, Literal
 
+import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
@@ -33,11 +35,21 @@ BAR_BUCKETS = {"1H": 36, "4H": 36, "1D": 36}
 
 STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
 LIVE_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '2s'"
+DESK_DEFAULT_TIMEOUT_SECONDS = 4
+DESK_WARMUP_TIMEOUT_SECONDS = 20
 DESK_CACHE_KEY = "api:desk:v16"
 DESK_CACHE_TTL = 10
+DESK_STALE_CACHE_KEY = "api:desk:stale:v16"
+DESK_STALE_CACHE_TTL = 900
 DESK_SLOW_CACHE_KEY = "api:desk:slow:v4"
 DESK_SLOW_CACHE_TTL = 60
 DESK_LIVE_CACHE_TTL = 2
+logger = logging.getLogger(__name__)
+
+
+def _statement_timeout_sql(seconds: int) -> str:
+    bounded = max(1, int(seconds))
+    return f"SET LOCAL statement_timeout = '{bounded}s'"
 BINANCE_QUOTES_KEY = "collector:binance:quotes"
 BINANCE_QUOTE_MAX_AGE = timedelta(minutes=15)
 BINANCE_DATA_SINCE = LIVE_MINUTE_START.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -111,10 +123,21 @@ LEFT JOIN LATERAL (
         ) AS min_low
     FROM market_features_1m m
     WHERE m.symbol = e.symbol
-      AND m.time > e.t
+      AND m.time > $5::timestamptz
       AND m.time <= $4::timestamptz
+      AND m.time > e.t
 ) s ON TRUE
 """
+
+
+def signal_live_stats_lower_bound(
+    times: Sequence[datetime], now: datetime
+) -> datetime:
+    """Constant lower bound for plan-time chunk exclusion: max(min(t), now - 7d)."""
+    floor = now - SIGNAL_LOOKBACK
+    if not times:
+        return floor
+    return max(min(times), floor)
 
 BOT_STATUS_SQL = (
     "SELECT jev_enabled, allow_long, allow_short, disarm_reason "
@@ -389,6 +412,7 @@ class DeskResponse(BaseModel):
     generated_at: datetime | None = None
     market_minute_at: datetime | None = None
     slow_cached_at: datetime | None = None
+    stale: bool = False
     default_symbol: str | None = None
     stars: list[StarCoin]
     extra_coins: dict[str, StarCoin] = {}
@@ -456,12 +480,12 @@ def choose_default_symbol(stars: list[StarCoin]) -> str | None:
     return stars[0].symbol
 
 
-async def latest_stats(db, latest):
+async def latest_stats(db, latest, *, timeout: int = DESK_DEFAULT_TIMEOUT_SECONDS):
     if latest is None:
         return {}
     return {
         row["symbol"]: Stats.model_validate(dict(row))
-        for row in await db.fetch(MINUTE_STATS_SQL, latest, timeout=4)
+        for row in await db.fetch(MINUTE_STATS_SQL, latest, timeout=timeout)
     }
 
 
@@ -651,7 +675,12 @@ def _build_heat_rows(
 
 
 async def _read_slow_snapshot(
-    db, redis, now, *, venue: Literal["okx", "binance"] = "okx"
+    db,
+    redis,
+    now,
+    *,
+    venue: Literal["okx", "binance"] = "okx",
+    statement_timeout_seconds: int = DESK_DEFAULT_TIMEOUT_SECONDS,
 ) -> SlowSnapshot:
     slow_key = venue_cache_key(DESK_SLOW_CACHE_KEY, venue)
     if redis is not None:
@@ -660,42 +689,53 @@ async def _read_slow_snapshot(
             return SlowSnapshot.model_validate_json(cached)
 
     end_hour = floor_hour(now)
+    timeout_s = max(1, int(statement_timeout_seconds))
 
     signal_rows: list[Any] = []
     stats_by_id: dict[int, Mapping[str, Any]] = {}
     async with db.transaction(isolation="repeatable_read", readonly=True):
-        await db.execute(STATEMENT_TIMEOUT_SQL)
+        await db.execute(_statement_timeout_sql(timeout_s))
         await db.execute(FORCE_CUSTOM_PLAN_SQL)
         hourly_rows = await db.fetch(
-            HOURLY_CONTEXT_SQL, end_hour - timedelta(days=7), end_hour, timeout=4
+            HOURLY_CONTEXT_SQL,
+            end_hour - timedelta(days=7),
+            end_hour,
+            timeout=timeout_s,
         )
         fetchval = getattr(db, "fetchval", None)
         first_hour = (
-            await fetchval(FIRST_HOUR_SQL, timeout=4) if fetchval is not None else None
+            await fetchval(FIRST_HOUR_SQL, timeout=timeout_s)
+            if fetchval is not None
+            else None
         )
-        co_rows = await db.fetch(CANDLES_ONLY_MODES_SQL, now, timeout=4)
+        co_rows = await db.fetch(CANDLES_ONLY_MODES_SQL, now, timeout=timeout_s)
         candles_only_symbols = sorted(
             {str(row["symbol"]) for row in co_rows if row["symbol"]}
         )
-        has_signals = await db.fetch(SHADOW_EVENTS_VISIBLE_SQL, timeout=4)
+        has_signals = await db.fetch(SHADOW_EVENTS_VISIBLE_SQL, timeout=timeout_s)
         if has_signals:
             signal_rows = await db.fetch(
-                RECENT_SIGNALS_SQL, now - SIGNAL_LOOKBACK, now, timeout=4
+                RECENT_SIGNALS_SQL, now - SIGNAL_LOOKBACK, now, timeout=timeout_s
             )
             top_rows = signal_rows[:SIGNAL_MAX_ROWS]
             if top_rows:
+                top_times = [r["t"] for r in top_rows]
+                min_t = signal_live_stats_lower_bound(top_times, now)
                 stat_rows = await db.fetch(
                     SIGNAL_LIVE_STATS_SQL,
                     [int(r["id"]) for r in top_rows],
                     [str(r["symbol"]) for r in top_rows],
-                    [r["t"] for r in top_rows],
+                    top_times,
                     now,
-                    timeout=4,
+                    min_t,
+                    timeout=timeout_s,
                 )
                 stats_by_id = {int(r["id"]): dict(r) for r in stat_rows}
 
     open_cycle_stages: dict[str, str] = {}
-    open_payload = await read_open_cycles(db, now, venue=venue)
+    open_payload = await read_open_cycles(
+        db, now, venue=venue, statement_timeout_seconds=timeout_s
+    )
     for cyc in open_payload.get("cycles") or ():
         if cyc.get("padding_until") is not None:
             continue
@@ -746,18 +786,29 @@ async def _read_slow_snapshot(
     return snapshot
 
 
-async def read_desk(db, redis, now, *, venue: Literal["okx", "binance"] = "okx"):
+async def read_desk(
+    db,
+    redis,
+    now,
+    *,
+    venue: Literal["okx", "binance"] = "okx",
+    statement_timeout_seconds: int = DESK_DEFAULT_TIMEOUT_SECONDS,
+):
+    timeout_s = max(1, int(statement_timeout_seconds))
     pipeline = (
         await pipeline_status(db, redis, now, venue="binance")
         if venue == "binance"
         else await pipeline_status(db, redis, now)
     )
-    slow = await _read_slow_snapshot(db, redis, now, venue=venue)
+    slow = await _read_slow_snapshot(
+        db, redis, now, venue=venue, statement_timeout_seconds=timeout_s
+    )
 
     async with db.transaction(isolation="repeatable_read", readonly=True):
-        await db.execute(STATEMENT_TIMEOUT_SQL)
-        stats = await latest_stats(db, now)
-        bot_row = await db.fetchrow(BOT_STATUS_SQL, timeout=4)
+        await db.execute(_statement_timeout_sql(timeout_s))
+        await db.execute(FORCE_CUSTOM_PLAN_SQL)
+        stats = await latest_stats(db, now, timeout=timeout_s)
+        bot_row = await db.fetchrow(BOT_STATUS_SQL, timeout=timeout_s)
 
         market_minute_at = (
             max((st.time for st in stats.values() if st.time is not None), default=None)
@@ -766,7 +817,9 @@ async def read_desk(db, redis, now, *, venue: Literal["okx", "binance"] = "okx")
         heat_end = (market_minute_at or now).replace(second=0, microsecond=0)
         heat_start = heat_end - timedelta(minutes=29)
 
-        heat_rows = await db.fetch(LIQ_HEAT_TOP16_SQL, heat_start, heat_end, timeout=4)
+        heat_rows = await db.fetch(
+            LIQ_HEAT_TOP16_SQL, heat_start, heat_end, timeout=timeout_s
+        )
         heat_syms = list(dict.fromkeys(row["symbol"] for row in heat_rows))
 
     hourly_ctx = slow.hourly_ctx
@@ -1075,6 +1128,60 @@ async def read_chart(db, symbol, bar, now):
     )
 
 
+async def _store_desk_cache(
+    redis, venue: Literal["okx", "binance"], result: DeskResponse
+) -> None:
+    payload = result.model_dump_json()
+    await redis.set(
+        venue_cache_key(DESK_CACHE_KEY, venue), payload, ex=DESK_CACHE_TTL
+    )
+    await redis.set(
+        venue_cache_key(DESK_STALE_CACHE_KEY, venue),
+        payload,
+        ex=DESK_STALE_CACHE_TTL,
+    )
+
+
+async def warmup_desk_cache(
+    app,
+    *,
+    timeout_seconds: int = DESK_WARMUP_TIMEOUT_SECONDS,
+) -> bool:
+    """Build and cache the desk snapshot once in the background at startup."""
+    settings = getattr(app.state, "settings", None)
+    venue: Literal["okx", "binance"] = (
+        "binance"
+        if bool(getattr(settings, "is_binance_venue", False))
+        else "okx"
+    )
+    database = getattr(app.state, "database", None)
+    redis_client = getattr(app.state, "redis", None)
+    pool = getattr(database, "pool", None)
+    if getattr(pool, "acquire", None) is None or redis_client is None:
+        return False
+    redis_conn = redis_client.connection()
+    if redis_conn is None:
+        return False
+    try:
+        now = datetime.now(timezone.utc)
+        async with pool.acquire() as conn:
+            result = await read_desk(
+                conn,
+                redis_conn,
+                now,
+                venue=venue,
+                statement_timeout_seconds=timeout_seconds,
+            )
+        await _store_desk_cache(redis_conn, venue, result)
+        logger.info("desk startup warmup populated %s cache", venue)
+        return True
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.warning("desk startup warmup failed for %s", venue, exc_info=True)
+        return False
+
+
 @router.get("", response_model=DeskResponse)
 async def desk(request: Request, db=Depends(get_db), redis=Depends(get_redis)):
     venue = request_venue(request)
@@ -1083,12 +1190,30 @@ async def desk(request: Request, db=Depends(get_db), redis=Depends(get_redis)):
     if cached:
         return DeskResponse.model_validate_json(cached)
     now = datetime.now(timezone.utc)
-    result = (
-        await read_desk(db, redis, now, venue="binance")
-        if venue == "binance"
-        else await read_desk(db, redis, now)
-    )
-    await redis.set(cache_key, result.model_dump_json(), ex=DESK_CACHE_TTL)
+    try:
+        result = (
+            await read_desk(db, redis, now, venue="binance")
+            if venue == "binance"
+            else await read_desk(db, redis, now)
+        )
+    except (asyncpg.PostgresError, TimeoutError, OSError) as exc:
+        stale_key = venue_cache_key(DESK_STALE_CACHE_KEY, venue)
+        stale_raw = None
+        try:
+            stale_raw = await redis.get(stale_key)
+        except Exception:
+            stale_raw = None
+        if stale_raw:
+            logger.warning(
+                "read_desk failed (%s); serving stale %s snapshot",
+                type(exc).__name__,
+                venue,
+            )
+            return DeskResponse.model_validate_json(stale_raw).model_copy(
+                update={"stale": True}
+            )
+        raise
+    await _store_desk_cache(redis, venue, result)
     return result
 
 

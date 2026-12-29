@@ -2,8 +2,10 @@
 
 import json
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import asyncpg
 import pytest
@@ -13,9 +15,11 @@ from httpx import ASGITransport, AsyncClient
 
 from backend.api.auth import current_user
 from backend.api.dependencies import get_db, get_redis
+from backend.api.main import create_app
 from backend.api.pipeline import CACHE_KEY
 from backend.api.routes import desk
 from backend.api.schemas import PipelineStatusResponse
+from backend.config.settings import Settings
 from backend.library.open_cycles import derive_open_cycle_stage
 
 START = datetime(2026, 12, 13, 2, tzinfo=timezone.utc)
@@ -139,9 +143,156 @@ def test_desk_http(monkeypatch):
         assert live_calls == ["BTC-USDT-SWAP"]
         assert cache.ttls == {
             desk.DESK_CACHE_KEY: 10,
+            desk.DESK_STALE_CACHE_KEY: desk.DESK_STALE_CACHE_TTL,
             "api:desk:chart:v5:UNKNOWN-USDT-SWAP:4H": 60,
             "api:desk:live:v1:BTC-USDT-SWAP": 2,
         }
+
+
+def test_desk_http_stale_fallback_and_503(monkeypatch):
+    """Serve stale snapshot on timeout/statement-timeout; 503 only when none exists."""
+
+    @asynccontextmanager
+    async def _noop_lifespan(_app):
+        yield
+
+    app = create_app(Settings(_env_file=None))
+    app.router.lifespan_context = _noop_lifespan
+    cache = MemoryCache()
+    app.dependency_overrides[get_db] = lambda: None
+    app.dependency_overrides[get_redis] = lambda: cache
+    app.dependency_overrides[current_user] = lambda: {"username": "operator"}
+
+    mode = {"behavior": "timeout"}
+
+    async def fake_read_desk(db, redis, now, *, venue="okx"):
+        if mode["behavior"] == "timeout":
+            raise TimeoutError("desk query timed out")
+        if mode["behavior"] == "canceled":
+            raise asyncpg.QueryCanceledError(
+                "canceling statement due to statement timeout"
+            )
+        resp = _empty_desk_response(now)
+        return resp.model_copy(
+            update={
+                "default_symbol": "BTC-USDT-SWAP",
+                "header": resp.header.model_copy(update={"venue": venue}),
+            }
+        )
+
+    monkeypatch.setattr(desk, "read_desk", fake_read_desk)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        # 1) Cold timeout with no stale snapshot -> 503
+        res_503 = client.get("/api/desk")
+        assert res_503.status_code == 503
+
+        # 2) Successful read populates both fresh (10s) and stale (15m) keys
+        mode["behavior"] = "ok"
+        res_ok = client.get("/api/desk")
+        assert res_ok.status_code == 200
+        body_ok = res_ok.json()
+        assert body_ok["stale"] is False
+        assert body_ok["default_symbol"] == "BTC-USDT-SWAP"
+        assert cache.ttls[desk.DESK_CACHE_KEY] == desk.DESK_CACHE_TTL
+        assert cache.ttls[desk.DESK_STALE_CACHE_KEY] == desk.DESK_STALE_CACHE_TTL
+
+        # 3) Expire fresh key; TimeoutError -> 200 stale snapshot
+        cache.values.pop(desk.DESK_CACHE_KEY)
+        mode["behavior"] = "timeout"
+        res_stale = client.get("/api/desk")
+        assert res_stale.status_code == 200
+        body_stale = res_stale.json()
+        assert body_stale["stale"] is True
+        assert body_stale["default_symbol"] == "BTC-USDT-SWAP"
+
+        # 4) Postgres statement_timeout (QueryCanceledError) -> 200 stale snapshot
+        mode["behavior"] = "canceled"
+        res_canceled = client.get("/api/desk")
+        assert res_canceled.status_code == 200
+        assert res_canceled.json()["stale"] is True
+
+        # 5) Recovery restores stale=False
+        mode["behavior"] = "ok"
+        res_recovered = client.get("/api/desk")
+        assert res_recovered.status_code == 200
+        assert res_recovered.json()["stale"] is False
+
+    # 6) Binance venue isolates stale snapshot under binance: prefix
+    app_bn = create_app(Settings(_env_file=None, venue="binance"))
+    app_bn.router.lifespan_context = _noop_lifespan
+    app_bn.dependency_overrides[get_db] = lambda: None
+    app_bn.dependency_overrides[get_redis] = lambda: cache
+    app_bn.dependency_overrides[current_user] = lambda: {"username": "operator"}
+    with TestClient(app_bn, raise_server_exceptions=False) as client_bn:
+        # OKX stale snapshot must not leak to binance
+        mode["behavior"] = "timeout"
+        assert client_bn.get("/api/desk").status_code == 503
+        mode["behavior"] = "ok"
+        assert client_bn.get("/api/desk").status_code == 200
+        bn_fresh = f"binance:{desk.DESK_CACHE_KEY}"
+        bn_stale = f"binance:{desk.DESK_STALE_CACHE_KEY}"
+        assert bn_fresh in cache.values and bn_stale in cache.values
+        cache.values.pop(bn_fresh)
+        mode["behavior"] = "timeout"
+        res_bn_stale = client_bn.get("/api/desk")
+        assert res_bn_stale.status_code == 200
+        assert res_bn_stale.json()["stale"] is True
+        assert res_bn_stale.json()["header"]["venue"] == "binance"
+
+
+async def test_warmup_desk_cache_and_lower_bound(monkeypatch):
+    """Startup warm-up populates fresh+stale keys with 20s timeout and never raises."""
+    assert desk.signal_live_stats_lower_bound([], NOW) == NOW - desk.SIGNAL_LOOKBACK
+    assert desk.signal_live_stats_lower_bound(
+        [NOW - timedelta(hours=3), NOW - timedelta(hours=1)], NOW
+    ) == NOW - timedelta(hours=3)
+    assert (
+        desk.signal_live_stats_lower_bound([NOW - timedelta(days=20)], NOW)
+        == NOW - desk.SIGNAL_LOOKBACK
+    )
+
+    calls: list[tuple[str, int]] = []
+    cache = MemoryCache()
+
+    class FakePool:
+        @asynccontextmanager
+        async def acquire(self):
+            yield object()
+
+    class FakeRedisClient:
+        def connection(self):
+            return cache
+
+    async def fake_read_desk(
+        db, redis, now, *, venue="okx", statement_timeout_seconds=4
+    ):
+        calls.append((venue, statement_timeout_seconds))
+        return _empty_desk_response(now)
+
+    monkeypatch.setattr(desk, "read_desk", fake_read_desk)
+
+    app_bn = SimpleNamespace(
+        state=SimpleNamespace(
+            settings=Settings(_env_file=None, venue="binance"),
+            database=SimpleNamespace(pool=FakePool()),
+            redis=FakeRedisClient(),
+        )
+    )
+    ok = await desk.warmup_desk_cache(app_bn)
+    assert ok is True
+    assert calls == [("binance", desk.DESK_WARMUP_TIMEOUT_SECONDS)]
+    assert cache.ttls[f"binance:{desk.DESK_CACHE_KEY}"] == desk.DESK_CACHE_TTL
+    assert (
+        cache.ttls[f"binance:{desk.DESK_STALE_CACHE_KEY}"]
+        == desk.DESK_STALE_CACHE_TTL
+    )
+
+    async def failing_read_desk(*args, **kwargs):
+        raise TimeoutError("cold db timeout")
+
+    monkeypatch.setattr(desk, "read_desk", failing_read_desk)
+    assert await desk.warmup_desk_cache(app_bn) is False
 
 
 def test_choose_default_symbol():
@@ -708,28 +859,106 @@ async def test_desk_queries(monkeypatch):
         assert sym_star.tp == pytest.approx(0.8)
         assert "cycle:主升" in sym_star.tags
 
-        # Verify SIGNAL_LIVE_STATS_SQL strictly bounds (time > t AND time <= now)
+        # Verify SIGNAL_LIVE_STATS_SQL returns identical results to legacy SQL
+        # (without constant lower bound) and excludes older chunks at plan time.
+        old_stamp = NOW - timedelta(days=12)
+        await db.execute(
+            """
+            INSERT INTO market_features_1m
+              (time, symbol, price_open, price_high, price_low, price_close,
+               coverage, quality, age_seconds, source_flags, is_final)
+            VALUES ($1, $2, 1, 999, 0.1, 1, 1, 1, 0, 0, true)
+            """,
+            old_stamp,
+            SYMBOL,
+        )
+        old_chunks = {
+            r["chunk_name"]
+            for r in await db.fetch(
+                """
+                SELECT chunk_name
+                FROM timescaledb_information.chunks
+                WHERE hypertable_name = 'market_features_1m'
+                  AND range_end <= $1
+                """,
+                START,
+            )
+        }
+        assert old_chunks, "expected an older daily chunk for chunk-exclusion check"
+
+        legacy_signal_stats_sql = """
+        WITH evs AS (
+            SELECT id, symbol, t
+            FROM unnest($1::bigint[], $2::text[], $3::timestamptz[])
+                 AS u(id, symbol, t)
+        )
+        SELECT e.id, s.latest_price, s.max_high, s.min_low
+        FROM evs e
+        LEFT JOIN LATERAL (
+            SELECT
+                last(m.price_close, m.time) FILTER (
+                    WHERE m.price_close IS NOT NULL AND m.price_close > 0
+                ) AS latest_price,
+                max(coalesce(m.price_high, m.price_close)) FILTER (
+                    WHERE coalesce(m.price_high, m.price_close) > 0
+                ) AS max_high,
+                min(coalesce(m.price_low, m.price_close)) FILTER (
+                    WHERE coalesce(m.price_low, m.price_close) > 0
+                ) AS min_low
+            FROM market_features_1m m
+            WHERE m.symbol = e.symbol
+              AND m.time > e.t
+              AND m.time <= $4::timestamptz
+        ) s ON TRUE
+        """
+        sig_ids = [7001, 7002, 7003, 7004]
+        sig_syms = [SYMBOL, SYMBOL, OTHER_SYMBOL, "NOPE-USDT-SWAP"]
+        sig_times = [START, START + timedelta(hours=2), START, START]
+        sig_min_t = desk.signal_live_stats_lower_bound(sig_times, NOW)
+        await db.execute(desk.FORCE_CUSTOM_PLAN_SQL)
         live_sig_rows = await db.fetch(
             desk.SIGNAL_LIVE_STATS_SQL,
-            [7001],
-            [SYMBOL],
-            [START],
+            sig_ids,
+            sig_syms,
+            sig_times,
+            NOW,
+            sig_min_t,
+        )
+        legacy_sig_rows = await db.fetch(
+            legacy_signal_stats_sql,
+            sig_ids,
+            sig_syms,
+            sig_times,
             NOW,
         )
-        assert len(live_sig_rows) == 1
+        assert [dict(r) for r in live_sig_rows] == [dict(r) for r in legacy_sig_rows]
         assert live_sig_rows[0]["latest_price"] == pytest.approx(24.0)
         assert live_sig_rows[0]["max_high"] == pytest.approx(25.0)
         assert live_sig_rows[0]["min_low"] == pytest.approx(11.0)
         sig_plan = json.loads(
             await db.fetchval(
                 "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + desk.SIGNAL_LIVE_STATS_SQL,
-                [7001],
-                [SYMBOL],
-                [START],
+                sig_ids,
+                sig_syms,
+                sig_times,
                 NOW,
+                sig_min_t,
             )
         )
         assert sig_plan and sig_plan[0]["Plan"]
+
+        def _plan_relations(node: dict) -> set[str]:
+            rels = set()
+            if "Relation Name" in node:
+                rels.add(str(node["Relation Name"]))
+            for child in node.get("Plans") or ():
+                rels |= _plan_relations(child)
+            return rels
+
+        planned_rels = _plan_relations(sig_plan[0]["Plan"])
+        assert planned_rels.isdisjoint(old_chunks), (
+            f"old chunks were not pruned: {planned_rels & old_chunks}"
+        )
 
         # Heat uses top_liq single-CTE query.
         assert data.heat_mode == "top_liq"
@@ -869,7 +1098,13 @@ async def test_desk_queries(monkeypatch):
                 (
                     "signal_live_stats",
                     desk.SIGNAL_LIVE_STATS_SQL,
-                    ([7001], [SYMBOL], [START], NOW),
+                    (
+                        [7001],
+                        [SYMBOL],
+                        [START],
+                        NOW,
+                        desk.signal_live_stats_lower_bound([START], NOW),
+                    ),
                 ),
             ):
                 plan = await db.fetchval(
