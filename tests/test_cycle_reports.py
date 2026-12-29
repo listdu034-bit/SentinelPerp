@@ -4366,7 +4366,7 @@ async def test_bounds_invalidation_preserves_live_report_and_ai_mode(rep_db):
     """Unchanged bounds leave report untouched; changed bounds keep live/ai intact."""
     conn, symbols = rep_db
     t0 = LIVE_HOURLY_START + 96 * HOUR
-    now = t0 + 24 * HOUR
+    now = t0 + 220 * HOUR
     sym = f"BNDI-{uuid4().hex[:6]}-USDT-SWAP"
     symbols.append(sym)
 
