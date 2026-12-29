@@ -3705,20 +3705,37 @@ def generate_program_report(
         "library_comparison": lib_comp,
         "key_bars": key_bars,
         "questions": questions,
+        "meta": {
+            "cycle_start_at": start,
+            "cycle_end_at": end,
+            "peak_at": peak_row["time"],
+            "th_rise": th_r,
+            "th_fall": th_f,
+            "cap_pct": cap_pct,
+            "floor_pct": floor_pct,
+            "wide_cap_pct": eff_cap,
+            "wide_floor_pct": eff_flr,
+            "narrow_cap_clamp": narrow_cap_clamp,
+            "narrow_since": narrow_since,
+            "has_spot_pair": has_spot_pair,
+            "pre24": pre24_summary,
+            "post_summary": post_summary,
+        },
     }
 
 
 # ---------------- Deterministic code_lint (advisor §4) ----------------
 
 _TS_RE = re.compile(
-    r"\b\d{2}-\d{2}\s+\d{2}:\d{2}\b"
-    r"|\b\d{2}-\d{2}\b"
-    r"|\b\d{1,2}:\d{2}\b"
+    r"(?<![A-Za-z0-9_])\d{2}-\d{2}\s+\d{2}:\d{2}(?![A-Za-z0-9_])"
+    r"|(?<![A-Za-z0-9_])\d{2}-\d{2}(?![A-Za-z0-9_])"
+    r"|(?<![A-Za-z0-9_])\d{1,2}:\d{2}(?![A-Za-z0-9_])"
 )
 _STRUCTURAL_RE = re.compile(
-    r"\bL\d+\b"
+    r"(?<![A-Za-z0-9_])L\d+(?![A-Za-z0-9_])"
     r"|第\s*\d+\s*(?:段|根|次|小时|天)"
-    r"|\b(?:(?:5|10|25)\s*bps?|1h|2h|3h|4h|6h|8h|12h|24h|7d)\b"
+    r"|(?<![A-Za-z0-9_])(?:(?:5|10|25)\s*bps?|1h|2h|3h|4h|6h|8h|12h|24h|7d)"
+    r"(?![A-Za-z0-9_])"
     r"|前?\s*10\s*档"
     r"|(?:5\s*分钟|2\s*小时|3\s*小时|6\s*小时|24\s*小时|7\s*天)"
     r"|0\.005%|0\.01%|0\.5|1%|1\.1\s*倍",

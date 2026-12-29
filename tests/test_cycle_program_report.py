@@ -2666,3 +2666,41 @@ async def test_db_program_report_end_to_end_readonly_and_cli(tmp_path):
         )
         await conn.execute("DELETE FROM public.bn_symbols WHERE symbol = $1", sym)
         await conn.close()
+
+
+def test_code_lint_handles_timestamps_directly_adjacent_to_cjk():
+    """Timestamps adjacent to CJK ('12-17 21:10先') must not trigger false flags."""
+    report_md = (
+        "# RIVER 周期 515 · 程序版报告\n"
+        "- L1 上涨 12-17 21:10–12-18 09:05，涨幅 +88.5%，成交 12.3M，持仓 +15.0%\n"
+        "- L5 主升 12-18 09:05–12-18 14:20，最高价 1.85\n"
+    )
+    ai_ok = {
+        "audit_flags": [],
+        "synthesis": (
+            "12-17 21:10先于L1起涨，至09:05冲顶至1.85，"
+            "在L5放量12.3M并伴随持仓+15.0%扩张。"
+        ),
+        "hypotheses": ["于12-17 21:10启动前可能存在站外现货买盘，至12-18 14:20结束。"],
+        "tags": {
+            "rise_driver": ["leveraged_long_build"],
+            "top_signal": ["long_profit_take"],
+            "fall_driver": ["voluntary_unwind"],
+            "crowd_pattern": "retail_contrarian",
+        },
+    }
+    faults_ok = cpr.code_lint(report_md, ai_ok)
+    assert faults_ok == []
+
+    # Fabricated timestamp adjacent to CJK must still be caught as timestamp_mismatch
+    ai_bad_ts = dict(ai_ok)
+    ai_bad_ts["synthesis"] = "12-17 21:15先起涨，成交12.3M。"
+    faults_bad_ts = cpr.code_lint(report_md, ai_bad_ts)
+    assert any(f["category"] == "timestamp_mismatch" for f in faults_bad_ts)
+
+    # Fabricated number adjacent to CJK must still be caught as number_mismatch
+    ai_bad_num = dict(ai_ok)
+    ai_bad_num["synthesis"] = "12-17 21:10先起涨，成交99.9M。"
+    faults_bad_num = cpr.code_lint(report_md, ai_bad_num)
+    assert any(f["category"] == "number_mismatch" for f in faults_bad_num)
+
