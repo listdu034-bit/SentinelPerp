@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import math
 import os
 import re
@@ -43,6 +44,7 @@ from backend.library.cycle_report_pack import (
 from backend.library.cycle_review import is_tempfail_response
 
 # Next reserved advisory lock after cycle_review.LOCK=420231.
+log = logging.getLogger(__name__)
 LOCK = 420232
 REPORT_PROMPT_VERSION = "cycle-report-v4"
 PROGRAM_REPORT_PROMPT_VERSION = "program-v1"
@@ -2463,6 +2465,18 @@ async def _export_program_report_tasks(
         extract_lint_ctx,
     )
 
+    # 0) Fail closed if the v4 archive table is missing (never touch rows)
+    async with _acquire(db) as conn:
+        has_archive_tbl = await conn.fetchval(
+            "SELECT to_regclass('library_cycle_reports_v4_archive') IS NOT NULL"
+        )
+    if not has_archive_tbl:
+        log.error(
+            "Refusing to export program report tasks: "
+            "library_cycle_reports_v4_archive does not exist"
+        )
+        return []
+
     # 1) Short write tx to reclaim any expired leases before selecting candidates
     async with _acquire(db) as conn:
         async with conn.transaction():
@@ -3333,6 +3347,20 @@ async def _apply_program_report_response(
     from backend.library.cycle_program_report import code_lint
 
     cycle_id = int(row["cycle_id"])
+    has_archive_tbl = await conn.fetchval(
+        "SELECT to_regclass('library_cycle_reports_v4_archive') IS NOT NULL"
+    )
+    if not has_archive_tbl:
+        log.error(
+            "Refusing to apply program_report_ai for cycle_id=%s: "
+            "library_cycle_reports_v4_archive does not exist",
+            cycle_id,
+        )
+        return "skipped", {
+            "cycle_id": cycle_id,
+            "action": "missing_v4_archive_table",
+        }
+
     existing_audit = dict(_decode_json(row["audit"]) or {})
     raw_ps = existing_audit.get("program_stage")
     ps = dict(raw_ps) if isinstance(raw_ps, Mapping) else {}
@@ -3507,11 +3535,7 @@ async def _apply_program_report_response(
 
     # Commit passed (0 faults) or flagged (faults after retry).
     # Archive any existing non-program-v1 report in the SAME transaction first.
-    has_archive_tbl = await conn.fetchval(
-        "SELECT to_regclass('library_cycle_reports_v4_archive') IS NOT NULL"
-    )
-    if has_archive_tbl:
-        await conn.execute(ARCHIVE_V4_ROW_SQL, row["id"], now_utc)
+    await conn.execute(ARCHIVE_V4_ROW_SQL, row["id"], now_utc)
 
     final_status = "flagged" if lint_faults else "passed"
     raw_flags = resp.get("audit_flags") if isinstance(resp, Mapping) else []
@@ -4201,6 +4225,15 @@ async def diagnose_unexported_cycles(
     now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
     ids = [int(cid) for cid in cycle_ids]
     async with _acquire(db) as conn:
+        if mode == "program" and not patch:
+            has_archive_tbl = await conn.fetchval(
+                "SELECT to_regclass('library_cycle_reports_v4_archive') IS NOT NULL"
+            )
+            if not has_archive_tbl:
+                return [
+                    {"cycle_id": cid, "reason": "missing_v4_archive_table"}
+                    for cid in ids
+                ]
         rows = await conn.fetch(
             """
             SELECT
