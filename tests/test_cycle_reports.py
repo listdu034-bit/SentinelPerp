@@ -3773,7 +3773,7 @@ async def test_program_mode_archive_restore_cap_claims_feedback_bounds_and_api(r
     """End-to-end DB test for doc 92 program-mode wiring, archive, cap, claims, API."""
     conn, symbols = rep_db
     t0 = LIVE_HOURLY_START + 72 * HOUR
-    now = t0 + 12 * HOUR
+    now = t0 + 16 * HOUR
 
     s1 = f"PG1-{uuid4().hex[:6]}-USDT-SWAP"
     s2 = f"PG2-{uuid4().hex[:6]}-USDT-SWAP"
@@ -3782,8 +3782,8 @@ async def test_program_mode_archive_restore_cap_claims_feedback_bounds_and_api(r
     symbols.extend([s1, s2, s3, s_open])
 
     for sym, pos_d in ((s1, False), (s2, True), (s3, True), (s_open, True)):
-        await _write_hourly_rows(conn, sym, t0, range(-12, 12))
-        await _write_5m_bars(conn, sym, t0, positive_delta=pos_d)
+        await _write_hourly_rows(conn, sym, t0, range(-12, 16))
+        await _write_5m_bars(conn, sym, t0, hours_after=16, positive_delta=pos_d)
 
     c1 = await _insert_reviewed_cycle(conn, s1, start_at=t0)
     c2 = await _insert_reviewed_cycle(conn, s2, start_at=t0 + HOUR)
@@ -4277,6 +4277,11 @@ async def test_program_mode_archive_restore_cap_claims_feedback_bounds_and_api(r
             c3["id"],
         )
         == "pending"
+    )
+    # Restore c3 back to flagged so Step 12 tests c1 feedback/bounds in isolation
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports SET status = 'flagged' WHERE cycle_id = $1",
+        c3["id"],
     )
 
     # 12) Feedback (报告有问题) AI-only re-run + history + boundary invalidation

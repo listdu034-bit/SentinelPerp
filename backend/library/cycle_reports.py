@@ -1859,16 +1859,17 @@ WITH base AS (
         r.updated_at AS report_updated_at,
         r.last_cycle_extreme_price,
         r.last_cycle_low_price,
-        (r.last_cycle_status = 'open') AS is_stale_open,
-        (
+        coalesce(r.last_cycle_status = 'open', FALSE) AS is_stale_open,
+        coalesce(
             r.user_feedback IS NOT NULL
-            AND (r.user_feedback->>'resolved_at') IS NULL
+            AND (r.user_feedback->>'resolved_at') IS NULL,
+            FALSE
         ) AS has_open_feedback,
         (
             coalesce(r.audit->'program_stage'->>'stage', '') = 'pending_rewrite'
             OR (
-                r.prompt_version = 'program-v1'
-                AND r.status = 'pending'
+                coalesce(r.prompt_version, '') = 'program-v1'
+                AND coalesce(r.status, '') = 'pending'
                 AND coalesce(r.rewrite_count, 0) > 0
                 AND coalesce(r.last_cycle_status, '') <> 'open'
             )
@@ -1878,13 +1879,16 @@ WITH base AS (
         ) AS is_program_stage_pending,
         (
             coalesce(r.audit->'program_stage'->>'stage', '') = 'failed'
-            OR (r.prompt_version = 'program-v1' AND r.status = 'failed')
+            OR (
+                coalesce(r.prompt_version, '') = 'program-v1'
+                AND coalesce(r.status, '') = 'failed'
+            )
         ) AS is_program_failed,
         (
             (r.audit->>'boundary_invalidated_at') IS NOT NULL
             OR (
-                r.prompt_version = 'program-v1'
-                AND r.audit ? 'cycle_bounds'
+                coalesce(r.prompt_version, '') = 'program-v1'
+                AND coalesce(r.audit ? 'cycle_bounds', FALSE)
                 AND (
                     (r.audit->'cycle_bounds'->>'start_at')::timestamptz
                         IS DISTINCT FROM c.start_at
@@ -1942,7 +1946,7 @@ WHERE (
             OR (
                 NOT (
                     coalesce(report_prompt_version, '') = 'program-v1'
-                    AND report_status IN ('passed', 'flagged')
+                    AND coalesce(report_status, '') IN ('passed', 'flagged')
                     AND NOT has_open_feedback
                     AND NOT is_boundary_stale
                     AND NOT is_program_rewrite
@@ -1970,7 +1974,7 @@ WHERE (
             OR is_boundary_stale
             -- Step 2: brand-new complete cycles always picked up in program mode
             OR report_id IS NULL
-            OR report_status = 'pending'
+            OR coalesce(report_status, '') = 'pending'
             OR is_stale_open
             -- Step 3: existing non-program-v1 rows upgraded under allow_backlog
             OR (
@@ -1985,7 +1989,11 @@ ORDER BY
     has_open_feedback DESC,
     is_program_rewrite DESC,
     is_boundary_stale DESC,
-    (report_id IS NULL OR report_status = 'pending' OR is_stale_open) DESC,
+    (
+        report_id IS NULL
+        OR coalesce(report_status, '') = 'pending'
+        OR is_stale_open
+    ) DESC,
     is_live_era DESC,
     trigger_at DESC,
     id DESC
