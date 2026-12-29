@@ -1,0 +1,31 @@
+unformatted: File would be reformatted
+    --> backend/library/cycle_program_report.py:1922:12
+     |
+1921 |     if up:
+     -         if (
+     -             liq_has
+     -             and liq_denom > 0
+     -             and o["sliq"] >= 2.0 * max(float(o["lliq"]), 1.0)
+     -         ):
+1922 +         if liq_has and liq_denom > 0 and o["sliq"] >= 2.0 * max(float(o["lliq"]), 1.0):
+1923 |             sliq_share = float(o["sliq"]) / liq_denom * 100.0
+--------------------------------------------------------------------------------
+2015 |     else:
+     -         if (
+     -             liq_has
+     -             and liq_denom > 0
+     -             and o["lliq"] >= 2.0 * max(float(o["sliq"]), 1.0)
+     -         ):
+2016 +         if liq_has and liq_denom > 0 and o["lliq"] >= 2.0 * max(float(o["sliq"]), 1.0):
+2017 |             lliq_share = float(o["lliq"]) / liq_denom * 100.0
+--------------------------------------------------------------------------------
+2181 |             elif (
+     -                 bavg is not None
+     -                 and abs(bavg) < 10.0
+     -                 and bmax >= 50.0
+     -                 and bmin <= -50.0
+2182 +                 bavg is not None and abs(bavg) < 10.0 and bmax >= 50.0 and bmin <= -50.0
+2183 |             ):
+     |
+
+1 file would be reformatted, 360 files already formatted
