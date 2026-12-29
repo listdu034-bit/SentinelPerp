@@ -1,0 +1,45 @@
+F821 Undefined name `timezone`
+   --> backend/api/routes/library_cycles.py:828:32
+    |
+826 |     archived_at = arch_row.get("archived_at")
+827 |     payload["archived_at"] = (
+828 |         archived_at.astimezone(timezone.utc).isoformat()
+    |                                ^^^^^^^^
+829 |         if isinstance(archived_at, datetime)
+830 |         else archived_at
+    |
+
+F821 Undefined name `datetime`
+   --> backend/api/routes/library_cycles.py:829:36
+    |
+827 |     payload["archived_at"] = (
+828 |         archived_at.astimezone(timezone.utc).isoformat()
+829 |         if isinstance(archived_at, datetime)
+    |                                    ^^^^^^^^
+830 |         else archived_at
+831 |     )
+    |
+
+F821 Undefined name `now`
+    --> backend/library/cycle_review.py:1925:38
+     |
+1923 |         )
+1924 |         await _invalidate_cycle_report_on_bounds_change(
+1925 |             conn, updated["id"], now=now, reopen=True
+     |                                      ^^^
+1926 |         )
+1927 |     else:
+     |
+
+E501 Line too long (89 > 88)
+    --> tests/test_cycle_reports.py:4282:84
+     |
+4280 |     )
+4281 |
+4282 |     # 12) Feedback (报告有问题) AI-only re-run + feedback_history + boundary invalidation
+     |                                                                                         ^
+4283 |     orig_c1_md = await conn.fetchval(
+4284 |         "SELECT markdown FROM bn.library_cycle_reports WHERE cycle_id = $1", c1["id"]
+     |
+
+Found 4 errors.

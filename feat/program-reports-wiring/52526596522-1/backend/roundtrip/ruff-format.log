@@ -1,0 +1,102 @@
+unformatted: File would be reformatted
+   --> backend/library/cycle_program_report.py:224:45
+    |
+223 |         + str(report_md or "").strip(),
+    -         "## 结构化摘要（含段内极值与交 AI 疑点）\n```json\n"
+    -         + compact_json
+    -         + "\n```",
+224 +         "## 结构化摘要（含段内极值与交 AI 疑点）\n```json\n" + compact_json + "\n```",
+225 |     ]
+--------------------------------------------------------------------------------
+263 |     if isinstance(fall_raw, Mapping):
+    -         fall_ctx = {
+    -             k: _finite(fall_raw.get(k)) for k in ("vol", "liq_ok", "lliq")
+    -         }
+264 +         fall_ctx = {k: _finite(fall_raw.get(k)) for k in ("vol", "liq_ok", "lliq")}
+265 |
+--------------------------------------------------------------------------------
+294 |
+295 +
+296 | # ---------------- Read-only SQL queries ----------------
+    |
+
+unformatted: File would be reformatted
+    --> backend/library/cycle_reports.py:2284:9
+     |
+2283 |     mode = (
+     -         str(writer_mode)
+     -         if writer_mode is not None
+     -         else str(get_settings().report_writer_mode or "ai")
+     -     ).strip().lower()
+2284 +         (
+2285 +             str(writer_mode)
+2286 +             if writer_mode is not None
+2287 +             else str(get_settings().report_writer_mode or "ai")
+2288 +         )
+2289 +         .strip()
+2290 +         .lower()
+2291 +     )
+2292 |     if mode not in ("ai", "program"):
+--------------------------------------------------------------------------------
+2329 |     )
+     -     hist = [dict(h) for h in raw_hist if isinstance(h, Mapping)] if isinstance(
+     -         raw_hist, list
+     -     ) else []
+2330 +     hist = (
+2331 +         [dict(h) for h in raw_hist if isinstance(h, Mapping)]
+2332 +         if isinstance(raw_hist, list)
+2333 +         else []
+2334 +     )
+2335 |     if isinstance(fb_entry, Mapping) and fb_entry.get("submitted_at"):
+--------------------------------------------------------------------------------
+2546 |                 prior_faults = (
+     -                     list(ps.get("last_faults") or ())
+     -                     if stage_rewrite_count > 0
+     -                     else []
+2547 +                     list(ps.get("last_faults") or ()) if stage_rewrite_count > 0 else []
+2548 |                 )
+--------------------------------------------------------------------------------
+2552 |                 lint_ctx = dict(stored_pack["lint_ctx"])
+     -                 mode = str(
+     -                     row["report_mode"] or _program_mode_from_lint_ctx(lint_ctx)
+     -                 )
+2553 +                 mode = str(row["report_mode"] or _program_mode_from_lint_ctx(lint_ctx))
+2554 |                 stage_rewrite_count = 0
+--------------------------------------------------------------------------------
+3390 |             else:
+     -                 ps["stage"] = (
+     -                     "pending_rewrite" if p_rewrite_count > 0 else "pending"
+     -                 )
+3391 +                 ps["stage"] = "pending_rewrite" if p_rewrite_count > 0 else "pending"
+3392 |                 ps["next_at"] = (now_utc + backoff).isoformat()
+--------------------------------------------------------------------------------
+3412 |             )
+     -         new_status = (
+     -             "failed" if next_attempts >= MAX_REPORT_ATTEMPTS else "pending"
+     -         )
+3413 +         new_status = "failed" if next_attempts >= MAX_REPORT_ATTEMPTS else "pending"
+3414 |         existing_audit.pop("prior_status", None)
+--------------------------------------------------------------------------------
+3544 |         "summary": (
+     -             f"代码校验发现 {len(lint_faults)} 处问题"
+     -             if lint_faults
+     -             else "代码校验通过"
+3545 +             f"代码校验发现 {len(lint_faults)} 处问题" if lint_faults else "代码校验通过"
+3546 |         ),
+     |
+
+unformatted: File would be reformatted
+    --> tests/test_cycle_program_report.py:3115:1
+     |
+3114 |     assert "## 上次自动核对未通过项" in prompt
+     -
+     |
+
+unformatted: File would be reformatted
+    --> tests/test_cycle_reports.py:4349:1
+     |
+4348 |     assert [t["cycle_id"] for t in inv_tasks] == [c1["id"]]
+     -
+     |
+
+4 files would be reformatted, 360 files already formatted
