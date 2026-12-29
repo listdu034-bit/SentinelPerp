@@ -2938,9 +2938,7 @@ def test_eval2_a1_a2_a3_lib_min_ratio_times_pre24_extremes_and_12h_threshold():
             nxt = max(1.05, 1.3 - (i - 16 * 12 + 1) * (0.25 / (4 * 12)))
             vol = 110_000.0
             acc, tpos = 0.96, 1.08
-        rows.append(
-            _bar(ts, o=px, c=nxt, vol=vol, oi=10_000_000.0, acc=acc, tpos=tpos)
-        )
+        rows.append(_bar(ts, o=px, c=nxt, vol=vol, oi=10_000_000.0, acc=acc, tpos=tpos))
         px = nxt
 
     cycle = {

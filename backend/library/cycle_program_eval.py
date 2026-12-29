@@ -1454,10 +1454,9 @@ def _classify_specific_metric(text: str) -> str | None:
         return "liq_peak"
     if any(k in s for k in ("fund", "费率", "资金费")) or _FR_WORD_RE.search(s):
         return "funding_extreme"
-    if (
-        any(k in s for k in ("ratio", "多空比", "账户多空", "大户持仓"))
-        or _RATIO_WORD_RE.search(s)
-    ):
+    if any(
+        k in s for k in ("ratio", "多空比", "账户多空", "大户持仓")
+    ) or _RATIO_WORD_RE.search(s):
         return "ratio_extreme"
     if "持仓" in s or _OI_WORD_RE.search(s):
         return "oi_extreme"
