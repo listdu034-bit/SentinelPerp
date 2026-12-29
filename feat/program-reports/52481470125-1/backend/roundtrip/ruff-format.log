@@ -1,0 +1,33 @@
+unformatted: File would be reformatted
+    --> backend/library/cycle_program_eval.py:885:37
+     |
+884  |             or (
+     -                 peak_leg is not None
+     -                 and "short_squeeze" in (peak_leg.get("tags") or ())
+885  +                 peak_leg is not None and "short_squeeze" in (peak_leg.get("tags") or ())
+886  |             )
+--------------------------------------------------------------------------------
+1546 |     m3_pct = f"{m3['recall_pct']:.2f}%" if m3.get("recall_pct") is not None else "—"
+1547 +     add(f"- 指标 1 自洽性门槛（0 故障）：**{m1_badge}**（故障数 {m1['fault_count']}）")
+1548 |     add(
+     -         f"- 指标 1 自洽性门槛（0 故障）：**{m1_badge}**"
+     -         f"（故障数 {m1['fault_count']}）"
+     -     )
+     -     add(
+1549 |         f"- 指标 3 关键事件召回门槛（≥ 95%）：**{m3_badge}**"
+--------------------------------------------------------------------------------
+1624 |     add(
+     -         f"\n## 指标 3：关键事件召回（±{int(m3['tolerance_minutes'])} 分钟，"
+     -         f"目标 ≥ 95%）"
+1625 +         f"\n## 指标 3：关键事件召回（±{int(m3['tolerance_minutes'])} 分钟，目标 ≥ 95%）"
+1626 |     )
+     |
+
+unformatted: File would be reformatted
+    --> tests/test_cycle_program_report.py:2706:1
+     |
+2705 |     assert any(f["category"] == "number_mismatch" for f in faults_bad_num)
+     -
+     |
+
+2 files would be reformatted, 361 files already formatted
