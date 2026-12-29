@@ -261,6 +261,17 @@ FROM public.bn_symbols
 WHERE symbol = $1
 """
 
+FUNDING_SETTLEMENTS_SQL = """
+SELECT
+    time,
+    funding_rate
+FROM public.bn_funding
+WHERE symbol = $1
+  AND time >= $2::timestamptz
+  AND time <= $3::timestamptz
+ORDER BY time ASC
+"""
+
 LIBRARY_COHORT_SQL = """
 WITH reviewed AS (
     SELECT
@@ -1336,11 +1347,64 @@ def _effective_cap_floor(
     return raw_cap, raw_flr, False
 
 
+def resolve_narrow_cap_since(
+    funding_settlements: Sequence[Mapping[str, Any]],
+    *,
+    cap_pct: float | None,
+    floor_pct: float | None,
+) -> tuple[datetime | None, bool]:
+    """Return ``(narrow_since, transition_observed)`` for a narrowed funding cap.
+
+    For a narrowed cap ``c`` (``|cap| <= CAP_PIN_MIN_ABS_PCT``), ``narrow_since``
+    is the first settled funding time in ``public.bn_funding`` strictly after the
+    last settlement with ``|rate_pct| > c``. If all settlements in the report
+    window are already within ``±c``, returns ``(earliest_time, False)``.
+    """
+    _, _, narrow_clamp = _effective_cap_floor(cap_pct, floor_pct)
+    if not narrow_clamp or not funding_settlements:
+        return None, False
+
+    limit_pct = max(
+        abs(cap_pct) if cap_pct is not None else 0.0,
+        abs(floor_pct) if floor_pct is not None else 0.0,
+    )
+    if limit_pct <= 0.0:
+        return None, False
+
+    by_time: dict[datetime, float] = {}
+    for row in funding_settlements:
+        t_raw = row.get("time")
+        r_raw = _finite(row.get("funding_rate"))
+        if t_raw is None or r_raw is None:
+            continue
+        ts = _as_utc(t_raw)
+        rate_abs_pct = abs(r_raw) * 100.0
+        prev = by_time.get(ts)
+        if prev is None or rate_abs_pct > prev:
+            by_time[ts] = rate_abs_pct
+
+    if not by_time:
+        return None, False
+
+    times = sorted(by_time)
+    eps = 1e-5  # percent units (1e-7 decimal)
+    wide_times = [t for t in times if by_time[t] > limit_pct + eps]
+    if wide_times:
+        last_wide = max(wide_times)
+        for t in times:
+            if t > last_wide:
+                return t, True
+        return None, False
+
+    return times[0], False
+
+
 def _detect_end_cap_clamp(
     o: Mapping[str, Any],
     *,
     cap_pct: float | None,
     floor_pct: float | None,
+    narrow_since: datetime | None = None,
 ) -> float | None:
     """Return clamped cap/floor % if leg-end funding sits on exchange cap/floor."""
     f1 = o.get("fr1")
@@ -1358,8 +1422,15 @@ def _detect_end_cap_clamp(
     if f1 >= max(CAP_PIN_MIN_ABS_PCT, 0.9 * eff_cap):
         return eff_cap
 
-    # Case B: narrowed exchange cap/floor clamp (e.g. INIT ±0.0050% floor clamp)
-    if narrow_clamp:
+    # Case B: narrowed exchange cap/floor clamp — effective ONLY on [narrow_since, inf)
+    leg_end = o.get("t1")
+    narrow_active = bool(
+        narrow_clamp
+        and narrow_since is not None
+        and leg_end is not None
+        and _as_utc(leg_end) >= _as_utc(narrow_since)
+    )
+    if narrow_active:
         raw_cap = abs(cap_pct) if cap_pct is not None and cap_pct > 0 else 0.005
         raw_flr = (
             -abs(floor_pct) if floor_pct is not None and floor_pct < 0 else -raw_cap
@@ -1370,7 +1441,7 @@ def _detect_end_cap_clamp(
             or (bavg is not None and abs(bavg) >= 50.0)
             or (prem1 is not None and abs(prem1) >= 3.0)
         )
-        # Negative -0.0050% is NEVER neutral (+0.0050%), so floor hit is always clamped
+        # Negative -0.0050% is NEVER neutral (+0.0050%), valid ONLY >= narrow_since
         if abs(f1 - raw_flr) <= 0.0005 and (f1 < 0 or stressed):
             return raw_flr
         if abs(f1 - raw_cap) <= 0.0005 and stressed:
@@ -1383,6 +1454,7 @@ def describe_funding(
     *,
     cap_pct: float | None,
     floor_pct: float | None,
+    narrow_since: datetime | None = None,
 ) -> str | None:
     """Describe funding sign/direction, cap clamps, and intra-leg extremes."""
     f0, f1, ih = o.get("fr0"), o.get("fr1"), o.get("ih1")
@@ -1392,7 +1464,9 @@ def describe_funding(
     fr_max_t = o.get("fr_max_t")
     parts: list[str] = []
 
-    clamped_bound = _detect_end_cap_clamp(o, cap_pct=cap_pct, floor_pct=floor_pct)
+    clamped_bound = _detect_end_cap_clamp(
+        o, cap_pct=cap_pct, floor_pct=floor_pct, narrow_since=narrow_since
+    )
     ep_lo = min(f0, f1) if f0 is not None and f1 is not None else None
     ep_hi = max(f0, f1) if f0 is not None and f1 is not None else None
     deep_intra_low = bool(
@@ -1496,6 +1570,7 @@ def judge_leg(
     has_spot_pair: bool,
     cap_pct: float | None = 2.0,
     floor_pct: float | None = -2.0,
+    narrow_since: datetime | None = None,
     book_baseline: tuple[float | None, float | None, int] = (None, None, 0),
     emit_volume_callout: bool = True,
 ) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
@@ -1823,7 +1898,9 @@ def judge_leg(
         notes.append(rtxt)
 
     # 7) Funding (sign vs direction, interval switch, guarded cap/floor pin)
-    ft = describe_funding(o, cap_pct=cap_pct, floor_pct=floor_pct)
+    ft = describe_funding(
+        o, cap_pct=cap_pct, floor_pct=floor_pct, narrow_since=narrow_since
+    )
     if ft:
         notes.append(ft)
 
@@ -1937,16 +2014,20 @@ def _name_leg(
     th_fall: float,
 ) -> str:
     pct = float(o.get("pct") or 0.0)
+    in_rise = b_idx <= peak_idx
+    phase_th_pct = (th_rise if in_rise else th_fall) * 100.0
+    if abs(pct) < 0.5 * phase_th_pct:
+        return "涨段横盘" if in_rise else "跌段横盘"
     up = pct > 0.0
     if b_idx == peak_idx:
         return "冲顶" if up else "顶前回落"
     if b_idx < peak_idx:
         if up:
-            return "主升" if pct >= 2.0 * th_rise * 100.0 else "上涨"
+            return "主升" if pct >= 2.0 * phase_th_pct else "上涨"
         return "回调"
     if up:
         return "反弹"
-    return "主跌" if pct <= -2.0 * th_fall * 100.0 else "下跌"
+    return "主跌" if pct <= -2.0 * phase_th_pct else "下跌"
 
 
 # ---------------- Key 5m bars, Top check, Library rank ----------------
@@ -2068,6 +2149,7 @@ def compute_top_check(
     has_spot_pair: bool,
     cap_pct: float | None,
     floor_pct: float | None,
+    narrow_since: datetime | None = None,
 ) -> dict[str, Any]:
     """Compute exact peak-anchored 2h volume ratio & separate ±3h evaluations."""
     peak_row = cy_rows[peak_idx]
@@ -2129,6 +2211,7 @@ def compute_top_check(
             has_spot_pair=has_spot_pair,
             cap_pct=cap_pct,
             floor_pct=floor_pct,
+            narrow_since=narrow_since,
             book_baseline=bb,
             emit_volume_callout=False,
         )
@@ -2484,6 +2567,7 @@ def generate_program_report(
     *,
     symbol_meta: Mapping[str, Any] | None = None,
     library_rows: Sequence[Mapping[str, Any]] = (),
+    funding_settlements: Sequence[Mapping[str, Any]] = (),
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Generate full Chinese 5m markdown report and compact AI input JSON.
@@ -2528,6 +2612,9 @@ def generate_program_report(
     cap_pct = cap_raw * 100.0 if cap_raw is not None else 2.0
     floor_pct = floor_raw * 100.0 if floor_raw is not None else -cap_pct
     eff_cap, eff_flr, narrow_cap_clamp = _effective_cap_floor(cap_pct, floor_pct)
+    narrow_since, narrow_transition_observed = resolve_narrow_cap_since(
+        funding_settlements, cap_pct=cap_pct, floor_pct=floor_pct
+    )
 
     rise_raw = _finite(cycle.get("rise_pct")) or 0.0
     rise_frac = rise_raw / 100.0 if rise_raw > 3.0 else rise_raw
@@ -2579,6 +2666,7 @@ def generate_program_report(
             has_spot_pair=has_spot_pair,
             cap_pct=cap_pct,
             floor_pct=floor_pct,
+            narrow_since=narrow_since,
             book_baseline=bb,
             emit_volume_callout=True,
         )
@@ -2669,8 +2757,13 @@ def generate_program_report(
             f"首次 {fmt_bj(pinned[0]['time'])}，"
             f"最极端 {fmt_fr(ext_pin['funding_pct'])}）"
         )
-    if narrow_cap_clamp:
-        struct_events.append(f"当前合约资金费上下限被收窄至 ±{fmt_cap(abs(cap_pct))}")
+    if narrow_cap_clamp and narrow_since is not None:
+        cap_s = fmt_cap(abs(cap_pct))
+        if narrow_transition_observed:
+            ev = f"资金费上下限自 {fmt_bj(narrow_since)} 起被收窄至 ±{cap_s}"
+        else:
+            ev = f"当前合约资金费上下限被收窄至 ±{cap_s}"
+        struct_events.append(ev)
 
     # 4) Overview (start -> peak, peak -> end)
     peak_row = cy_rows[peak_idx]
@@ -2728,6 +2821,7 @@ def generate_program_report(
             has_spot_pair=has_spot_pair,
             cap_pct=cap_pct,
             floor_pct=floor_pct,
+            narrow_since=narrow_since,
             book_baseline=bb_pre,
             emit_volume_callout=True,
         )
@@ -2748,6 +2842,7 @@ def generate_program_report(
         has_spot_pair=has_spot_pair,
         cap_pct=cap_pct,
         floor_pct=floor_pct,
+        narrow_since=narrow_since,
     )
 
     # 8) Post-cycle (end -> latest)
@@ -3727,6 +3822,16 @@ async def build_program_report_from_db(
         conn, FEATURES_5M_WINDOW_SQL, symbol, win_start, as_of
     )
     meta = await _fetchrow_readonly(conn, SYMBOL_META_SQL, symbol)
+    funding_settlements: list[dict[str, Any]] = []
+    if meta is not None:
+        cap_raw = _finite(meta.get("funding_cap"))
+        floor_raw = _finite(meta.get("funding_floor"))
+        cap_pct_m = cap_raw * 100.0 if cap_raw is not None else 2.0
+        floor_pct_m = floor_raw * 100.0 if floor_raw is not None else -cap_pct_m
+        if _effective_cap_floor(cap_pct_m, floor_pct_m)[2]:
+            funding_settlements = await _fetch_readonly(
+                conn, FUNDING_SETTLEMENTS_SQL, symbol, win_start, as_of
+            )
     cohort = (
         list(library_rows)
         if library_rows is not None
@@ -3737,6 +3842,7 @@ async def build_program_report_from_db(
         f5_rows,
         symbol_meta=meta,
         library_rows=cohort,
+        funding_settlements=funding_settlements,
         now=as_of,
     )
 

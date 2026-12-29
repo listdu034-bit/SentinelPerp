@@ -522,9 +522,11 @@ def test_funding_sign_direction_interval_switch_and_init_narrow_cap_guard():
     assert "负费率收窄" not in ft_pin
     assert "4h→1h" in ft_pin
 
-    # INIT L13 narrowed floor clamp (-0.0050% with deep discount): NOT 压力缓解!
+    # INIT L13 narrowed floor clamp (-0.0050% with deep discount, >= narrow_since):
+    narrow_at = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
     ft_init_clamp = cpr.describe_funding(
         {
+            "t1": narrow_at + timedelta(hours=1),
             "fr0": -1.7681,
             "fr1": -0.0050,
             "fr_min": -1.7681,
@@ -536,6 +538,7 @@ def test_funding_sign_direction_interval_switch_and_init_narrow_cap_guard():
         },
         cap_pct=0.005,
         floor_pct=-0.005,
+        narrow_since=narrow_at,
     )
     assert ft_init_clamp is not None
     assert "被交易所上下限压住" in ft_init_clamp
@@ -563,6 +566,7 @@ def test_funding_sign_direction_interval_switch_and_init_narrow_cap_guard():
     # Calm neutral +0.0050% on narrowed cap coin must NOT trigger false cap clamp!
     ft_neutral = cpr.describe_funding(
         {
+            "t1": narrow_at + timedelta(hours=2),
             "fr0": 0.005,
             "fr1": 0.005,
             "fr_min": -0.0071,
@@ -574,10 +578,250 @@ def test_funding_sign_direction_interval_switch_and_init_narrow_cap_guard():
         },
         cap_pct=0.005,
         floor_pct=-0.005,
+        narrow_since=narrow_at,
     )
     assert ft_neutral is not None
     assert "被交易所上下限压住" not in ft_neutral
     assert "-0.0071%" in ft_neutral  # intra-leg trough still reported
+
+
+def test_narrow_cap_time_scoped_init_series():
+    """Fix round 2: narrowed cap applies ONLY on [narrow_since, inf) from bn_funding."""
+    # Exact INIT public.bn_funding settled series (rates stored as decimals)
+    settlements = [
+        {"time": datetime(2026, 12, 19, 4, 0, tzinfo=UTC), "funding_rate": -0.000122},
+        {"time": datetime(2026, 12, 19, 8, 0, tzinfo=UTC), "funding_rate": -0.000053},
+        {"time": datetime(2026, 12, 22, 4, 0, tzinfo=UTC), "funding_rate": -0.0199177},
+        {"time": datetime(2026, 12, 22, 8, 0, tzinfo=UTC), "funding_rate": -0.0200000},
+        {"time": datetime(2026, 12, 22, 9, 0, tzinfo=UTC), "funding_rate": -0.0185313},
+        {"time": datetime(2026, 12, 22, 10, 0, tzinfo=UTC), "funding_rate": -0.0110568},
+        {"time": datetime(2026, 12, 22, 12, 0, tzinfo=UTC), "funding_rate": -0.0000500},
+        {"time": datetime(2026, 12, 22, 16, 0, tzinfo=UTC), "funding_rate": -0.0000500},
+    ]
+    narrow_since, observed = cpr.resolve_narrow_cap_since(
+        settlements, cap_pct=0.005, floor_pct=-0.005
+    )
+    assert narrow_since == datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+    assert observed is True
+
+    # Pre-narrow INIT L6 (12-19 04:40-05:45 BJ -> 12-18 20:40-21:45 UTC): NOT a clamp
+    ft_pre_l6 = cpr.describe_funding(
+        {
+            "t1": datetime(2026, 12, 19, 5, 45, tzinfo=UTC),
+            "fr0": -0.0122,
+            "fr1": -0.0053,
+            "fr_min": -0.0122,
+            "fr_max": -0.0053,
+            "ih0": 4,
+            "ih1": 4,
+        },
+        cap_pct=0.005,
+        floor_pct=-0.005,
+        narrow_since=narrow_since,
+    )
+    assert ft_pre_l6 is not None
+    assert "被交易所上下限压住" not in ft_pre_l6
+    assert "负费率收窄" in ft_pre_l6
+
+    # Outside [narrow_since, inf), even exact -0.0050% must NOT trigger floor shortcut
+    ft_pre_exact = cpr.describe_funding(
+        {
+            "t1": datetime(2026, 12, 19, 6, 0, tzinfo=UTC),
+            "fr0": -0.0122,
+            "fr1": -0.0050,
+            "fr_min": -0.0122,
+            "fr_max": -0.0050,
+            "ih0": 4,
+            "ih1": 4,
+        },
+        cap_pct=0.005,
+        floor_pct=-0.005,
+        narrow_since=narrow_since,
+    )
+    assert ft_pre_exact is not None
+    assert "被交易所上下限压住" not in ft_pre_exact
+
+    # When narrow_since is None (no proof of narrowing), -0.0050% must NOT trigger clamp
+    ft_no_since = cpr.describe_funding(
+        {
+            "t1": datetime(2026, 12, 22, 14, 0, tzinfo=UTC),
+            "fr0": -0.0122,
+            "fr1": -0.0050,
+            "fr_min": -0.0122,
+            "fr_max": -0.0050,
+            "ih0": 4,
+            "ih1": 4,
+        },
+        cap_pct=0.005,
+        floor_pct=-0.005,
+        narrow_since=None,
+    )
+    assert ft_no_since is not None
+    assert "被交易所上下限压住" not in ft_no_since
+
+    # Post-narrow (>= 12-22 12:00 UTC) ending at -0.0050%: MUST be called a clamp
+    ft_post = cpr.describe_funding(
+        {
+            "t1": datetime(2026, 12, 22, 12, 0, tzinfo=UTC),
+            "fr0": -1.1057,
+            "fr1": -0.0050,
+            "fr_min": -1.1057,
+            "fr_max": -0.0050,
+            "ih0": 1,
+            "ih1": 4,
+        },
+        cap_pct=0.005,
+        floor_pct=-0.005,
+        narrow_since=narrow_since,
+    )
+    assert ft_post is not None
+    assert "被交易所上下限压住（-0.0050%）" in ft_post
+    assert "负费率收窄" not in ft_post
+
+    # Full report check: pre-narrow -0.0053% not clamped, post-narrow -0.0050% clamped,
+    # and 固定事件 prints 资金费上下限自 12-22 20:00 起被收窄至 ±0.0050% once.
+    start = datetime(2026, 12, 22, 6, 0, tzinfo=UTC)
+    bars: list[dict] = []
+    for i in range(-12, 0):
+        bars.append(_bar(start + i * M5, o=1.0, c=1.0, vol=100_000.0, fr=-0.000122))
+    # Rise 06:00 -> 10:00 UTC (48 bars): 1.0 -> 1.60, funding -0.0122% -> -0.0053%
+    px = 1.0
+    for i in range(48):
+        nxt = 1.0 + (i + 1) * (0.60 / 48.0)
+        fr_val = -0.000122 + (i + 1) * ((0.000122 - 0.000053) / 48.0)
+        bars.append(
+            _bar(
+                start + i * M5,
+                o=px,
+                c=nxt,
+                vol=500_000.0,
+                delta=40_000.0,
+                oi=10_000_000.0 + (i + 1) * 50_000.0,
+                fr=fr_val,
+                ih=4,
+            )
+        )
+        px = nxt
+    # Fall 10:00 -> 14:00 UTC (48 bars): 1.60 -> 1.05, crosses 12:00 UTC narrow_since
+    for j in range(48):
+        idx = 48 + j
+        ts = start + idx * M5
+        nxt = max(1.05, 1.60 - (j + 1) * (0.55 / 48.0))
+        fr_val = -0.0110568 if ts < narrow_since else -0.0000500
+        ih_val = 1 if ts < narrow_since else 4
+        bars.append(
+            _bar(
+                ts,
+                o=px,
+                c=nxt,
+                vol=500_000.0,
+                delta=-40_000.0,
+                oi=12_400_000.0 - (j + 1) * 30_000.0,
+                fr=fr_val,
+                ih=ih_val,
+            )
+        )
+        px = nxt
+
+    cycle = {
+        "id": 516,
+        "symbol": "INIT-USDT-SWAP",
+        "direction": "up",
+        "status": "complete",
+        "start_at": start,
+        "end_at": start + 84 * M5,
+        "rise_pct": 60.0,
+        "fall_pct": 34.4,
+        "hours_up": 4.0,
+        "hours_down": 4.0,
+    }
+    meta = {
+        "symbol": "INIT-USDT-SWAP",
+        "funding_cap": 0.00005,
+        "funding_floor": -0.00005,
+        "funding_interval_hours": 4,
+    }
+    res = cpr.generate_program_report(
+        cycle, bars, symbol_meta=meta, funding_settlements=settlements
+    )
+    md = res["report_md"]
+    expected_ev = "资金费上下限自 12-22 20:00 起被收窄至 ±0.0050%"
+    assert md.count(expected_ev) == 1
+    pre_legs = [lg for lg in res["legs"] if lg["t1"] < narrow_since]
+    post_legs = [lg for lg in res["legs"] if lg["t1"] >= narrow_since]
+    assert pre_legs and post_legs
+    pre_notes = " ".join(" ".join(lg["N"]) for lg in pre_legs)
+    post_notes = " ".join(" ".join(lg["N"]) for lg in post_legs)
+    assert "被交易所上下限压住" not in pre_notes
+    assert "被交易所上下限压住（-0.0050%）" in post_notes
+
+
+def test_flat_leg_labels_use_phase_hengpan():
+    """Fix round 2: |leg move| < th/2 of phase -> 涨段横盘 / 跌段横盘."""
+    th_r, th_f = 0.06, 0.05  # half thresholds: 3.0% rise, 2.5% fall
+    peak = 10
+
+    def lbl(pct: float, b_idx: int) -> str:
+        return cpr._name_leg(
+            {"pct": pct}, b_idx, peak_idx=peak, th_rise=th_r, th_fall=th_f
+        )
+
+    # RIVER / RESOLV flat legs in rise phase (|pct| < 3.0%)
+    assert lbl(1.3, 2) == "涨段横盘"
+    assert lbl(0.8, 5) == "涨段横盘"
+    assert lbl(-0.7, 4) == "涨段横盘"
+
+    # Flat legs in fall phase (|pct| < 2.5%)
+    assert lbl(-0.2, 14) == "跌段横盘"
+    assert lbl(1.0, 12) == "跌段横盘"
+
+    # At or above th/2 -> directional labels preserved
+    assert lbl(3.0, 2) == "上涨"
+    assert lbl(12.5, 2) == "主升"
+    assert lbl(-3.1, 4) == "回调"
+    assert lbl(5.0, peak) == "冲顶"
+    assert lbl(2.5, 12) == "反弹"
+    assert lbl(-2.5, 14) == "下跌"
+    assert lbl(-10.5, 14) == "主跌"
+
+    # End-to-end regime split producing a flat rise leg (+1.0%) -> labeled 涨段横盘
+    t0 = datetime(2026, 12, 18, 0, 0, tzinfo=UTC)
+    bars: list[dict] = []
+    px = 1.0
+    # 12h flat OI-drop drift (+1.0%) then 6h +60% blowoff (regime split at 144)
+    for i in range(216):
+        if i < 144:
+            nxt = 1.0 + (i + 1) * (0.01 / 144.0)
+            oi_v = 10_000_000.0 - (i + 1) * (1_500_000.0 / 144.0)  # -15% OI
+        else:
+            j = i - 144
+            nxt = 1.01 + (j + 1) * (0.59 / 72.0)  # -> 1.60
+            oi_v = 8_500_000.0 + (j + 1) * (3_000_000.0 / 72.0)  # +35% OI
+        bars.append(_bar(t0 + i * M5, o=px, c=nxt, vol=500_000.0, oi=oi_v))
+        px = nxt
+    # 6h fall: 1.60 -> 1.10
+    for j in range(72):
+        nxt = max(1.10, 1.60 - (j + 1) * (0.50 / 72.0))
+        bars.append(
+            _bar(t0 + (216 + j) * M5, o=px, c=nxt, vol=400_000.0, oi=10_000_000.0)
+        )
+        px = nxt
+
+    cycle = {
+        "id": 515,
+        "symbol": "RIVER-USDT-SWAP",
+        "direction": "up",
+        "status": "complete",
+        "start_at": t0,
+        "end_at": t0 + 276 * M5,
+        "rise_pct": 60.0,
+        "fall_pct": 31.2,
+        "hours_up": 18.0,
+        "hours_down": 6.0,
+    }
+    res = cpr.generate_program_report(cycle, bars)
+    assert any(lg["name"] == "涨段横盘" for lg in res["legs"])
+    assert "涨段横盘" in res["report_md"]
 
 
 def test_basis_wording_follows_bavg_sign_and_short_attack_missing_confirmation():
@@ -1595,6 +1839,34 @@ async def test_db_program_report_end_to_end_readonly_and_cli(tmp_path):
         assert ai_obj["symbol"] == sym
         assert len(ai_obj["legs"]) >= 2
         assert "report_md" not in ai_obj
+
+        # Also verify read-only public.bn_funding query for narrowed-cap symbols
+        await conn.execute(
+            """
+            UPDATE public.bn_symbols
+            SET funding_cap = 0.00005, funding_floor = -0.00005
+            WHERE symbol = $1
+            """,
+            sym,
+        )
+        await conn.executemany(
+            """
+            INSERT INTO public.bn_funding (
+                time, symbol, funding_rate, mark_price, rate_type, receipt_timestamp
+            ) VALUES ($1, $2, $3, 1.2, 'Regular', $1)
+            ON CONFLICT (time, symbol, rate_type) DO NOTHING
+            """,
+            [
+                (start + 2 * HOUR, sym, -0.015),
+                (start + 6 * HOUR, sym, -0.00005),
+            ],
+        )
+        narrow_res = await cpr.build_program_report_from_db(
+            conn, cycle_id, now=end + 2 * HOUR
+        )
+        expected_bj = cpr.fmt_bj(start + 6 * HOUR)
+        expected_ev = f"资金费上下限自 {expected_bj} 起被收窄至 ±0.0050%"
+        assert expected_ev in narrow_res["report_md"]
     finally:
         await conn.execute("SET search_path TO bn, public")
         if cycle_id is not None:
@@ -1606,6 +1878,10 @@ async def test_db_program_report_end_to_end_readonly_and_cli(tmp_path):
                 "DELETE FROM bn.library_cycles WHERE id = $1",
                 cycle_id,
             )
+        await conn.execute(
+            "DELETE FROM public.bn_funding WHERE symbol = $1",
+            sym,
+        )
         await conn.execute(
             "DELETE FROM bn.feature_hourly WHERE symbol = $1",
             sym,
