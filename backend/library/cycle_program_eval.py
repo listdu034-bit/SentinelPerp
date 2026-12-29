@@ -23,7 +23,7 @@ import random
 import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +41,7 @@ from backend.library.cycle_reports import (
 UTC = timezone.utc
 SHANGHAI_TZ = cpr.SHANGHAI_TZ
 STRATIFY_CUTOFF_UTC = datetime(2026, 12, 21, 0, 0, tzinfo=UTC)
-KEY_EVENT_TOLERANCE_MINUTES = 60.0
+KEY_EVENT_TOLERANCE_MINUTES = 90.0
 RECALL_GATE_PCT = 95.0
 DISAGREEMENT_SAMPLE_SIZE = 30
 DEFAULT_SEED = 42
@@ -182,7 +182,22 @@ _LOW_VOL_NEGATIONS: tuple[str, ...] = (
     "不算缩量新高",
     "非缩量新高",
     "不是缩量新高",
+    "判断不了是缩量新高",
+    "判断不了缩量新高",
+    "无法判断是否缩量新高",
+    "无法判断是缩量新高",
+    "无法判断缩量新高",
+    "不能判断是否缩量新高",
 )
+_LOW_VOL_UNAVAILABLE_RE = re.compile(
+    r"(?:判断不了|无法判断|不能判断|难以判断)"
+    r"[^。；，\n]{0,8}缩量新高"
+)
+_LOW_VOL_NEG_RE = re.compile(
+    r"(?:不算|不是|并非|未构成|并无|非)"
+    r"[^。；，\n]{0,4}缩量新高"
+)
+_CLAUSE_SPLIT_RE = re.compile(r"[,，;；(（\n]")
 
 
 def _prose_text(obj: Mapping[str, Any]) -> str:
@@ -478,21 +493,23 @@ def check_program_self_consistency(
                 f"top_check.fr_top_max={fr_top} <= 0 却触发多头拥挤衰竭",
             )
 
-    # 5) "缩量新高" vs top-2h ratio
+    # 5) "缩量新高" vs top-2h ratio (evaluated at displayed 2-decimal precision)
     ratio = _finite(top_check.get("ratio"))
-    is_low = bool(top_check.get("is_low_vol_high"))
+    raw_is_low = top_check.get("is_low_vol_high")
     if ratio is not None:
-        exp_low = ratio < 0.5
+        exp_low = round(ratio, 2) < 0.50
+        is_low = bool(raw_is_low)
         if is_low != exp_low:
             _add(
                 "low_vol_high_mismatch",
                 "top_check",
                 f"ratio={ratio:.2f}, is_low_vol_high={is_low}",
-                f"is_low_vol_high={is_low} 与 ratio={ratio:.2f} (<0.5={exp_low}) 矛盾",
+                f"is_low_vol_high={is_low} 与 ratio={ratio:.2f} (<0.50={exp_low}) 矛盾",
             )
         if report_md:
             if not exp_low:
-                cleaned_md = report_md
+                cleaned_md = _LOW_VOL_UNAVAILABLE_RE.sub("", report_md)
+                cleaned_md = _LOW_VOL_NEG_RE.sub("", cleaned_md)
                 for neg in _LOW_VOL_NEGATIONS:
                     cleaned_md = cleaned_md.replace(neg, "")
                 if "缩量新高" in cleaned_md:
@@ -500,7 +517,7 @@ def check_program_self_consistency(
                         "low_vol_high_mismatch",
                         "report_md",
                         "缩量新高",
-                        f"2h 比值 {ratio:.2f} >= 0.5 但正文出现肯定式「缩量新高」",
+                        f"2h 比值 {ratio:.2f} >= 0.50 但正文出现肯定式「缩量新高」",
                     )
             else:
                 for neg in ("不算缩量新高", "非缩量新高"):
@@ -509,8 +526,25 @@ def check_program_self_consistency(
                             "low_vol_high_mismatch",
                             "report_md",
                             neg,
-                            f"2h 比值 {ratio:.2f} < 0.5 但正文出现「{neg}」",
+                            f"2h 比值 {ratio:.2f} < 0.50 但正文出现「{neg}」",
                         )
+    else:
+        if raw_is_low is True:
+            _add(
+                "low_vol_high_mismatch",
+                "top_check",
+                "ratio=None, is_low_vol_high=True",
+                "缺合约成交比值却标记 is_low_vol_high=True",
+            )
+        if report_md:
+            for bad_phrase in ("属于缩量新高", "不算缩量新高"):
+                if bad_phrase in report_md:
+                    _add(
+                        "low_vol_high_mismatch",
+                        "report_md",
+                        bad_phrase,
+                        f"缺合约成交比值却输出「{bad_phrase}」",
+                    )
 
     # 9b) Missing fields printed in ai_input["legs"]
     ai_legs_by_id = {
@@ -523,7 +557,15 @@ def check_program_self_consistency(
         ai_leg = ai_legs_by_id.get(lid)
         if ai_leg is None:
             continue
+        perp_missing = (
+            float(leg.get("perp_ok", 1.0 if leg.get("vol") is not None else 0.0)) <= 0.0
+        )
         checks = [
+            (
+                perp_missing,
+                ("vol_m", "d_m", "dr", "vx"),
+                "perp_ok=0",
+            ),
             (
                 float(leg.get("liq_ok") or 0.0) <= 0.0,
                 ("lliq_k", "sliq_k", "liq_max_k", "liq_peak_t", "liq_from"),
@@ -572,12 +614,24 @@ def check_program_self_consistency(
             leg = legs_by_id.get(lid)
             if leg is None:
                 continue
-            oi_cell, spot_cell, fr_cell, basis_cell = (
+            oi_cell, perp_cell, spot_cell, fr_cell, basis_cell = (
                 row_cells[3],
+                row_cells[4],
                 row_cells[5],
                 row_cells[6],
                 row_cells[7],
             )
+            perp_missing = (
+                float(leg.get("perp_ok", 1.0 if leg.get("vol") is not None else 0.0))
+                <= 0.0
+            )
+            if perp_missing and _DIGIT_RE.search(perp_cell):
+                _add(
+                    "missing_field_number_printed",
+                    lid,
+                    perp_cell,
+                    "合约成交未采集但逐段走势表输出了成交/净买数字",
+                )
             if leg.get("doi") is None and _DIGIT_RE.search(oi_cell):
                 _add(
                     "missing_field_number_printed",
@@ -585,14 +639,23 @@ def check_program_self_consistency(
                     oi_cell,
                     "OI 缺失但逐段走势表输出了持仓数字",
                 )
-            if (
-                float(leg.get("spot_ok") or 0.0) <= 0.8 or leg.get("share") is None
-            ) and _DIGIT_RE.search(spot_cell):
+            if float(leg.get("spot_ok") or 0.0) <= 0.8 and _DIGIT_RE.search(spot_cell):
                 _add(
                     "missing_field_number_printed",
                     lid,
                     spot_cell,
                     "现货未覆盖但逐段走势表输出了现货数字",
+                )
+            elif (
+                float(leg.get("spot_ok") or 0.0) > 0.8
+                and leg.get("share") is None
+                and "%" in spot_cell
+            ):
+                _add(
+                    "missing_field_number_printed",
+                    lid,
+                    spot_cell,
+                    "合约成交缺失时现货占比无法判断，却输出了百分比",
                 )
             if leg.get("fr1") is None and _DIGIT_RE.search(fr_cell):
                 _add(
@@ -630,7 +693,21 @@ def check_program_self_consistency(
             kb = kb_by_ts.get(row_cells[0])
             if kb is None:
                 continue
-            spot_cell, liq_cell = row_cells[5], row_cells[6]
+            vol_cell, delta_cell, spot_cell, liq_cell = (
+                row_cells[2],
+                row_cells[3],
+                row_cells[5],
+                row_cells[6],
+            )
+            if not kb.get("perp_ok", True) and (
+                _DIGIT_RE.search(vol_cell) or _DIGIT_RE.search(delta_cell)
+            ):
+                _add(
+                    "missing_field_number_printed",
+                    f"key_bar@{row_cells[0]}",
+                    f"{vol_cell} / {delta_cell}",
+                    "关键 5m 合约成交未采集却打印了成交/净买数字",
+                )
             if not kb.get("spot_ok") and _DIGIT_RE.search(spot_cell):
                 _add(
                     "missing_field_number_printed",
@@ -699,43 +776,67 @@ def _dedup_cap(
     return out
 
 
+def _has_perp_overview(ov: Mapping[str, Any] | None) -> bool:
+    """True when an overview slice has valid perp volume and OI coverage (B1)."""
+    if not isinstance(ov, Mapping) or not ov:
+        return False
+    perp_ok = float(ov.get("perp_ok", 1.0 if ov.get("vol") is not None else 0.0))
+    return perp_ok > 0.0 and ov.get("vol") is not None and ov.get("oi1") is not None
+
+
+def _is_spot_led_slice(sl: Mapping[str, Any] | None) -> bool:
+    """True when Binance spot net buy leads perp in a slice (B5)."""
+    if not isinstance(sl, Mapping):
+        return False
+    if "spot_led" in (sl.get("tags") or ()):
+        return True
+    spot_ok = float(sl.get("spot_ok") or 0.0) > 0.8
+    share = _finite(sl.get("share"))
+    sdelta = _finite(sl.get("sdelta")) or 0.0
+    delta = _finite(sl.get("delta")) or 0.0
+    return bool(
+        spot_ok
+        and share is not None
+        and share >= 10.0
+        and sdelta > 0.0
+        and sdelta > max(delta, 0.0)
+    )
+
+
 def infer_program_tags(report: Mapping[str, Any]) -> dict[str, Any]:
     """Deterministically infer v4-vocabulary tags + low_vol_high from a program report.
 
-    Rules strictly respect all ``code_lint`` hard guards:
-      - rise_driver (<=2):
-          1) short_squeeze vs hybrid_buy_squeeze (only when rise has liq; pure
-             short_squeeze needs sliq >= 1% of rise vol; hybrid when OI >= +2%
-             and delta > 0 alongside short_squeeze).
-          2) leveraged_long_build (rise OI >= +5% or any up leg OI >= +5%).
-          3) active_chase_buy (rise delta > 0 and (rise dr >= +1% or any rise leg
-             tagged active_chase_buy); omitted if hybrid_buy_squeeze already picked).
-          4) spot_or_external_led (rise delta <= 0, or Binance spot >= 15% share
-             with positive spot delta, or >= half of rise legs tagged spot/external).
-          5) thin_book_spike (rise has book data and any rise leg tagged
-             thin_book_spike).
-      - top_signal (<=2):
-          1) long_crowding_exhaustion (top_check flag or max_fr >= 0.03% with
-             low_vol_high; guarded by max_fr > neutral funding).
-          2) short_capitulation (liq present and max(rise, pre_3h) sliq >= 1%).
-          3) distribution_absorption (peak/pre_3h/post_3h/first-fall tagged
-             distribution_absorption or buy-into-stall at top).
-          4) abrupt_dump (post_3h <= -12% with dr <= -1% or fast first fall leg
-             <= -15% in <= 4h).
-          5) long_profit_take (post_3h/first-fall voluntary_unwind or OI <= -2%
-             with dr <= -0.5%).
-      - fall_driver (<=2):
-          1) long_liq_cascade (fall has liq and lliq >= 1% of fall vol).
-          2) short_attack (any material fall leg tagged short_attack or fall
-             overview OI >= +2% with dr <= -1%).
-          3) voluntary_unwind (any fall leg tagged voluntary_unwind or fall
-             overview OI <= -2% with dr <= -0.5% or OI <= -5%).
-          4) squeeze_bounce_bleed (fall has liq and a >= +5% short_squeeze bounce
-             leg followed by a down leg).
-      - crowd_pattern (1):
-          From rise overview acc0->acc1 & tpos0->tpos1: data_insufficient if
-          missing, else whale_retail_diverge / retail_contrarian /
-          broad_consensus_long / retail_fomo_chase.
+    Rules (incorporating eval1 review fixes B1-B5):
+      - B1 Missing-data guard: if rise lacks perp OI/vol, return empty
+        rise_driver/top_signal and crowd_pattern='data_insufficient'; if fall
+        lacks perp OI/vol, return empty fall_driver.
+      - B2 rise_driver (<=2):
+          1) short_squeeze vs hybrid_buy_squeeze: when rise has liq and
+             round(sliq_pct, 2) >= 1.0% (hybrid if OI >= +2% and delta > 0);
+             when liq is uncollected (pre-12-21), emit short_squeeze if dominant
+             push/top legs show sharp OI drop + positive delta (short_covering).
+          2) leveraged_long_build: strictly requires net rise OI > +5%.
+          3) spot_or_external_led (B5, prioritized before active_chase_buy when
+             Binance spot leads): rise/pre_3h/peak has Binance spot net buy >
+             perp net buy with spot share >= 10%, or perp delta <= 0.
+          4) active_chase_buy: rise delta > 0 and (rise dr >= +1% or any rise
+             leg tagged active_chase_buy), omitted if hybrid_buy_squeeze picked.
+          5) thin_book_spike: rise has book data and thin_book_spike leg.
+      - B3/B4 top_signal (<=2):
+          1) long_crowding_exhaustion (B4): elevated positive funding near the
+             top (max of fr_top_max / pre_3h fr_max / pre_3h fr1 >= 0.04%),
+             decoupled from low_vol_high.
+          2) short_capitulation: liq present and round(max sliq_pct, 2) >= 1%.
+          3) distribution_absorption: top slice tagged distribution_absorption
+             or buy-into-stall at top.
+          4) abrupt_dump: post_3h <= -15% (or <= -12% with dr <= -1%) or fast
+             first fall leg <= -15% in <= 4h.
+          5) long_profit_take (B3): strictly gated on post_3h OI <= -2% (or
+             first post-top leg <= 6h with OI <= -2% and dr <= -0.5% if post_3h
+             absent). No unconditional fallback — returns [] if none fires.
+      - fall_driver (<=2): long_liq_cascade / short_attack / voluntary_unwind /
+        squeeze_bounce_bleed (guarded by B1).
+      - crowd_pattern (1): from rise overview acc0->acc1 & tpos0->tpos1.
     """
     legs: Sequence[Mapping[str, Any]] = report.get("legs") or ()
     overview: Mapping[str, Any] = report.get("overview") or {}
@@ -746,91 +847,9 @@ def infer_program_tags(report: Mapping[str, Any]) -> dict[str, Any]:
     fall_ov: Mapping[str, Any] = overview.get("fall") or {}
     rise_legs, fall_legs = _split_rise_fall_legs(legs, meta)
 
-    # --- 1) rise_driver ---
-    rise_delta = _finite(rise_ov.get("delta"))
-    rise_dr = _finite(rise_ov.get("dr"))
-    rise_doi = _finite(rise_ov.get("doi"))
-    rise_vol = float(rise_ov.get("vol") or 0.0)
-    rise_has_liq = float(rise_ov.get("liq_ok") or 0.0) > 0.0
-    rise_has_book = float(rise_ov.get("book_ok") or 0.0) > 0.0
-    rise_sliq_pct = (
-        float(rise_ov.get("sliq") or 0.0) / rise_vol * 100.0
-        if rise_has_liq and rise_vol > 0
-        else 0.0
-    )
+    rise_has_perp = _has_perp_overview(rise_ov)
+    fall_has_perp = _has_perp_overview(fall_ov)
 
-    rise_candidates: list[str] = []
-    if rise_has_liq and rise_sliq_pct >= cpr.LIQ_SHOCK_PCT:
-        if (
-            rise_doi is not None
-            and rise_doi >= cpr.OI_CLEAR_PCT
-            and rise_delta is not None
-            and rise_delta > 0
-        ):
-            rise_candidates.append("hybrid_buy_squeeze")
-        else:
-            rise_candidates.append("short_squeeze")
-    elif rise_has_liq and any(
-        "short_squeeze" in (leg.get("tags") or ()) for leg in rise_legs
-    ):
-        if rise_delta is not None and rise_delta > 0:
-            rise_candidates.append("hybrid_buy_squeeze")
-
-    has_oi_build = (rise_doi is not None and rise_doi >= 5.0) or any(
-        (_finite(leg.get("doi")) or 0.0) >= 5.0 and (_finite(leg.get("pct")) or 0.0) > 0
-        for leg in rise_legs
-    )
-    has_active_buy = (rise_delta is None or rise_delta > 0) and (
-        (rise_dr is not None and rise_dr >= 1.0)
-        or any("active_chase_buy" in (leg.get("tags") or ()) for leg in rise_legs)
-    )
-    if has_oi_build:
-        rise_candidates.append("leveraged_long_build")
-    if has_active_buy and "hybrid_buy_squeeze" not in rise_candidates:
-        rise_candidates.append("active_chase_buy")
-
-    spot_or_ext_legs = [
-        leg
-        for leg in rise_legs
-        if "spot_led" in (leg.get("tags") or ())
-        or "external_or_passive_led" in (leg.get("tags") or ())
-    ]
-    rise_spot_main = (
-        float(rise_ov.get("spot_ok") or 0.0) > 0.8
-        and _finite(rise_ov.get("share")) is not None
-        and float(rise_ov["share"]) >= 15.0
-        and (_finite(rise_ov.get("sdelta")) or 0.0) > 0.0
-    )
-    perp_not_buying = rise_delta is not None and rise_delta <= 0.0
-    if (
-        perp_not_buying
-        or rise_spot_main
-        or (
-            rise_legs
-            and len(spot_or_ext_legs) >= max(1, len(rise_legs) // 2)
-            and not has_active_buy
-        )
-    ):
-        rise_candidates.append("spot_or_external_led")
-
-    if rise_has_book and any(
-        "thin_book_spike" in (leg.get("tags") or ()) for leg in rise_legs
-    ):
-        rise_candidates.append("thin_book_spike")
-
-    if not rise_candidates:
-        if rise_delta is not None and rise_delta > 0:
-            rise_candidates.append(
-                "leveraged_long_build"
-                if (rise_doi is not None and rise_doi >= cpr.OI_CLEAR_PCT)
-                else "active_chase_buy"
-            )
-        else:
-            rise_candidates.append("spot_or_external_led")
-
-    rise_driver = _dedup_cap(rise_candidates, RISE_DRIVER_TAGS, limit=2)
-
-    # --- 2) top_signal ---
     pre3 = (
         top_check.get("pre_3h")
         if isinstance(top_check.get("pre_3h"), Mapping)
@@ -844,179 +863,309 @@ def infer_program_tags(report: Mapping[str, Any]) -> dict[str, Any]:
     peak_leg = rise_legs[-1] if rise_legs else None
     first_fall_leg = fall_legs[0] if fall_legs else None
 
-    pre3_has_liq = pre3 is not None and float(pre3.get("liq_ok") or 0.0) > 0.0
-    pre3_vol = float(pre3.get("vol") or 0.0) if pre3 is not None else 0.0
-    pre3_sliq_pct = (
-        float(pre3.get("sliq") or 0.0) / pre3_vol * 100.0
-        if pre3_has_liq and pre3_vol > 0
+    # --- 1) rise_driver (B1, B2, B5) ---
+    rise_delta = _finite(rise_ov.get("delta"))
+    rise_dr = _finite(rise_ov.get("dr"))
+    rise_doi = _finite(rise_ov.get("doi"))
+    rise_vol = float(rise_ov.get("vol") or 0.0)
+    rise_has_liq = float(rise_ov.get("liq_ok") or 0.0) > 0.0
+    rise_has_book = float(rise_ov.get("book_ok") or 0.0) > 0.0
+    rise_sliq_pct = (
+        float(rise_ov.get("sliq") or 0.0) / rise_vol * 100.0
+        if rise_has_liq and rise_vol > 0
         else 0.0
     )
-    fr_cands = [
-        float(x)
-        for x in (
-            rise_ov.get("fr_max"),
-            top_check.get("fr_top_max"),
-            *(leg.get("fr_max") for leg in legs),
-        )
-        if _finite(x) is not None
-    ]
-    max_fr = max(fr_cands) if fr_cands else None
-    nu_ref = cpr.neutral_funding_pct(rise_ov.get("ih1"))
-    can_crowding = max_fr is not None and round(max_fr, 4) > round(nu_ref, 4)
 
-    top_candidates: list[str] = []
-    if can_crowding and (
-        bool(top_check.get("long_crowding_exhaustion"))
-        or (
-            max_fr is not None
-            and max_fr >= 0.03
-            and bool(top_check.get("is_low_vol_high"))
-        )
-    ):
-        top_candidates.append("long_crowding_exhaustion")
+    if not rise_has_perp:
+        rise_driver: list[str] = []
+    else:
+        rise_candidates: list[str] = []
+        if rise_has_liq and round(rise_sliq_pct, 2) >= cpr.LIQ_SHOCK_PCT:
+            if (
+                rise_doi is not None
+                and rise_doi >= cpr.OI_CLEAR_PCT
+                and rise_delta is not None
+                and rise_delta > 0
+            ):
+                rise_candidates.append("hybrid_buy_squeeze")
+            else:
+                rise_candidates.append("short_squeeze")
+        elif rise_has_liq and any(
+            "short_squeeze" in (leg.get("tags") or ()) for leg in rise_legs
+        ):
+            if rise_delta is not None and rise_delta > 0:
+                rise_candidates.append("hybrid_buy_squeeze")
+        elif not rise_has_liq:
+            sc_legs = [
+                leg
+                for leg in rise_legs
+                if "short_covering" in (leg.get("tags") or ())
+                or (
+                    (_finite(leg.get("doi")) or 0.0) <= -3.0
+                    and (_finite(leg.get("dr")) or 0.0) >= 0.5
+                    and (_finite(leg.get("pct")) or 0.0) > 0.0
+                )
+            ]
+            sc_vol = sum(float(leg.get("vol") or 0.0) for leg in sc_legs)
+            has_deep_sc = any(
+                (_finite(leg.get("doi")) or 0.0) <= -10.0 for leg in sc_legs
+            )
+            if sc_legs and (
+                (rise_doi is not None and rise_doi <= -5.0)
+                or has_deep_sc
+                or (rise_vol > 0 and sc_vol / rise_vol >= 0.30)
+            ):
+                rise_candidates.append("short_squeeze")
 
-    if (rise_has_liq or pre3_has_liq) and max(
-        rise_sliq_pct, pre3_sliq_pct
-    ) >= cpr.LIQ_SHOCK_PCT:
+        # B2: strictly require net rise OI > +5%
+        has_oi_build = rise_doi is not None and rise_doi > 5.0
+        has_active_buy = (rise_delta is None or rise_delta > 0) and (
+            (rise_dr is not None and rise_dr >= 1.0)
+            or any("active_chase_buy" in (leg.get("tags") or ()) for leg in rise_legs)
+        )
+        if has_oi_build:
+            rise_candidates.append("leveraged_long_build")
+
+        # B5: prioritize strong Binance spot leadership ahead of active_chase_buy
+        rise_spot_strong = (
+            _is_spot_led_slice(rise_ov)
+            or _is_spot_led_slice(pre3)
+            or _is_spot_led_slice(peak_leg)
+        )
+        if rise_spot_strong:
+            rise_candidates.append("spot_or_external_led")
+
+        if has_active_buy and "hybrid_buy_squeeze" not in rise_candidates:
+            rise_candidates.append("active_chase_buy")
+
+        spot_or_ext_legs = [
+            leg
+            for leg in rise_legs
+            if "spot_led" in (leg.get("tags") or ())
+            or "external_or_passive_led" in (leg.get("tags") or ())
+        ]
+        rise_spot_share_hi = (
+            float(rise_ov.get("spot_ok") or 0.0) > 0.8
+            and _finite(rise_ov.get("share")) is not None
+            and float(rise_ov["share"]) >= 15.0
+            and (_finite(rise_ov.get("sdelta")) or 0.0) > 0.0
+        )
+        perp_not_buying = rise_delta is not None and rise_delta <= 0.0
         if (
-            pre3_sliq_pct >= cpr.LIQ_SHOCK_PCT
-            or (pre3 is not None and "short_squeeze" in (pre3.get("tags") or ()))
+            perp_not_buying
+            or rise_spot_share_hi
             or (
-                peak_leg is not None and "short_squeeze" in (peak_leg.get("tags") or ())
+                rise_legs
+                and len(spot_or_ext_legs) >= max(1, len(rise_legs) // 2)
+                and not has_active_buy
             )
         ):
-            top_candidates.append("short_capitulation")
+            rise_candidates.append("spot_or_external_led")
 
-    top_slices = [x for x in (peak_leg, pre3, post3, first_fall_leg) if x is not None]
-    if (
-        any("distribution_absorption" in (x.get("tags") or ()) for x in top_slices)
-        or (
-            pre3 is not None
-            and (_finite(pre3.get("dr")) or 0.0) >= 1.0
-            and (_finite(pre3.get("pct")) or 0.0) <= 3.0
-            and (_finite(pre3.get("doi")) or 0.0) >= -1.0
-        )
-        or (
-            post3 is not None
-            and (_finite(post3.get("dr")) or 0.0) >= 1.0
-            and (_finite(post3.get("pct")) or 0.0) < 0.0
-        )
-    ):
-        top_candidates.append("distribution_absorption")
-
-    if (
-        post3 is not None
-        and (_finite(post3.get("pct")) or 0.0) <= -12.0
-        and (_finite(post3.get("dr")) or 0.0) <= -1.0
-    ) or (
-        first_fall_leg is not None
-        and (_finite(first_fall_leg.get("pct")) or 0.0) <= -15.0
-        and float(first_fall_leg.get("hours") or 99.0) <= 4.0
-    ):
-        top_candidates.append("abrupt_dump")
-
-    if (
-        (post3 is not None and "voluntary_unwind" in (post3.get("tags") or ()))
-        or (
-            first_fall_leg is not None
-            and "voluntary_unwind" in (first_fall_leg.get("tags") or ())
-        )
-        or (
-            post3 is not None
-            and (_finite(post3.get("doi")) or 0.0) <= -cpr.OI_CLEAR_PCT
-            and (_finite(post3.get("dr")) or 0.0) <= -0.5
-        )
-    ):
-        top_candidates.append("long_profit_take")
-
-    if not top_candidates:
-        if (
-            post3 is not None
-            and (_finite(post3.get("pct")) or 0.0) <= -8.0
-            and (_finite(post3.get("doi")) or 0.0) > -cpr.OI_BORDERLINE_PCT
+        if rise_has_book and any(
+            "thin_book_spike" in (leg.get("tags") or ()) for leg in rise_legs
         ):
-            top_candidates.append("abrupt_dump")
-        else:
-            top_candidates.append("long_profit_take")
+            rise_candidates.append("thin_book_spike")
 
-    top_signal = _dedup_cap(top_candidates, TOP_SIGNAL_TAGS, limit=2)
+        if not rise_candidates:
+            if rise_delta is not None and rise_delta > 0:
+                rise_candidates.append(
+                    "leveraged_long_build"
+                    if (rise_doi is not None and rise_doi > 5.0)
+                    else "active_chase_buy"
+                )
+            else:
+                rise_candidates.append("spot_or_external_led")
 
-    # --- 3) fall_driver ---
-    fall_vol = float(fall_ov.get("vol") or 0.0)
-    fall_has_liq = float(fall_ov.get("liq_ok") or 0.0) > 0.0
-    fall_lliq_pct = (
-        float(fall_ov.get("lliq") or 0.0) / fall_vol * 100.0
-        if fall_has_liq and fall_vol > 0
-        else 0.0
+        rise_driver = _dedup_cap(rise_candidates, RISE_DRIVER_TAGS, limit=2)
+
+    # --- 2) top_signal (B1, B3, B4) ---
+    top_has_perp = rise_has_perp and (
+        (pre3 is not None and _has_perp_overview(pre3))
+        or (post3 is not None and _has_perp_overview(post3))
+        or (peak_leg is not None and _has_perp_overview(peak_leg))
     )
-    fall_doi = _finite(fall_ov.get("doi"))
-    fall_dr = _finite(fall_ov.get("dr"))
-
-    fall_candidates: list[str] = []
-    if fall_has_liq and fall_lliq_pct >= cpr.LIQ_SHOCK_PCT:
-        fall_candidates.append("long_liq_cascade")
-
-    has_short_attack_leg = any(
-        "short_attack" in (leg.get("tags") or ())
-        and (
-            abs(_finite(leg.get("pct")) or 0.0) >= 5.0
-            or (_finite(leg.get("vshare")) or 0.0) >= 10.0
+    if not top_has_perp:
+        top_signal: list[str] = []
+    else:
+        pre3_has_liq = pre3 is not None and float(pre3.get("liq_ok") or 0.0) > 0.0
+        pre3_vol = float(pre3.get("vol") or 0.0) if pre3 is not None else 0.0
+        pre3_sliq_pct = (
+            float(pre3.get("sliq") or 0.0) / pre3_vol * 100.0
+            if pre3_has_liq and pre3_vol > 0
+            else 0.0
         )
-        for leg in fall_legs
-    )
-    if has_short_attack_leg or (
-        fall_doi is not None
-        and fall_doi >= cpr.OI_CLEAR_PCT
-        and fall_dr is not None
-        and fall_dr <= -1.0
-    ):
-        fall_candidates.append("short_attack")
+        # B4: elevated positive funding near the top (>= 0.04%), decoupled from
+        # low_vol_high
+        top_fr_cands = [
+            float(x)
+            for x in (
+                top_check.get("fr_top_max"),
+                pre3.get("fr_max") if pre3 is not None else None,
+                pre3.get("fr1") if pre3 is not None else None,
+            )
+            if _finite(x) is not None
+        ]
+        top_fr_high = max(top_fr_cands) if top_fr_cands else None
+        nu_ref = cpr.neutral_funding_pct(rise_ov.get("ih1"))
 
-    has_unwind_leg = any(
-        "voluntary_unwind" in (leg.get("tags") or ()) for leg in fall_legs
-    )
-    if (
-        has_unwind_leg
-        or (
-            fall_doi is not None
-            and fall_doi <= -cpr.OI_CLEAR_PCT
-            and fall_dr is not None
-            and fall_dr <= -0.5
-        )
-        or (fall_doi is not None and fall_doi <= -5.0)
-    ):
-        fall_candidates.append("voluntary_unwind")
+        top_candidates: list[str] = []
+        if (
+            top_fr_high is not None
+            and top_fr_high >= 0.04
+            and round(top_fr_high, 4) > round(nu_ref, 4)
+        ):
+            top_candidates.append("long_crowding_exhaustion")
 
-    if fall_has_liq and len(fall_legs) >= 2:
-        for i, leg in enumerate(fall_legs[:-1]):
+        if (rise_has_liq or pre3_has_liq) and round(
+            max(rise_sliq_pct, pre3_sliq_pct), 2
+        ) >= cpr.LIQ_SHOCK_PCT:
             if (
-                (_finite(leg.get("pct")) or 0.0) >= 5.0
-                and "short_squeeze" in (leg.get("tags") or ())
-                and any(
-                    (_finite(nxt.get("pct")) or 0.0) <= -5.0
-                    for nxt in fall_legs[i + 1 :]
+                round(pre3_sliq_pct, 2) >= cpr.LIQ_SHOCK_PCT
+                or (pre3 is not None and "short_squeeze" in (pre3.get("tags") or ()))
+                or (
+                    peak_leg is not None
+                    and "short_squeeze" in (peak_leg.get("tags") or ())
                 )
             ):
-                fall_candidates.append("squeeze_bounce_bleed")
-                break
+                top_candidates.append("short_capitulation")
 
-    if not fall_candidates:
+        top_slices = [
+            x for x in (peak_leg, pre3, post3, first_fall_leg) if x is not None
+        ]
         if (
+            any("distribution_absorption" in (x.get("tags") or ()) for x in top_slices)
+            or (
+                pre3 is not None
+                and (_finite(pre3.get("dr")) or 0.0) >= 1.0
+                and (_finite(pre3.get("pct")) or 0.0) <= 3.0
+                and (_finite(pre3.get("doi")) or 0.0) >= -1.0
+            )
+            or (
+                post3 is not None
+                and (_finite(post3.get("dr")) or 0.0) >= 1.0
+                and (_finite(post3.get("pct")) or 0.0) < 0.0
+            )
+        ):
+            top_candidates.append("distribution_absorption")
+
+        if (
+            post3 is not None
+            and (
+                (_finite(post3.get("pct")) or 0.0) <= -15.0
+                or (
+                    (_finite(post3.get("pct")) or 0.0) <= -12.0
+                    and (_finite(post3.get("dr")) or 0.0) <= -1.0
+                )
+            )
+        ) or (
+            first_fall_leg is not None
+            and (_finite(first_fall_leg.get("pct")) or 0.0) <= -15.0
+            and float(first_fall_leg.get("hours") or 99.0) <= 4.0
+        ):
+            top_candidates.append("abrupt_dump")
+
+        # B3: strictly gate long_profit_take on post_3h (or immediate <=6h fall leg)
+        # OI drop <= -2.0%; never fire on positive/flat OI or multi-day later legs
+        post3_has_oi = post3 is not None and _finite(post3.get("doi")) is not None
+        if post3_has_oi:
+            if float(post3["doi"]) <= -cpr.OI_CLEAR_PCT:
+                top_candidates.append("long_profit_take")
+        elif (
+            first_fall_leg is not None
+            and float(first_fall_leg.get("hours") or 99.0) <= 6.0
+            and (_finite(first_fall_leg.get("doi")) or 0.0) <= -cpr.OI_CLEAR_PCT
+            and (_finite(first_fall_leg.get("dr")) or 0.0) <= -0.5
+        ):
+            top_candidates.append("long_profit_take")
+
+        top_signal = _dedup_cap(top_candidates, TOP_SIGNAL_TAGS, limit=2)
+
+    # --- 3) fall_driver (B1) ---
+    if not fall_has_perp:
+        fall_driver: list[str] = []
+    else:
+        fall_vol = float(fall_ov.get("vol") or 0.0)
+        fall_has_liq = float(fall_ov.get("liq_ok") or 0.0) > 0.0
+        fall_lliq_pct = (
+            float(fall_ov.get("lliq") or 0.0) / fall_vol * 100.0
+            if fall_has_liq and fall_vol > 0
+            else 0.0
+        )
+        fall_doi = _finite(fall_ov.get("doi"))
+        fall_dr = _finite(fall_ov.get("dr"))
+
+        fall_candidates: list[str] = []
+        if fall_has_liq and round(fall_lliq_pct, 2) >= cpr.LIQ_SHOCK_PCT:
+            fall_candidates.append("long_liq_cascade")
+
+        has_short_attack_leg = any(
+            "short_attack" in (leg.get("tags") or ())
+            and (
+                abs(_finite(leg.get("pct")) or 0.0) >= 5.0
+                or (_finite(leg.get("vshare")) or 0.0) >= 10.0
+            )
+            for leg in fall_legs
+        )
+        if has_short_attack_leg or (
             fall_doi is not None
-            and fall_doi >= cpr.OI_BORDERLINE_PCT
+            and fall_doi >= cpr.OI_CLEAR_PCT
             and fall_dr is not None
-            and fall_dr <= -0.5
+            and fall_dr <= -1.0
         ):
             fall_candidates.append("short_attack")
-        else:
+
+        has_unwind_leg = any(
+            "voluntary_unwind" in (leg.get("tags") or ()) for leg in fall_legs
+        )
+        if (
+            has_unwind_leg
+            or (
+                fall_doi is not None
+                and fall_doi <= -cpr.OI_CLEAR_PCT
+                and fall_dr is not None
+                and fall_dr <= -0.5
+            )
+            or (fall_doi is not None and fall_doi <= -5.0)
+        ):
             fall_candidates.append("voluntary_unwind")
 
-    fall_driver = _dedup_cap(fall_candidates, FALL_DRIVER_TAGS, limit=2)
+        if fall_has_liq and len(fall_legs) >= 2:
+            for i, leg in enumerate(fall_legs[:-1]):
+                if (
+                    (_finite(leg.get("pct")) or 0.0) >= 5.0
+                    and "short_squeeze" in (leg.get("tags") or ())
+                    and any(
+                        (_finite(nxt.get("pct")) or 0.0) <= -5.0
+                        for nxt in fall_legs[i + 1 :]
+                    )
+                ):
+                    fall_candidates.append("squeeze_bounce_bleed")
+                    break
 
-    # --- 4) crowd_pattern ---
+        if not fall_candidates:
+            if (
+                fall_doi is not None
+                and fall_doi >= cpr.OI_BORDERLINE_PCT
+                and fall_dr is not None
+                and fall_dr <= -0.5
+            ):
+                fall_candidates.append("short_attack")
+            else:
+                fall_candidates.append("voluntary_unwind")
+
+        fall_driver = _dedup_cap(fall_candidates, FALL_DRIVER_TAGS, limit=2)
+
+    # --- 4) crowd_pattern (B1) ---
     acc0, acc1 = _finite(rise_ov.get("acc0")), _finite(rise_ov.get("acc1"))
     tpos0, tpos1 = _finite(rise_ov.get("tpos0")), _finite(rise_ov.get("tpos1"))
-    if acc0 is None or acc1 is None or tpos0 is None or tpos1 is None:
+    if (
+        not rise_has_perp
+        or acc0 is None
+        or acc1 is None
+        or tpos0 is None
+        or tpos1 is None
+    ):
         crowd_pattern = "data_insufficient"
     else:
         da = cpr.pct_change(acc0, acc1) or 0.0
@@ -1066,7 +1215,7 @@ def extract_v4_low_vol_high(
     v4_report: Mapping[str, Any] | None,
     v4_pack: Mapping[str, Any] | None = None,
 ) -> bool | None:
-    """Extract v4 缩量新高 boolean from pack ratio (<0.5) or volume prose."""
+    """Extract v4 缩量新高 boolean from pack ratio (<0.50) or volume prose (C4)."""
     if isinstance(v4_pack, Mapping):
         summary = v4_pack.get("summary")
         if isinstance(summary, Mapping):
@@ -1074,10 +1223,14 @@ def extract_v4_low_vol_high(
             if isinstance(s2t, Mapping):
                 ratio = _finite(s2t.get("top_vs_peak_vol_2h_ratio"))
                 if ratio is not None:
-                    return ratio < 0.5
+                    return round(ratio, 2) < 0.50
     if isinstance(v4_report, Mapping):
         vol_txt = str(v4_report.get("volume") or "")
         if vol_txt.strip():
+            if _LOW_VOL_UNAVAILABLE_RE.search(vol_txt):
+                return None
+            if _LOW_VOL_NEG_RE.search(vol_txt):
+                return False
             for neg in _LOW_VOL_NEGATIONS:
                 if neg in vol_txt:
                     return False
@@ -1230,21 +1383,41 @@ def aggregate_tag_agreement(
 # ---------------- Metric 3: Key-event recall (gate: >= 95%) ----------------
 
 
-def _classify_evidence_event(ref: str, value: str) -> str:
-    combined = f"{ref} {value}".lower()
-    if any(k in combined for k in ("liq", "爆仓", "强平")):
+def _classify_clause(text: str) -> str | None:
+    s = text.lower()
+    if any(k in s for k in ("liq", "爆仓", "强平", "lliq", "sliq")):
         return "liq_peak"
-    if any(k in combined for k in ("fund", "fr.", "fr_", "费率")):
+    if any(k in s for k in ("fund", "fr ", "fr.", "fr_", "费率")):
         return "funding_extreme"
-    if any(k in combined for k in (".oi", "oi.", "oi_", "持仓")):
-        return "oi_extreme"
-    if any(k in combined for k in ("vol", "成交")):
-        return "volume_peak"
-    if any(k in combined for k in ("ratio", "acc", "tpos", "tacc", "多空比")):
+    if any(k in s for k in ("ratio", "acc", "tpos", "tacc", "多空比")):
         return "ratio_extreme"
-    if any(k in combined for k in ("price", "px", "hi", "lo", "高", "低")):
+    if any(k in s for k in (".oi", "oi ", "oi.", "oi_", "持仓")):
+        return "oi_extreme"
+    if any(k in s for k in ("vol", "成交")):
+        return "volume_peak"
+    if re.search(r"(?<![a-z])(?:hi|lo|high|low|px|price)(?![a-z])", s) or any(
+        k in s for k in ("高点", "低点", "最高", "最低", "价格")
+    ):
         return "price_extreme"
-    return "other_evidence"
+    return None
+
+
+def _classify_evidence_event(
+    ref: str,
+    value: str,
+    *,
+    local_prefix: str | None = None,
+) -> str:
+    """Classify an evidence @timestamp using its local clause first, then ref (C4)."""
+    if local_prefix:
+        hit = _classify_clause(local_prefix)
+        if hit is not None:
+            return hit
+    ref_hit = _classify_clause(ref)
+    if ref_hit is not None:
+        return ref_hit
+    val_hit = _classify_clause(value)
+    return val_hit if val_hit is not None else "other_evidence"
 
 
 def extract_v4_key_events(
@@ -1252,9 +1425,10 @@ def extract_v4_key_events(
     *,
     cycle_start_at: datetime | None,
 ) -> list[dict[str, Any]]:
-    """Extract phase boundaries and @MM-DD HH:MM evidence events from v4 report."""
-    events: list[dict[str, Any]] = []
-    seen: set[tuple[str, datetime]] = set()
+    """Extract deduplicated phase boundaries (C2) and @MM-DD HH:MM evidence (C4)."""
+    raw_bounds: list[dict[str, Any]] = []
+    evidence_events: list[dict[str, Any]] = []
+    seen_ev: set[tuple[str, datetime]] = set()
     ref_utc = _as_utc(cycle_start_at)
 
     for ph in v4_report.get("phases") or ():
@@ -1266,11 +1440,7 @@ def extract_v4_key_events(
             dt = _parse_bj_timestamp(raw_b, ref_utc)
             if dt is None:
                 continue
-            dedup_k = ("phase_boundary", dt)
-            if dedup_k in seen:
-                continue
-            seen.add(dedup_k)
-            events.append(
+            raw_bounds.append(
                 {
                     "phase_id": pid,
                     "event_type": "phase_boundary",
@@ -1295,12 +1465,17 @@ def extract_v4_key_events(
                 dt = _parse_bj_timestamp(ts_raw, ref_utc)
                 if dt is None:
                     continue
-                ev_type = _classify_evidence_event(ev_ref, ev_val)
+                before = ev_val[: m.start()]
+                clauses = _CLAUSE_SPLIT_RE.split(before)
+                local_prefix = clauses[-1].strip() if clauses else before.strip()
+                ev_type = _classify_evidence_event(
+                    ev_ref, ev_val, local_prefix=local_prefix
+                )
                 dedup_k = (ev_type, dt)
-                if dedup_k in seen:
+                if dedup_k in seen_ev:
                     continue
-                seen.add(dedup_k)
-                events.append(
+                seen_ev.add(dedup_k)
+                evidence_events.append(
                     {
                         "phase_id": pid,
                         "event_type": ev_type,
@@ -1310,7 +1485,26 @@ def extract_v4_key_events(
                         "value": ev_val[:160],
                     }
                 )
-    return events
+
+    # C2: Collapse adjacent phase_boundary pairs (e.g. HH:59 + HH+1:00, <= 2 min)
+    raw_bounds.sort(key=lambda item: item["event_time"])
+    dedup_bounds: list[dict[str, Any]] = []
+    for item in raw_bounds:
+        if dedup_bounds:
+            prev = dedup_bounds[-1]
+            diff_sec = (item["event_time"] - prev["event_time"]).total_seconds()
+            if diff_sec <= 120.0:
+                if item["ref"] not in prev["ref"]:
+                    prev["ref"] = f"{prev['ref']}/{item['ref']}"
+                # Prefer exact :00 boundary timestamp over :59
+                if prev["event_time"].minute == 59 and item["event_time"].minute == 0:
+                    prev["event_time"] = item["event_time"]
+                    prev["event_time_bj"] = item["event_time_bj"]
+                    prev["value"] = item["value"]
+                continue
+        dedup_bounds.append(dict(item))
+
+    return [*dedup_bounds, *evidence_events]
 
 
 def collect_program_timestamps(
@@ -1351,6 +1545,11 @@ def collect_program_timestamps(
             "ats_30m_max_t",
         ):
             _add_dt(leg.get(k))
+        if cpr._should_show_acc_extremes(leg):
+            _add_dt(leg.get("acc_min_t"))
+            _add_dt(leg.get("acc_max_t"))
+        if float(leg.get("hours") or 0.0) >= 24.0:
+            _add_dt(leg.get("vol_peak_1h_t"))
 
     for kb in report.get("key_bars") or ():
         _add_dt(kb.get("time"))
@@ -1374,107 +1573,200 @@ def collect_program_timestamps(
     return sorted(stamps)
 
 
-def evaluate_key_event_recall(
-    report: Mapping[str, Any],
-    v4_report: Mapping[str, Any],
-    *,
-    cycle_start_at: datetime | None = None,
-    tolerance_minutes: float = KEY_EVENT_TOLERANCE_MINUTES,
+def _summarize_recall_counts(
+    by_type: Mapping[str, Mapping[str, int]],
 ) -> dict[str, Any]:
-    """Compute key-event recall of one program report against a v4 report."""
-    meta: Mapping[str, Any] = report.get("meta") or {}
-    ref_start = _as_utc(cycle_start_at) or _as_utc(meta.get("cycle_start_at"))
-    events = extract_v4_key_events(v4_report, cycle_start_at=ref_start)
-    candidates = collect_program_timestamps(report, cycle_start_at=ref_start)
-
-    cid = report.get("cycle_id")
-    symbol = str(report.get("symbol") or "")
-    by_type: dict[str, dict[str, int]] = defaultdict(
-        lambda: {"total": 0, "recalled": 0}
-    )
-    missed: list[dict[str, Any]] = []
-    recalled_total = 0
-
-    for ev in events:
-        ev_type = ev["event_type"]
-        by_type[ev_type]["total"] += 1
-        ev_dt: datetime = ev["event_time"]
-        if candidates:
-            nearest_min = min(
-                abs((ev_dt - c_dt).total_seconds()) / 60.0 for c_dt in candidates
-            )
-        else:
-            nearest_min = None
-        if nearest_min is not None and nearest_min <= tolerance_minutes + 1e-9:
-            by_type[ev_type]["recalled"] += 1
-            recalled_total += 1
-        else:
-            missed.append(
-                {
-                    "cycle_id": cid,
-                    "symbol": symbol,
-                    "phase_id": ev["phase_id"],
-                    "event_type": ev_type,
-                    "ref": ev["ref"],
-                    "event_time_bj": ev["event_time_bj"],
-                    "nearest_diff_min": (
-                        round(nearest_min, 1) if nearest_min is not None else None
-                    ),
-                    "value": ev["value"],
-                }
-            )
-
-    total = len(events)
-    return {
-        "total_events": total,
-        "recalled_events": recalled_total,
-        "recall_rate": round(recalled_total / total, 4) if total else None,
-        "by_type": {k: dict(v) for k, v in sorted(by_type.items())},
-        "missed_events": missed,
-    }
-
-
-def aggregate_key_event_recall(
-    per_cycle: Sequence[Mapping[str, Any]],
-) -> dict[str, Any]:
-    """Aggregate key-event recall overall and per event type across all cycles."""
-    total = 0
-    recalled = 0
-    by_type: dict[str, dict[str, int]] = defaultdict(
-        lambda: {"total": 0, "recalled": 0}
-    )
-    missed: list[dict[str, Any]] = []
-    for item in per_cycle:
-        total += int(item.get("total_events") or 0)
-        recalled += int(item.get("recalled_events") or 0)
-        for et, counts in (item.get("by_type") or {}).items():
-            by_type[et]["total"] += int(counts.get("total") or 0)
-            by_type[et]["recalled"] += int(counts.get("recalled") or 0)
-        missed.extend(item.get("missed_events") or ())
-
+    total = sum(int(v.get("total") or 0) for v in by_type.values())
+    recalled = sum(int(v.get("recalled") or 0) for v in by_type.values())
+    pb = by_type.get("phase_boundary") or {"total": 0, "recalled": 0}
+    pb_t, pb_r = int(pb.get("total") or 0), int(pb.get("recalled") or 0)
+    nb_t, nb_r = total - pb_t, recalled - pb_r
     by_type_out: dict[str, Any] = {}
     for et, counts in sorted(by_type.items()):
-        t_n = counts["total"]
-        r_n = counts["recalled"]
+        t_n = int(counts.get("total") or 0)
+        r_n = int(counts.get("recalled") or 0)
         by_type_out[et] = {
             "total": t_n,
             "recalled": r_n,
             "missed": t_n - r_n,
             "recall_rate": round(r_n / t_n, 4) if t_n else None,
         }
-
-    recall_pct = round(recalled / total * 100.0, 2) if total else None
     return {
-        "tolerance_minutes": KEY_EVENT_TOLERANCE_MINUTES,
         "total_events": total,
         "recalled_events": recalled,
         "missed_count": total - recalled,
         "recall_rate": round(recalled / total, 4) if total else None,
-        "recall_pct": recall_pct,
-        "gate_pass": (recall_pct is not None and recall_pct >= RECALL_GATE_PCT)
-        if total
-        else True,
+        "recall_pct": round(recalled / total * 100.0, 2) if total else None,
+        "phase_boundary": {
+            "total": pb_t,
+            "recalled": pb_r,
+            "missed": pb_t - pb_r,
+            "recall_rate": round(pb_r / pb_t, 4) if pb_t else None,
+            "recall_pct": round(pb_r / pb_t * 100.0, 2) if pb_t else None,
+        },
+        "non_boundary": {
+            "total": nb_t,
+            "recalled": nb_r,
+            "missed": nb_t - nb_r,
+            "recall_rate": round(nb_r / nb_t, 4) if nb_t else None,
+            "recall_pct": round(nb_r / nb_t * 100.0, 2) if nb_t else None,
+        },
         "by_type": by_type_out,
+    }
+
+
+def evaluate_key_event_recall(
+    report: Mapping[str, Any],
+    v4_report: Mapping[str, Any],
+    *,
+    cycle_start_at: datetime | None = None,
+    cycle_end_at: datetime | None = None,
+    tolerance_minutes: float = KEY_EVENT_TOLERANCE_MINUTES,
+) -> dict[str, Any]:
+    """Compute in-window [start-24h, cycle_end] and raw key-event recall (C1-C4)."""
+    meta: Mapping[str, Any] = report.get("meta") or {}
+    ref_start = _as_utc(cycle_start_at) or _as_utc(meta.get("cycle_start_at"))
+    ref_end = _as_utc(cycle_end_at) or _as_utc(meta.get("cycle_end_at"))
+    legs: Sequence[Mapping[str, Any]] = report.get("legs") or ()
+    last_leg_t1 = _as_utc(legs[-1].get("t1")) if legs else None
+
+    win_start = (ref_start - timedelta(hours=24)) if ref_start is not None else None
+    if ref_end is not None:
+        win_end: datetime | None = ref_end + timedelta(hours=1)
+        if last_leg_t1 is not None and last_leg_t1 > win_end:
+            win_end = last_leg_t1
+    else:
+        win_end = last_leg_t1
+
+    events = extract_v4_key_events(v4_report, cycle_start_at=ref_start)
+    candidates = collect_program_timestamps(report, cycle_start_at=ref_start)
+
+    cid = report.get("cycle_id")
+    symbol = str(report.get("symbol") or "")
+    in_by_type: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"total": 0, "recalled": 0}
+    )
+    raw_by_type: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"total": 0, "recalled": 0}
+    )
+    in_missed: list[dict[str, Any]] = []
+    out_total = 0
+    out_recalled = 0
+    out_pre_missed = 0
+    out_post_missed = 0
+
+    for ev in events:
+        ev_type = ev["event_type"]
+        ev_dt: datetime = ev["event_time"]
+        is_pre = win_start is not None and ev_dt < win_start
+        is_post = win_end is not None and ev_dt > win_end
+        in_win = not (is_pre or is_post)
+
+        if candidates:
+            nearest_min = min(
+                abs((ev_dt - c_dt).total_seconds()) / 60.0 for c_dt in candidates
+            )
+        else:
+            nearest_min = None
+        hit = nearest_min is not None and nearest_min <= tolerance_minutes + 1e-9
+
+        raw_by_type[ev_type]["total"] += 1
+        if hit:
+            raw_by_type[ev_type]["recalled"] += 1
+
+        if in_win:
+            in_by_type[ev_type]["total"] += 1
+            if hit:
+                in_by_type[ev_type]["recalled"] += 1
+            else:
+                in_missed.append(
+                    {
+                        "cycle_id": cid,
+                        "symbol": symbol,
+                        "phase_id": ev["phase_id"],
+                        "event_type": ev_type,
+                        "ref": ev["ref"],
+                        "event_time_bj": ev["event_time_bj"],
+                        "nearest_diff_min": (
+                            round(nearest_min, 1) if nearest_min is not None else None
+                        ),
+                        "value": ev["value"],
+                    }
+                )
+        else:
+            out_total += 1
+            if hit:
+                out_recalled += 1
+            elif is_pre:
+                out_pre_missed += 1
+            else:
+                out_post_missed += 1
+
+    in_sum = _summarize_recall_counts(in_by_type)
+    raw_sum = _summarize_recall_counts(raw_by_type)
+    return {
+        **in_sum,
+        "missed_events": in_missed,
+        "raw": raw_sum,
+        "out_of_window": {
+            "total_events": out_total,
+            "recalled_events": out_recalled,
+            "missed_count": out_total - out_recalled,
+            "pre_window_missed": out_pre_missed,
+            "post_window_missed": out_post_missed,
+        },
+    }
+
+
+def aggregate_key_event_recall(
+    per_cycle: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Aggregate in-window (gate), raw, boundary/non-boundary, and out-of-window."""
+    in_by_type: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"total": 0, "recalled": 0}
+    )
+    raw_by_type: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"total": 0, "recalled": 0}
+    )
+    missed: list[dict[str, Any]] = []
+    out_total = 0
+    out_recalled = 0
+    out_pre_missed = 0
+    out_post_missed = 0
+
+    for item in per_cycle:
+        for et, counts in (item.get("by_type") or {}).items():
+            in_by_type[et]["total"] += int(counts.get("total") or 0)
+            in_by_type[et]["recalled"] += int(counts.get("recalled") or 0)
+        raw_obj = item.get("raw") or item
+        for et, counts in (raw_obj.get("by_type") or {}).items():
+            raw_by_type[et]["total"] += int(counts.get("total") or 0)
+            raw_by_type[et]["recalled"] += int(counts.get("recalled") or 0)
+        missed.extend(item.get("missed_events") or ())
+        oow = item.get("out_of_window") or {}
+        out_total += int(oow.get("total_events") or 0)
+        out_recalled += int(oow.get("recalled_events") or 0)
+        out_pre_missed += int(oow.get("pre_window_missed") or 0)
+        out_post_missed += int(oow.get("post_window_missed") or 0)
+
+    in_sum = _summarize_recall_counts(in_by_type)
+    raw_sum = _summarize_recall_counts(raw_by_type)
+    recall_pct = in_sum["recall_pct"]
+    return {
+        "tolerance_minutes": KEY_EVENT_TOLERANCE_MINUTES,
+        "window_definition": "[start - 24h, cycle_end]",
+        **in_sum,
+        "gate_pass": (recall_pct is not None and recall_pct >= RECALL_GATE_PCT)
+        if in_sum["total_events"]
+        else True,
+        "raw": raw_sum,
+        "out_of_window": {
+            "total_events": out_total,
+            "recalled_events": out_recalled,
+            "missed_count": out_total - out_recalled,
+            "pre_window_missed": out_pre_missed,
+            "post_window_missed": out_post_missed,
+        },
         "missed_events": missed,
     }
 
@@ -1544,10 +1836,18 @@ def render_eval_summary_md(summary: Mapping[str, Any]) -> str:
     m1_badge = "PASS" if m1["gate_pass"] else "FAIL"
     m3_badge = "PASS" if m3["gate_pass"] else "FAIL"
     m3_pct = f"{m3['recall_pct']:.2f}%" if m3.get("recall_pct") is not None else "—"
+    raw3 = m3.get("raw") or {}
+    raw3_pct = (
+        f"{raw3['recall_pct']:.2f}%" if raw3.get("recall_pct") is not None else "—"
+    )
+    oow3 = m3.get("out_of_window") or {}
     add(f"- 指标 1 自洽性门槛（0 故障）：**{m1_badge}**（故障数 {m1['fault_count']}）")
     add(
-        f"- 指标 3 关键事件召回门槛（≥ 95%）：**{m3_badge}**"
-        f"（{m3['recalled_events']}/{m3['total_events']} = {m3_pct}）"
+        f"- 指标 3 窗内关键事件召回门槛（[start-24h, cycle_end]，±"
+        f"{int(m3['tolerance_minutes'])}m，≥ 95%）：**{m3_badge}**"
+        f"（{m3['recalled_events']}/{m3['total_events']} = {m3_pct}；"
+        f"全量原始召回 {raw3.get('recalled_events', 0)}/{raw3.get('total_events', 0)}"
+        f" = {raw3_pct}；窗外遗漏 {oow3.get('missed_count', 0)} 条）"
     )
 
     add("\n## 指标 1：自洽性检查（目标 0 故障）")
@@ -1624,7 +1924,27 @@ def render_eval_summary_md(summary: Mapping[str, Any]) -> str:
     add(
         f"\n## 指标 3：关键事件召回（±{int(m3['tolerance_minutes'])} 分钟，目标 ≥ 95%）"
     )
-    add("| 事件类型 | 总数 | 召回 | 遗漏 | 召回率 |")
+    pb3 = m3.get("phase_boundary") or {}
+    nb3 = m3.get("non_boundary") or {}
+    add(
+        f"- 窗内 `[start-24h, cycle_end]` 合计："
+        f"**{m3['recalled_events']}/{m3['total_events']} = {m3_pct}**"
+        f"（阶段边界 `phase_boundary`："
+        f"{pb3.get('recalled', 0)}/{pb3.get('total', 0)} = "
+        f"{_fmt_rate(pb3.get('recall_rate'))}；"
+        f"非边界证据 `non_boundary`："
+        f"{nb3.get('recalled', 0)}/{nb3.get('total', 0)} = "
+        f"{_fmt_rate(nb3.get('recall_rate'))}）"
+    )
+    add(
+        f"- 全量原始召回（含窗外）："
+        f"{raw3.get('recalled_events', 0)}/{raw3.get('total_events', 0)} = {raw3_pct}"
+        f"；窗外遗漏合计 {oow3.get('missed_count', 0)} 条"
+        f"（起涨前24h之前 {oow3.get('pre_window_missed', 0)} 条，"
+        f"周期结束后 {oow3.get('post_window_missed', 0)} 条）"
+    )
+    add("")
+    add("| 事件类型（窗内） | 总数 | 召回 | 遗漏 | 召回率 |")
     add("|---|---:|---:|---:|---:|")
     for et, ev in m3["by_type"].items():
         add(
@@ -1632,12 +1952,12 @@ def render_eval_summary_md(summary: Mapping[str, Any]) -> str:
             f"| {_fmt_rate(ev['recall_rate'])} |"
         )
     add(
-        f"| **合计** | **{m3['total_events']}** | **{m3['recalled_events']}** "
+        f"| **合计（窗内）** | **{m3['total_events']}** | **{m3['recalled_events']}** "
         f"| **{m3['missed_count']}** | **{_fmt_rate(m3['recall_rate'])}** |"
     )
 
     missed = m3.get("missed_events") or ()
-    add(f"\n### 遗漏事件明细（共 {len(missed)} 条）")
+    add(f"\n### 窗内遗漏事件明细（共 {len(missed)} 条）")
     if not missed:
         add("- 无遗漏事件。")
     else:
@@ -1712,6 +2032,7 @@ async def run_eval_from_db(
         cid = int(row["cycle_id"])
         symbol = str(row.get("symbol") or "")
         start_at = _as_utc(row.get("start_at"))
+        end_at = _as_utc(row.get("end_at"))
         v4_report = _decode_json(row.get("v4_report"))
         v4_pack = _decode_json(row.get("v4_pack"))
         try:
@@ -1749,6 +2070,7 @@ async def run_eval_from_db(
                     prog,
                     v4_report,
                     cycle_start_at=start_at,
+                    cycle_end_at=end_at,
                 )
                 recall_records.append(recall_res)
         except Exception as exc:

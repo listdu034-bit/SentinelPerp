@@ -2703,3 +2703,196 @@ def test_code_lint_handles_timestamps_directly_adjacent_to_cjk():
     ai_bad_num["synthesis"] = "12-17 21:10先起涨，成交99.9M。"
     faults_bad_num = cpr.code_lint(report_md, ai_bad_num)
     assert any(f["category"] == "number_mismatch" for f in faults_bad_num)
+
+
+def test_a1_displayed_precision_for_low_vol_high_and_liq_1pct():
+    """A1: 0.4989 rounds to 0.50 -> not low_vol_high; 0.996% -> 1.00% shock tier."""
+    # Liquidation 0.996% rounds to 1.00% -> must use shock tier, never "未达 1%"
+    tier = cpr.describe_liq_tier(99_600.0, 10_000_000.0)
+    assert tier is not None
+    assert "显著强平冲击" in tier
+    assert "未达 1%" not in tier
+
+    # Top-2h ratio 0.4989 rounds to 0.50 -> is_low_vol_high must be False
+    start = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+    rows = []
+    # 24 bars (2h) of peak vol = 4610k/24, then 24 bars of top vol = 2300k/24
+    # exact ratio = 2300 / 4610 = 0.498915 -> rounds to 0.50
+    for i in range(48):
+        ts = start + i * M5
+        v = (4_610_000.0 / 24.0) if i < 24 else (2_300_000.0 / 24.0)
+        px = 1.0 + i * 0.01
+        rows.append(_bar(ts, o=px, c=px + 0.01, h=px + 0.01, vol=v, delta=v * 0.05))
+    cy_norm = cpr.normalize_5m_rows(rows)
+    tc = cpr.compute_top_check(
+        cy_norm,
+        [],
+        cy_norm,
+        peak_idx=47,
+        total_cycle_vol=sum(float(r["volume_usd"] or 0.0) for r in cy_norm),
+        base_vol_5m=100_000.0,
+        base_ats=500.0,
+        has_spot_pair=False,
+        cap_pct=2.0,
+        floor_pct=-2.0,
+    )
+    assert tc["ratio"] == 0.50
+    assert tc["is_low_vol_high"] is False
+
+
+def test_a2_missing_perp_data_renders_not_collected_never_zero_or_100pct():
+    """A2 (Cycle 544 ZEC): missing perp prints 未采集/无法判断, never 0/+0/100%."""
+    start = datetime(2026, 12, 21, 6, 0, tzinfo=UTC)
+    end = start + 8 * HOUR
+    rows = []
+    px = 1.0
+    for i in range(-24 * 12, 9 * 12):
+        ts = start + i * M5
+        if i < 0:
+            nxt = 1.0
+        elif i < 48:
+            nxt = 1.0 + (i + 1) * (0.5 / 48.0)
+        else:
+            nxt = max(1.1, 1.5 - (i - 47) * (0.4 / 48.0))
+        # Perp stops at start + 2h (i == 24); spot keeps running
+        has_perp = i < 24
+        row = _bar(
+            ts,
+            symbol="ZEC-USDT-SWAP",
+            o=px,
+            c=nxt,
+            vol=200_000.0 if has_perp else 0.0,
+            delta=20_000.0 if has_perp else 0.0,
+            oi=10_000_000.0 if has_perp else 0.0,
+            spot_status="VALID",
+            svol=150_000.0,
+            sbuy=90_000.0,
+            sdelta=30_000.0,
+            sprem=0.002,
+        )
+        if not has_perp:
+            row["trade_status"] = "NOT_COLLECTED"
+            row["volume_usd"] = None
+            row["buy_volume_usd"] = None
+            row["sell_volume_usd"] = None
+            row["delta_usd"] = None
+            row["trade_count"] = None
+            row["oi"] = None
+            row["oi_usd"] = None
+            row["oi_status"] = "NOT_COLLECTED"
+        else:
+            row["trade_status"] = "VALID"
+        rows.append(row)
+        px = nxt
+
+    cycle = {
+        "id": 544,
+        "symbol": "ZEC-USDT-SWAP",
+        "direction": "up",
+        "kind": "fast",
+        "status": "complete",
+        "start_at": start,
+        "start_price": 1.0,
+        "extreme_at": start + 4 * HOUR,
+        "extreme_price": 1.5,
+        "low_at": end,
+        "low_price": 1.1,
+        "end_at": end,
+        "move_pct": 0.5,
+        "rise_pct": 50.0,
+        "fall_pct": 26.7,
+        "hours_up": 4.0,
+        "hours_down": 4.0,
+    }
+    res = cpr.generate_program_report(cycle, rows, now=end + HOUR)
+    md = res["report_md"]
+    assert "合约成交/衍生品仅覆盖" in md
+    assert "无法判断是否缩量新高" in md
+    assert "不算缩量新高" not in md
+    assert "现货占成交 100%" not in md
+    assert "（100%）" not in md
+    assert "未采集" in md
+    assert res["top_check"]["ratio"] is None
+    assert res["top_check"]["is_low_vol_high"] is None
+    # Fall overview has perp_ok == 0 -> vol and delta are None, never 0.0
+    assert res["overview"]["fall"]["perp_ok"] == 0.0
+    assert res["overview"]["fall"]["vol"] is None
+    assert res["overview"]["fall"]["delta"] is None
+    assert res["overview"]["fall"]["share"] is None
+
+
+def test_a3_long_leg_acc_extremes_peak_1h_vol_top_5m_vol_and_liq_peak_time():
+    """A3: >=24h leg prints acc min/max + peak 1h vol; top-vol 5m bar & >=10k liq ts."""
+    start = datetime(2026, 12, 22, 0, 0, tzinfo=UTC)
+    end = start + 34 * HOUR
+    rows = []
+    # Pre-24h baseline
+    for i in range(-12 * 12, 0):
+        rows.append(_bar(start + i * M5, o=1.0, c=1.0, vol=50_000.0))
+    # 30h rise leg with mild per-bar ret except 1 huge-volume flat bar at +10h
+    # plus acc dip to 0.72 at +12h, plus 25k liq bar at +15h
+    px = 1.0
+    for i in range(34 * 12):
+        ts = start + i * M5
+        if i < 30 * 12:
+            nxt = 1.0 + (i + 1) * (0.4 / (30 * 12))
+            vol = 100_000.0
+            acc = 1.2
+            lliq, sliq = 0.0, 0.0
+            if i == 10 * 12:
+                vol = 20_000_000.0  # Huge volume, tiny return -> must enter key_bars!
+                nxt = px * 1.0005
+            if i == 12 * 12:
+                acc = 0.72  # >15% dip below 1.2 endpoints
+            if i == 15 * 12:
+                sliq = 25_000.0  # >=10k liq -> peak 5m timestamp printed
+        else:
+            nxt = max(1.1, 1.4 - (i - 30 * 12 + 1) * (0.3 / (4 * 12)))
+            vol = 120_000.0
+            acc = 1.1
+            lliq, sliq = 0.0, 0.0
+        rows.append(
+            _bar(
+                ts,
+                o=px,
+                c=nxt,
+                vol=vol,
+                delta=vol * 0.05,
+                oi=10_000_000.0,
+                acc=acc,
+                liq_status="OBSERVED",
+                lliq=lliq,
+                sliq=sliq,
+                liq_max=sliq if sliq > 0 else None,
+            )
+        )
+        px = nxt
+
+    cycle = {
+        "id": 990,
+        "symbol": "A3T-USDT-SWAP",
+        "direction": "up",
+        "kind": "slow",
+        "status": "complete",
+        "start_at": start,
+        "start_price": 1.0,
+        "extreme_at": start + 30 * HOUR,
+        "extreme_price": 1.4,
+        "low_at": end,
+        "low_price": 1.1,
+        "end_at": end,
+        "move_pct": 0.4,
+        "rise_pct": 40.0,
+        "fall_pct": 21.4,
+        "hours_up": 30.0,
+        "hours_down": 4.0,
+    }
+    res = cpr.generate_program_report(cycle, rows, now=end + HOUR)
+    md = res["report_md"]
+    assert "段内全市场账户多空比最低 0.72" in md
+    assert "段内峰值小时成交" in md
+    assert f"峰值 5m 在 {cpr.fmt_bj(start + 15 * HOUR)}" in md
+    # Highest-volume 5m bar at +10h must appear in key_bars despite tiny |ret|
+    kb_times = {kb["time_bj"] for kb in res["key_bars"]}
+    assert cpr.fmt_bj(start + 10 * HOUR) in kb_times
+    assert any("周期最大 5m 成交" in kb["label"] for kb in res["key_bars"])

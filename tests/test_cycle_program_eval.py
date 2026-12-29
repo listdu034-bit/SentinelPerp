@@ -356,35 +356,162 @@ def test_metric2_stratified_agreement_and_seeded_30_disagreements():
 
 
 # ---------------------------------------------------------------------------
-# 3. Metric 3: Key-event recall (+/-60 min, Dec->Jan year rollover, typing)
+# 2b. Eval1 review B1-B5 regression tests (91/147/158/432/449/458/544/558)
 # ---------------------------------------------------------------------------
 
 
-def test_metric3_key_event_recall_tolerance_year_wrap_and_typing():
-    """Recall checks phase boundaries + @MM-DD HH:MM evidence within +/-60 min."""
-    # Start Dec 31 20:00 UTC (= Jan 01 04:00 BJ); test cross-year boundary too
-    start = datetime(2026, 12, 31, 14, 0, tzinfo=UTC)  # 12-31 22:00 BJ
+def test_b1_b5_tagger_fixes_for_reviewed_eval1_cycles():
+    """Cover every B1-B5 bug from eval1/review.md across exact cycle patterns."""
+    base = _build_synthetic_cycle_report(with_spot=True, with_book=True, with_liq=True)
+
+    # B1 (Cycle 544 ZEC): missing perp OI/vol -> empty drivers & data_insufficient
+    r544 = copy.deepcopy(base)
+    r544["overview"]["rise"]["perp_ok"] = 0.0
+    r544["overview"]["rise"]["vol"] = None
+    r544["overview"]["rise"]["oi1"] = None
+    r544["overview"]["fall"]["perp_ok"] = 0.0
+    r544["overview"]["fall"]["vol"] = None
+    r544["overview"]["fall"]["oi1"] = None
+    r544["top_check"]["ratio"] = None
+    r544["top_check"]["is_low_vol_high"] = None
+    t544 = cpe.infer_program_tags(r544)
+    assert t544["tags"] == {
+        "rise_driver": [],
+        "top_signal": [],
+        "fall_driver": [],
+        "crowd_pattern": "data_insufficient",
+    }
+    assert t544["low_vol_high"] is None
+
+    # B2 (Cycles 91/558 AKE): negative net rise OI + short-covering push legs
+    # must NOT emit leveraged_long_build, and SHOULD emit short_squeeze (pre-12-21)
+    r558 = copy.deepcopy(base)
+    r558["overview"]["rise"]["doi"] = -18.4
+    r558["overview"]["rise"]["delta"] = 800_000.0
+    r558["overview"]["rise"]["dr"] = 2.0
+    r558["overview"]["rise"]["liq_ok"] = 0.0
+    r558["legs"][0]["doi"] = -14.3
+    r558["legs"][0]["dr"] = 2.5
+    r558["legs"][0]["pct"] = 25.0
+    r558["legs"][0]["tags"] = ["short_covering"]
+    r558["top_check"]["fr_top_max"] = 0.005
+    r558["top_check"]["pre_3h"]["fr_max"] = 0.005
+    r558["top_check"]["pre_3h"]["fr1"] = 0.005
+    r558["top_check"]["is_low_vol_high"] = True
+    r558["top_check"]["ratio"] = 0.35
+    t558 = cpe.infer_program_tags(r558)["tags"]
+    assert "leveraged_long_build" not in t558["rise_driver"]
+    assert "short_squeeze" in t558["rise_driver"]
+    # B4: neutral 0.005% funding must NOT trigger long_crowding_exhaustion
+    assert "long_crowding_exhaustion" not in t558["top_signal"]
+
+    # B3 (Cycles 147 RAVE / 158 AIGENSYN): post_3h OI UP (+5.5%) must NOT emit
+    # long_profit_take even if a later fall leg unwinds
+    r147 = copy.deepcopy(base)
+    r147["top_check"]["post_3h"]["doi"] = 5.5
+    r147["top_check"]["post_3h"]["pct"] = -6.0
+    r147["top_check"]["post_3h"]["dr"] = -2.0
+    r147["top_check"]["post_3h"]["tags"] = ["short_attack"]
+    r147["top_check"]["pre_3h"]["tags"] = []
+    r147["top_check"]["pre_3h"]["dr"] = 0.2
+    r147["top_check"]["fr_top_max"] = 0.01
+    r147["top_check"]["pre_3h"]["fr_max"] = 0.01
+    r147["top_check"]["pre_3h"]["fr1"] = 0.01
+    t147 = cpe.infer_program_tags(r147)["tags"]
+    assert "long_profit_take" not in t147["top_signal"]
+
+    # B4 (Cycle 449 PHAROS): high top funding (0.1787%) triggers
+    # long_crowding_exhaustion even when is_low_vol_high is False
+    r449 = copy.deepcopy(base)
+    r449["top_check"]["ratio"] = 0.95
+    r449["top_check"]["is_low_vol_high"] = False
+    r449["top_check"]["fr_top_max"] = 0.1787
+    r449["top_check"]["pre_3h"]["fr_max"] = 0.1787
+    r449["top_check"]["pre_3h"]["fr1"] = 0.1671
+    t449 = cpe.infer_program_tags(r449)["tags"]
+    assert "long_crowding_exhaustion" in t449["top_signal"]
+
+    # B5 (Cycle 432 ALLO): strong Binance spot (>2x perp) emits
+    # spot_or_external_led alongside leveraged_long_build (not evicted by cap)
+    r432 = copy.deepcopy(base)
+    r432["overview"]["rise"]["doi"] = 44.6
+    r432["overview"]["rise"]["delta"] = 696_800.0
+    r432["overview"]["rise"]["dr"] = 2.5
+    r432["overview"]["rise"]["spot_ok"] = 1.0
+    r432["overview"]["rise"]["share"] = 20.0
+    r432["overview"]["rise"]["sdelta"] = 1_460_000.0
+    t432 = cpe.infer_program_tags(r432)["tags"]
+    assert "leveraged_long_build" in t432["rise_driver"]
+    assert "spot_or_external_led" in t432["rise_driver"]
+
+    # B2+B3+B5 (Cycle 458 MON): negative net rise OI (-10.3%), spot-led top,
+    # flat post_3h OI (+0.0%) -> spot_or_external_led, NO leveraged_long_build,
+    # NO long_profit_take
+    r458 = copy.deepcopy(base)
+    r458["overview"]["rise"]["doi"] = -10.3
+    r458["overview"]["rise"]["delta"] = 10_000.0
+    r458["overview"]["rise"]["dr"] = 0.0
+    r458["overview"]["rise"]["spot_ok"] = 1.0
+    r458["overview"]["rise"]["share"] = 18.0
+    r458["overview"]["rise"]["sdelta"] = 388_800.0
+    r458["overview"]["rise"]["liq_ok"] = 0.0
+    r458["legs"][0]["doi"] = 6.0  # early leg OI up, net rise OI still -10.3%
+    r458["legs"][0]["tags"] = ["spot_led"]
+    r458["top_check"]["pre_3h"]["tags"] = ["spot_led"]
+    r458["top_check"]["pre_3h"]["dr"] = 0.0
+    r458["top_check"]["post_3h"]["doi"] = 0.0
+    r458["top_check"]["post_3h"]["pct"] = -4.0
+    r458["top_check"]["post_3h"]["dr"] = -0.2
+    r458["top_check"]["post_3h"]["tags"] = []
+    t458 = cpe.infer_program_tags(r458)["tags"]
+    assert "leveraged_long_build" not in t458["rise_driver"]
+    assert "spot_or_external_led" in t458["rise_driver"]
+    assert "long_profit_take" not in t458["top_signal"]
+
+
+# ---------------------------------------------------------------------------
+# 3. Metric 3: Key-event recall (C1-C4: window, dedup, +/-90m, typing, negation)
+# ---------------------------------------------------------------------------
+
+
+def test_metric3_c1_c2_c3_c4_window_dedup_90m_typing_and_negation():
+    """C1 in-window vs raw + C2 boundary dedup + C3 +/-90m + C4 typing & negation."""
+    # Start Dec 31 14:00 UTC (= 12-31 22:00 BJ); peak +4h (01-01 02:00 BJ);
+    # end +8h (01-01 06:00 BJ); program covers [12-30 22:00, 01-01 07:00] BJ
+    start = datetime(2026, 12, 31, 14, 0, tzinfo=UTC)
+    end = start + 8 * HOUR
     rep = _build_synthetic_cycle_report(start=start)
-    # Peak is start + 4h = 2026-12-31 18:00 UTC = 2027-01-01 02:00 BJ
-    # End is start + 8h = 2026-12-31 22:00 UTC = 2027-01-01 06:00 BJ
+
     v4_report = {
         "phases": [
             {
+                # C1: pre-window boundary (start - 48h -> outside [start-24h, end])
+                "id": "P0",
+                "start_bj": "12-29 22:00",
+                "end_bj": "12-31 21:59",
+                "evidence": [],
+            },
+            {
+                # C2: P0.end_bj (21:59) + P1.start_bj (22:00) collapse into ONE
+                # boundary; P1.end_bj (01:59) + P2.start_bj (02:00) collapse into ONE
                 "id": "P1",
                 "start_bj": "12-31 22:00",
                 "end_bj": "01-01 01:59",
                 "evidence": [
+                    # C3: 75m offset from 02:00 BJ -> recalled under +/-90m!
                     {
                         "ref": "P1.oi.max",
-                        "value": "max 12.4M@01-01 02:05",
+                        "value": "max 12.4M@01-01 00:45",
                     },
+                    # C4: local-clause typing inside combined 价格与成交 string
                     {
-                        "ref": "P1.funding.max",
-                        "value": "max 0.01%@01-01 01:30",
+                        "ref": "P1.price_volume",
+                        "value": "vol max 12.0M@01-01 02:00, lo 1.00@12-31 22:10",
                     },
+                    # C4: acc min inside 持仓与多空比 must be ratio_extreme, not oi
                     {
-                        "ref": "P1.volume_max",
-                        "value": "max 12.0M@01-01 02:00",
+                        "ref": "P1.oi_ratios",
+                        "value": "oi 12M, acc min 0.90@01-01 01:30",
                     },
                 ],
             },
@@ -393,33 +520,60 @@ def test_metric3_key_event_recall_tolerance_year_wrap_and_typing():
                 "start_bj": "01-01 02:00",
                 "end_bj": "01-01 06:00",
                 "evidence": [
-                    # Deliberately 3 hours after cycle end -> outside +/-60 min -> miss
+                    # C1: post-window miss (> cycle_end + 1h -> out_of_window)
                     {
                         "ref": "P2.liq.max_long",
-                        "value": "max l 500k@01-01 09:30",
+                        "value": "max l 500k@01-01 12:30",
                     }
                 ],
             },
         ]
     }
-    res = cpe.evaluate_key_event_recall(rep, v4_report, cycle_start_at=start)
-    # 4 phase boundaries (22:00, 01:59, 02:00, 06:00) + 4 evidence events = 8
-    assert res["total_events"] == 8
+    res = cpe.evaluate_key_event_recall(
+        rep, v4_report, cycle_start_at=start, cycle_end_at=end
+    )
+    # In-window boundaries: 12-31 22:00, 01-01 02:00, 01-01 06:00 (3, deduped!)
+    # In-window non-boundary: oi_extreme (00:45, 75m), volume_peak (02:00),
+    # price_extreme (22:10), ratio_extreme (01:30) = 4
+    assert res["phase_boundary"] == {
+        "total": 3,
+        "recalled": 3,
+        "missed": 0,
+        "recall_rate": 1.0,
+        "recall_pct": 100.0,
+    }
+    assert res["non_boundary"] == {
+        "total": 4,
+        "recalled": 4,
+        "missed": 0,
+        "recall_rate": 1.0,
+        "recall_pct": 100.0,
+    }
+    assert res["by_type"]["volume_peak"]["total"] == 1
+    assert res["by_type"]["price_extreme"]["total"] == 1
+    assert res["by_type"]["ratio_extreme"]["total"] == 1
+    assert res["by_type"]["oi_extreme"]["total"] == 1
+    assert res["total_events"] == 7
     assert res["recalled_events"] == 7
-    assert len(res["missed_events"]) == 1
-    miss = res["missed_events"][0]
-    assert miss["event_type"] == "liq_peak"
-    assert miss["event_time_bj"] == "01-01 09:30"
-    assert miss["nearest_diff_min"] > 60.0
-    assert res["by_type"]["phase_boundary"] == {"total": 4, "recalled": 4}
-    assert res["by_type"]["oi_extreme"] == {"total": 1, "recalled": 1}
-    assert res["by_type"]["funding_extreme"] == {"total": 1, "recalled": 1}
-    assert res["by_type"]["volume_peak"] == {"total": 1, "recalled": 1}
+    assert res["missed_events"] == []
+    # Out-of-window counts: 12-29 22:00 (pre) + 01-01 12:30 (post)
+    assert res["out_of_window"]["total_events"] == 2
+    assert res["out_of_window"]["pre_window_missed"] == 1
+    assert res["out_of_window"]["post_window_missed"] == 1
+    # Raw total = 9 (7 in-window + 2 out-of-window)
+    assert res["raw"]["total_events"] == 9
+    assert res["raw"]["recalled_events"] == 7
 
     agg = cpe.aggregate_key_event_recall([res])
-    assert agg["total_events"] == 8
-    assert agg["recalled_events"] == 7
-    assert agg["gate_pass"] is False  # 87.5% < 95%
+    assert agg["gate_pass"] is True  # 100% in-window >= 95%
+    assert agg["raw"]["missed_count"] == 2
+
+    # C4: v4 low_vol_high negation parsing (Cycle 544 ZEC)
+    v544_txt = {"volume": "数据缺失，判断不了是缩量新高还是放量冲顶。"}
+    assert cpe.extract_v4_low_vol_high(v544_txt) is None
+    assert cpe.extract_v4_low_vol_high({"volume": "无法判断是否缩量新高。"}) is None
+    assert cpe.extract_v4_low_vol_high({"volume": "比值 0.85，不算缩量新高。"}) is False
+    assert cpe.extract_v4_low_vol_high({"volume": "比值 0.35，属缩量新高。"}) is True
 
 
 # ---------------------------------------------------------------------------

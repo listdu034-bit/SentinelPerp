@@ -42,6 +42,7 @@ FIVE_MINUTES = timedelta(minutes=5)
 QUERY_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '30s'"
 
 # Exact status enums in bn.market_features_5m (doc 91 advisor review §1.7)
+TRADE_VALID_STATUSES: frozenset[str] = frozenset({"VALID", "ZERO"})
 LIQ_VALID_STATUSES: frozenset[str] = frozenset({"OBSERVED", "NONE_OBSERVED"})
 BOOK_VALID_STATUS = "VALID"
 SPOT_VALID_STATUS = "VALID"
@@ -198,6 +199,7 @@ SELECT
     delta_usd,
     trade_count,
     avg_trade_size_usd,
+    trade_status,
     oi,
     oi_usd,
     oi_status,
@@ -469,6 +471,12 @@ def fmt_cap(v: float | None) -> str:
     return f"{v:.2f}%"
 
 
+def _scale_opt(v: float | None, divisor: float, digits: int) -> float | None:
+    if v is None or not math.isfinite(v):
+        return None
+    return round(float(v) / divisor, digits)
+
+
 def fmt_ratio(v: float | None) -> str:
     if v is None or not math.isfinite(v):
         return "—"
@@ -533,6 +541,7 @@ def normalize_5m_rows(raw_rows: Sequence[Mapping[str, Any]]) -> list[dict[str, A
             if oi_usd is not None:
                 oi_coin = oi_usd / close
 
+        trade_status = str(raw.get("trade_status") or "")
         liq_status = str(raw.get("liq_status") or "")
         book_status = str(raw.get("book_status") or "")
         spot_status = str(raw.get("spot_status") or "")
@@ -541,11 +550,22 @@ def normalize_5m_rows(raw_rows: Sequence[Mapping[str, Any]]) -> list[dict[str, A
         book_ok = book_status == BOOK_VALID_STATUS
         spot_ok = spot_status == SPOT_VALID_STATUS
 
-        vol_usd = _finite_nonneg(raw.get("volume_usd"))
-        buy_usd = _finite_nonneg(raw.get("buy_volume_usd"))
-        sell_usd = _finite_nonneg(raw.get("sell_volume_usd"))
-        delta_usd = _finite(raw.get("delta_usd"))
-        if delta_usd is None and buy_usd is not None and sell_usd is not None:
+        vol_usd_raw = _finite_nonneg(raw.get("volume_usd"))
+        perp_ok = (
+            (trade_status in TRADE_VALID_STATUSES)
+            if trade_status
+            else (vol_usd_raw is not None)
+        )
+        vol_usd = vol_usd_raw if perp_ok else None
+        buy_usd = _finite_nonneg(raw.get("buy_volume_usd")) if perp_ok else None
+        sell_usd = _finite_nonneg(raw.get("sell_volume_usd")) if perp_ok else None
+        delta_usd = _finite(raw.get("delta_usd")) if perp_ok else None
+        if (
+            perp_ok
+            and delta_usd is None
+            and buy_usd is not None
+            and sell_usd is not None
+        ):
             delta_usd = buy_usd - sell_usd
 
         fr = _finite(raw.get("funding_rate"))
@@ -561,13 +581,17 @@ def normalize_5m_rows(raw_rows: Sequence[Mapping[str, Any]]) -> list[dict[str, A
                 "high": hi,
                 "low": lo,
                 "close": close,
-                "volume": _finite_nonneg(raw.get("volume")),
+                "trade_status": trade_status,
+                "perp_ok": perp_ok,
+                "volume": _finite_nonneg(raw.get("volume")) if perp_ok else None,
                 "volume_usd": vol_usd,
                 "buy_volume_usd": buy_usd,
                 "sell_volume_usd": sell_usd,
                 "delta_usd": delta_usd,
-                "trade_count": _int_opt(raw.get("trade_count")),
-                "avg_trade_size_usd": _finite_pos(raw.get("avg_trade_size_usd")),
+                "trade_count": _int_opt(raw.get("trade_count")) if perp_ok else None,
+                "avg_trade_size_usd": (
+                    _finite_pos(raw.get("avg_trade_size_usd")) if perp_ok else None
+                ),
                 "oi": oi_coin,
                 "funding_rate": fr,
                 "funding_pct": fr * 100.0 if fr is not None else None,
@@ -1071,7 +1095,7 @@ def segment_cycle_5m(
     piv = sorted(set(piv_r) | set(piv_f))
 
     # Micro-leg merge: merge <= 2 bars unless >= 3% cycle vol or |ret| >= 1.5 * th
-    total_vol = sum(float(r["volume_usd"] or 0.0) for r in cy_rows)
+    total_vol = sum(float(r["volume_usd"] or 0.0) for r in cy_rows if r["perp_ok"])
     changed = True
     while changed and len(piv) > 2:
         changed = False
@@ -1189,18 +1213,38 @@ def compute_leg_stats(
     hi_row = max(bars, key=lambda r: float(r["high"]))
     lo_row = min(bars, key=lambda r: float(r["low"]))
 
-    vol_vals = [float(r["volume_usd"]) for r in bars if r["volume_usd"] is not None]
-    vol = sum(vol_vals)
+    perp_rows = [
+        r for r in bars if r.get("perp_ok", r.get("volume_usd") is not None)
+    ]
+    perp_ok_frac = len(perp_rows) / n if n > 0 else 0.0
+    vol_vals = [
+        float(r["volume_usd"]) for r in perp_rows if r["volume_usd"] is not None
+    ]
+    vol: float | None = sum(vol_vals) if vol_vals else None
     buy_vals = [
-        float(r["buy_volume_usd"]) for r in bars if r["buy_volume_usd"] is not None
+        float(r["buy_volume_usd"])
+        for r in perp_rows
+        if r["buy_volume_usd"] is not None
     ]
     sell_vals = [
-        float(r["sell_volume_usd"]) for r in bars if r["sell_volume_usd"] is not None
+        float(r["sell_volume_usd"])
+        for r in perp_rows
+        if r["sell_volume_usd"] is not None
     ]
-    delta_vals = [float(r["delta_usd"]) for r in bars if r["delta_usd"] is not None]
-    delta = sum(delta_vals)
-    dr = (delta / vol * 100.0) if vol > 0 else None
-    vshare = (vol / total_cycle_vol * 100.0) if total_cycle_vol > 0 else None
+    delta_vals = [
+        float(r["delta_usd"]) for r in perp_rows if r["delta_usd"] is not None
+    ]
+    delta: float | None = sum(delta_vals) if delta_vals else None
+    dr = (
+        (delta / vol * 100.0)
+        if (vol is not None and vol > 0 and delta is not None)
+        else None
+    )
+    vshare = (
+        (vol / total_cycle_vol * 100.0)
+        if vol is not None and total_cycle_vol > 0
+        else None
+    )
     vol_mean = _mean_opt(vol_vals)
     vx = (
         (vol_mean / base_vol_5m)
@@ -1208,20 +1252,46 @@ def compute_leg_stats(
         else None
     )
 
-    trades_vals = [int(r["trade_count"]) for r in bars if r["trade_count"] is not None]
+    # Peak UTC-hour perp volume inside leg (surfaces peak-volume hours on >=24h legs)
+    hr_vols: dict[datetime, float] = {}
+    for r in perp_rows:
+        if r["volume_usd"] is not None:
+            hr_t = r["time"].replace(minute=0, second=0, microsecond=0)
+            hr_vols[hr_t] = hr_vols.get(hr_t, 0.0) + float(r["volume_usd"])
+    vol_peak_1h_pair = max(hr_vols.items(), key=lambda x: x[1]) if hr_vols else None
+    vol_peak_1h = (
+        vol_peak_1h_pair[1] if vol_peak_1h_pair and vol_peak_1h_pair[1] > 0 else None
+    )
+    vol_peak_1h_t = vol_peak_1h_pair[0] if vol_peak_1h is not None else None
+
+    trades_vals = [
+        int(r["trade_count"]) for r in perp_rows if r["trade_count"] is not None
+    ]
     trades = sum(trades_vals) if trades_vals else None
-    ats = (vol / trades) if trades and trades > 0 and vol > 0 else None
+    ats = (
+        (vol / trades)
+        if trades and trades > 0 and vol is not None and vol > 0
+        else None
+    )
     atsx = (ats / base_ats) if ats is not None and base_ats and base_ats > 0 else None
 
     # Peak 30-min (6 x 5m) window average trade size (catches launch whale jumps)
     ats_30m_max: float | None = None
     ats_30m_max_t: datetime | None = None
     win_bars = min(6, n)
-    if win_bars > 0:
+    if win_bars > 0 and perp_rows:
         for i in range(0, n - win_bars + 1):
             w_slice = bars[i : i + win_bars]
-            w_vol = sum(float(r["volume_usd"] or 0.0) for r in w_slice)
-            w_tr = sum(int(r["trade_count"] or 0) for r in w_slice)
+            w_vol = sum(
+                float(r["volume_usd"] or 0.0)
+                for r in w_slice
+                if r.get("perp_ok", r.get("volume_usd") is not None)
+            )
+            w_tr = sum(
+                int(r["trade_count"] or 0)
+                for r in w_slice
+                if r.get("perp_ok", r.get("volume_usd") is not None)
+            )
             if w_tr > 0 and w_vol > 0:
                 w_ats = w_vol / w_tr
                 if ats_30m_max is None or w_ats > ats_30m_max:
@@ -1269,7 +1339,7 @@ def compute_leg_stats(
         float(r["basis_max"]) for r in bars if r["basis_max"] is not None
     ] or b_avgs
 
-    ratios: dict[str, float | None] = {}
+    ratios: dict[str, Any] = {}
     for prefix, col in (
         ("acc", "account_ls_ratio"),
         ("tacc", "top_account_ls_ratio"),
@@ -1279,6 +1349,17 @@ def compute_leg_stats(
         v1 = _last_valid(bars, col)
         ratios[f"{prefix}0"] = v0
         ratios[f"{prefix}1"] = v1
+    acc_rows = [
+        (r["time"], float(r["account_ls_ratio"]))
+        for r in bars
+        if r["account_ls_ratio"] is not None
+    ]
+    acc_min_pair = min(acc_rows, key=lambda x: x[1]) if acc_rows else None
+    acc_max_pair = max(acc_rows, key=lambda x: x[1]) if acc_rows else None
+    ratios["acc_min"] = acc_min_pair[1] if acc_min_pair else None
+    ratios["acc_min_t"] = acc_min_pair[0] if acc_min_pair else None
+    ratios["acc_max"] = acc_max_pair[1] if acc_max_pair else None
+    ratios["acc_max_t"] = acc_max_pair[0] if acc_max_pair else None
 
     # Liquidations (exact enum: OBSERVED / NONE_OBSERVED)
     lq_rows = [r for r in bars if r["liq_ok"]]
@@ -1370,10 +1451,17 @@ def compute_leg_stats(
     )
     sdelta = sum(float(r["spot_delta_usd"] or 0.0) for r in sp_rows) if sp_rows else 0.0
     sdr = (sdelta / svol * 100.0) if svol > 0 else None
-    sp_perp_vol = sum(float(r["volume_usd"] or 0.0) for r in sp_rows)
+    sp_perp_rows = [
+        r
+        for r in sp_rows
+        if r.get("perp_ok", r.get("volume_usd") is not None)
+        and r["volume_usd"] is not None
+    ]
+    sp_both_svol = sum(float(r["spot_volume_usd"] or 0.0) for r in sp_perp_rows)
+    sp_perp_vol = sum(float(r["volume_usd"] or 0.0) for r in sp_perp_rows)
     share_pct = (
-        (svol / (svol + sp_perp_vol) * 100.0)
-        if sp_rows and (svol + sp_perp_vol) > 0
+        (sp_both_svol / (sp_both_svol + sp_perp_vol) * 100.0)
+        if sp_perp_rows and (sp_both_svol + sp_perp_vol) > 0
         else None
     )
     prems = [
@@ -1394,7 +1482,10 @@ def compute_leg_stats(
         "hi_t": hi_row["time"],
         "lo": float(lo_row["low"]),
         "lo_t": lo_row["time"],
+        "perp_ok": perp_ok_frac,
         "vol": vol,
+        "vol_peak_1h": vol_peak_1h,
+        "vol_peak_1h_t": vol_peak_1h_t,
         "buy_vol": sum(buy_vals) if buy_vals else None,
         "sell_vol": sum(sell_vals) if sell_vals else None,
         "delta": delta,
@@ -1492,15 +1583,16 @@ def describe_liq_tier(liq_usd: float, vol_usd: float) -> str | None:
     if vol_usd <= 0 or liq_usd <= 0:
         return None
     share_pct = liq_usd / vol_usd * 100.0
-    if share_pct >= LIQ_SHOCK_PCT:
+    share_r = round(share_pct, 2)
+    if share_r >= LIQ_SHOCK_PCT:
         return (
-            f"显著强平冲击（记录到 {fmt_money(liq_usd)}，占成交 {share_pct:.2f}%，"
-            "已超 1%；推送数据只是下限）"
+            f"显著强平冲击（记录到 {fmt_money(liq_usd)}，占成交 {share_r:.2f}%，"
+            "已达 1% 冲击门槛；推送数据只是下限）"
         )
-    if share_pct >= LIQ_PARTICIPATION_PCT:
+    if share_r >= LIQ_PARTICIPATION_PCT:
         return (
             f"有明显单边强平参与（记录到 {fmt_money(liq_usd)}，"
-            f"占成交 {share_pct:.2f}%；下限，未达 1% 纯逼空/连环强平门槛）"
+            f"占成交 {share_r:.2f}%；下限，未达 1% 纯逼空/连环强平门槛）"
         )
     return None
 
@@ -1877,12 +1969,15 @@ def judge_leg(
     up = (pct or 0.0) > 0.0
     doi = o.get("doi")
     dr = o.get("dr")
+    perp_ok = float(o.get("perp_ok", 1.0 if o.get("vol") is not None else 0.0))
 
     buyers: list[str] = []
     sellers: list[str] = []
     notes: list[str] = []
     tags: list[str] = []
     questions: list[str] = []
+    if perp_ok <= 0.0:
+        notes.append("本段缺合约成交数据（未采集），合约买卖与现货占比无法判断")
 
     liq_ok_frac = float(o.get("liq_ok") or 0.0)
     liq_has = liq_ok_frac > 0.0
@@ -2127,6 +2222,7 @@ def judge_leg(
     # 3) Spot vs perp opposite direction
     if (
         spot_main
+        and o.get("delta") is not None
         and sdr is not None
         and abs(sdr) >= 5.0
         and dr is not None
@@ -2333,7 +2429,8 @@ def judge_leg(
         or "宽幅震荡" in leg_name
     )
     if (
-        not buyers
+        perp_ok > 0.0
+        and not buyers
         and not sellers
         and not tags
         and (doi is None or abs(doi) < OI_BORDERLINE_PCT)
@@ -2409,9 +2506,18 @@ def select_key_5m_bars(
         doi5 = pct_change(prev_oi, cur_oi)
         if cur_oi is not None:
             prev_oi = float(cur_oi)
-        vol = float(r["volume_usd"] or 0.0)
-        vx = (vol / base_vol_5m) if base_vol_5m and base_vol_5m > 0 else None
-        d = r["delta_usd"]
+        perp_ok = bool(r.get("perp_ok", r.get("volume_usd") is not None))
+        vol = (
+            float(r["volume_usd"])
+            if (perp_ok and r["volume_usd"] is not None)
+            else None
+        )
+        vx = (
+            (vol / base_vol_5m)
+            if (vol is not None and base_vol_5m and base_vol_5m > 0)
+            else None
+        )
+        d = r["delta_usd"] if perp_ok else None
         up = ret >= 0.0
         thin_book = False
         dep_min: float | None = None
@@ -2428,7 +2534,9 @@ def select_key_5m_bars(
                 vx is not None and vx < 2.0 and dep_min is not None and dep_min < 5_000
             )
 
-        if up:
+        if not perp_ok:
+            label = "合约成交未采集"
+        elif up:
             if doi5 is not None and doi5 > 0.5 and d is not None and d > 0:
                 label = "追买开多"
             elif doi5 is not None and doi5 < -0.5 and d is not None and d > 0:
@@ -2457,11 +2565,12 @@ def select_key_5m_bars(
 
         if r["book_ok"] and vx is not None and vx < 2.0 and dep_min is not None:
             label += f"；盘口薄（10bp 最低 {fmt_money(dep_min)}）"
-        bar_ats = r.get("avg_trade_size_usd")
-        if bar_ats is None and r.get("trade_count") and vol > 0:
+        bar_ats = r.get("avg_trade_size_usd") if perp_ok else None
+        if perp_ok and bar_ats is None and r.get("trade_count") and vol and vol > 0:
             bar_ats = vol / float(r["trade_count"])
         if (
-            base_ats
+            perp_ok
+            and base_ats
             and base_ats > 0
             and bar_ats is not None
             and float(bar_ats) >= 2.0 * base_ats
@@ -2477,6 +2586,7 @@ def select_key_5m_bars(
                 "time": r["time"],
                 "time_bj": fmt_bj(r["time"]),
                 "ret_pct": round(ret, 1),
+                "perp_ok": perp_ok,
                 "vol": vol,
                 "vx": _round_opt(vx, 1),
                 "delta": d,
@@ -2491,6 +2601,17 @@ def select_key_5m_bars(
         )
 
     top_bars = sorted(enriched, key=lambda x: abs(x["ret_pct"]), reverse=True)[:limit]
+    # Ensure the cycle's highest-volume perp 5m bar is surfaced even if |ret| is mild
+    vol_cands = [b for b in enriched if b["perp_ok"] and (b["vol"] or 0.0) > 0]
+    if vol_cands and limit > 0:
+        max_vol_bar = max(vol_cands, key=lambda x: float(x["vol"] or 0.0))
+        if all(b["idx"] != max_vol_bar["idx"] for b in top_bars):
+            max_vol_copy = dict(max_vol_bar)
+            max_vol_copy["label"] = f"{max_vol_copy['label']}；周期最大 5m 成交"
+            if len(top_bars) >= limit:
+                top_bars[-1] = max_vol_copy
+            else:
+                top_bars.append(max_vol_copy)
     top_bars.sort(key=lambda x: x["time"])
     return top_bars
 
@@ -2517,25 +2638,46 @@ def compute_top_check(
     peak_t = peak_row["time"]
     peak_hi = float(peak_row["high"])
 
-    # Exact 2h rolling volume strictly up to peak_bar.time (<= peak_t)
+    # Exact 2h rolling perp volume strictly up to peak_bar.time (<= peak_t)
     up_rows = cy_rows[: peak_idx + 1]
-    win_2h: list[tuple[datetime, float]] = []
+    win_2h: list[tuple[datetime, float, int]] = []
     left = 0
     running_vol = 0.0
+    running_cnt = 0
     two_hours = timedelta(hours=2)
     for r in up_rows:
-        running_vol += float(r["volume_usd"] or 0.0)
+        r_ok = bool(r.get("perp_ok", r.get("volume_usd") is not None))
+        if r_ok and r["volume_usd"] is not None:
+            running_vol += float(r["volume_usd"])
+            running_cnt += 1
         while up_rows[left]["time"] <= r["time"] - two_hours:
-            running_vol -= float(up_rows[left]["volume_usd"] or 0.0)
+            l_row = up_rows[left]
+            l_ok = bool(l_row.get("perp_ok", l_row.get("volume_usd") is not None))
+            if l_ok and l_row["volume_usd"] is not None:
+                running_vol -= float(l_row["volume_usd"])
+                running_cnt -= 1
             left += 1
-        win_2h.append((r["time"], running_vol))
+        win_2h.append((r["time"], running_vol, running_cnt))
 
-    if win_2h:
-        peak2h_t, peak2h_vol = max(win_2h, key=lambda x: x[1])
-        top2h_vol = win_2h[-1][1]
-        ratio = (top2h_vol / peak2h_vol) if peak2h_vol > 0 else None
+    valid_win_2h = [w for w in win_2h if w[2] > 0 and w[1] > 0]
+    if valid_win_2h:
+        peak2h_t, peak2h_vol_v, _ = max(valid_win_2h, key=lambda x: x[1])
+        peak2h_vol: float | None = peak2h_vol_v
+        last_vol, last_cnt = win_2h[-1][1], win_2h[-1][2]
+        if last_cnt > 0:
+            top2h_vol: float | None = last_vol
+            raw_ratio: float | None = last_vol / peak2h_vol_v
+        else:
+            top2h_vol = None
+            raw_ratio = None
     else:
-        peak2h_t, peak2h_vol, top2h_vol, ratio = peak_t, 0.0, 0.0, None
+        peak2h_t = peak_t
+        peak2h_vol = None
+        top2h_vol = None
+        raw_ratio = None
+
+    ratio_r = _round_opt(raw_ratio, 2)
+    is_low_vol_high: bool | None = (ratio_r < 0.50) if ratio_r is not None else None
 
     # Separate before-3h and after-3h slices (never straddle peak directionally)
     pre3_rows = [
@@ -2603,8 +2745,7 @@ def compute_top_check(
         and acc_pre_med is not None
         and acc_top is not None
         and float(acc_top) >= 1.1 * acc_pre_med
-        and ratio is not None
-        and ratio < 0.5
+        and is_low_vol_high is True
     )
 
     return {
@@ -2612,10 +2753,12 @@ def compute_top_check(
         "peak_time_bj": fmt_bj(peak_t),
         "peak_price": peak_hi,
         "peak_2h_vol": peak2h_vol,
-        "peak_2h_end_bj": fmt_bj(peak2h_t + FIVE_MINUTES),
+        "peak_2h_end_bj": (
+            fmt_bj(peak2h_t + FIVE_MINUTES) if peak2h_vol is not None else None
+        ),
         "top_2h_vol": top2h_vol,
-        "ratio": _round_opt(ratio, 2),
-        "is_low_vol_high": bool(ratio is not None and ratio < 0.5),
+        "ratio": ratio_r,
+        "is_low_vol_high": is_low_vol_high,
         "pre_3h": pre3,
         "post_3h": post3,
         "long_crowding_exhaustion": crowding_exhaustion,
@@ -2828,6 +2971,21 @@ def compute_library_percentiles(
 # ---------------- Compact AI input builder (advisor §4) ----------------
 
 
+def _should_show_acc_extremes(o: Mapping[str, Any]) -> bool:
+    """True when leg >= 24h or account_ls moves >= 15% beyond leg endpoints."""
+    acc_min = o.get("acc_min")
+    acc_max = o.get("acc_max")
+    if acc_min is None or acc_max is None:
+        return False
+    if float(o.get("hours") or 0.0) >= 24.0:
+        return True
+    eps = [v for v in (o.get("acc0"), o.get("acc1")) if v is not None and v > 0]
+    if not eps:
+        return False
+    ep_lo, ep_hi = min(eps), max(eps)
+    return float(acc_min) <= ep_lo * 0.85 or float(acc_max) >= ep_hi * 1.15
+
+
 def _compact_leg_for_ai(leg_id: str, o: Mapping[str, Any]) -> dict[str, Any]:
     """Build compact per-leg JSON (<= 12 KB cycle target; no duplicated prose)."""
     liq_has = float(o.get("liq_ok") or 0.0) > 0.0
@@ -2835,6 +2993,12 @@ def _compact_leg_for_ai(leg_id: str, o: Mapping[str, Any]) -> dict[str, Any]:
     book_has = float(o.get("book_ok") or 0.0) > 0.0
     book_partial = 0.0 < float(o.get("book_ok") or 0.0) < 1.0
     spot_ok = float(o.get("spot_ok") or 0.0) > 0.8
+
+    perp_has = float(o.get("perp_ok", 1.0 if o.get("vol") is not None else 0.0)) > 0.0
+    show_acc_ext = _should_show_acc_extremes(o)
+    show_vol_1h = (
+        float(o.get("hours") or 0.0) >= 24.0 and o.get("vol_peak_1h") is not None
+    )
 
     raw: dict[str, Any] = {
         "id": leg_id,
@@ -2845,10 +3009,12 @@ def _compact_leg_for_ai(leg_id: str, o: Mapping[str, Any]) -> dict[str, Any]:
         "pct": _round_opt(o["pct"], 1),
         "hi": [fmt_price(o["hi"]), fmt_bj(o["hi_t"])],
         "lo": [fmt_price(o["lo"]), fmt_bj(o["lo_t"])],
-        "vol_m": _round_opt(o["vol"] / 1e6, 2),
-        "d_m": _round_opt(o["delta"] / 1e6, 2),
-        "dr": _round_opt(o["dr"], 1),
-        "vx": _round_opt(o["vx"], 1),
+        "vol_m": _scale_opt(o["vol"], 1e6, 2) if perp_has else None,
+        "vol_1h_m": _scale_opt(o.get("vol_peak_1h"), 1e6, 2) if show_vol_1h else None,
+        "vol_1h_t": fmt_bj(o.get("vol_peak_1h_t")) if show_vol_1h else None,
+        "d_m": _scale_opt(o["delta"], 1e6, 2) if perp_has else None,
+        "dr": _round_opt(o["dr"], 1) if perp_has else None,
+        "vx": _round_opt(o["vx"], 1) if perp_has else None,
         "doi": _round_opt(o["doi"], 1),
         "oi_min_m": (
             _round_opt(o["oi_min"] / 1e6, 2) if o["oi_min"] is not None else None
@@ -2869,6 +3035,10 @@ def _compact_leg_for_ai(leg_id: str, o: Mapping[str, Any]) -> dict[str, Any]:
         "acc": [fmt_ratio(o["acc0"]), fmt_ratio(o["acc1"])]
         if o["acc1"] is not None
         else None,
+        "acc_min": fmt_ratio(o.get("acc_min")) if show_acc_ext else None,
+        "acc_min_t": fmt_bj(o.get("acc_min_t")) if show_acc_ext else None,
+        "acc_max": fmt_ratio(o.get("acc_max")) if show_acc_ext else None,
+        "acc_max_t": fmt_bj(o.get("acc_max_t")) if show_acc_ext else None,
         "tacc": [fmt_ratio(o["tacc0"]), fmt_ratio(o["tacc1"])]
         if o["tacc1"] is not None
         else None,
@@ -3017,9 +3187,13 @@ def generate_program_report(
 
     has_spot_pair = any(r["spot_status"] in SPOT_PAIR_STATUSES for r in cy_rows)
 
-    pre7_vols = [float(r["volume_usd"]) for r in pre7 if r["volume_usd"] is not None]
+    pre7_vols = [
+        float(r["volume_usd"])
+        for r in pre7
+        if r["perp_ok"] and r["volume_usd"] is not None
+    ]
     base_vol_5m = _median_opt(pre7_vols)
-    pre7_trades = sum(int(r["trade_count"] or 0) for r in pre7)
+    pre7_trades = sum(int(r["trade_count"] or 0) for r in pre7 if r["perp_ok"])
     base_ats = (sum(pre7_vols) / pre7_trades) if pre7_trades > 0 and pre7_vols else None
 
     cap_raw = _finite(meta.get("funding_cap"))
@@ -3048,7 +3222,7 @@ def generate_program_report(
     th_r = seg_info["th_rise"]
     th_f = seg_info["th_fall"]
     mega_cuts = seg_info["mega_cuts"]
-    total_vol = sum(float(r["volume_usd"] or 0.0) for r in cy_rows)
+    total_vol = sum(float(r["volume_usd"] or 0.0) for r in cy_rows if r["perp_ok"])
 
     def _state_at(idx: int) -> Mapping[str, Any]:
         if idx >= 0:
@@ -3101,10 +3275,21 @@ def generate_program_report(
         legs.append(st)
 
     # 2) Data gaps
+    perp_cy_ok = [r for r in cy_rows if r["perp_ok"]]
     liq_cy_ok = [r for r in cy_rows if r["liq_ok"]]
     book_cy_ok = [r for r in cy_rows if r["book_ok"]]
     spot_cy_ok = [r for r in cy_rows if r["spot_ok"]]
     gap_notes: list[str] = []
+    if len(perp_cy_ok) < len(cy_rows):
+        if perp_cy_ok:
+            gap_notes.append(
+                f"合约成交/衍生品仅覆盖 {len(perp_cy_ok)}/{len(cy_rows)} 根 5m"
+                f"（{fmt_bj(perp_cy_ok[0]['time'])}–"
+                f"{fmt_bj(perp_cy_ok[-1]['time'] + FIVE_MINUTES)}），"
+                "缺失时段标为未采集/无法判断"
+            )
+        else:
+            gap_notes.append("本周期合约成交数据未采集，合约买卖与缩量新高无法判断")
     if len(liq_cy_ok) < len(cy_rows):
         if liq_cy_ok:
             gap_notes.append(
@@ -3131,6 +3316,11 @@ def generate_program_report(
             gap_notes.append("本周期币安现货无有效数据（不含站外现货）")
 
     data_gaps = {
+        "has_perp": bool(perp_cy_ok),
+        "perp_ok_frac": len(perp_cy_ok) / len(cy_rows) if cy_rows else 0.0,
+        "perp_last_bj": (
+            fmt_bj(perp_cy_ok[-1]["time"] + FIVE_MINUTES) if perp_cy_ok else None
+        ),
         "has_liq": bool(liq_cy_ok),
         "liq_first_bj": fmt_bj(liq_cy_ok[0]["time"]) if liq_cy_ok else None,
         "has_book": bool(book_cy_ok),
@@ -3334,31 +3524,44 @@ def generate_program_report(
         add("- 无显著结构事件。")
 
     add("\n## 一句话")
+    ou_perp_s = (
+        f"合约主动净买 {fmt_signed_money(ou['delta'])}（占成交 {fmt_pct(ou['dr'])}）"
+        if ou.get("perp_ok", 1.0) > 0.0 and ou["delta"] is not None
+        else "合约成交未采集"
+    )
     ov_parts = [
         f"{fmt_bj(start)} 从 {fmt_price(ou['p0'])} 起涨，"
         f"{fmt_bj(peak_row['time'])} 摸到最高 {fmt_price(ou['p1'])}"
         f"（{fmt_pct(ou['pct'])}，用时 {ou['hours']:.1f} 小时）；"
-        f"上涨期间持仓 {fmt_pct(ou['doi'])}，"
-        f"合约主动净买 {fmt_signed_money(ou['delta'])}"
-        f"（占成交 {fmt_pct(ou['dr'])}）"
+        f"上涨期间持仓 {fmt_pct(ou['doi'])}，{ou_perp_s}"
     ]
     if ou["spot_ok"] > 0.8 and ou["share"] is not None:
         ov_parts.append(
             f"，币安现货主动净买 {fmt_signed_money(ou['sdelta'])}"
             f"（现货占成交 {ou['share']:.0f}%）"
         )
+    elif ou["spot_ok"] > 0.8:
+        ou_sd = fmt_signed_money(ou["sdelta"])
+        ov_parts.append(f"，币安现货主动净买 {ou_sd}（现货占比无法判断）")
     if od is not None:
+        od_perp_s = (
+            f"合约主动净买 {fmt_signed_money(od['delta'])}"
+            if od.get("perp_ok", 1.0) > 0.0 and od["delta"] is not None
+            else "合约成交未采集"
+        )
         ov_parts.append(
             f"。见顶后到 {fmt_bj(od['t1'])} 收在 {fmt_price(od['p1'])}"
             f"（距最高 {fmt_pct(od['pct'])}，最低 {fmt_price(od['lo'])} 在 "
-            f"{fmt_bj(od['lo_t'])}），持仓 {fmt_pct(od['doi'])}，"
-            f"合约主动净买 {fmt_signed_money(od['delta'])}"
+            f"{fmt_bj(od['lo_t'])}），持仓 {fmt_pct(od['doi'])}，{od_perp_s}"
         )
         if od["spot_ok"] > 0.8 and od["share"] is not None:
             ov_parts.append(
                 f"，币安现货主动净买 {fmt_signed_money(od['sdelta'])}"
                 f"（现货占成交 {od['share']:.0f}%）"
             )
+        elif od["spot_ok"] > 0.8:
+            od_sd = fmt_signed_money(od["sdelta"])
+            ov_parts.append(f"，币安现货主动净买 {od_sd}（现货占比无法判断）")
     add("".join(ov_parts) + "。")
 
     add("\n## 和特征库比")
@@ -3380,13 +3583,18 @@ def generate_program_report(
             if p24["spot_ok"] > 0.8
             else ""
         )
+        p24_perp_s = (
+            f"成交 {fmt_money(p24['vol'])}，"
+            f"合约主动净买 {fmt_signed_money(p24['delta'])}"
+            if p24.get("perp_ok", 1.0) > 0.0 and p24["vol"] is not None
+            else "合约成交未采集"
+        )
         add(
             f"{fmt_bj(p24['t0'])}–{fmt_bj(p24['t1'])}："
             f"价格 {fmt_price(p24['p0'])}→{fmt_price(p24['p1'])}"
             f"（{fmt_pct(p24['pct'])}），"
             f"持仓 {fmt_pct(p24['doi'])}（最高在 {fmt_bj(p24['oi_max_t'])}），"
-            f"成交 {fmt_money(p24['vol'])}，"
-            f"合约主动净买 {fmt_signed_money(p24['delta'])}，"
+            f"{p24_perp_s}，"
             f"资金费 {fmt_fr(p24['fr1'])}{spot_bit}。"
         )
         for line in [*p24["B"], *p24["S"], *p24["N"]]:
@@ -3405,11 +3613,19 @@ def generate_program_report(
     add("|---|---|---|---|---|---|---|---|")
     for leg in legs:
         vx_s = f"（{leg['vx']:.1f}x）" if leg["vx"] is not None else ""
-        spot_cell = (
-            f"{fmt_signed_money(leg['sdelta'])}（{leg['share']:.0f}%）"
-            if leg["spot_ok"] > 0.8 and leg["share"] is not None
-            else "—"
-        )
+        if leg.get("perp_ok", 1.0) > 0.0 and leg["vol"] is not None:
+            perp_cell = (
+                f"{fmt_money(leg['vol'])}{vx_s} / "
+                f"{fmt_signed_money(leg['delta'])}（{fmt_pct(leg['dr'])}）"
+            )
+        else:
+            perp_cell = "未采集"
+        if leg["spot_ok"] > 0.8 and leg["share"] is not None:
+            spot_cell = f"{fmt_signed_money(leg['sdelta'])}（{leg['share']:.0f}%）"
+        elif leg["spot_ok"] > 0.8:
+            spot_cell = f"{fmt_signed_money(leg['sdelta'])}（占比无法判断）"
+        else:
+            spot_cell = "—"
         bavg_s = f"{leg['bavg']:+.0f}bp" if leg["bavg"] is not None else "—"
         add(
             f"| {leg['id']} {leg['name']} "
@@ -3417,8 +3633,7 @@ def generate_program_report(
             f"| {fmt_price(leg['p0'])}→{fmt_price(leg['p1'])}"
             f"（{fmt_pct(leg['pct'])}） "
             f"| {fmt_pct(leg['doi'])} "
-            f"| {fmt_money(leg['vol'])}{vx_s} / "
-            f"{fmt_signed_money(leg['delta'])}（{fmt_pct(leg['dr'])}） "
+            f"| {perp_cell} "
             f"| {spot_cell} "
             f"| {fmt_fr(leg['fr0'])}→{fmt_fr(leg['fr1'])} "
             f"| {bavg_s} |"
@@ -3461,16 +3676,37 @@ def generate_program_report(
             add("- 卖方：" + "；".join(leg["S"]))
         for n_line in leg["N"]:
             add(f"- {n_line}")
+        if _should_show_acc_extremes(leg):
+            add(
+                f"- 段内全市场账户多空比最低 {fmt_ratio(leg.get('acc_min'))}"
+                f"（{fmt_bj(leg.get('acc_min_t'))}）、"
+                f"最高 {fmt_ratio(leg.get('acc_max'))}"
+                f"（{fmt_bj(leg.get('acc_max_t'))}）"
+            )
+        if (
+            float(leg.get("hours") or 0.0) >= 24.0
+            and leg.get("vol_peak_1h") is not None
+        ):
+            add(
+                f"- 段内峰值小时成交 {fmt_money(leg['vol_peak_1h'])}"
+                f"（{fmt_bj(leg.get('vol_peak_1h_t'))}）"
+            )
         if leg["liq_ok"] > 0.0 and (leg["lliq"] + leg["sliq"]) > 0:
             cov_s = (
                 f"（仅覆盖 {fmt_bj(leg['liq_first_t'])} 起）"
                 if leg["liq_ok"] < 1.0 and leg.get("liq_first_t") is not None
                 else ""
             )
+            liq_pk_s = (
+                f"，峰值 5m 在 {fmt_bj(leg['liq_peak_t'])}"
+                if (leg["lliq"] + leg["sliq"]) >= 10_000.0
+                and leg.get("liq_peak_t") is not None
+                else ""
+            )
             add(
                 f"- 爆仓记录{cov_s}：多单 {fmt_money(leg['lliq'])}、"
                 f"空单 {fmt_money(leg['sliq'])}，"
-                f"单笔最大 {fmt_money(leg['liq_max_single'])}（下限）"
+                f"单笔最大 {fmt_money(leg['liq_max_single'])}{liq_pk_s}（下限）"
             )
 
     add("\n## 关键 5 分钟")
@@ -3479,6 +3715,16 @@ def generate_program_report(
     add("|---|---|---|---|---|---|---|---|")
     for kb in key_bars:
         vx_s = f"（{kb['vx']:.0f}x）" if kb["vx"] is not None else ""
+        vol_s = (
+            f"{fmt_money(kb['vol'])}{vx_s}"
+            if kb.get("perp_ok", True) and kb["vol"] is not None
+            else "未采集"
+        )
+        d_s = (
+            fmt_signed_money(kb["delta"])
+            if kb.get("perp_ok", True) and kb["delta"] is not None
+            else "未采集"
+        )
         sp_s = fmt_signed_money(kb["spot_delta"]) if kb["spot_ok"] else "—"
         lq_s = (
             f"{fmt_money(kb['lliq'])}/{fmt_money(kb['sliq'])}"
@@ -3487,37 +3733,56 @@ def generate_program_report(
         )
         add(
             f"| {kb['time_bj']} | {fmt_pct(kb['ret_pct'])} "
-            f"| {fmt_money(kb['vol'])}{vx_s} "
-            f"| {fmt_signed_money(kb['delta'])} "
+            f"| {vol_s} "
+            f"| {d_s} "
             f"| {fmt_pct(kb['doi5_pct'])} | {sp_s} | {lq_s} | {kb['label']} |"
         )
 
     add("\n## 见顶前后")
     ratio = top_check["ratio"]
-    ratio_s = f"{ratio:.2f}" if ratio is not None else "—"
-    low_vol_s = (
-        "，属于缩量新高。"
-        if top_check["is_low_vol_high"]
-        else "，不算缩量新高（比值 ≥ 0.5）。"
-    )
-    add(
-        f"上涨期间 2 小时成交额最高 {fmt_money(top_check['peak_2h_vol'])}"
-        f"（截至 {top_check['peak_2h_end_bj']}），"
-        f"见顶前 2 小时（锚定顶点 {top_check['peak_time_bj']}）"
-        f"成交 {fmt_money(top_check['top_2h_vol'])}，比值 {ratio_s}{low_vol_s}"
-    )
+    if ratio is None:
+        pk2_v = fmt_money(top_check["peak_2h_vol"])
+        pk2_end = top_check["peak_2h_end_bj"]
+        pk2_s = (
+            f"{pk2_v}（截至 {pk2_end}）"
+            if top_check["peak_2h_vol"] is not None
+            else "未采集"
+        )
+        add(
+            f"上涨期间 2 小时成交额最高 {pk2_s}，"
+            f"见顶前 2 小时（锚定顶点 {top_check['peak_time_bj']}）"
+            "合约成交未采集，无法判断是否缩量新高。"
+        )
+    else:
+        ratio_s = f"{ratio:.2f}"
+        low_vol_s = (
+            "，属于缩量新高。"
+            if top_check["is_low_vol_high"]
+            else "，不算缩量新高（比值 ≥ 0.5）。"
+        )
+        add(
+            f"上涨期间 2 小时成交额最高 {fmt_money(top_check['peak_2h_vol'])}"
+            f"（截至 {top_check['peak_2h_end_bj']}），"
+            f"见顶前 2 小时（锚定顶点 {top_check['peak_time_bj']}）"
+            f"成交 {fmt_money(top_check['top_2h_vol'])}，比值 {ratio_s}{low_vol_s}"
+        )
     for label, side_obj in (
         ("见顶前 3 小时", top_check["pre_3h"]),
         ("见顶后 3 小时", top_check["post_3h"]),
     ):
         if side_obj is None:
             continue
+        side_perp_s = (
+            f"合约主动净买 {fmt_signed_money(side_obj['delta'])}"
+            f"（{fmt_pct(side_obj['dr'])}）"
+            if side_obj.get("perp_ok", 1.0) > 0.0 and side_obj["delta"] is not None
+            else "合约成交未采集"
+        )
         add(
             f"\n{label}（{fmt_bj(side_obj['t0'])}–{fmt_bj(side_obj['t1'])}）："
             f"{fmt_price(side_obj['p0'])}→{fmt_price(side_obj['p1'])}"
             f"（{fmt_pct(side_obj['pct'])}），持仓 {fmt_pct(side_obj['doi'])}，"
-            f"合约主动净买 {fmt_signed_money(side_obj['delta'])}"
-            f"（{fmt_pct(side_obj['dr'])}），"
+            f"{side_perp_s}，"
             f"资金费最高 {fmt_fr(side_obj['fr_max'])}，"
             f"全市场账户多空比 {fmt_ratio(side_obj['acc1'])}，"
             f"大户持仓比 {fmt_ratio(side_obj['tpos1'])}"
@@ -3542,13 +3807,18 @@ def generate_program_report(
             if ps["spot_ok"] > 0.8 and ps["prem1"] is not None
             else ""
         )
+        ps_perp_s = (
+            f"合约主动净买 {fmt_signed_money(ps['delta'])}"
+            if ps.get("perp_ok", 1.0) > 0.0 and ps["delta"] is not None
+            else "合约成交未采集"
+        )
         add(
             f"{fmt_bj(ps['t0'])}–{fmt_bj(ps['t1'])}："
             f"价格 {fmt_price(ps['p0'])}→{fmt_price(ps['p1'])}"
             f"（{fmt_pct(ps['pct'])}；比起涨 {fmt_pct(vs_start)}，"
             f"比顶点 {fmt_pct(vs_peak)}），"
             f"持仓 {fmt_pct(ps['doi'])}，"
-            f"合约主动净买 {fmt_signed_money(ps['delta'])}，"
+            f"{ps_perp_s}，"
             f"资金费 {fmt_fr(ps['fr1'])}，"
             f"全市场账户多空比 {fmt_ratio(ps['acc1'])}，"
             f"大户账户多空比 {fmt_ratio(ps['tacc1'])}，"
@@ -3577,7 +3847,7 @@ def generate_program_report(
             "time": f"{fmt_bj(side_obj['t0'])}–{fmt_bj(side_obj['t1'])}",
             "pct": _round_opt(side_obj["pct"], 1),
             "doi_pct": _round_opt(side_obj["doi"], 1),
-            "delta_m": _round_opt(side_obj["delta"] / 1e6, 2),
+            "delta_m": _scale_opt(side_obj["delta"], 1e6, 2),
             "dr_pct": _round_opt(side_obj["dr"], 1),
             "fr_max": _round_opt(side_obj["fr_max"], 4),
             "tags": list(side_obj["tags"]),
@@ -3606,11 +3876,11 @@ def generate_program_report(
                     "pct": _round_opt(ou["pct"], 1),
                     "h": _round_opt(ou["hours"], 1),
                     "doi": _round_opt(ou["doi"], 1),
-                    "vol_m": _round_opt(ou["vol"] / 1e6, 2),
-                    "d_m": _round_opt(ou["delta"] / 1e6, 2),
+                    "vol_m": _scale_opt(ou["vol"], 1e6, 2),
+                    "d_m": _scale_opt(ou["delta"], 1e6, 2),
                     "dr": _round_opt(ou["dr"], 1),
                     "sd_m": (
-                        _round_opt(ou["sdelta"] / 1e6, 2)
+                        _scale_opt(ou["sdelta"], 1e6, 2)
                         if ou["spot_ok"] > 0.8
                         else None
                     ),
@@ -3629,11 +3899,11 @@ def generate_program_report(
                         "pct": _round_opt(od["pct"], 1),
                         "lo": [fmt_price(od["lo"]), fmt_bj(od["lo_t"])],
                         "doi": _round_opt(od["doi"], 1),
-                        "vol_m": _round_opt(od["vol"] / 1e6, 2),
-                        "d_m": _round_opt(od["delta"] / 1e6, 2),
+                        "vol_m": _scale_opt(od["vol"], 1e6, 2),
+                        "d_m": _scale_opt(od["delta"], 1e6, 2),
                         "dr": _round_opt(od["dr"], 1),
                         "sd_m": (
-                            _round_opt(od["sdelta"] / 1e6, 2)
+                            _scale_opt(od["sdelta"], 1e6, 2)
                             if od["spot_ok"] > 0.8
                             else None
                         ),
@@ -3652,13 +3922,9 @@ def generate_program_report(
                 for k, v in {
                     "t": kb["time_bj"],
                     "ret": kb["ret_pct"],
-                    "vol_m": _round_opt(kb["vol"] / 1e6, 2),
+                    "vol_m": _scale_opt(kb["vol"], 1e6, 2),
                     "vx": kb["vx"],
-                    "d_k": (
-                        _round_opt(kb["delta"] / 1e3, 1)
-                        if kb["delta"] is not None
-                        else None
-                    ),
+                    "d_k": _scale_opt(kb["delta"], 1e3, 1),
                     "doi5": kb["doi5_pct"],
                 }.items()
                 if v is not None
@@ -3667,9 +3933,9 @@ def generate_program_report(
         ],
         "top_check": {
             "peak_t": top_check["peak_time_bj"],
-            "peak_2h_m": _round_opt(top_check["peak_2h_vol"] / 1e6, 2),
+            "peak_2h_m": _scale_opt(top_check["peak_2h_vol"], 1e6, 2),
             "peak_2h_end": top_check["peak_2h_end_bj"],
-            "top_2h_m": _round_opt(top_check["top_2h_vol"] / 1e6, 2),
+            "top_2h_m": _scale_opt(top_check["top_2h_vol"], 1e6, 2),
             "ratio": top_check["ratio"],
             "low_vol_high": top_check["is_low_vol_high"],
             "crowding": top_check["long_crowding_exhaustion"],
@@ -3682,7 +3948,7 @@ def generate_program_report(
                 "p1": fmt_price(post_summary["p1"]),
                 "pct": _round_opt(post_summary["pct"], 1),
                 "doi": _round_opt(post_summary["doi"], 1),
-                "d_m": _round_opt(post_summary["delta"] / 1e6, 2),
+                "d_m": _scale_opt(post_summary["delta"], 1e6, 2),
                 "fr1": _round_opt(post_summary["fr1"], 4),
             }
             if post_summary is not None
@@ -3964,9 +4230,9 @@ def code_lint(
                         "detail": f"包含禁用表述「{phrase}」",
                     }
                 )
-        # Check "缩量新高" consistency with top_check.ratio
+        # Check "缩量新高" consistency with top_check.ratio (displayed 2dp precision)
         ratio = top_check.get("ratio")
-        if ratio is not None and float(ratio) >= 0.5 and "缩量新高" in txt:
+        if ratio is not None and round(float(ratio), 2) >= 0.50 and "缩量新高" in txt:
             if (
                 "不算缩量新高" not in txt
                 and "非缩量新高" not in txt
@@ -4120,7 +4386,7 @@ def code_lint(
                         "detail": f"上涨期无爆仓数据，禁止选用 {sq_tag}",
                     }
                 )
-            elif sq_tag == "short_squeeze" and rise_sliq_pct < LIQ_SHOCK_PCT:
+            elif sq_tag == "short_squeeze" and round(rise_sliq_pct, 2) < LIQ_SHOCK_PCT:
                 faults.append(
                     {
                         "category": "tags_mismatch",
@@ -4156,7 +4422,7 @@ def code_lint(
                         "detail": "见顶段无爆仓数据，禁止选用 short_capitulation",
                     }
                 )
-            elif max(rise_sliq_pct, pre3_pct) < LIQ_SHOCK_PCT:
+            elif round(max(rise_sliq_pct, pre3_pct), 2) < LIQ_SHOCK_PCT:
                 faults.append(
                     {
                         "category": "tags_mismatch",
@@ -4213,7 +4479,10 @@ def code_lint(
                         "detail": f"下跌期无爆仓数据，禁止选用 {fl_tag}",
                     }
                 )
-            elif fl_tag == "long_liq_cascade" and fall_lliq_pct < LIQ_SHOCK_PCT:
+            elif (
+                fl_tag == "long_liq_cascade"
+                and round(fall_lliq_pct, 2) < LIQ_SHOCK_PCT
+            ):
                 faults.append(
                     {
                         "category": "tags_mismatch",
