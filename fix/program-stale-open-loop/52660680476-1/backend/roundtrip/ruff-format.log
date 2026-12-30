@@ -1,0 +1,11 @@
+unformatted: File would be reformatted
+    --> tests/test_cycle_reports.py:5182:35
+     |
+5181 |     await conn.execute(
+     -         "UPDATE bn.library_cycles "
+     -         "SET extreme_price = $2, low_price = $3 WHERE id = $1",
+5182 +         "UPDATE bn.library_cycles SET extreme_price = $2, low_price = $3 WHERE id = $1",
+5183 |         c_534["id"],
+     |
+
+1 file would be reformatted, 363 files already formatted

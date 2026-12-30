@@ -1,0 +1,33 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Aggregate",
+      "Strategy": "Sorted",
+      "Partial Mode": "Simple",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 0.41,
+      "Total Cost": 4.18,
+      "Plan Rows": 1,
+      "Plan Width": 40,
+      "Group Key": ["symbol"],
+      "Plans": [
+        {
+          "Node Type": "Index Scan",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Scan Direction": "Forward",
+          "Index Name": "shadow_bars15_pkey",
+          "Relation Name": "shadow_bars15",
+          "Alias": "shadow_bars15",
+          "Startup Cost": 0.41,
+          "Total Cost": 4.16,
+          "Plan Rows": 1,
+          "Plan Width": 40,
+          "Index Cond": "((symbol = ANY ('{R3VA38F4F5-USDT-SWAP,R3VB38F4F5-USDT-SWAP}'::text[])) AND (tb > ('2026-12-27 05:45:00+00'::timestamp with time zone - '24:00:00'::interval)) AND (tb <= '2026-12-27 05:45:00+00'::timestamp with time zone))"
+        }
+      ]
+    }
+  }
+]
