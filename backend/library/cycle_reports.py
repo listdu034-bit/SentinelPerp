@@ -64,6 +64,8 @@ _RESTORABLE_STATUSES: frozenset[str] = frozenset(
 )
 _MAX_PATCH_HISTORY = 5
 _MAX_FEEDBACK_HISTORY = 20
+_MAX_PROGRAM_GENERATIONS = 20
+PROGRAM_COOLDOWN_HOURS = 6
 
 RISE_DRIVER_TAGS: frozenset[str] = frozenset(
     {
@@ -1786,11 +1788,92 @@ WHERE created_at >= $1::timestamptz - interval '24 hours'
 """
 
 RECENT_PROGRAM_BACKLOG_COUNT_SQL = """
-SELECT count(*)
-FROM library_cycle_reports
-WHERE prompt_version = 'program-v1'
-  AND coalesce(generated_at, updated_at) >= $1::timestamptz - interval '24 hours'
-  AND (user_feedback IS NULL OR (user_feedback->>'resolved_at') IS NOT NULL)
+SELECT coalesce(sum(gen_count), 0)::bigint
+FROM (
+    SELECT
+        CASE
+            WHEN jsonb_typeof(audit->'program_generations') = 'array' THEN (
+                SELECT count(*)
+                FROM jsonb_array_elements_text(
+                    audit->'program_generations'
+                ) AS ts(val)
+                WHERE ts.val::timestamptz >= $1::timestamptz - interval '24 hours'
+            )
+            WHEN prompt_version = 'program-v1'
+                 AND coalesce(generated_at, updated_at)
+                     >= $1::timestamptz - interval '24 hours'
+            THEN 1
+            ELSE 0
+        END AS gen_count
+    FROM library_cycle_reports
+    WHERE (user_feedback IS NULL OR (user_feedback->>'resolved_at') IS NOT NULL)
+      AND (
+          prompt_version = 'program-v1'
+          OR jsonb_typeof(audit->'program_generations') = 'array'
+      )
+) counts
+"""
+
+CLEAR_STALE_PENDING_PROGRAM_STAGE_SQL = """
+UPDATE library_cycle_reports r
+SET audit = r.audit - 'program_stage',
+    last_cycle_status = CASE
+        WHEN jsonb_typeof(r.audit->'cycle_bounds') = 'object'
+             AND (r.audit->'cycle_bounds'->>'start_at')::timestamptz
+                 IS NOT DISTINCT FROM c.start_at
+             AND (r.audit->'cycle_bounds'->>'top_at')::timestamptz
+                 IS NOT DISTINCT FROM coalesce(c.top_at, c.extreme_at)
+             AND (r.audit->'cycle_bounds'->>'end_at')::timestamptz
+                 IS NOT DISTINCT FROM c.end_at
+        THEN c.status
+        ELSE r.last_cycle_status
+    END,
+    last_cycle_extreme_price = CASE
+        WHEN jsonb_typeof(r.audit->'cycle_bounds') = 'object'
+             AND (r.audit->'cycle_bounds'->>'start_at')::timestamptz
+                 IS NOT DISTINCT FROM c.start_at
+             AND (r.audit->'cycle_bounds'->>'top_at')::timestamptz
+                 IS NOT DISTINCT FROM coalesce(c.top_at, c.extreme_at)
+             AND (r.audit->'cycle_bounds'->>'end_at')::timestamptz
+                 IS NOT DISTINCT FROM c.end_at
+        THEN c.extreme_price
+        ELSE r.last_cycle_extreme_price
+    END,
+    last_cycle_low_price = CASE
+        WHEN jsonb_typeof(r.audit->'cycle_bounds') = 'object'
+             AND (r.audit->'cycle_bounds'->>'start_at')::timestamptz
+                 IS NOT DISTINCT FROM c.start_at
+             AND (r.audit->'cycle_bounds'->>'top_at')::timestamptz
+                 IS NOT DISTINCT FROM coalesce(c.top_at, c.extreme_at)
+             AND (r.audit->'cycle_bounds'->>'end_at')::timestamptz
+                 IS NOT DISTINCT FROM c.end_at
+        THEN c.low_price
+        ELSE r.last_cycle_low_price
+    END
+FROM library_cycles c
+WHERE c.id = r.cycle_id
+  AND ($2::bigint[] IS NULL OR r.cycle_id = ANY($2::bigint[]))
+  AND r.claimed_until IS NULL
+  AND r.prompt_version = 'program-v1'
+  AND r.status = 'passed'
+  AND r.generated_at IS NOT NULL
+  AND r.generated_at >= $1::timestamptz - interval '6 hours'
+  AND coalesce(r.audit->'program_stage'->>'stage', '') = 'pending'
+  AND coalesce((r.audit->'program_stage'->>'rewrite_count')::int, 0) = 0
+  AND (r.user_feedback IS NULL OR (r.user_feedback->>'resolved_at') IS NOT NULL)
+  AND (r.audit->>'boundary_invalidated_at') IS NULL
+  AND (
+      coalesce(jsonb_typeof(r.audit->'cycle_bounds'), '') <> 'object'
+      OR (
+          (r.audit->'cycle_bounds'->>'start_at')::timestamptz
+              IS NOT DISTINCT FROM c.start_at
+          AND (r.audit->'cycle_bounds'->>'top_at')::timestamptz
+              IS NOT DISTINCT FROM coalesce(c.top_at, c.extreme_at)
+          AND (r.audit->'cycle_bounds'->>'end_at')::timestamptz
+              IS NOT DISTINCT FROM c.end_at
+      )
+  )
+RETURNING r.cycle_id
 """
 
 ARCHIVE_V4_ROW_SQL = """
@@ -1859,10 +1942,16 @@ WITH base AS (
         r.attempts AS report_attempts,
         r.audit AS report_audit,
         r.user_feedback AS report_user_feedback,
+        r.generated_at AS report_generated_at,
         r.updated_at AS report_updated_at,
         r.last_cycle_extreme_price,
         r.last_cycle_low_price,
         coalesce(r.last_cycle_status = 'open', FALSE) AS is_stale_open,
+        (
+            coalesce(r.prompt_version, '') = 'program-v1'
+            AND r.generated_at IS NOT NULL
+            AND r.generated_at >= $1::timestamptz - interval '6 hours'
+        ) AS is_recent_program_v1,
         coalesce(
             r.user_feedback IS NOT NULL
             AND (r.user_feedback->>'resolved_at') IS NULL,
@@ -1960,6 +2049,12 @@ WHERE (
                     AND NOT has_open_feedback
                     AND NOT is_boundary_stale
                 )
+                AND (
+                    NOT is_recent_program_v1
+                    OR has_open_feedback
+                    OR is_boundary_stale
+                    OR is_program_rewrite
+                )
             )
         )
     )
@@ -1969,6 +2064,12 @@ WHERE (
             NOT is_program_failed
             OR has_open_feedback
             OR is_boundary_stale
+        )
+        AND (
+            NOT is_recent_program_v1
+            OR has_open_feedback
+            OR is_boundary_stale
+            OR is_program_rewrite
         )
         AND (
             has_open_feedback
@@ -2360,6 +2461,46 @@ def _append_feedback_history(
     return hist[-_MAX_FEEDBACK_HISTORY:]
 
 
+def _append_program_generation(
+    existing_audit: Mapping[str, Any] | None,
+    now_utc: datetime,
+    *,
+    prior_prompt_version: str | None = None,
+    prior_generated_at: datetime | None = None,
+) -> list[str]:
+    """Append an ISO UTC timestamp to audit.program_generations (keep last 20)."""
+    out: list[str] = []
+    if isinstance(existing_audit, Mapping):
+        raw = existing_audit.get("program_generations")
+        if isinstance(raw, list):
+            for entry in raw:
+                if isinstance(entry, str) and entry.strip():
+                    out.append(entry)
+    if (
+        not out
+        and prior_prompt_version == PROGRAM_REPORT_PROMPT_VERSION
+        and prior_generated_at is not None
+    ):
+        out.append(_as_utc(prior_generated_at).isoformat())
+    out.append(_as_utc(now_utc).isoformat())
+    return out[-_MAX_PROGRAM_GENERATIONS:]
+
+
+async def _clear_stale_pending_program_stages(
+    conn: Any,
+    now_utc: datetime,
+    *,
+    target_ids: list[int] | None = None,
+) -> list[int]:
+    """Drop stale pending program_stage on fresh program-v1 passed rows.
+
+    Also syncs last_cycle_status/extreme/low from library_cycles when
+    audit.cycle_bounds already matches the cycle.
+    """
+    rows = await conn.fetch(CLEAR_STALE_PENDING_PROGRAM_STAGE_SQL, now_utc, target_ids)
+    return [int(r["cycle_id"]) for r in rows]
+
+
 async def _reclaim_expired_claims(
     conn: Any,
     now_utc: datetime,
@@ -2443,6 +2584,10 @@ async def _reclaim_expired_claims(
                 new_status,
             )
         reclaimed.append(int(row["cycle_id"]))
+    cleared = await _clear_stale_pending_program_stages(conn, now_utc)
+    for cid in cleared:
+        if cid not in reclaimed:
+            reclaimed.append(cid)
     return reclaimed
 
 
@@ -3571,6 +3716,12 @@ async def _apply_program_report_response(
     resolved_fb_str = _resolve_user_feedback_json(row["user_feedback"], now_utc)
     resolved_fb_obj = _decode_json(resolved_fb_str) if resolved_fb_str else None
     feedback_history = _append_feedback_history(existing_audit, resolved_fb_obj)
+    program_generations = _append_program_generation(
+        existing_audit,
+        now_utc,
+        prior_prompt_version=row["prompt_version"],
+        prior_generated_at=row["generated_at"],
+    )
 
     new_audit: dict[str, Any] = {
         "stage": "code_lint",
@@ -3586,9 +3737,11 @@ async def _apply_program_report_response(
         "ai_audit_issue_counts": dict(issue_counts),
         "cycle_bounds": ps.get("cycle_bounds"),
         "program_generated_at": now_utc.isoformat(),
+        "program_generations": program_generations,
     }
     if feedback_history:
         new_audit["feedback_history"] = feedback_history
+    new_audit.pop("program_stage", None)
 
     new_pack = {"ai_input": dict(ai_input), "lint_ctx": dict(lint_ctx)}
     new_version = int(row["version"] or 1) + (1 if row["report"] is not None else 0)
@@ -3597,15 +3750,19 @@ async def _apply_program_report_response(
     )
 
     await conn.execute(
-        "UPDATE library_cycle_reports "
+        "UPDATE library_cycle_reports r "
         "SET version = $2, status = $3, mode = $4, "
         "    pack = $5::jsonb, report = $6::jsonb, markdown = $7, "
         "    audit = $8::jsonb, writer_model = $9, auditor_model = $10, "
         "    prompt_version = $11, attempts = 0, rewrite_count = 0, "
         "    claimed_until = NULL, next_at = $12, "
-        "    user_feedback = coalesce($13::jsonb, user_feedback), "
+        "    user_feedback = coalesce($13::jsonb, r.user_feedback), "
+        "    last_cycle_status = c.status, "
+        "    last_cycle_extreme_price = c.extreme_price, "
+        "    last_cycle_low_price = c.low_price, "
         "    generated_at = $12, updated_at = $12 "
-        "WHERE id = $1",
+        "FROM library_cycles c "
+        "WHERE r.id = $1 AND c.id = r.cycle_id",
         row["id"],
         new_version,
         final_status,
@@ -4222,6 +4379,12 @@ async def release_report_claims(
                         new_status,
                     )
                 released.append(int(row["cycle_id"]))
+            cleared = await _clear_stale_pending_program_stages(
+                conn, now_utc, target_ids=target_ids
+            )
+            for cid in cleared:
+                if cid not in released:
+                    released.append(cid)
     return {
         "released": len(released),
         "cycle_ids": released,

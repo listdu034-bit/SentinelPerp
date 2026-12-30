@@ -44,7 +44,7 @@ SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 FIVE_MINUTES = timedelta(minutes=5)
 QUERY_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '30s'"
 PROGRAM_REPORT_PROMPT_VERSION = "program-v1"
-PROGRAM_REPORT_REV = "program-v1.1"
+PROGRAM_REPORT_REV = "program-v1.2"
 
 # Exact status enums in bn.market_features_5m (doc 91 advisor review §1.7)
 TRADE_VALID_STATUSES: frozenset[str] = frozenset({"VALID", "ZERO"})
@@ -58,6 +58,12 @@ OI_BORDERLINE_PCT = 1.0
 OI_CLEAR_PCT = 2.0
 LIQ_PARTICIPATION_PCT = 0.2
 LIQ_SHOCK_PCT = 1.0
+LIQ_FULL_MIN_COVERAGE = 0.5
+LIQ_FULL_MIN_NOTIONAL_USD = 5000.0
+LIQ_FULL_MIN_PCT = 1.0
+DIST_ABSORPTION_MIN_PCT = -1.5
+DIST_ABSORPTION_MAX_PCT = 1.0
+DIST_ABSORPTION_BOOK_MIN_OK = 0.3
 CAP_PIN_MIN_ABS_PCT = 0.05
 FALLBACK_EXTREME_CAP_PCT = 1.8
 MAX_RISE_LEGS = 7
@@ -212,7 +218,14 @@ PROGRAM_AI_SYSTEM_PROMPT = (
     "- crowd_pattern 以上涨期（起涨→见顶）为主判断，不得只看下跌末段的账户多空比"
     "（例如上涨期全市场账户多空比大幅下行至 <1、下跌 10 余天后才回升到 >2，"
     "应按上涨期标 retail_contrarian 或 whale_retail_diverge，严禁标 "
-    "broad_consensus_long）。\n"
+    "broad_consensus_long）。"
+    "其中 whale_retail_diverge 仅用于上涨期 account_ls 与 top_position_ls "
+    "位于 1 的两侧（即一侧 < 1 偏空、另一侧 > 1 偏多，如账户 < 1 而大户持仓 > 1，"
+    "或反之）；若上涨期两者同在 > 1 同侧偏多（即使大户持仓比高于账户比，"
+    "或个别分段出现轻微分歧/减多），不要标 whale_retail_diverge："
+    "整体同向偏多且账户未大幅转空时选 broad_consensus_long，"
+    "仅当上涨期 account_ls 显著下滑（如降幅 >= 25% 或跌破 1.0）时选 "
+    "retail_contrarian。\n"
     "- rise_driver / fall_driver 按全段汇总与主要大段权重选取：上涨期持仓大增"
     "（如 >+30%）通常应含 leveraged_long_build；下跌期多次伴随强平/负费率剧烈反抽"
     "且有爆仓数据时优先考虑 squeeze_bounce_bleed；"
@@ -1734,18 +1747,25 @@ def _book_baseline_6h(
 # ---------------- Deterministic rule engine ----------------
 
 
-def describe_liq_tier(liq_usd: float, vol_usd: float) -> str | None:
+def describe_liq_tier(
+    liq_usd: float, vol_usd: float, *, allow_shock: bool = True
+) -> str | None:
     """3-tier liquidation attribution with mandatory lower-bound caveat."""
     if vol_usd <= 0 or liq_usd <= 0:
         return None
     share_pct = liq_usd / vol_usd * 100.0
     share_r = round(share_pct, 2)
-    if share_r >= LIQ_SHOCK_PCT:
+    if share_r >= LIQ_SHOCK_PCT and allow_shock:
         return (
             f"显著强平冲击（记录到 {fmt_money(liq_usd)}，占成交 {share_r:.2f}%，"
             "已达 1% 冲击门槛；推送数据只是下限）"
         )
     if share_r >= LIQ_PARTICIPATION_PCT:
+        if share_r >= LIQ_SHOCK_PCT:
+            return (
+                f"有明显单边强平参与（记录到 {fmt_money(liq_usd)}，"
+                f"占覆盖成交 {share_r:.2f}%；未达全段强平主导条件，推送数据只是下限）"
+            )
         return (
             f"有明显单边强平参与（记录到 {fmt_money(liq_usd)}，"
             f"占成交 {share_r:.2f}%；下限，未达 1% 纯逼空/连环强平门槛）"
@@ -2045,10 +2065,16 @@ def describe_funding(
                         f"（多头付费增加，多单更拥挤；中性值 {fmt_fr(nu)}）"
                     )
             else:
-                parts.append(
-                    f"资金费回落 {fmt_fr(f0)}→{fmt_fr(f1)}"
-                    f"（多头付费减少，向中性 {fmt_fr(nu)} 靠拢）"
-                )
+                if f0 > nu:
+                    parts.append(
+                        f"资金费回落 {fmt_fr(f0)}→{fmt_fr(f1)}"
+                        f"（多头付费减少，向中性 {fmt_fr(nu)} 靠拢）"
+                    )
+                else:
+                    parts.append(
+                        f"资金费回落 {fmt_fr(f0)}→{fmt_fr(f1)}"
+                        f"（多头付费减少，降至中性 {fmt_fr(nu)} 以下）"
+                    )
 
     if deep_intra_low and fr_min is not None:
         t_s = f"（{fmt_bj(fr_min_t)}）" if fr_min_t is not None else ""
@@ -2143,7 +2169,8 @@ def judge_leg(
         if liq_partial and o.get("liq_first_t") is not None
         else ""
     )
-    liq_denom = float(o.get("liq_covered_vol") or 0.0) or float(o.get("vol") or 0.0)
+    leg_vol = float(o.get("vol") or 0.0)
+    liq_denom = float(o.get("liq_covered_vol") or 0.0) or leg_vol
 
     spot_ok = float(o.get("spot_ok") or 0.0) > 0.8
     share = o.get("share")
@@ -2156,6 +2183,13 @@ def judge_leg(
     oi_dn = doi is not None and doi <= -OI_BORDERLINE_PCT
     oi_clear_dn = doi is not None and doi <= -OI_CLEAR_PCT
     dr_val = dr if dr is not None else 0.0
+    is_dist_absorption = (
+        pct is not None
+        and DIST_ABSORPTION_MIN_PCT <= pct <= DIST_ABSORPTION_MAX_PCT
+        and dr is not None
+        and dr >= 1.0
+        and (doi is None or doi >= -1.0)
+    )
 
     clamped_bound, _ = _detect_end_cap_clamp(
         o,
@@ -2171,26 +2205,39 @@ def judge_leg(
     # 1) Core price x OI_coin x perp_delta x liquidation backbone
     if up:
         if liq_has and liq_denom > 0 and o["sliq"] >= 2.0 * max(float(o["lliq"]), 1.0):
-            sliq_share = float(o["sliq"]) / liq_denom * 100.0
+            sliq_usd = float(o["sliq"])
+            sliq_share = sliq_usd / liq_denom * 100.0
             sliq_hit = sliq_share >= 0.5 or (
                 oi_clear_dn and sliq_share >= LIQ_PARTICIPATION_PCT
             )
             if sliq_hit:
-                tier = describe_liq_tier(float(o["sliq"]), liq_denom)
+                sliq_full_cov = liq_ok_frac >= LIQ_FULL_MIN_COVERAGE or (
+                    leg_vol > 0 and sliq_usd / leg_vol * 100.0 >= LIQ_SHOCK_PCT
+                )
+                sliq_full = (
+                    round(sliq_share, 2) >= LIQ_SHOCK_PCT
+                    and sliq_full_cov
+                    and sliq_usd >= LIQ_FULL_MIN_NOTIONAL_USD
+                    and pct is not None
+                    and pct >= LIQ_FULL_MIN_PCT
+                )
+                tier = describe_liq_tier(sliq_usd, liq_denom, allow_shock=sliq_full)
                 if tier:
-                    if round(sliq_share, 2) >= LIQ_SHOCK_PCT:
+                    if sliq_full:
                         buyers.append(f"空单被强平推升{liq_cov_tag}：" + tier)
                         tags.append("short_squeeze")
                     else:
                         buyers.append(f"空单强平参与{liq_cov_tag}：" + tier)
                         tags.append("short_liq_participation")
         if oi_up and dr is not None and dr >= 1.0:
-            prefix = "新开多单主动追买" if oi_clear_up else "小幅加仓配合主动追买"
-            buyers.append(
-                f"{prefix}（{_oi_strength_label(doi)}，"
-                f"合约主动净买 {fmt_signed_money(o['delta'])}，占成交 {dr:+.1f}%）"
-            )
-            tags.append("active_chase_buy")
+            if not is_dist_absorption:
+                prefix = "新开多单主动追买" if oi_clear_up else "小幅加仓配合主动追买"
+                buyers.append(
+                    f"{prefix}（{_oi_strength_label(doi)}，"
+                    f"合约主动净买 {fmt_signed_money(o['delta'])}，"
+                    f"占成交 {dr:+.1f}%）"
+                )
+                tags.append("active_chase_buy")
         elif oi_up and dr is not None and dr <= -1.0:
             sellers.append(
                 f"上涨途中合约主动净卖 {fmt_signed_money(o['delta'])}（{dr:+.1f}%）"
@@ -2231,12 +2278,14 @@ def judge_leg(
                     "此前平仓无法区分强平占比"
                 )
         elif dr is not None and dr >= 1.0:
-            doi_s = f"{doi:+.1f}%" if doi is not None else "—"
-            buyers.append(
-                f"持仓基本不变（{doi_s}），"
-                f"合约主动净买 {fmt_signed_money(o['delta'])}（{dr:+.1f}%）推动换手上涨"
-            )
-            tags.append("turnover_buy")
+            if not is_dist_absorption:
+                doi_s = f"{doi:+.1f}%" if doi is not None else "—"
+                buyers.append(
+                    f"持仓基本不变（{doi_s}），"
+                    f"合约主动净买 {fmt_signed_money(o['delta'])}（{dr:+.1f}%）"
+                    "推动换手上涨"
+                )
+                tags.append("turnover_buy")
 
         # Spot / external-led rise attribution
         if dr is not None and dr < 0.5 and "short_covering" not in tags:
@@ -2269,14 +2318,25 @@ def judge_leg(
             )
     else:
         if liq_has and liq_denom > 0 and o["lliq"] >= 2.0 * max(float(o["sliq"]), 1.0):
-            lliq_share = float(o["lliq"]) / liq_denom * 100.0
+            lliq_usd = float(o["lliq"])
+            lliq_share = lliq_usd / liq_denom * 100.0
             lliq_hit = lliq_share >= 0.5 or (
                 oi_clear_dn and lliq_share >= LIQ_PARTICIPATION_PCT
             )
             if lliq_hit:
-                tier = describe_liq_tier(float(o["lliq"]), liq_denom)
+                lliq_full_cov = liq_ok_frac >= LIQ_FULL_MIN_COVERAGE or (
+                    leg_vol > 0 and lliq_usd / leg_vol * 100.0 >= LIQ_SHOCK_PCT
+                )
+                lliq_full = (
+                    round(lliq_share, 2) >= LIQ_SHOCK_PCT
+                    and lliq_full_cov
+                    and lliq_usd >= LIQ_FULL_MIN_NOTIONAL_USD
+                    and pct is not None
+                    and pct <= -LIQ_FULL_MIN_PCT
+                )
+                tier = describe_liq_tier(lliq_usd, liq_denom, allow_shock=lliq_full)
                 if tier:
-                    if round(lliq_share, 2) >= LIQ_SHOCK_PCT:
+                    if lliq_full:
                         sellers.append(f"多单被强平砸下{liq_cov_tag}：" + tier)
                         tags.append("long_liquidation")
                     else:
@@ -2322,6 +2382,8 @@ def judge_leg(
                 if (
                     fr0 is not None
                     and fr1 is not None
+                    and fr0 > nu
+                    and fr1 < fr0
                     and abs(fr1 - nu) < abs(fr0 - nu)
                     and abs(fr1 - fr0) >= 0.005
                 ):
@@ -2368,18 +2430,16 @@ def judge_leg(
                 f"（{sdr:+.1f}%，现货占成交 {share:.0f}%）"
             )
 
-    # 2) Distribution absorption (price flat/down while perp buys & OI holds)
-    if (
-        pct is not None
-        and pct <= 1.0
-        and dr is not None
-        and dr >= 1.0
-        and (doi is None or doi >= -1.0)
-        and "dip_buyers_trapped" not in tags
-    ):
+    # 2) Distribution absorption (price flat/mild dip while perp buys & OI holds)
+    if is_dist_absorption and "dip_buyers_trapped" not in tags:
+        book_ok_frac = float(o.get("book_ok") or 0.0)
+        if book_ok_frac >= DIST_ABSORPTION_BOOK_MIN_OK:
+            abs_phrase = "卖方挂单在高位持续吸收买盘（派发吸收）"
+        else:
+            abs_phrase = "被动卖盘在高位吸收买盘（派发吸收，本段无盘口数据）"
         sellers.append(
             f"合约主动净买 {fmt_signed_money(o['delta'])}（{dr:+.1f}%）"
-            f"但价格仅 {pct:+.1f}%：卖方挂单在高位持续吸收买盘（派发吸收）"
+            f"但价格仅 {pct:+.1f}%：{abs_phrase}"
         )
         tags.append("distribution_absorption")
 

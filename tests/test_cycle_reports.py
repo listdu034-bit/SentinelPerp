@@ -36,10 +36,13 @@ from backend.library.cycle_reports import (
     PROGRAM_AI_TASK_TYPE,
     PROGRAM_HIDDEN_NOTICE,
     PROGRAM_REPORT_PROMPT_VERSION,
+    RECENT_PROGRAM_BACKLOG_COUNT_SQL,
     REPORT_AUDITOR_JSON_SCHEMA,
     REPORT_PROMPT_VERSION,
     REPORT_WRITER_JSON_SCHEMA,
     WRITER_SYSTEM_PROMPT,
+    _append_program_generation,
+    _cycle_bounds_dict,
     apply_report_responses,
     build_api_report_payload,
     build_auditor_prompt,
@@ -4041,7 +4044,7 @@ async def test_program_mode_archive_restore_cap_claims_feedback_bounds_and_api(r
     assert c1_prog["version"] == 2
     assert c1_prog["generated_at"] == t_commit
     c1_aud = json.loads(c1_prog["audit"])
-    assert c1_aud["program_rev"] == "program-v1.1"
+    assert c1_aud["program_rev"] == "program-v1.2"
     assert c1_aud["ai_audit_flags_count"] == 1
     assert c1_aud["ai_audit_issue_counts"] == {"hidden_intra_leg_event": 1}
     assert "program_stage" not in c1_aud
@@ -4863,3 +4866,452 @@ async def test_ai_mode_skips_program_v1_export_patch_apply_and_diagnose(rep_db):
     )
     assert [t["cycle_id"] for t in prog_tasks] == [c1["id"]]
     assert prog_tasks[0]["task_type"] == PROGRAM_AI_TASK_TYPE
+
+
+async def test_program_stale_open_commit_cooldown_quota_and_cycle_534_recovery(rep_db):
+    """Regression: stale-open sync, 6h cooldown, generation quota, and 534 cleanup."""
+    conn, symbols = rep_db
+    t0 = LIVE_HOURLY_START + 220 * HOUR
+    now = t0 + 16 * HOUR
+
+    # Pure helper cap check: keep at most 20 generation timestamps
+    seed_audit = {
+        "program_generations": [
+            (now - timedelta(hours=25 - i)).isoformat() for i in range(22)
+        ]
+    }
+    capped = _append_program_generation(seed_audit, now)
+    assert len(capped) == 20
+    assert capped[-1] == now.isoformat()
+
+    s_pass = f"LOOP1-{uuid4().hex[:6]}-USDT-SWAP"
+    s_flag = f"LOOP2-{uuid4().hex[:6]}-USDT-SWAP"
+    s_leg = f"LOOP3-{uuid4().hex[:6]}-USDT-SWAP"
+    s_wait = f"LOOP4-{uuid4().hex[:6]}-USDT-SWAP"
+    s_534 = f"LOOP534-{uuid4().hex[:6]}-USDT-SWAP"
+    s_bnd = f"LOOPBND-{uuid4().hex[:6]}-USDT-SWAP"
+    all_syms = [s_pass, s_flag, s_leg, s_wait, s_534, s_bnd]
+    symbols.extend(all_syms)
+
+    for sym in all_syms:
+        await _write_hourly_rows(conn, sym, t0, range(-12, 16))
+        await _write_5m_bars(conn, sym, t0, hours_after=16, positive_delta=False)
+
+    c_pass = await _insert_reviewed_cycle(conn, s_pass, start_at=t0)
+    c_flag = await _insert_reviewed_cycle(conn, s_flag, start_at=t0 + HOUR)
+    c_wait = await _insert_reviewed_cycle(conn, s_wait, start_at=t0 + 3 * HOUR)
+
+    # Set distinct extreme_price/low_price on cycles to verify exact sync from DB
+    for cid, ext_px, low_px in (
+        (c_pass["id"], 2.345, 0.912),
+        (c_flag["id"], 3.456, 0.823),
+    ):
+        await conn.execute(
+            "UPDATE bn.library_cycles "
+            "SET extreme_price = $2, low_price = $3 WHERE id = $1",
+            cid,
+            ext_px,
+            low_px,
+        )
+
+    # Seed v2-era stale-open rows on c_pass and c_flag, and a v4 backlog row on c_wait
+    old_ts = now - timedelta(days=3)
+    for cid, pv, lcs in (
+        (c_pass["id"], "cycle-report-v2", "open"),
+        (c_flag["id"], "cycle-report-v2", "open"),
+        (c_wait["id"], REPORT_PROMPT_VERSION, "complete"),
+    ):
+        await conn.execute(
+            """
+            INSERT INTO bn.library_cycle_reports (
+                cycle_id, version, status, mode, pack, report, markdown, audit,
+                writer_model, auditor_model, prompt_version,
+                last_cycle_extreme_price, last_cycle_low_price, last_cycle_status,
+                created_at, updated_at
+            ) VALUES (
+                $1, 1, 'passed', 'full', '{}'::jsonb, '{"one_liner":"old"}'::jsonb,
+                '# old', '{"stage":"claude_auditor","verdict":"pass"}'::jsonb,
+                'claude-opus-5-5', 'claude-sonnet-5-5', $2,
+                0.5, 0.4, $3, $4, $4
+            )
+            """,
+            cid,
+            pv,
+            lcs,
+            old_ts,
+        )
+
+    good_ai = {
+        "audit_flags": [],
+        "synthesis": "上涨期间合约主动净买为负，随后见顶回落并伴随减仓。",
+        "hypotheses": ["可能由外部现货推动，本系统无币安现货数据。"],
+        "tags": {
+            "rise_driver": ["spot_or_external_led"],
+            "top_signal": ["abrupt_dump"],
+            "fall_driver": ["voluntary_unwind"],
+            "crowd_pattern": "broad_consensus_long",
+        },
+    }
+    bad_ai = {
+        "audit_flags": [],
+        "synthesis": "拉升后在 99-99 99:99 见顶，涨幅 99999%。",
+        "hypotheses": [],
+        "tags": {
+            "rise_driver": ["active_chase_buy"],
+            "top_signal": ["abrupt_dump"],
+            "fall_driver": ["voluntary_unwind"],
+            "crowd_pattern": "broad_consensus_long",
+        },
+    }
+
+    # --- Fix 1: Stale-open v2 rows commit synced last_cycle_* (passed & flagged) ---
+    tasks_open = await export_report_tasks(
+        conn, 10, writer_mode="program", backlog_enabled=False, now=now
+    )
+    assert {t["cycle_id"] for t in tasks_open} == {c_pass["id"], c_flag["id"]}
+
+    t1 = now + timedelta(minutes=1)
+    r_p = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c_pass["id"],
+                "task_type": PROGRAM_AI_TASK_TYPE,
+                "model": "claude-sonnet-5-5",
+                "response": good_ai,
+            },
+            {
+                "cycle_id": c_flag["id"],
+                "task_type": PROGRAM_AI_TASK_TYPE,
+                "model": "claude-sonnet-5-5",
+                "response": bad_ai,
+            },
+        ],
+        now=t1,
+    )
+    assert r_p["passed"] == 1 and r_p["requeued_rewrite"] == 1
+
+    # Complete the lint retry -> flagged on c_flag
+    t_rw = await export_report_tasks(
+        conn, 5, writer_mode="program", backlog_enabled=False, now=t1
+    )
+    assert [t["cycle_id"] for t in t_rw] == [c_flag["id"]]
+    t2 = now + timedelta(minutes=2)
+    r_f = await apply_report_responses(
+        conn,
+        [
+            {
+                "cycle_id": c_flag["id"],
+                "task_type": PROGRAM_AI_TASK_TYPE,
+                "model": "claude-sonnet-5-5",
+                "response": bad_ai,
+            }
+        ],
+        now=t2,
+    )
+    assert r_f["flagged"] == 1
+
+    row_pass = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", c_pass["id"]
+    )
+    row_flag = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", c_flag["id"]
+    )
+    assert row_pass["status"] == "passed"
+    assert row_pass["last_cycle_status"] == "complete"
+    assert row_pass["last_cycle_extreme_price"] == pytest.approx(2.345)
+    assert row_pass["last_cycle_low_price"] == pytest.approx(0.912)
+    pass_aud = json.loads(row_pass["audit"])
+    assert pass_aud["program_generations"] == [t1.isoformat()]
+    assert "program_stage" not in pass_aud
+
+    assert row_flag["status"] == "flagged"
+    assert row_flag["last_cycle_status"] == "complete"
+    assert row_flag["last_cycle_extreme_price"] == pytest.approx(3.456)
+    assert row_flag["last_cycle_low_price"] == pytest.approx(0.823)
+    flag_aud = json.loads(row_flag["audit"])
+    assert flag_aud["program_generations"] == [t2.isoformat()]
+    assert "program_stage" not in flag_aud
+
+    # Neither row is exported again!
+    assert (
+        await export_report_tasks(
+            conn,
+            10,
+            writer_mode="program",
+            backlog_enabled=False,
+            now=t2 + timedelta(minutes=1),
+        )
+        == []
+    )
+
+    # --- Fix 2: 6h cooldown blocks even if stale_open/pending reappears ---
+    t3 = t2 + timedelta(minutes=5)
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports SET last_cycle_status = 'open' "
+        "WHERE cycle_id = $1",
+        c_pass["id"],
+    )
+    assert (
+        await export_report_tasks(
+            conn, 10, writer_mode="program", backlog_enabled=False, now=t3
+        )
+        == []
+    )
+    assert (
+        await export_report_tasks(
+            conn,
+            10,
+            cycle_ids=[c_pass["id"]],
+            only_incomplete=True,
+            writer_mode="program",
+            now=t3,
+        )
+        == []
+    )
+    # Bypass 1: open user feedback still exports within 6h
+    await submit_report_feedback(conn, c_pass["id"], "补充细节", now=t3)
+    fb_exp = await export_report_tasks(
+        conn, 10, writer_mode="program", backlog_enabled=False, now=t3
+    )
+    assert [t["cycle_id"] for t in fb_exp] == [c_pass["id"]]
+    # Commit feedback rerun -> clears feedback and records 2nd generation
+    t4 = t3 + timedelta(minutes=1)
+    assert (
+        await apply_report_responses(
+            conn,
+            [
+                {
+                    "cycle_id": c_pass["id"],
+                    "task_type": PROGRAM_AI_TASK_TYPE,
+                    "response": good_ai,
+                }
+            ],
+            now=t4,
+        )
+    )["passed"] == 1
+
+    # Bypass 2: boundary_invalidated_at still exports within 6h
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports "
+        "SET audit = jsonb_set(audit, '{boundary_invalidated_at}', to_jsonb($2::text)) "
+        "WHERE cycle_id = $1",
+        c_pass["id"],
+        t4.isoformat(),
+    )
+    bnd_exp = await export_report_tasks(
+        conn, 10, writer_mode="program", backlog_enabled=False, now=t4
+    )
+    assert [t["cycle_id"] for t in bnd_exp] == [c_pass["id"]]
+    t5 = t4 + timedelta(minutes=1)
+    assert (
+        await apply_report_responses(
+            conn,
+            [
+                {
+                    "cycle_id": c_pass["id"],
+                    "task_type": PROGRAM_AI_TASK_TYPE,
+                    "response": good_ai,
+                }
+            ],
+            now=t5,
+        )
+    )["passed"] == 1
+
+    # --- Fix 3: Daily cap counts generations (not rows) + legacy fallback ---
+    # Seed legacy program-v1 row WITHOUT audit.program_generations (counts as 1)
+    c_leg = await _insert_reviewed_cycle(conn, s_leg, start_at=t0 + 2 * HOUR)
+    await conn.execute(
+        """
+        INSERT INTO bn.library_cycle_reports (
+            cycle_id, version, status, mode, pack, report, markdown, audit,
+            writer_model, auditor_model, prompt_version, last_cycle_status,
+            generated_at, created_at, updated_at
+        ) VALUES (
+            $1, 1, 'passed', 'full', '{}'::jsonb, '{"synthesis":"leg"}'::jsonb,
+            '# leg', '{"stage":"code_lint","verdict":"pass"}'::jsonb,
+            'program-v1', 'claude-sonnet-5-5', $2, 'complete',
+            $3, $3, $3
+        )
+        """,
+        c_leg["id"],
+        PROGRAM_REPORT_PROMPT_VERSION,
+        t5,
+    )
+    # c_pass has 3 generations (t1, t4, t5), c_flag has 1 (t2), c_leg legacy = 1 => 5
+    c_pass_gens = json.loads(
+        await conn.fetchval(
+            "SELECT audit FROM bn.library_cycle_reports WHERE cycle_id = $1",
+            c_pass["id"],
+        )
+    )["program_generations"]
+    assert c_pass_gens == [t1.isoformat(), t4.isoformat(), t5.isoformat()]
+    cnt = int(
+        await conn.fetchval(RECENT_PROGRAM_BACKLOG_COUNT_SQL, t5 + timedelta(minutes=1))
+    )
+    assert cnt == 5
+    # Cap=5 blocks c_wait even though only 3 program-v1 rows exist!
+    assert (
+        await export_report_tasks(
+            conn,
+            10,
+            writer_mode="program",
+            backlog_enabled=True,
+            daily_cap=5,
+            now=t5 + timedelta(minutes=1),
+        )
+        == []
+    )
+    # Cap=6 allows c_wait
+    cap6 = await export_report_tasks(
+        conn,
+        10,
+        writer_mode="program",
+        backlog_enabled=True,
+        daily_cap=6,
+        now=t5 + timedelta(minutes=1),
+    )
+    assert [t["cycle_id"] for t in cap6] == [c_wait["id"]]
+    await release_report_claims(conn, [c_wait["id"]], now=t5 + timedelta(minutes=2))
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports SET audit = audit - 'program_stage' "
+        "WHERE cycle_id = $1",
+        c_wait["id"],
+    )
+
+    # --- Fix 4: Prod cycle 534 fixture (stale pending stage + matching bounds) ---
+    c_534 = await _insert_reviewed_cycle(conn, s_534, start_at=t0 + 4 * HOUR)
+    c_bnd = await _insert_reviewed_cycle(conn, s_bnd, start_at=t0 + 5 * HOUR)
+    await conn.execute(
+        "UPDATE bn.library_cycles SET extreme_price = $2, low_price = $3 WHERE id = $1",
+        c_534["id"],
+        4.567,
+        0.734,
+    )
+    c_534_row = dict(
+        await conn.fetchrow(
+            "SELECT * FROM bn.library_cycles WHERE id = $1", c_534["id"]
+        )
+    )
+    c_bnd_row = dict(
+        await conn.fetchrow(
+            "SELECT * FROM bn.library_cycles WHERE id = $1", c_bnd["id"]
+        )
+    )
+    t6 = t5 + timedelta(minutes=5)
+    audit_534 = {
+        "stage": "code_lint",
+        "verdict": "pass",
+        "cycle_bounds": _cycle_bounds_dict(c_534_row),
+        "program_generations": [t5.isoformat()],
+        "program_stage": {
+            "stage": "pending",
+            "rewrite_count": 0,
+            "attempts": 0,
+            "updated_at": t5.isoformat(),
+        },
+    }
+    await conn.execute(
+        """
+        INSERT INTO bn.library_cycle_reports (
+            cycle_id, version, status, mode, pack, report, markdown, audit,
+            writer_model, auditor_model, prompt_version,
+            last_cycle_extreme_price, last_cycle_low_price, last_cycle_status,
+            generated_at, created_at, updated_at
+        ) VALUES (
+            $1, 2, 'passed', 'full', '{}'::jsonb, '{"synthesis":"ok"}'::jsonb,
+            '# 534', $2::jsonb, 'program-v1', 'claude-sonnet-5-5', $3,
+            0.01, 0.005, 'open', $4, $4, $4
+        )
+        """,
+        c_534["id"],
+        json.dumps(audit_534, ensure_ascii=False),
+        PROGRAM_REPORT_PROMPT_VERSION,
+        t5,
+    )
+    # Also seed a row with MISMATCHED cycle_bounds + pending stage (must NOT clear)
+    bad_bounds = _cycle_bounds_dict(c_bnd_row)
+    bad_bounds["end_at"] = (c_bnd_row["end_at"] - timedelta(hours=1)).isoformat()
+    audit_bnd = {
+        "stage": "code_lint",
+        "verdict": "pass",
+        "cycle_bounds": bad_bounds,
+        "program_generations": [t5.isoformat()],
+        "program_stage": {
+            "stage": "pending",
+            "rewrite_count": 0,
+            "attempts": 0,
+            "updated_at": t5.isoformat(),
+        },
+    }
+    await conn.execute(
+        """
+        INSERT INTO bn.library_cycle_reports (
+            cycle_id, version, status, mode, pack, report, markdown, audit,
+            writer_model, auditor_model, prompt_version, last_cycle_status,
+            generated_at, created_at, updated_at
+        ) VALUES (
+            $1, 2, 'passed', 'full', '{}'::jsonb, '{"synthesis":"ok"}'::jsonb,
+            '# bnd', $2::jsonb, 'program-v1', 'claude-sonnet-5-5', $3, 'open',
+            $4, $4, $4
+        )
+        """,
+        c_bnd["id"],
+        json.dumps(audit_bnd, ensure_ascii=False),
+        PROGRAM_REPORT_PROMPT_VERSION,
+        t5,
+    )
+
+    # Program export clears 534's stale pending stage & syncs last_cycle_*,
+    # does NOT export 534, while exporting c_bnd (whose bounds truly changed).
+    exp_534 = await export_report_tasks(
+        conn, 10, writer_mode="program", backlog_enabled=False, now=t6
+    )
+    assert [t["cycle_id"] for t in exp_534] == [c_bnd["id"]]
+    row_534 = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", c_534["id"]
+    )
+    assert "program_stage" not in json.loads(row_534["audit"])
+    assert row_534["last_cycle_status"] == "complete"
+    assert row_534["last_cycle_extreme_price"] == pytest.approx(4.567)
+    assert row_534["last_cycle_low_price"] == pytest.approx(0.734)
+
+    # Even 7 hours later (past cooldown), 534 is NOT re-exported (no extra run)!
+    assert (
+        await export_report_tasks(
+            conn,
+            10,
+            cycle_ids=[c_534["id"]],
+            only_incomplete=True,
+            writer_mode="program",
+            now=t6 + timedelta(hours=7),
+        )
+        == []
+    )
+
+    # Direct release_report_claims on a running program_stage of fresh program-v1
+    # passed row also drops program_stage and syncs last_cycle_status
+    audit_534_run = {
+        **json.loads(row_534["audit"]),
+        "program_stage": {
+            "stage": "running",
+            "rewrite_count": 0,
+            "attempts": 0,
+            "updated_at": t6.isoformat(),
+        },
+    }
+    await conn.execute(
+        "UPDATE bn.library_cycle_reports "
+        "SET claimed_until = $2, last_cycle_status = 'open', audit = $3::jsonb "
+        "WHERE cycle_id = $1",
+        c_534["id"],
+        t6 + timedelta(minutes=20),
+        json.dumps(audit_534_run, ensure_ascii=False),
+    )
+    rel_534 = await release_report_claims(conn, [c_534["id"]], now=t6)
+    assert c_534["id"] in rel_534["cycle_ids"]
+    row_534_rel = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", c_534["id"]
+    )
+    assert "program_stage" not in json.loads(row_534_rel["audit"])
+    assert row_534_rel["last_cycle_status"] == "complete"

@@ -3191,7 +3191,7 @@ def test_canary_fix1_system_prompt_rules_and_liq_hard_lint_gate():
     """Canary fix 1: system prompt encodes the 4 advisor rules; lint keeps 1% gate."""
     sys_p = cpr.PROGRAM_AI_SYSTEM_PROMPT
     assert cpr.PROGRAM_REPORT_PROMPT_VERSION == "program-v1"
-    assert cpr.PROGRAM_REPORT_REV == "program-v1.1"
+    assert cpr.PROGRAM_REPORT_REV == "program-v1.2"
     # Rule 1: abrupt_dump boundary
     assert "abrupt_dump" in sys_p and "≥15%" in sys_p and "long_profit_take" in sys_p
     # Rule 2: crowd_pattern anchored on rise period
@@ -3245,3 +3245,205 @@ def test_canary_fix1_system_prompt_rules_and_liq_hard_lint_gate():
     locs = {f["location"] for f in faults}
     assert "tags.rise_driver" in locs
     assert "tags.fall_driver" in locs
+
+
+def test_backfill1_fixes_prompt_absorption_funding_and_liq_gates():
+    """Backfill batch 1 fixes 1-4 + program-v1.2 revision bump."""
+    # Fix 1: Prompt crowd_pattern boundary rule
+    sys_p = cpr.PROGRAM_AI_SYSTEM_PROMPT
+    assert cpr.PROGRAM_REPORT_REV == "program-v1.2"
+    assert "位于 1 的两侧" in sys_p
+    assert "同在 > 1 同侧偏多" in sys_p
+    assert ">= 25%" in sys_p and "跌破 1.0" in sys_p
+
+    # Fix 2: distribution_absorption bounds, no co-fire, and book_ok < 0.3 wording
+    # 2a) Deep drop (-6.0%, 529 L1) must NOT trigger distribution_absorption
+    _, s_deep, _, tags_deep, _ = cpr.judge_leg(
+        _make_leg_stats(pct=-6.0, doi=0.0, delta=13_700.0, dr=3.5, book_ok=0.0),
+        has_spot_pair=False,
+    )
+    assert "distribution_absorption" not in tags_deep
+    assert not any("派发吸收" in x for x in s_deep)
+
+    no_book_abs = "被动卖盘在高位吸收买盘（派发吸收，本段无盘口数据）"
+    # 2b) Boundary -1.5% fires; -1.6% does not
+    _, s_edge_in, _, tags_edge_in, _ = cpr.judge_leg(
+        _make_leg_stats(pct=-1.5, doi=0.0, delta=50_000.0, dr=2.0, book_ok=0.29),
+        has_spot_pair=False,
+    )
+    assert "distribution_absorption" in tags_edge_in
+    assert any(no_book_abs in x for x in s_edge_in)
+    _, _, _, tags_edge_out, _ = cpr.judge_leg(
+        _make_leg_stats(pct=-1.6, doi=0.0, delta=50_000.0, dr=2.0, book_ok=1.0),
+        has_spot_pair=False,
+    )
+    assert "distribution_absorption" not in tags_edge_out
+
+    # 2c) No co-fire with active_chase_buy (533 L14) or turnover_buy (511 L3)
+    b_chase, s_chase, _, tags_chase, _ = cpr.judge_leg(
+        _make_leg_stats(pct=0.5, doi=5.0, delta=100_000.0, dr=3.0, book_ok=0.0),
+        has_spot_pair=False,
+    )
+    assert "distribution_absorption" in tags_chase
+    assert "active_chase_buy" not in tags_chase
+    assert "two_way_build" not in tags_chase
+    assert not any("主动追买" in x for x in b_chase)
+    assert any(no_book_abs in x for x in s_chase)
+    assert not any("卖方挂单" in x for x in s_chase)
+
+    b_turn, s_turn, _, tags_turn, _ = cpr.judge_leg(
+        _make_leg_stats(pct=0.4, doi=0.2, delta=100_000.0, dr=3.0, book_ok=0.5),
+        has_spot_pair=False,
+    )
+    assert "distribution_absorption" in tags_turn
+    assert "turnover_buy" not in tags_turn
+    assert not any("换手上涨" in x for x in b_turn)
+    assert any("卖方挂单在高位持续吸收买盘（派发吸收）" in x for x in s_turn)
+
+    # Normal rise (> +1.0%) still fires active_chase_buy, not distribution_absorption
+    _, _, _, tags_up, _ = cpr.judge_leg(
+        _make_leg_stats(pct=2.0, doi=5.0, delta=100_000.0, dr=3.0, book_ok=1.0),
+        has_spot_pair=False,
+    )
+    assert "active_chase_buy" in tags_up
+    assert "distribution_absorption" not in tags_up
+
+    # Fix 3: describe_funding neutral-convergence direction (503 FIL L12 + mirrors)
+    ft_below = cpr.describe_funding(
+        {"fr0": 0.0081, "fr1": 0.0019, "ih1": 8}, cap_pct=2.0, floor_pct=-2.0
+    )
+    assert ft_below is not None
+    assert "多头付费减少，降至中性 0.0100% 以下" in ft_below
+    assert "向中性 0.0100% 靠拢" not in ft_below
+
+    ft_above = cpr.describe_funding(
+        {"fr0": 0.0300, "fr1": 0.0100, "ih1": 8}, cap_pct=2.0, floor_pct=-2.0
+    )
+    assert ft_above is not None
+    assert "多头付费减少，向中性 0.0100% 靠拢" in ft_above
+
+    ft_neg_nar = cpr.describe_funding(
+        {"fr0": -0.0500, "fr1": -0.0100, "ih1": 8}, cap_pct=2.0, floor_pct=-2.0
+    )
+    assert ft_neg_nar is not None
+    assert "负费率收窄" in ft_neg_nar and "向中性" not in ft_neg_nar
+
+    _, s_unw_below, _, _, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-5.0, doi=-5.0, delta=-100_000.0, dr=-2.0, fr0=0.008, fr1=0.002, ih1=8
+        ),
+        has_spot_pair=False,
+    )
+    assert not any("费率向中性回落" in x for x in s_unw_below)
+
+    # Fix 4: long_liquidation / short_squeeze full-tier gates
+    # 4a) Partial coverage < 0.5 and lliq/leg_vol < 1% (510 ONE L11) -> participation
+    t_cov = datetime(2026, 12, 21, 8, 45, tzinfo=UTC)
+    _, s_510, _, tags_510, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-15.0,
+            doi=-5.0,
+            delta=-200_000.0,
+            dr=-2.0,
+            vol=4_040_000.0,
+            liq_ok=0.11,
+            liq_first_t=t_cov,
+            liq_covered_vol=468_000.0,
+            lliq=5_800.0,
+            sliq=100.0,
+        ),
+        has_spot_pair=False,
+    )
+    assert "long_liq_participation" in tags_510
+    assert "long_liquidation" not in tags_510
+    assert not any("显著强平冲击" in x for x in s_510)
+
+    # 4b) Partial coverage < 0.5 BUT lliq/leg_vol >= 1% -> keeps long_liquidation
+    _, _, _, tags_cov_ok, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-5.0,
+            doi=-5.0,
+            delta=-100_000.0,
+            dr=-2.0,
+            vol=500_000.0,
+            liq_ok=0.3,
+            liq_first_t=t_cov,
+            liq_covered_vol=150_000.0,
+            lliq=6_000.0,
+            sliq=100.0,
+        ),
+        has_spot_pair=False,
+    )
+    assert "long_liquidation" in tags_cov_ok
+
+    # 4c) Tiny notional < $5000 (510 L14) -> downgraded to participation
+    _, s_tiny, _, tags_tiny, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-5.0,
+            doi=-5.0,
+            delta=-20_000.0,
+            dr=-2.0,
+            vol=85_000.0,
+            liq_ok=1.0,
+            lliq=948.0,
+            sliq=10.0,
+        ),
+        has_spot_pair=False,
+    )
+    assert "long_liq_participation" in tags_tiny
+    assert "long_liquidation" not in tags_tiny
+    assert not any("显著强平冲击" in x for x in s_tiny)
+
+    # 4d) Flat drop pct > -1% (495 L15: -0.3%) -> downgraded to participation
+    _, _, _, tags_flat_dn, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=-0.3,
+            doi=-5.0,
+            delta=-20_000.0,
+            dr=-2.0,
+            vol=343_000.0,
+            liq_ok=1.0,
+            lliq=5_900.0,
+            sliq=100.0,
+        ),
+        has_spot_pair=False,
+    )
+    assert "long_liq_participation" in tags_flat_dn
+    assert "long_liquidation" not in tags_flat_dn
+
+    # 4e) Mirror for short_squeeze: fails pct < +1% / notional < 5k / partial cov
+    for kw in (
+        {"pct": 0.5, "vol": 300_000.0, "liq_ok": 1.0, "sliq": 6_000.0},
+        {"pct": 5.0, "vol": 85_000.0, "liq_ok": 1.0, "sliq": 2_000.0},
+        {
+            "pct": 5.0,
+            "vol": 2_000_000.0,
+            "liq_ok": 0.2,
+            "liq_first_t": t_cov,
+            "liq_covered_vol": 400_000.0,
+            "sliq": 6_000.0,
+        },
+    ):
+        b_sq, _, _, tags_sq, _ = cpr.judge_leg(
+            _make_leg_stats(doi=-5.0, delta=50_000.0, dr=2.0, lliq=100.0, **kw),
+            has_spot_pair=False,
+        )
+        assert "short_liq_participation" in tags_sq
+        assert "short_squeeze" not in tags_sq
+        assert not any("显著强平冲击" in x for x in b_sq)
+
+    b_sq_ok, _, _, tags_sq_ok, _ = cpr.judge_leg(
+        _make_leg_stats(
+            pct=2.0,
+            doi=-5.0,
+            delta=50_000.0,
+            dr=2.0,
+            vol=500_000.0,
+            liq_ok=0.6,
+            sliq=10_000.0,
+            lliq=100.0,
+        ),
+        has_spot_pair=False,
+    )
+    assert "short_squeeze" in tags_sq_ok
+    assert any("显著强平冲击" in x for x in b_sq_ok)
