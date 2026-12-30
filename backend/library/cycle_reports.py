@@ -4528,6 +4528,179 @@ async def diagnose_unexported_cycles(
     return out
 
 
+async def relint_program_reports(
+    db: Any,
+    cycle_ids: Sequence[int],
+    *,
+    dry_run: bool = False,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Re-run deterministic code_lint on stored program-v1 reports (no LLM)."""
+    from backend.library.cycle_program_report import code_lint
+
+    now_utc = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    ids = [int(cid) for cid in cycle_ids]
+    if not ids:
+        raise ValueError("at least one cycle id is required for --relint-program")
+
+    checked = 0
+    updated = 0
+    unchanged = 0
+    skipped = 0
+    details: list[dict[str, Any]] = []
+
+    for cid in ids:
+        checked += 1
+        async with _acquire(db) as conn:
+            async with conn.transaction(readonly=bool(dry_run)):
+                if not dry_run:
+                    await conn.execute("SELECT pg_advisory_xact_lock($1)", LOCK)
+                    row = await conn.fetchrow(
+                        "SELECT * FROM library_cycle_reports "
+                        "WHERE cycle_id = $1 FOR UPDATE",
+                        cid,
+                    )
+                else:
+                    row = await conn.fetchrow(
+                        "SELECT * FROM library_cycle_reports WHERE cycle_id = $1",
+                        cid,
+                    )
+
+                if row is None:
+                    skipped += 1
+                    details.append({"cycle_id": cid, "action": "skipped_missing"})
+                    continue
+                if str(row["prompt_version"] or "") != PROGRAM_REPORT_PROMPT_VERSION:
+                    skipped += 1
+                    details.append(
+                        {
+                            "cycle_id": cid,
+                            "action": "skipped_not_program_v1",
+                            "prompt_version": row["prompt_version"],
+                        }
+                    )
+                    continue
+                old_status = str(row["status"] or "")
+                if old_status not in ("passed", "flagged"):
+                    skipped += 1
+                    details.append(
+                        {
+                            "cycle_id": cid,
+                            "action": "skipped_status",
+                            "status": old_status,
+                        }
+                    )
+                    continue
+
+                stored_pack = _decode_json(row["pack"])
+                stored_report = _decode_json(row["report"])
+                report_md = str(row["markdown"] or "")
+                ai_input = (
+                    stored_pack.get("ai_input")
+                    if isinstance(stored_pack, Mapping)
+                    else None
+                )
+                lint_ctx = (
+                    stored_pack.get("lint_ctx")
+                    if isinstance(stored_pack, Mapping)
+                    else None
+                )
+                if (
+                    not isinstance(ai_input, Mapping)
+                    or not isinstance(lint_ctx, Mapping)
+                    or not isinstance(stored_report, Mapping)
+                    or not report_md
+                ):
+                    skipped += 1
+                    details.append(
+                        {"cycle_id": cid, "action": "skipped_missing_inputs"}
+                    )
+                    continue
+
+                lint_faults = code_lint(
+                    {
+                        "report_md": report_md,
+                        "ai_input": ai_input,
+                        "lint_ctx": lint_ctx,
+                    },
+                    stored_report,
+                )
+                new_status = "flagged" if lint_faults else "passed"
+                existing_audit = dict(_decode_json(row["audit"]) or {})
+                old_faults = existing_audit.get("faults") or []
+                changed = new_status != old_status or old_faults != lint_faults
+
+                if not changed:
+                    unchanged += 1
+                    details.append(
+                        {
+                            "cycle_id": cid,
+                            "action": "unchanged",
+                            "old_status": old_status,
+                            "new_status": new_status,
+                            "old_fault_count": len(old_faults),
+                            "new_fault_count": len(lint_faults),
+                        }
+                    )
+                    continue
+
+                if dry_run:
+                    updated += 1
+                    details.append(
+                        {
+                            "cycle_id": cid,
+                            "action": "would_update",
+                            "old_status": old_status,
+                            "new_status": new_status,
+                            "old_fault_count": len(old_faults),
+                            "new_fault_count": len(lint_faults),
+                            "faults": lint_faults,
+                        }
+                    )
+                    continue
+
+                existing_audit["stage"] = "code_lint"
+                existing_audit["verdict"] = "fail" if lint_faults else "pass"
+                existing_audit["faults"] = lint_faults
+                existing_audit["summary"] = (
+                    f"代码校验发现 {len(lint_faults)} 处问题"
+                    if lint_faults
+                    else "代码校验通过"
+                )
+                existing_audit["relinted_at"] = now_utc.isoformat()
+                existing_audit.pop("program_stage", None)
+                await conn.execute(
+                    "UPDATE library_cycle_reports "
+                    "SET status = $2, audit = $3::jsonb, updated_at = $4 "
+                    "WHERE id = $1",
+                    row["id"],
+                    new_status,
+                    json.dumps(existing_audit, ensure_ascii=False, allow_nan=False),
+                    now_utc,
+                )
+                updated += 1
+                details.append(
+                    {
+                        "cycle_id": cid,
+                        "action": "updated",
+                        "old_status": old_status,
+                        "new_status": new_status,
+                        "old_fault_count": len(old_faults),
+                        "new_fault_count": len(lint_faults),
+                        "faults": lint_faults,
+                    }
+                )
+
+    return {
+        "dry_run": bool(dry_run),
+        "checked": checked,
+        "updated": updated,
+        "unchanged": unchanged,
+        "skipped": skipped,
+        "details": details,
+    }
+
+
 def parse_cycle_ids(raw: str | None) -> list[int] | None:
     if raw is None:
         return None
@@ -4605,12 +4778,27 @@ def arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="with --release-claims, only release claims whose lease already expired",
     )
+    parser.add_argument(
+        "--relint-program",
+        action="store_true",
+        help=(
+            "re-run deterministic code_lint on stored program-v1 reports for "
+            "--cycle-ids (no LLM) and update passed/flagged status"
+        ),
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="with --relint-program, preview status/fault changes without writing DB",
+    )
     return parser.parse_args(argv)
 
 
 async def main(argv: Sequence[str] | None = None) -> int:
     args = arguments(argv)
     target_ids = parse_cycle_ids(args.cycle_ids)
+    if args.relint_program and not target_ids:
+        raise ValueError("--relint-program requires --cycle-ids")
     pool = await asyncpg.create_pool(
         os.environ["DATABASE_URL"],
         min_size=1,
@@ -4621,6 +4809,14 @@ async def main(argv: Sequence[str] | None = None) -> int:
         },
     )
     try:
+        if args.relint_program:
+            res = await relint_program_reports(
+                pool,
+                target_ids or (),
+                dry_run=bool(args.dry_run),
+            )
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+            return 0
         if args.release_claims:
             res = await release_report_claims(
                 pool,
