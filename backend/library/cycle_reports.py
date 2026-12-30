@@ -3741,6 +3741,7 @@ async def _apply_program_report_response(
     }
     if feedback_history:
         new_audit["feedback_history"] = feedback_history
+    new_audit.pop("program_stage", None)
 
     new_pack = {"ai_input": dict(ai_input), "lint_ctx": dict(lint_ctx)}
     new_version = int(row["version"] or 1) + (1 if row["report"] is not None else 0)

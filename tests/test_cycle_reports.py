@@ -4044,7 +4044,7 @@ async def test_program_mode_archive_restore_cap_claims_feedback_bounds_and_api(r
     assert c1_prog["version"] == 2
     assert c1_prog["generated_at"] == t_commit
     c1_aud = json.loads(c1_prog["audit"])
-    assert c1_aud["program_rev"] == "program-v1.1"
+    assert c1_aud["program_rev"] == "program-v1.2"
     assert c1_aud["ai_audit_flags_count"] == 1
     assert c1_aud["ai_audit_issue_counts"] == {"hidden_intra_leg_event": 1}
     assert "program_stage" not in c1_aud
@@ -5021,13 +5021,17 @@ async def test_program_stale_open_commit_cooldown_quota_and_cycle_534_recovery(r
     assert row_pass["last_cycle_status"] == "complete"
     assert row_pass["last_cycle_extreme_price"] == pytest.approx(2.345)
     assert row_pass["last_cycle_low_price"] == pytest.approx(0.912)
-    assert json.loads(row_pass["audit"])["program_generations"] == [t1.isoformat()]
+    pass_aud = json.loads(row_pass["audit"])
+    assert pass_aud["program_generations"] == [t1.isoformat()]
+    assert "program_stage" not in pass_aud
 
     assert row_flag["status"] == "flagged"
     assert row_flag["last_cycle_status"] == "complete"
     assert row_flag["last_cycle_extreme_price"] == pytest.approx(3.456)
     assert row_flag["last_cycle_low_price"] == pytest.approx(0.823)
-    assert json.loads(row_flag["audit"])["program_generations"] == [t2.isoformat()]
+    flag_aud = json.loads(row_flag["audit"])
+    assert flag_aud["program_generations"] == [t2.isoformat()]
+    assert "program_stage" not in flag_aud
 
     # Neither row is exported again!
     assert (
