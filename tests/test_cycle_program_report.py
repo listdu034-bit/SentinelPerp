@@ -3447,3 +3447,67 @@ def test_backfill1_fixes_prompt_absorption_funding_and_liq_gates():
     )
     assert "short_squeeze" in tags_sq_ok
     assert any("显著强平冲击" in x for x in b_sq_ok)
+
+
+def test_code_lint_allowlist_digit_boundaries():
+    """Allowlist regex must enforce digit/dot boundaries on both sides."""
+    base_report = {
+        "report_md": "# TEST\n- 11-11 21:20 见顶 0.5518，随后回落。\n",
+        "ai_input": {},
+        "lint_ctx": {
+            "overview": {
+                "rise": {
+                    "delta": 100_000.0,
+                    "vol": 10_000_000.0,
+                    "liq_ok": 1.0,
+                    "book_ok": 1.0,
+                    "sliq": 0.0,
+                    "fr_max": 0.005,
+                    "ih1": 4,
+                },
+                "fall": {"vol": 10_000_000.0, "liq_ok": 1.0, "lliq": 0.0},
+            },
+            "top_check": {"ratio": 0.6, "fr_top_max": 0.005, "pre_3h": None},
+            "legs": [],
+        },
+    }
+
+    def _out(synth: str) -> dict:
+        return {
+            "audit_flags": [],
+            "synthesis": synth,
+            "hypotheses": [],
+            "tags": {
+                "rise_driver": ["spot_or_external_led"],
+                "top_signal": [],
+                "fall_driver": ["voluntary_unwind"],
+                "crowd_pattern": "broad_consensus_long",
+            },
+        }
+
+    # Cycle 63 regression: 0.5518 in report must NOT be partially stripped by 0.5 -> 518
+    assert cpr.code_lint(base_report, _out("11-11 21:20 见顶 0.5518。")) == []
+
+    # Standalone allowlist tokens remain permitted without appearing in report_md
+    allowed_text = (
+        "L1 第 2 段 5 分钟 2 小时 3 小时 6 小时 24 小时 7 天 "
+        "5bps 10bps 25bps 前10档 0.005% 0.01% 比值 0.5 门槛 1% 1.1倍。"
+    )
+    assert cpr.code_lint(base_report, _out(allowed_text)) == []
+
+    # Larger numbers containing allowlist substrings must NOT be partially stripped
+    for bad_phrase, expected_tok in (
+        ("涨幅 11%。", "11%"),
+        ("放量 11.1倍。", "11.1倍"),
+        ("费率 10.01%。", "10.01%"),
+        ("价差 0.5bps。", "0.5bps"),
+        ("深度 110档。", "110"),
+        ("持续 15分钟。", "15"),
+        ("持续 12小时。", "12"),
+        ("持续 17天。", "17"),
+        ("区间 10.5 见顶。", "10.5"),
+    ):
+        faults = cpr.code_lint(base_report, _out(bad_phrase))
+        assert len(faults) == 1, f"expected 1 fault for {bad_phrase!r}, got {faults}"
+        assert faults[0]["category"] == "number_mismatch"
+        assert expected_tok in faults[0]["detail"]

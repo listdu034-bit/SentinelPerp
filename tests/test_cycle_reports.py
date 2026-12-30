@@ -52,6 +52,7 @@ from backend.library.cycle_reports import (
     lint_report,
     parse_cycle_ids,
     release_report_claims,
+    relint_program_reports,
     render_report_markdown,
     submit_report_feedback,
 )
@@ -5315,3 +5316,197 @@ async def test_program_stale_open_commit_cooldown_quota_and_cycle_534_recovery(r
     )
     assert "program_stage" not in json.loads(row_534_rel["audit"])
     assert row_534_rel["last_cycle_status"] == "complete"
+
+
+async def test_relint_program_reports_dry_run_and_unflag_cycle_63(rep_db):
+    """CLI --relint-program re-runs code_lint without LLM, with --dry-run guard."""
+    cli = report_cli_arguments(["--relint-program", "--cycle-ids", "63", "--dry-run"])
+    assert cli.relint_program is True
+    assert cli.dry_run is True
+    assert parse_cycle_ids(cli.cycle_ids) == [63]
+
+    conn, symbols = rep_db
+    t0 = LIVE_HOURLY_START + 250 * HOUR
+    now = t0 + 16 * HOUR
+    t_gen = now - timedelta(hours=2)
+    t_relint = now + timedelta(minutes=5)
+
+    s63 = f"RL63-{uuid4().hex[:6]}-USDT-SWAP"
+    s_bad = f"RLBAD-{uuid4().hex[:6]}-USDT-SWAP"
+    s_v4 = f"RLV4-{uuid4().hex[:6]}-USDT-SWAP"
+    symbols.extend([s63, s_bad, s_v4])
+    for sym in (s63, s_bad, s_v4):
+        await _write_hourly_rows(conn, sym, t0, range(-12, 16))
+
+    c63 = await _insert_reviewed_cycle(conn, s63, start_at=t0)
+    c_bad = await _insert_reviewed_cycle(conn, s_bad, start_at=t0 + HOUR)
+    c_v4 = await _insert_reviewed_cycle(conn, s_v4, start_at=t0 + 2 * HOUR)
+
+    lint_ctx = {
+        "overview": {
+            "rise": {
+                "delta": 100_000.0,
+                "vol": 10_000_000.0,
+                "liq_ok": 1.0,
+                "book_ok": 1.0,
+                "sliq": 0.0,
+                "fr_max": 0.005,
+                "ih1": 4,
+            },
+            "fall": {"vol": 10_000_000.0, "liq_ok": 1.0, "lliq": 0.0},
+        },
+        "top_check": {"ratio": 0.6, "fr_top_max": 0.005, "pre_3h": None},
+        "legs": [],
+    }
+    pack_json = json.dumps({"ai_input": {}, "lint_ctx": lint_ctx}, ensure_ascii=False)
+    md_63 = "# C63\n- 11-11 21:20 见顶 0.5518。\n"
+    rep_63 = {
+        "synthesis": "11-11 21:20 见顶 0.5518。",
+        "hypotheses": [],
+        "tags": {
+            "rise_driver": ["spot_or_external_led"],
+            "top_signal": [],
+            "fall_driver": ["voluntary_unwind"],
+            "crowd_pattern": "broad_consensus_long",
+        },
+        "audit_flags": [],
+    }
+    audit_63 = {
+        "stage": "code_lint",
+        "verdict": "fail",
+        "faults": [
+            {
+                "category": "number_mismatch",
+                "location": "synthesis",
+                "detail": "以下数字未出现在程序版报告中：518",
+            }
+        ],
+        "summary": "代码校验发现 1 处问题",
+        "model": "claude-sonnet-5-5",
+        "program_rev": "program-v1.2",
+        "program_generated_at": t_gen.isoformat(),
+        "program_generations": [t_gen.isoformat()],
+    }
+    rep_bad = {**rep_63, "synthesis": "11-11 21:20 见顶 0.5518，涨幅 888%。"}
+    audit_bad = {
+        "stage": "code_lint",
+        "verdict": "pass",
+        "faults": [],
+        "summary": "代码校验通过",
+        "model": "claude-sonnet-5-5",
+        "program_rev": "program-v1.2",
+        "program_generated_at": t_gen.isoformat(),
+        "program_generations": [t_gen.isoformat()],
+    }
+
+    for cid, status, pv, rep, md, aud in (
+        (c63["id"], "flagged", PROGRAM_REPORT_PROMPT_VERSION, rep_63, md_63, audit_63),
+        (
+            c_bad["id"],
+            "passed",
+            PROGRAM_REPORT_PROMPT_VERSION,
+            rep_bad,
+            md_63,
+            audit_bad,
+        ),
+        (c_v4["id"], "flagged", REPORT_PROMPT_VERSION, {"one_liner": "v4"}, "# v4", {}),
+    ):
+        await conn.execute(
+            """
+            INSERT INTO bn.library_cycle_reports (
+                cycle_id, version, status, mode, pack, report, markdown, audit,
+                writer_model, auditor_model, prompt_version, last_cycle_status,
+                generated_at, created_at, updated_at
+            ) VALUES (
+                $1, 1, $2, 'full', $3::jsonb, $4::jsonb, $5, $6::jsonb,
+                'program-v1', 'claude-sonnet-5-5', $7, 'complete',
+                $8, $8, $8
+            )
+            """,
+            cid,
+            status,
+            pack_json,
+            json.dumps(rep, ensure_ascii=False),
+            md,
+            json.dumps(aud, ensure_ascii=False),
+            pv,
+            t_gen,
+        )
+
+    # 1) Dry run reports transitions without modifying DB
+    dry = await relint_program_reports(
+        conn,
+        [c63["id"], c_bad["id"], c_v4["id"], 999999],
+        dry_run=True,
+        now=t_relint,
+    )
+    assert dry["dry_run"] is True
+    assert dry["checked"] == 4
+    assert dry["updated"] == 2
+    assert dry["skipped"] == 2
+    by_id = {d["cycle_id"]: d for d in dry["details"]}
+    assert by_id[c63["id"]]["action"] == "would_update"
+    assert by_id[c63["id"]]["old_status"] == "flagged"
+    assert by_id[c63["id"]]["new_status"] == "passed"
+    assert by_id[c63["id"]]["new_fault_count"] == 0
+    assert by_id[c_bad["id"]]["action"] == "would_update"
+    assert by_id[c_bad["id"]]["new_status"] == "flagged"
+    assert by_id[c_v4["id"]]["action"] == "skipped_not_program_v1"
+    assert by_id[999999]["action"] == "skipped_missing"
+
+    # DB completely untouched after dry-run
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycle_reports WHERE cycle_id = $1", c63["id"]
+        )
+        == "flagged"
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT status FROM bn.library_cycle_reports WHERE cycle_id = $1",
+            c_bad["id"],
+        )
+        == "passed"
+    )
+
+    # 2) Live relint unflags c63, flags c_bad, preserves generated_at & quota
+    live = await relint_program_reports(
+        conn,
+        [c63["id"], c_bad["id"], c_v4["id"], 999999],
+        dry_run=False,
+        now=t_relint,
+    )
+    assert live["dry_run"] is False
+    assert live["updated"] == 2
+    assert live["skipped"] == 2
+
+    row63 = dict(
+        await conn.fetchrow(
+            "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", c63["id"]
+        )
+    )
+    assert row63["status"] == "passed"
+    assert row63["generated_at"] == t_gen
+    aud63_after = json.loads(row63["audit"])
+    assert aud63_after["verdict"] == "pass"
+    assert aud63_after["faults"] == []
+    assert aud63_after["relinted_at"] == t_relint.isoformat()
+    assert aud63_after["program_generations"] == [t_gen.isoformat()]
+    assert "program_stage" not in aud63_after
+    payload63 = build_api_report_payload(row63)
+    assert payload63 is not None
+    assert payload63["ai_hidden"] is False
+    assert payload63["synthesis"] == rep_63["synthesis"]
+
+    row_bad = await conn.fetchrow(
+        "SELECT * FROM bn.library_cycle_reports WHERE cycle_id = $1", c_bad["id"]
+    )
+    assert row_bad["status"] == "flagged"
+    assert row_bad["generated_at"] == t_gen
+    assert json.loads(row_bad["audit"])["verdict"] == "fail"
+
+    # 3) Idempotent second run reports unchanged=1, updated=0
+    again = await relint_program_reports(
+        conn, [c63["id"]], dry_run=False, now=t_relint + timedelta(minutes=1)
+    )
+    assert again["unchanged"] == 1 and again["updated"] == 0
