@@ -36,7 +36,7 @@ BAR_BUCKETS = {"1H": 36, "4H": 36, "1D": 36}
 STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '4s'"
 LIVE_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '2s'"
 DESK_DEFAULT_TIMEOUT_SECONDS = 4
-DESK_WARMUP_TIMEOUT_SECONDS = 20
+DESK_WARMUP_TIMEOUT_SECONDS = 60
 DESK_CACHE_KEY = "api:desk:v16"
 DESK_CACHE_TTL = 10
 DESK_STALE_CACHE_KEY = "api:desk:stale:v16"
@@ -100,6 +100,18 @@ ORDER BY t DESC, id DESC
 LIMIT 200
 """
 
+SIGNAL_HOURLY_MAX_SQL = """
+SELECT max(s.max_hour) AS max_hour
+FROM unnest($1::text[]) AS u(symbol)
+LEFT JOIN LATERAL (
+    SELECT max(h.hour) AS max_hour
+    FROM feature_hourly h
+    WHERE h.symbol = u.symbol
+      AND h.hour >= $2::timestamptz
+      AND h.hour <= $3::timestamptz
+) s ON TRUE
+"""
+
 SIGNAL_LIVE_STATS_SQL = """
 WITH evs AS (
     SELECT id, symbol, t
@@ -108,9 +120,11 @@ WITH evs AS (
 )
 SELECT
     e.id,
-    s.latest_price,
-    s.max_high,
-    s.min_low
+    coalesce(
+        tail.latest_price, mid.latest_price, head.latest_price
+    ) AS latest_price,
+    GREATEST(head.max_high, mid.max_high, tail.max_high) AS max_high,
+    LEAST(head.min_low, mid.min_low, tail.min_low) AS min_low
 FROM evs e
 LEFT JOIN LATERAL (
     SELECT
@@ -124,11 +138,46 @@ LEFT JOIN LATERAL (
             WHERE coalesce(m.price_low, m.price_close) > 0
         ) AS min_low
     FROM market_features_1m m
-    WHERE m.symbol = e.symbol
+    WHERE e.t < $6::timestamptz
+      AND m.symbol = e.symbol
       AND m.time > $5::timestamptz
+      AND m.time < $6::timestamptz
+      AND m.time > e.t
+      AND m.time < date_trunc('hour', e.t, 'UTC') + interval '1 hour'
+) head ON TRUE
+LEFT JOIN LATERAL (
+    SELECT
+        last(h.close, h.hour) FILTER (
+            WHERE h.close IS NOT NULL AND h.close > 0
+        ) AS latest_price,
+        max(coalesce(h.high, h.close)) FILTER (
+            WHERE coalesce(h.high, h.close) > 0
+        ) AS max_high,
+        min(coalesce(h.low, h.close)) FILTER (
+            WHERE coalesce(h.low, h.close) > 0
+        ) AS min_low
+    FROM feature_hourly h
+    WHERE h.symbol = e.symbol
+      AND h.hour >= date_trunc('hour', e.t, 'UTC') + interval '1 hour'
+      AND h.hour < $6::timestamptz
+) mid ON TRUE
+LEFT JOIN LATERAL (
+    SELECT
+        last(m.price_close, m.time) FILTER (
+            WHERE m.price_close IS NOT NULL AND m.price_close > 0
+        ) AS latest_price,
+        max(coalesce(m.price_high, m.price_close)) FILTER (
+            WHERE coalesce(m.price_high, m.price_close) > 0
+        ) AS max_high,
+        min(coalesce(m.price_low, m.price_close)) FILTER (
+            WHERE coalesce(m.price_low, m.price_close) > 0
+        ) AS min_low
+    FROM market_features_1m m
+    WHERE m.symbol = e.symbol
+      AND m.time >= $6::timestamptz
       AND m.time <= $4::timestamptz
       AND m.time > e.t
-) s ON TRUE
+) tail ON TRUE
 """
 
 
@@ -138,6 +187,57 @@ def signal_live_stats_lower_bound(times: Sequence[datetime], now: datetime) -> d
     if not times:
         return floor
     return max(min(times), floor)
+
+
+def signal_live_stats_tail_start(
+    now: datetime,
+    max_hourly: datetime | None,
+    min_t: datetime,
+) -> datetime:
+    """Constant 1m tail cutoff: least(floor_hour(now) - 1h, max_hourly + 1h)."""
+    default_tail = floor_hour(now) - timedelta(hours=1)
+    if max_hourly is None:
+        return min_t
+    return max(min_t, min(default_tail, max_hourly + timedelta(hours=1)))
+
+
+async def fetch_signal_live_stats(
+    db,
+    ids: Sequence[int],
+    symbols: Sequence[str],
+    times: Sequence[datetime],
+    now: datetime,
+    *,
+    timeout: int = DESK_DEFAULT_TIMEOUT_SECONDS,
+) -> list[Any]:
+    """Read live signal price stats via feature_hourly + bounded 1m head/tail."""
+    if not ids:
+        return []
+    min_t = signal_live_stats_lower_bound(times, now)
+    end_hour = floor_hour(now)
+    fetchval = getattr(db, "fetchval", None)
+    max_hourly = (
+        await fetchval(
+            SIGNAL_HOURLY_MAX_SQL,
+            sorted(set(symbols)),
+            floor_hour(min_t),
+            end_hour,
+            timeout=timeout,
+        )
+        if fetchval is not None
+        else None
+    )
+    tail_start = signal_live_stats_tail_start(now, max_hourly, min_t)
+    return await db.fetch(
+        SIGNAL_LIVE_STATS_SQL,
+        list(ids),
+        list(symbols),
+        list(times),
+        now,
+        min_t,
+        tail_start,
+        timeout=timeout,
+    )
 
 
 BOT_STATUS_SQL = (
@@ -720,15 +820,12 @@ async def _read_slow_snapshot(
             )
             top_rows = signal_rows[:SIGNAL_MAX_ROWS]
             if top_rows:
-                top_times = [r["t"] for r in top_rows]
-                min_t = signal_live_stats_lower_bound(top_times, now)
-                stat_rows = await db.fetch(
-                    SIGNAL_LIVE_STATS_SQL,
+                stat_rows = await fetch_signal_live_stats(
+                    db,
                     [int(r["id"]) for r in top_rows],
                     [str(r["symbol"]) for r in top_rows],
-                    top_times,
+                    [r["t"] for r in top_rows],
                     now,
-                    min_t,
                     timeout=timeout_s,
                 )
                 stats_by_id = {int(r["id"]): dict(r) for r in stat_rows}

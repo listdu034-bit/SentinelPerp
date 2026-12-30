@@ -254,7 +254,8 @@ def test_desk_http_stale_fallback_and_503(monkeypatch):
 
 
 async def test_warmup_desk_cache_and_lower_bound(monkeypatch):
-    """Startup warm-up populates fresh+stale keys with 20s timeout and never raises."""
+    """Startup warm-up populates fresh+stale keys with 60s timeout and never raises."""
+    assert desk.DESK_WARMUP_TIMEOUT_SECONDS == 60
     assert desk.signal_live_stats_lower_bound([], NOW) == NOW - desk.SIGNAL_LOOKBACK
     assert desk.signal_live_stats_lower_bound(
         [NOW - timedelta(hours=3), NOW - timedelta(hours=1)], NOW
@@ -263,6 +264,20 @@ async def test_warmup_desk_cache_and_lower_bound(monkeypatch):
         desk.signal_live_stats_lower_bound([NOW - timedelta(days=20)], NOW)
         == NOW - desk.SIGNAL_LOOKBACK
     )
+    # Tail start: min(floor_hour(now) - 1h, max_hourly + 1h), clamped >= min_t
+    end_h = NOW.replace(minute=0, second=0, microsecond=0)
+    assert desk.signal_live_stats_tail_start(
+        NOW, end_h - timedelta(hours=1), NOW - timedelta(hours=6)
+    ) == end_h - timedelta(hours=1)
+    assert desk.signal_live_stats_tail_start(
+        NOW, end_h - timedelta(hours=4), NOW - timedelta(hours=6)
+    ) == end_h - timedelta(hours=3)
+    assert desk.signal_live_stats_tail_start(
+        NOW, None, NOW - timedelta(hours=3)
+    ) == NOW - timedelta(hours=3)
+    assert desk.signal_live_stats_tail_start(
+        NOW, end_h - timedelta(hours=1), NOW - timedelta(minutes=20)
+    ) == NOW - timedelta(minutes=20)
 
     calls: list[tuple[str, int]] = []
     cache = MemoryCache()
@@ -926,14 +941,16 @@ async def test_desk_queries(monkeypatch):
         sig_syms = [SYMBOL, SYMBOL, OTHER_SYMBOL, "NOPE-USDT-SWAP"]
         sig_times = [START, START + timedelta(hours=2), START, START]
         sig_min_t = desk.signal_live_stats_lower_bound(sig_times, NOW)
+        sig_max_h = await db.fetchval(
+            desk.SIGNAL_HOURLY_MAX_SQL,
+            sorted(set(sig_syms)),
+            START,
+            NOW.replace(minute=0, second=0, microsecond=0),
+        )
+        sig_tail_start = desk.signal_live_stats_tail_start(NOW, sig_max_h, sig_min_t)
         await db.execute(desk.FORCE_CUSTOM_PLAN_SQL)
-        live_sig_rows = await db.fetch(
-            desk.SIGNAL_LIVE_STATS_SQL,
-            sig_ids,
-            sig_syms,
-            sig_times,
-            NOW,
-            sig_min_t,
+        live_sig_rows = await desk.fetch_signal_live_stats(
+            db, sig_ids, sig_syms, sig_times, NOW
         )
         legacy_sig_rows = await db.fetch(
             legacy_signal_stats_sql,
@@ -954,6 +971,7 @@ async def test_desk_queries(monkeypatch):
                 sig_times,
                 NOW,
                 sig_min_t,
+                sig_tail_start,
             )
         )
         assert sig_plan and sig_plan[0]["Plan"]
@@ -967,9 +985,83 @@ async def test_desk_queries(monkeypatch):
             return rels
 
         planned_rels = _plan_relations(sig_plan[0]["Plan"])
+        assert "feature_hourly" in planned_rels
         assert planned_rels.isdisjoint(old_chunks), (
             f"old chunks were not pruned: {planned_rels & old_chunks}"
         )
+
+        # Verify zero gap when feature_hourly is 3h behind (unrolled hours 02:00/03:00
+        # hold a unique peak 42.0 and trough 6.5 that MUST be captured via 1m tail).
+        lag_sym = "DESKLAG-USDT-SWAP"
+        lag_t0 = NOW - timedelta(hours=6)
+        lag_1m = [
+            (lag_t0 + timedelta(minutes=30), 10.0, 12.0, 9.0, 11.0),
+            (lag_t0 + timedelta(hours=1, minutes=20), 11.0, 15.0, 8.0, 14.0),
+            (lag_t0 + timedelta(hours=2, minutes=20), 14.0, 18.0, 10.0, 16.0),
+            (lag_t0 + timedelta(hours=3, minutes=20), 16.0, 42.0, 6.5, 35.0),
+            (lag_t0 + timedelta(hours=4, minutes=20), 35.0, 36.0, 11.0, 29.0),
+            (lag_t0 + timedelta(hours=5, minutes=30), 29.0, 30.0, 12.0, 22.0),
+        ]
+        for ts, op, hi, lo, cl in lag_1m:
+            await db.execute(
+                """
+                INSERT INTO market_features_1m
+                  (time, symbol, price_open, price_high, price_low, price_close,
+                   coverage, quality, age_seconds, source_flags, is_final)
+                VALUES ($1, $2, $3, $4, $5, $6, 1, 1, 0, 0, true)
+                """,
+                ts,
+                lag_sym,
+                op,
+                hi,
+                lo,
+                cl,
+            )
+        # Only roll hours +1h and +2h into feature_hourly (3h behind NOW - 1h!)
+        for hr, op, cl, hi, lo in (
+            (lag_t0 + timedelta(hours=1), 11.0, 14.0, 15.0, 8.0),
+            (lag_t0 + timedelta(hours=2), 14.0, 16.0, 18.0, 10.0),
+        ):
+            await db.execute(
+                """
+                INSERT INTO feature_hourly
+                  (hour, symbol, open, close, high, low, volume_usd, oi_usd,
+                   funding_avg, long_liq_usd, short_liq_usd, minutes, final_minutes,
+                   trade_minutes, oi_minutes, funding_minutes, basis_minutes,
+                   obi_minutes)
+                VALUES (
+                    $1, $2, $3, $4, $5, $6, 100.0, 100.0, 0.0,
+                    0, 0, 60, 60, 60, 60, 60, 60, 60
+                )
+                """,
+                hr,
+                lag_sym,
+                op,
+                cl,
+                hi,
+                lo,
+            )
+        lag_ids = [8001, 8002, 8003]
+        lag_syms = [lag_sym, lag_sym, lag_sym]
+        lag_times = [
+            lag_t0 + timedelta(minutes=15),
+            lag_t0 + timedelta(hours=2, minutes=15),
+            lag_t0 + timedelta(hours=5),
+        ]
+        lag_new = await desk.fetch_signal_live_stats(
+            db, lag_ids, lag_syms, lag_times, NOW
+        )
+        lag_old = await db.fetch(
+            legacy_signal_stats_sql, lag_ids, lag_syms, lag_times, NOW
+        )
+        assert [dict(r) for r in lag_new] == [dict(r) for r in lag_old]
+        assert lag_new[0]["max_high"] == pytest.approx(42.0)
+        assert lag_new[0]["min_low"] == pytest.approx(6.5)
+        assert lag_new[0]["latest_price"] == pytest.approx(22.0)
+        assert lag_new[1]["max_high"] == pytest.approx(42.0)
+        assert lag_new[1]["min_low"] == pytest.approx(6.5)
+        assert lag_new[2]["max_high"] == pytest.approx(30.0)
+        assert lag_new[2]["min_low"] == pytest.approx(12.0)
 
         # Heat uses top_liq single-CTE query.
         assert data.heat_mode == "top_liq"
@@ -1115,6 +1207,7 @@ async def test_desk_queries(monkeypatch):
                         [START],
                         NOW,
                         desk.signal_live_stats_lower_bound([START], NOW),
+                        sig_tail_start,
                     ),
                 ),
             ):
