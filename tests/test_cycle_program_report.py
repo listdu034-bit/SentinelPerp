@@ -3500,7 +3500,7 @@ def test_code_lint_allowlist_digit_boundaries():
         ("涨幅 11%。", "11%"),
         ("放量 11.1倍。", "11.1倍"),
         ("费率 10.01%。", "10.01%"),
-        ("价差 0.5bps。", "0.5bps"),
+        ("价差 1.5bps。", "1.5bps"),
         ("深度 110档。", "110"),
         ("持续 15分钟。", "15"),
         ("持续 12小时。", "12"),
@@ -3511,3 +3511,10 @@ def test_code_lint_allowlist_digit_boundaries():
         assert len(faults) == 1, f"expected 1 fault for {bad_phrase!r}, got {faults}"
         assert faults[0]["category"] == "number_mismatch"
         assert expected_tok in faults[0]["detail"]
+
+    # 0.5 must not strip from unit-attached tokens like 0.5bps when 0.5 not in report
+    other_report = {**base_report, "report_md": "# TEST\n- 11-11 21:20 见顶 2.3456。\n"}
+    faults_05bps = cpr.code_lint(other_report, _out("价差 0.5bps。"))
+    assert len(faults_05bps) == 1
+    assert faults_05bps[0]["category"] == "number_mismatch"
+    assert "0.5bps" in faults_05bps[0]["detail"]
