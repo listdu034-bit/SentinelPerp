@@ -1,0 +1,16 @@
+unformatted: File would be reformatted
+   --> tests/test_desk.py:275:12
+    |
+274 |     ) == end_h - timedelta(hours=3)
+    -     assert (
+    -         desk.signal_live_stats_tail_start(NOW, None, NOW - timedelta(hours=3))
+    -         == NOW - timedelta(hours=3)
+    -     )
+275 |     assert desk.signal_live_stats_tail_start(
+276 +         NOW, None, NOW - timedelta(hours=3)
+277 +     ) == NOW - timedelta(hours=3)
+278 +     assert desk.signal_live_stats_tail_start(
+279 |         NOW, end_h - timedelta(hours=1), NOW - timedelta(minutes=20)
+    |
+
+1 file would be reformatted, 363 files already formatted
