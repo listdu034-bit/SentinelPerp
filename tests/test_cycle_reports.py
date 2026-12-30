@@ -5179,8 +5179,7 @@ async def test_program_stale_open_commit_cooldown_quota_and_cycle_534_recovery(r
     c_534 = await _insert_reviewed_cycle(conn, s_534, start_at=t0 + 4 * HOUR)
     c_bnd = await _insert_reviewed_cycle(conn, s_bnd, start_at=t0 + 5 * HOUR)
     await conn.execute(
-        "UPDATE bn.library_cycles "
-        "SET extreme_price = $2, low_price = $3 WHERE id = $1",
+        "UPDATE bn.library_cycles SET extreme_price = $2, low_price = $3 WHERE id = $1",
         c_534["id"],
         4.567,
         0.734,
