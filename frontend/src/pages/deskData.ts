@@ -65,6 +65,7 @@ export interface DeskData {
   generated_at?: string | null;
   market_minute_at?: string | null;
   slow_cached_at?: string | null;
+  stale?: boolean;
   default_symbol: string | null;
   stars: StarCoin[];
   extra_coins?: Record<string, StarCoin>;

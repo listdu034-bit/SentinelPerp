@@ -214,11 +214,13 @@ async def read_open_cycles(
     now: datetime | None = None,
     *,
     venue: str = "okx",
+    statement_timeout_seconds: int = 4,
 ) -> dict[str, Any]:
     """Load all open up-cycles with live price, drawdown, S -> T, and exit signal."""
     as_of = now or datetime.now(timezone.utc)
+    timeout_s = max(1, int(statement_timeout_seconds))
     async with db.transaction(readonly=True):
-        await db.execute(OPEN_TIMEOUT_SQL)
+        await db.execute(f"SET LOCAL statement_timeout = '{timeout_s}s'")
         await db.execute(FORCE_CUSTOM_PLAN_SQL)
         rows = await db.fetch(
             BINANCE_OPEN_CYCLES_SQL if venue == "binance" else OPEN_CYCLES_SQL,

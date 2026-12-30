@@ -1706,3 +1706,15 @@ it('shows Binance integrity states (waiting, pass, soft-gap warn, red failure, s
     Date.now = realNow;
   }
 });
+
+it('shows 数据延迟 notice and keeps desk panels populated when snapshot is stale', async () => {
+  mock.onGet('/api/desk').reply(200, { ...deskFixture, stale: true });
+  renderDesk();
+  const staleBar = await screen.findByText('数据延迟');
+  expect(staleBar.closest('[data-desk-stale="true"]')).toBeTruthy();
+  expect(screen.queryByText('交易台数据加载失败')).toBeNull();
+  const markets = screen.getByLabelText('行情');
+  expect(within(markets).getByText('EDEN')).toBeTruthy();
+  const signals = screen.getByLabelText('信号记录');
+  expect(within(signals).getByText('R1 做多进场')).toBeTruthy();
+});
