@@ -272,10 +272,9 @@ async def test_warmup_desk_cache_and_lower_bound(monkeypatch):
     assert desk.signal_live_stats_tail_start(
         NOW, end_h - timedelta(hours=4), NOW - timedelta(hours=6)
     ) == end_h - timedelta(hours=3)
-    assert (
-        desk.signal_live_stats_tail_start(NOW, None, NOW - timedelta(hours=3))
-        == NOW - timedelta(hours=3)
-    )
+    assert desk.signal_live_stats_tail_start(
+        NOW, None, NOW - timedelta(hours=3)
+    ) == NOW - timedelta(hours=3)
     assert desk.signal_live_stats_tail_start(
         NOW, end_h - timedelta(hours=1), NOW - timedelta(minutes=20)
     ) == NOW - timedelta(minutes=20)
