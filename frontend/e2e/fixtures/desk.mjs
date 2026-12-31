@@ -22,10 +22,8 @@ const featuredSpecs = [
 ];
 
 const featuredTags = {
-  BTW: ['cycle:主升', 'r1'],
-  EDEN: ['cycle:见顶'],
-  NES: ['cycle:起涨', 'r3'],
-  MEME: ['cycle:回落', 'r2'],
+  BTW: ['cycle:主升'],
+  NES: ['cycle:起涨'],
 };
 
 const featuredStars = featuredSpecs.map(([name, px, c24, volx, ls, tp, fund, oi]) => ({
@@ -122,69 +120,6 @@ export const deskFixture = {
   heat_mode: 'top_liq',
   heat_end: stamp(-180_000),
   heat,
-  signals: [
-    {
-      id: 9102,
-      rule: 'R1',
-      rule_label: 'R1 做多进场',
-      symbol: symbol('BTW'),
-      triggered_at: stamp(-5 * 3_600_000),
-      trigger_price: 0.41,
-      current_price: 0.482,
-      now_pct: 0.482 / 0.41 - 1,
-      max_pct: 0.505 / 0.41 - 1,
-      min_pct: 0.398 / 0.41 - 1,
-      hours_elapsed: 5.0,
-      paper_status: 'open',
-      paper_exit_reason: null,
-    },
-    {
-      id: 9101,
-      rule: 'R2',
-      rule_label: 'R2 做多离场',
-      symbol: symbol('MEME'),
-      triggered_at: stamp(-14 * 3_600_000),
-      trigger_price: 0.00042,
-      current_price: 0.00037,
-      now_pct: 0.00037 / 0.00042 - 1,
-      max_pct: 0.000435 / 0.00042 - 1,
-      min_pct: 0.000355 / 0.00042 - 1,
-      hours_elapsed: 14.0,
-      paper_status: null,
-      paper_exit_reason: null,
-    },
-    {
-      id: 9099,
-      rule: 'R1',
-      rule_label: 'R1 做多进场',
-      symbol: symbol('STRK'),
-      triggered_at: stamp(-42 * 3_600_000),
-      trigger_price: 0.56,
-      current_price: 0.614,
-      now_pct: 0.614 / 0.56 - 1,
-      max_pct: 0.648 / 0.56 - 1,
-      min_pct: 0.542 / 0.56 - 1,
-      hours_elapsed: 42.0,
-      paper_status: 'closed',
-      paper_exit_reason: 'r2_exit',
-    },
-    {
-      id: 9103,
-      rule: 'R3',
-      rule_label: 'R3 溢价转空',
-      symbol: symbol('STRK'),
-      triggered_at: stamp(-3 * 3_600_000),
-      trigger_price: 0.58,
-      current_price: 0.614,
-      now_pct: 0.614 / 0.58 - 1,
-      max_pct: 0.648 / 0.58 - 1,
-      min_pct: 0.572 / 0.58 - 1,
-      hours_elapsed: 3.0,
-      paper_status: null,
-      paper_exit_reason: null,
-      version_a: true,
-    },
-  ],
 };
 
 export function deskChartFixture(sym, bar = '1H') {

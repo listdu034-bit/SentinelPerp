@@ -50,11 +50,6 @@ from backend.library.open_cycles import (
     filter_open_cycles,
     read_open_cycles,
 )
-from backend.library.rules_registry import (
-    LIBRARY_RULES_CACHE_KEY,
-    LIBRARY_RULES_CACHE_TTL,
-    read_library_rules,
-)
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/library/cycles")
@@ -507,38 +502,6 @@ async def open_cycles(
     return filter_open_cycles(payload, symbol)
 
 
-@router.get("/rules")
-async def library_rules(request: Request, db: DB, redis: Redis):
-    venue = request_venue(request)
-    cache_key = venue_cache_key(LIBRARY_RULES_CACHE_KEY, venue)
-    payload = None
-    if redis is not None:
-        try:
-            cached = await redis.get(cache_key)
-            if cached:
-                payload = decode(cached)
-        except (RedisError, OSError):
-            log.warning("library_rules redis get failed; falling back to DB")
-    if payload is None:
-        payload = (
-            await read_library_rules(db, venue="binance")
-            if venue == "binance"
-            else await read_library_rules(db)
-        )
-        if venue == "binance" and isinstance(payload, dict):
-            payload = {**payload, "venue": "binance"}
-        if redis is not None:
-            try:
-                await redis.set(
-                    cache_key,
-                    json.dumps(payload, allow_nan=False),
-                    ex=LIBRARY_RULES_CACHE_TTL,
-                )
-            except (RedisError, OSError):
-                log.warning("library_rules redis set failed; serving uncached response")
-    return payload
-
-
 @router.get("/by-case/{case_id}")
 async def cycle_by_case(case_id: UUID, db: DB):
     cycle_id = await db.fetchval(
@@ -585,7 +548,7 @@ async def cycle_bars(
     return payload
 
 
-@router.get("/{cycle_id}")
+@router.get("/{cycle_id:int}")
 async def cycle_detail(
     cycle_id: int,
     db: DB,
@@ -707,7 +670,6 @@ class CycleFeedbackRequest(BaseModel):
 async def submit_cycle_feedback(
     cycle_id: int,
     db: DB,
-    redis: Redis,
     body: CycleFeedbackRequest | None = None,
     request: Request = None,  # type: ignore[assignment]
 ):
@@ -783,12 +745,6 @@ async def submit_cycle_feedback(
             fb_id = int(inserted["id"])
             stored_note = inserted["note"]
             updated = False
-
-    if redis is not None:
-        try:
-            await redis.delete(venue_cache_key(LIBRARY_RULES_CACHE_KEY, venue))
-        except (RedisError, OSError):
-            log.warning("library_rules redis delete failed after feedback")
 
     return {
         "id": fb_id,

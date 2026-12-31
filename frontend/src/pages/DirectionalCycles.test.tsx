@@ -69,7 +69,6 @@ import {
   type CycleBarsResponse,
   type CycleDetail,
   type CycleStats,
-  type LibraryRulesResponse,
   type OpenCycle,
 } from '../signal/directionalCycles';
 import DirectionalCycles from './DirectionalCycles';
@@ -234,7 +233,7 @@ it('renders fall-type chips with price_only marker and filters by fall_type', as
   });
 });
 
-it('switches to the open cycles tab, links rows to /markets/:symbol, and shows S -> T + exit chip', async () => {
+it('switches to the open cycles tab, links rows to /markets/:symbol, and shows plain price facts only', async () => {
   const openCycles: OpenCycle[] = [
     {
       id: 201,
@@ -244,22 +243,12 @@ it('switches to the open cycles tab, links rows to /markets/:symbol, and shows S
       trigger_at: '2026-12-17T02:00:00Z',
       extreme_at: '2026-12-17T06:00:00Z',
       extreme_price: 0.17,
-      running_high: 0.175,
+      running_high: 0.17,
       current_price: 0.168,
       price_at: '2026-12-17T07:58:00Z',
       rise_now_pct: 68.0,
       drawdown_from_high_pct: -4.0,
       hours_since_trigger: 6.0,
-      rise_type: 's1_slow',
-      top_type: 't3_platform',
-      top_clear_reason: 'broke',
-      exit_signal: 'top_watch',
-      exit_signal_label: '见顶观察',
-      exit_signal_at: '2026-12-17T07:45:00Z',
-      t3_platform_warning: false,
-      long_rule_signals: [
-        { code: 'R1', label: '空头点火 · 做多进场', tone: 'long', t: '2026-12-17T07:30:00Z' },
-      ],
     },
     {
       id: 202,
@@ -275,16 +264,6 @@ it('switches to the open cycles tab, links rows to /markets/:symbol, and shows S
       rise_now_pct: 30.0,
       drawdown_from_high_pct: 0.0,
       hours_since_trigger: 0.5,
-      rise_type: 's4_build',
-      top_type: 't3_platform',
-      top_clear_reason: null,
-      exit_signal: null,
-      exit_signal_label: null,
-      exit_signal_at: null,
-      t3_platform_warning: true,
-      long_rule_signals: [
-        { code: 'R2', label: '杀空结束 · 做多离场', tone: 'exit', t: '2026-12-17T07:50:00Z' },
-      ],
     },
   ];
   mock.onGet('/library/cycles').reply(200, { cycles: [cycle], total: 1 });
@@ -293,7 +272,7 @@ it('switches to the open cycles tab, links rows to /markets/:symbol, and shows S
     total: openCycles.length,
     as_of: '2026-12-17T08:00:00Z',
   });
-  mount('/library', <DirectionalCycles />);
+  const view = mount('/library', <DirectionalCycles />);
   await screen.findByRole('table', { name: '已完成周期' });
   expect(mock.history.get.filter(request => request.url === '/library/cycles/open')).toHaveLength(0);
 
@@ -304,15 +283,12 @@ it('switches to the open cycles tab, links rows to /markets/:symbol, and shows S
     .toBe('/markets/BLUR-USDT-SWAP');
   expect(within(openTable).getByText('+68%')).toBeTruthy();
   expect(within(openTable).getByText('-4%')).toBeTruthy();
-  expect(within(openTable).getByText('S1 慢逼空')).toBeTruthy();
-  expect(within(openTable).getByText('S4 加仓拉升')).toBeTruthy();
-  expect(within(openTable).getByText('T3 平台派发')).toBeTruthy();
-  expect(within(openTable).getByText('T3 平台破位')).toBeTruthy();
-  expect(within(openTable).getByText('见顶观察')).toBeTruthy();
   expect(within(openTable).getByText('<1 小时')).toBeTruthy();
-  expect(within(openTable).getByText('T3 高位平台')).toBeTruthy();
-  expect(within(openTable).getByText('空头点火 · 做多进场')).toBeTruthy();
-  expect(within(openTable).getByText('杀空结束 · 做多离场')).toBeTruthy();
+  expect(within(openTable).queryByText('涨法 → 见顶')).toBeNull();
+  expect(within(openTable).queryByText('离场信号')).toBeNull();
+  for (const forbidden of ['规则', '信号记录', 'R1', 'R2', 'R3']) {
+    expect(view.container.textContent).not.toContain(forbidden);
+  }
 
   fireEvent.change(screen.getByRole('searchbox', { name: '搜索币种' }), { target: { value: 'BLUR' } });
   await waitFor(() => expect(
@@ -466,173 +442,6 @@ it.each([
   await waitFor(() => expect(screen.getByLabelText('位置').textContent).toBe(next));
 });
 
-const rulesPayload: LibraryRulesResponse = {
-  venue: 'binance',
-  as_of: '2026-12-24T12:00:00Z',
-  badges: {
-    forward: '前瞻实测 · 2026-12-24 起',
-    sample_insufficient: '样本不足',
-  },
-  review_date: '2027-01-25',
-  rules: [
-    {
-      key: 'r1_short_keg_ignition',
-      code: 'R1',
-      label: 'R1 空头拥挤点火',
-      role_badge: '做多进场',
-      role_tone: 'long',
-      condition: '15 分钟涨幅首次 ≥ +3%，且起涨前 15 分钟处于空头拥挤（小时资金费 < −0.5 bps/h + 散户多空比 7 日分位 ≤ 20% + 24h 币本位 OI > +3%）',
-      role_detail: '每币 24h 最多触发 1 次（排除 BTC / ETH 与观察列表）；每笔 R1 自动配对 1 笔纸面多单',
-      pass_rule: '2027-01-25 复查：n ≥ 30、≥ 15 币、≥ 10 天；纯价格毛收益 > 0；净收益跑赢普通拉升对照',
-      forward_badge: '前瞻实测 · 2026-12-24 起',
-      review_date: '2027-01-25',
-      min_n: 30,
-      sample_insufficient: true,
-      sample_badge: '样本不足',
-      triggers: { count: 6, coins: 4, days: 3, pending: 1 },
-      horizon_vs_control: {
-        control_label: '普通拉升对照',
-        h24: { n: 5, mean_ret: 0.068, control_n: 20, control_mean_ret: 0.011, diff: 0.057 },
-        h48: { n: 4, mean_ret: 0.084, control_n: 18, control_mean_ret: 0.004, diff: 0.08 },
-        h72: { n: 3, mean_ret: 0.072, control_n: 15, control_mean_ret: -0.012, diff: 0.084 },
-      },
-      paired_trade: {
-        n: 4,
-        open: 2,
-        win_rate: 0.75,
-        mean_ret: 0.091,
-        mean_carry: 0.008,
-        mean_net: 0.096,
-        mean_hold_hours: 18.0,
-        exit_reasons: { r2_exit: 2, trail15: 1, timeout_72h: 1 },
-      },
-      exit_metrics: null,
-      recent_triggers: [
-        {
-          symbol: 'BLUR-USDT-SWAP',
-          t: '2026-12-24T11:30:00Z',
-          status: 'open',
-          exit_reason: null,
-          outcome_ret: 0.042,
-          hold_hours: null,
-          dn10_48h: null,
-          p24h: null,
-          p48h: null,
-          p72h: null,
-        },
-        {
-          symbol: 'BICO-USDT-SWAP',
-          t: '2026-12-23T08:00:00Z',
-          status: 'closed',
-          exit_reason: 'r2_exit',
-          outcome_ret: 0.145,
-          hold_hours: 14.0,
-          dn10_48h: null,
-          p24h: 0.12,
-          p48h: 0.06,
-          p72h: 0.02,
-        },
-      ],
-    },
-    {
-      key: 'r2_squeeze_exhaustion',
-      code: 'R2',
-      label: 'R2 高位杀空结束',
-      role_badge: '做多离场 / 别追高',
-      role_tone: 'exit',
-      condition: '30 日价格分位 ≥ 85% + 7 日涨幅 > +30% + 散户多空比 7 日分位 ≤ 20% + 小时资金费 < 0',
-      role_detail: '每币 24h 最多触发 1 次（排除 BTC / ETH 与观察列表）；高位防追高并触发多单离场',
-      pass_rule: '2027-01-25 复查：n ≥ 25、≥ 15 币、≥ 10 天；48h 含费总收益低于对照 ≤ −5 pp 且 dn10 ≥ 65%',
-      forward_badge: '前瞻实测 · 2026-12-24 起',
-      review_date: '2027-01-25',
-      min_n: 25,
-      sample_insufficient: true,
-      sample_badge: '样本不足',
-      triggers: { count: 5, coins: 4, days: 3, pending: 1 },
-      horizon_vs_control: {
-        control_label: '高位非拥挤对照',
-        h24: { n: 4, mean_ret: -0.052, control_n: 14, control_mean_ret: 0.009, diff: -0.061 },
-        h48: { n: 4, mean_ret: -0.098, control_n: 14, control_mean_ret: -0.011, diff: -0.087 },
-        h72: { n: 4, mean_ret: -0.132, control_n: 14, control_mean_ret: -0.025, diff: -0.107 },
-      },
-      paired_trade: null,
-      exit_metrics: {
-        n_48h: 4,
-        dn10_48h_rate: 0.75,
-        missed_up10_48h_rate: 0.25,
-        mean_tot48h: -0.098,
-        control_mean_tot48h: -0.011,
-        exit_now_tot: 0.0,
-        exit_trail8_tot: -0.041,
-        exit_trail15_tot: -0.088,
-      },
-      recent_triggers: [
-        {
-          symbol: 'AZTEC-USDT-SWAP',
-          t: '2026-12-22T10:00:00Z',
-          status: 'closed',
-          exit_reason: null,
-          outcome_ret: -0.142,
-          hold_hours: null,
-          dn10_48h: true,
-          p24h: -0.08,
-          p48h: -0.15,
-          p72h: -0.19,
-        },
-      ],
-    },
-    {
-      key: 'r3_premium_flip',
-      code: 'R3',
-      label: 'R3 上涨中散户转空+新空单（溢价）',
-      role_badge: '做多记录 · 仅观察',
-      role_tone: 'r3',
-      condition: '15 分钟收盘较近 6 小时最低点（至少 1 小时前）涨幅 ≥ +10%，期间散户多空比下降 ≥ 15% 且币本位持仓量上升 ≥ +3%，同时当前资金费 > 0 且合约溢价（基差 > 0）',
-      role_detail: '每币 24h 最多触发 1 次（排除 BTC / ETH 与观察列表，按突破起算冷却）；不设成交额门槛，按 24h 成交额 ≥ $2M 标记 A版 / B版',
-      note: '离场：动态离场设计中，暂只记录',
-      pass_rule: '2027-02-10 复查（上线后 45 天）：n ≥ 40；同步对比 A版与 B版，动态离场方案另行设计',
-      forward_badge: '前瞻实测 · 2026-12-27 起',
-      review_date: '2027-02-10',
-      min_n: 40,
-      sample_insufficient: true,
-      sample_badge: '样本不足',
-      triggers: { count: 2, coins: 2, days: 1, pending: 2 },
-      version_counts: { a: 1, b: 1 },
-      horizon_vs_control: null,
-      paired_trade: null,
-      exit_metrics: null,
-      recent_triggers: [
-        {
-          symbol: 'STRK-USDT-SWAP',
-          t: '2026-12-27T04:00:00Z',
-          status: 'pending',
-          exit_reason: null,
-          outcome_ret: 0.065,
-          hold_hours: null,
-          dn10_48h: null,
-          p24h: null,
-          p48h: null,
-          p72h: null,
-          version_a: true,
-        },
-        {
-          symbol: 'RIVER-USDT-SWAP',
-          t: '2026-12-27T02:00:00Z',
-          status: 'pending',
-          exit_reason: null,
-          outcome_ret: -0.012,
-          hold_hours: null,
-          dn10_48h: null,
-          p24h: null,
-          p48h: null,
-          p72h: null,
-          version_a: false,
-        },
-      ],
-    },
-  ],
-};
-
 it('unifies rise and top labels to RULES.md names and filters by rise_type and top_type', async () => {
   expect(riseTypeLabels).toEqual({
     s1_slow: 'S1 慢逼空',
@@ -672,51 +481,20 @@ it('unifies rise and top labels to RULES.md names and filters by rise_type and t
   });
 });
 
-it('renders the rules tab with ONLY R1 & R2 cards, forward badges, paired trade, dn10, and recent triggers', async () => {
+it('falls back ?tab=rules to 已完成 without error and renders no 规则 / 信号记录 / R1 / R2 / R3 text', async () => {
   mock.onGet('/library/cycles').reply(200, { cycles: [cycle], total: 1 });
-  mock.onGet('/library/cycles/rules').reply(200, rulesPayload);
-  mount('/library', <DirectionalCycles />);
+  const view = mount('/library?tab=rules', <DirectionalCycles />);
   await screen.findByRole('table', { name: '已完成周期' });
 
-  fireEvent.click(screen.getByRole('tab', { name: '规则' }));
-  await screen.findByRole('heading', { name: 'R1 空头拥挤点火' });
-  expect(screen.getByRole('heading', { name: 'R2 高位杀空结束' })).toBeTruthy();
-  expect(screen.getByRole('heading', { name: 'R3 上涨中散户转空+新空单（溢价）' })).toBeTruthy();
-  expect(screen.getByLabelText('位置').textContent).toBe('/library?tab=rules');
-
-  // Old S/T/F sections, old banner, threshold note, and shadow wording must be gone
-  expect(screen.queryByRole('heading', { name: '涨法 · S1–S5' })).toBeNull();
-  expect(screen.queryByRole('heading', { name: '见顶 · T1–T5' })).toBeNull();
-  expect(screen.queryByRole('heading', { name: '下跌 · F1–F5' })).toBeNull();
-  expect(screen.queryByText('规则沿用原阈值，尚未用币安数据验证')).toBeNull();
-  expect(screen.queryByText(/shadow/i)).toBeNull();
-
-  // Forward badges, sample insufficient thresholds, review dates
-  expect(screen.getAllByText('前瞻实测 · 2026-12-24 起')).toHaveLength(2);
-  expect(screen.getByText('前瞻实测 · 2026-12-27 起')).toBeTruthy();
-  expect(screen.getByText('样本不足 (n < 30)')).toBeTruthy();
-  expect(screen.getByText('样本不足 (n < 25)')).toBeTruthy();
-  expect(screen.getByText('样本不足 (n < 40)')).toBeTruthy();
-  expect(screen.getAllByText('复查 2027-01-25')).toHaveLength(2);
-  expect(screen.getByText('复查 2027-02-10')).toBeTruthy();
-  expect(screen.getByText('离场：动态离场设计中，暂只记录')).toBeTruthy();
-  expect(screen.getByText('A版 · 仅记录')).toBeTruthy();
-  expect(screen.getByText('B版 · 仅记录')).toBeTruthy();
-
-  // R1 paired trade & exit reasons + R2 dn10 rate + recent triggers
-  expect(screen.getByText('配对纸面多单')).toBeTruthy();
-  expect(screen.getByText('胜率 75%')).toBeTruthy();
-  expect(screen.getByText('均净 +9.6%')).toBeTruthy();
-  expect(screen.getByText('R2 离场 2')).toBeTruthy();
-  expect(screen.getByText('15% 移动止损 1')).toBeTruthy();
-  expect(screen.getByText('72h 到期 1')).toBeTruthy();
-  expect(screen.getByText('跌 10% 率 75% (n=4)')).toBeTruthy();
-  expect(screen.getByRole('link', { name: 'BLUR' }).getAttribute('href'))
-    .toBe('/markets/BLUR-USDT-SWAP');
-  expect(screen.getByRole('link', { name: 'AZTEC' }).getAttribute('href'))
-    .toBe('/markets/AZTEC-USDT-SWAP');
-  expect(screen.getByText('+14.5%')).toBeTruthy();
-  expect(screen.getByText('-14.2%')).toBeTruthy();
+  const tabs = screen.getAllByRole('tab');
+  expect(tabs.map(t => t.textContent)).toEqual(['已完成', '进行中']);
+  expect(screen.getByRole('tab', { name: '已完成' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.queryByRole('tab', { name: '规则' })).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(mock.history.get.filter(r => r.url === '/library/cycles/rules')).toHaveLength(0);
+  for (const forbidden of ['规则', '信号记录', 'R1', 'R2', 'R3']) {
+    expect(view.container.textContent).not.toContain(forbidden);
+  }
 });
 
 it('shows live vs hindsight source badges on the cycle detail S -> T strip', async () => {
@@ -792,14 +570,7 @@ it('shows pre-live note for pre-live Binance cycles with NULL type and S/T/fall 
     drawdown_from_high_pct: -2.11,
     hours_since_trigger: 3.0,
     type: null,
-    rise_type: null,
-    top_type: null,
-    top_clear_reason: null,
     type_insufficient: true,
-    exit_signal: null,
-    exit_signal_label: null,
-    exit_signal_at: null,
-    t3_platform_warning: false,
   };
   mock.onGet('/library/cycles').reply(200, { cycles: [preLiveCompleted], total: 1 });
   mock.onGet('/library/cycles/open').reply(200, {
@@ -813,7 +584,7 @@ it('shows pre-live note for pre-live Binance cycles with NULL type and S/T/fall 
 
   fireEvent.click(screen.getByRole('tab', { name: '进行中' }));
   const openTable = await screen.findByRole('table', { name: '进行中周期' });
-  expect(within(openTable).getByText('12-21 前无爆仓和盘口数据')).toBeTruthy();
+  expect(within(openTable).getByRole('link', { name: 'HOME' })).toBeTruthy();
 
   cleanup();
   client.clear();
@@ -850,13 +621,6 @@ it('shows 等待补足 7 天 badge on open tab rows with padding_until only', as
     rise_now_pct: -3.95,
     drawdown_from_high_pct: -53.3,
     hours_since_trigger: 18.0,
-    rise_type: 's2_rocket',
-    top_type: 't1_blowoff',
-    top_clear_reason: null,
-    exit_signal: null,
-    exit_signal_label: null,
-    exit_signal_at: null,
-    t3_platform_warning: false,
     padding_until: '2026-12-28T10:00:00+00:00',
   };
   const normalOpen: OpenCycle = {

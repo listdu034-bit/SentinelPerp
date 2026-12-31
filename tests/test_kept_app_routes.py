@@ -95,7 +95,9 @@ async def app_client(tmp_path):
 
 
 def test_app_imports_and_registers_kept_routes_only():
-    paths = {route.path for route in module_app.routes if isinstance(route, APIRoute)}
+    paths = {
+        route.path_format for route in module_app.routes if isinstance(route, APIRoute)
+    }
     for kept in (
         "/api/desk",
         "/api/desk/live/{symbol}",
@@ -103,7 +105,6 @@ def test_app_imports_and_registers_kept_routes_only():
         "/api/library/cycles",
         "/api/library/cycles/stats",
         "/api/library/cycles/open",
-        "/api/library/cycles/rules",
         "/api/library/cycles/{cycle_id}",
         "/api/v1/status/pipeline",
         "/api/exchanges",
@@ -112,6 +113,7 @@ def test_app_imports_and_registers_kept_routes_only():
         "/api/features/{symbol}/rolling",
     ):
         assert kept in paths
+    assert "/api/library/cycles/rules" not in paths
     for removed_prefix in (
         "/api/picks/",
         "/api/analysis",
@@ -128,6 +130,7 @@ def test_app_imports_and_registers_kept_routes_only():
     [
         "/api/picks/slots",
         "/api/analysis/rules",
+        "/api/library/cycles/rules",
         "/api/opportunity-model/phases/BTC-USDT-SWAP",
         "/api/settings/jev-config/status",
     ],
@@ -148,6 +151,7 @@ async def test_kept_desk_status_account_and_settings_routes_answer_200(app_clien
     assert "stars" in desk_body
     assert "feed" not in desk_body
     assert "paper" not in desk_body
+    assert "signals" not in desk_body
 
     pipe_resp = await client.get("/api/v1/status/pipeline")
     assert pipe_resp.status_code == 200

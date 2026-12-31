@@ -35,7 +35,7 @@ export const CONDUIT_MIN_VIEWPORT_PX = 1100;
 export const TORUS_HIT_RADIUS_PX = 12;
 
 export type TorusCategory = 'held' | 'up' | 'down' | 'flat';
-export type TorusTagKind = 'r1' | 'r2' | 'r3' | 'cycle';
+export type TorusTagKind = 'cycle';
 
 export const TORUS_COLORS: Record<TorusCategory, string> = {
   held: '#E8F1F8',
@@ -45,9 +45,6 @@ export const TORUS_COLORS: Record<TorusCategory, string> = {
 };
 
 export const TORUS_TAG_COLORS: Record<TorusTagKind, string> = {
-  r1: '#2EE6D6',
-  r2: '#FFB020',
-  r3: '#38BDF8',
   cycle: '#B794F6',
 };
 
@@ -72,9 +69,6 @@ export const TORUS_LEGEND: readonly TorusLegendItem[] = [
 
 export const TORUS_TAG_LEGEND: readonly TorusTagLegendItem[] = [
   { key: 'cycle', label: '周期', color: TORUS_TAG_COLORS.cycle },
-  { key: 'r1', label: 'R1', color: TORUS_TAG_COLORS.r1 },
-  { key: 'r2', label: 'R2', color: TORUS_TAG_COLORS.r2 },
-  { key: 'r3', label: 'R3', color: TORUS_TAG_COLORS.r3 },
 ];
 
 export interface TorusPoint3D {
@@ -801,19 +795,10 @@ export function classifyTorusCategory(
   return 'flat';
 }
 
-/** Extract distinct visual tag kinds in priority order: r1 > r2 > r3 > cycle. */
+/** Extract distinct visual tag kinds: cycle. */
 export function classifyNodeTagKinds(tags: readonly string[] | undefined): TorusTagKind[] {
   if (!tags?.length) return [];
-  const hasR1 = tags.includes('r1');
-  const hasR2 = tags.includes('r2');
-  const hasR3 = tags.includes('r3');
-  const hasCycle = tags.some(t => t.startsWith('cycle:'));
-  const kinds: TorusTagKind[] = [];
-  if (hasR1) kinds.push('r1');
-  if (hasR2) kinds.push('r2');
-  if (hasR3) kinds.push('r3');
-  if (hasCycle) kinds.push('cycle');
-  return kinds;
+  return tags.some(t => t.startsWith('cycle:')) ? ['cycle'] : [];
 }
 
 /** Build all contract nodes on the torus from Desk data and held live positions. */

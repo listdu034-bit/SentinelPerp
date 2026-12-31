@@ -167,7 +167,9 @@ async def test_api_lifespan_passes_search_path_and_runs_schema_guard(monkeypatch
     assert guard_calls == []
 
 
-async def test_m2_runtime_scheduler_jobs_binance_vs_okx():
+async def test_m2_runtime_scheduler_jobs_binance_vs_okx(monkeypatch):
+    removed_jobs = {"shadow_signals", "cycle_watch", "case_anchors"}
+
     bn_runtime = M2Runtime(None, None, Settings(_env_file=None, venue="binance"))
     try:
         bn_runtime.start()
@@ -175,44 +177,35 @@ async def test_m2_runtime_scheduler_jobs_binance_vs_okx():
         assert "features" not in bn_jobs
         assert "hourly" not in bn_jobs
         assert "integrity" not in bn_jobs
+        assert removed_jobs.isdisjoint(bn_jobs)
         assert bn_jobs == {
             "pipeline_hours",
             "cycle_review",
             "cycle_analysis",
-            "cycle_watch",
             "cycle_library",
-            "case_anchors",
-            "shadow_signals",
         }
     finally:
         await bn_runtime.close()
 
-    bn_disabled = M2Runtime(
-        None,
-        None,
-        Settings(_env_file=None, venue="binance", shadow_signals_enabled=False),
-    )
-    try:
-        bn_disabled.start()
-        assert "shadow_signals" not in {
-            job.id for job in bn_disabled.scheduler.get_jobs()
-        }
-    finally:
-        await bn_disabled.close()
+    # Legacy env vars for removed shadow-signal settings must not break startup.
+    monkeypatch.setenv("SHADOW_SIGNALS_ENABLED", "true")
+    monkeypatch.setenv("SHADOW_R1_PAPER_ENABLED", "true")
+    legacy_settings = Settings(_env_file=None, venue="binance")
+    assert not hasattr(legacy_settings, "shadow_signals_enabled")
+    assert not hasattr(legacy_settings, "shadow_r1_paper_enabled")
 
     okx_runtime = M2Runtime(None, None, Settings(_env_file=None, venue="okx"))
     try:
         okx_runtime.start()
         okx_jobs = {job.id for job in okx_runtime.scheduler.get_jobs()}
+        assert removed_jobs.isdisjoint(okx_jobs)
         assert okx_jobs == {
             "features",
             "hourly",
             "integrity",
             "pipeline_hours",
             "cycle_analysis",
-            "cycle_watch",
             "cycle_library",
-            "case_anchors",
         }
     finally:
         await okx_runtime.close()

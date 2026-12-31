@@ -651,13 +651,8 @@ def test_desk_and_quality_routes_use_venue_prefixed_redis_keys(monkeypatch):
         seen_venues.append(f"open:{venue}")
         return {"cycles": [], "total": 0, "as_of": NOW.isoformat()}
 
-    async def _fake_rules(db, *, venue="okx"):
-        seen_venues.append(f"rules:{venue}")
-        return {"as_of": NOW.isoformat(), "sections": []}
-
     monkeypatch.setattr(desk, "pipeline_status", _fake_pipeline)
     monkeypatch.setattr(library_cycles, "read_open_cycles", _fake_open_cycles)
-    monkeypatch.setattr(library_cycles, "read_library_rules", _fake_rules)
 
     with TestClient(app) as client:
         desk_resp = client.get("/api/desk")
@@ -666,7 +661,7 @@ def test_desk_and_quality_routes_use_venue_prefixed_redis_keys(monkeypatch):
         open_resp = client.get("/api/library/cycles/open")
         assert open_resp.status_code == 200
         rules_resp = client.get("/api/library/cycles/rules")
-        assert rules_resp.status_code == 200
+        assert rules_resp.status_code == 404
         qual_resp = client.get("/api/v1/quality/overview")
         assert qual_resp.status_code == 200
 
@@ -674,11 +669,9 @@ def test_desk_and_quality_routes_use_venue_prefixed_redis_keys(monkeypatch):
     assert f"binance:{desk.DESK_CACHE_KEY}" in redis.values
     assert f"binance:{desk.DESK_SLOW_CACHE_KEY}" in redis.values
     assert f"binance:{library_cycles.OPEN_CYCLES_CACHE_KEY}" in redis.values
-    assert f"binance:{library_cycles.LIBRARY_RULES_CACHE_KEY}" in redis.values
     assert "binance:api:quality:overview:v2" in redis.values
     assert desk.DESK_CACHE_KEY not in redis.values
     assert library_cycles.OPEN_CYCLES_CACHE_KEY not in redis.values
-    assert library_cycles.LIBRARY_RULES_CACHE_KEY not in redis.values
     assert "api:quality:overview:v2" not in redis.values
 
 

@@ -138,108 +138,6 @@ export interface Cycle {
   has_legacy?: boolean;
 }
 
-export interface LongRuleHorizonBucket {
-  n: number;
-  mean_ret: number | null;
-  control_n: number;
-  control_mean_ret: number | null;
-  diff: number | null;
-}
-
-export interface LongRulePairedTrade {
-  n: number;
-  open: number;
-  win_rate: number | null;
-  mean_ret: number | null;
-  mean_carry: number | null;
-  mean_net: number | null;
-  mean_hold_hours: number | null;
-  exit_reasons: {
-    r2_exit: number;
-    trail15: number;
-    timeout_72h: number;
-  };
-}
-
-export interface LongRuleExitMetrics {
-  n_48h: number;
-  dn10_48h_rate: number | null;
-  missed_up10_48h_rate: number | null;
-  mean_tot48h: number | null;
-  control_mean_tot48h: number | null;
-  exit_now_tot: number | null;
-  exit_trail8_tot: number | null;
-  exit_trail15_tot: number | null;
-}
-
-export interface LongRuleTrigger {
-  symbol: string;
-  t: string;
-  status: 'closed' | 'open' | 'pending';
-  exit_reason: 'r2_exit' | 'trail15' | 'timeout_72h' | 'stopped_by_user' | null;
-  outcome_ret: number | null;
-  hold_hours: number | null;
-  dn10_48h: boolean | null;
-  p24h: number | null;
-  p48h: number | null;
-  p72h: number | null;
-  version_a?: boolean | null;
-}
-
-export interface LongRuleCard {
-  key: string;
-  code: 'R1' | 'R2' | 'R3';
-  label: string;
-  role_badge: string;
-  role_tone: 'long' | 'exit' | 'r3';
-  condition: string;
-  role_detail: string;
-  note?: string | null;
-  pass_rule: string;
-  forward_badge: string;
-  review_date: string;
-  min_n: number;
-  sample_insufficient: boolean;
-  sample_badge: string | null;
-  triggers: {
-    count: number;
-    coins: number;
-    days: number;
-    pending: number;
-  };
-  version_counts?: {
-    a: number;
-    b: number;
-  } | null;
-  horizon_vs_control: {
-    control_label: string;
-    h24: LongRuleHorizonBucket;
-    h48: LongRuleHorizonBucket;
-    h72: LongRuleHorizonBucket;
-  } | null;
-  paired_trade: LongRulePairedTrade | null;
-  exit_metrics: LongRuleExitMetrics | null;
-  recent_triggers: LongRuleTrigger[];
-}
-
-export interface LibraryRulesResponse {
-  venue?: 'okx' | 'binance' | string;
-  as_of: string;
-  badges: {
-    forward: string;
-    sample_insufficient: string;
-  };
-  review_date: string;
-  rules: LongRuleCard[];
-}
-
-export interface OpenCycleRuleBadge {
-  code: 'R1' | 'R2';
-  label: string;
-  tone: 'long' | 'exit';
-  t: string | null;
-}
-
 export interface OpenCycle {
   id: number;
   symbol: string;
@@ -254,16 +152,8 @@ export interface OpenCycle {
   rise_now_pct: number | null;
   drawdown_from_high_pct: number | null;
   hours_since_trigger: number | null;
-  rise_type: RiseType | string | null;
-  top_type: TopType | string | null;
-  top_clear_reason: string | null;
   type?: CycleType | null;
   type_insufficient?: boolean;
-  exit_signal: string | null;
-  exit_signal_label: string | null;
-  exit_signal_at: string | null;
-  t3_platform_warning: boolean;
-  long_rule_signals?: OpenCycleRuleBadge[];
   padding_until?: string | null;
 }
 
@@ -437,10 +327,6 @@ export const percent = (value: number | null | undefined, digits = 1) =>
   value == null ? '—' : `${number(value, digits)}%`;
 export const signedPercent = (value: number | null | undefined, digits = 1) =>
   value == null ? '—' : `${value > 0 ? '+' : ''}${number(value, digits)}%`;
-export const ratioPercent = (value: number | null | undefined, digits = 0) =>
-  value == null ? '—' : percent(value * 100, digits);
-export const signedRatioPercent = (value: number | null | undefined, digits = 1) =>
-  value == null ? '—' : signedPercent(value * 100, digits);
 export function duration(hours: number | null) {
   if (hours == null) return '—';
   const whole = Math.round(hours);

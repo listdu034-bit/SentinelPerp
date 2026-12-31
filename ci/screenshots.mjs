@@ -14,14 +14,13 @@ import {
   deskLiveFixture,
   deskTime,
 } from '../frontend/e2e/fixtures/desk.mjs';
-import { directionalArchivedV4, directionalCycles, directionalDetail, directionalDetailBars, directionalDetailProgram, directionalOpenCycles, directionalRules, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
+import { directionalArchivedV4, directionalCycles, directionalDetail, directionalDetailBars, directionalDetailProgram, directionalOpenCycles, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 import {
   freshDeskBalanceFixture,
   freshDeskChartFixture,
   freshDeskFixture,
   freshDirectionalCycles,
   freshDirectionalOpenCycles,
-  freshDirectionalRules,
   freshDirectionalStats,
   freshLiveAutoFixture,
   freshMarketCandles,
@@ -213,7 +212,6 @@ try {
             : directionalOpenCycles.cycles;
           return reply({ cycles: filtered, total: filtered.length, as_of: directionalOpenCycles.as_of });
         }
-        if (path === '/api/library/cycles/rules') return reply(isFresh ? freshDirectionalRules : directionalRules);
         if (path === '/api/library/cycles') {
           if (isFresh) return reply(freshDirectionalCycles);
           const typeFilter = url.searchParams.get('type');
@@ -400,7 +398,7 @@ try {
         await desk.getByRole('img', { name: '价格 K 线与持仓资金费' }).waitFor();
 
         // Removed panels must be absent
-        for (const removed of ['实时信号滚动条', '周期相位', '选币', '信号流']) {
+        for (const removed of ['实时信号滚动条', '周期相位', '选币', '信号流', '信号记录']) {
           if (await desk.getByRole('region', { name: removed, exact: true }).count() !== 0) {
             throw new Error(`Desk must not render removed region "${removed}"`);
           }
@@ -676,8 +674,7 @@ try {
           const ordersBox = await ordersRegion.boundingBox();
           const marketsBox = await marketsRegion.boundingBox();
           const heatBox = await desk.getByRole('region', { name: '爆仓热力', exact: true }).boundingBox();
-          const signalsBox = await desk.getByRole('region', { name: '信号记录', exact: true }).boundingBox();
-          if (!heroBox || !balanceBox || !aiBox || !chartBox || !starBox || !ordersBox || !marketsBox || !heatBox || !signalsBox) {
+          if (!heroBox || !balanceBox || !aiBox || !chartBox || !starBox || !ordersBox || !marketsBox || !heatBox) {
             throw new Error('Missing Desk panel bounding boxes at 1440');
           }
           if (Math.abs(heroBox.height - balanceBox.height) > 2 || Math.abs(balanceBox.height - aiBox.height) > 2
@@ -695,9 +692,6 @@ try {
           }
           if (heatBox.y < starBox.y + starBox.height - 2) {
             throw new Error('Desk Row 4 爆仓热力 must sit below Row 3 at 1440');
-          }
-          if (signalsBox.y < heatBox.y + heatBox.height - 2) {
-            throw new Error('Desk Row 5 信号记录 must sit below 爆仓热力 at 1440');
           }
         }
         if (width === 1024) {
@@ -717,7 +711,7 @@ try {
           const order = await desk.locator('.dn-grid > section').evaluateAll(elements =>
             [...elements].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
               .map(element => element.getAttribute('aria-label')));
-          if (order.join('|') !== '实盘绩效|账户余额|AI 面板|下单|全市场星图|行情|选中币图|爆仓热力|信号记录') {
+          if (order.join('|') !== '实盘绩效|账户余额|AI 面板|下单|全市场星图|行情|选中币图|爆仓热力') {
             throw new Error(`Desk phone panel order differs: ${order.join('|')}`);
           }
           const starBox390 = await starmapRegion.boundingBox();
@@ -1002,10 +996,8 @@ try {
           throw new Error('Unexpected open directional cycle count');
         }
         const firstOpen = page.locator(openReady).first();
-        await firstOpen.getByText('S1 慢逼空', { exact: true }).waitFor();
-        await firstOpen.getByText('T3 平台破位', { exact: true }).waitFor();
-        await firstOpen.getByText('见顶观察', { exact: true }).waitFor();
-        await firstOpen.getByText('空头点火 · 做多进场', { exact: true }).waitFor();
+        await firstOpen.getByText('+68%', { exact: false }).waitFor();
+        await firstOpen.getByText('-4.1%', { exact: false }).waitFor();
         const openHref = width === 390
           ? await firstOpen.getAttribute('href')
           : await firstOpen.getByRole('link', { name: 'BLUR' }).getAttribute('href');
@@ -1019,30 +1011,12 @@ try {
         await page.screenshot({ path: openShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'directional-cycles', width, scenario: 'open', screenshot: openShot });
 
-        evidence.stage = 'directional-cycles-rules';
+        evidence.stage = 'directional-cycles-rules-fallback';
         await page.goto(origin + '/library?tab=rules', { waitUntil: 'domcontentloaded' });
-        await page.locator('.cycle-rule-card').first().waitFor();
-        await paint(page);
-        if (await page.locator('.cycle-rule-card').count() !== 3) {
-          throw new Error('Expected 3 rule cards (R1, R2, R3) on /library?tab=rules');
+        await page.getByRole('heading', { name: '全部已完成周期' }).waitFor();
+        if (await page.getByRole('tab', { name: '规则', exact: true }).count() !== 0) {
+          throw new Error('Removed 规则 tab must not render');
         }
-        await page.getByRole('heading', { name: 'R1 空头拥挤点火' }).waitFor();
-        await page.getByRole('heading', { name: 'R2 高位杀空结束' }).waitFor();
-        await page.getByRole('heading', { name: 'R3 上涨中散户转空+新空单（溢价）' }).waitFor();
-        await page.locator('.cycle-rule-card').first().getByText('前瞻实测 · 2026-12-24 起', { exact: true }).waitFor();
-        await page.locator('.cycle-rule-card').first().getByText('样本不足 (n < 30)', { exact: true }).waitFor();
-        await page.locator('.cycle-rule-card').nth(1).getByText('样本不足 (n < 25)', { exact: true }).waitFor();
-        await page.locator('.cycle-rule-card').nth(2).getByText('样本不足 (n < 40)', { exact: true }).waitFor();
-        await page.locator('.cycle-rule-card').nth(2).getByText('离场：动态离场设计中，暂只记录', { exact: true }).waitFor();
-        if (await page.getByText('涨法 · S1–S5').count()) {
-          throw new Error('Legacy S1-S5 section must not render on /library?tab=rules');
-        }
-        if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
-          throw new Error('Rules tab horizontal overflow');
-        }
-        const rulesShot = `${screenshotDir}/directional-cycles-rules-${width}.png`;
-        await page.screenshot({ path: rulesShot, fullPage: true, animations: 'disabled' });
-        manifest.push({ page: 'directional-cycles', width, scenario: 'rules', screenshot: rulesShot });
       }
 
       if (width === 1440 || width === 390) {
@@ -1130,9 +1104,9 @@ try {
         await page.screenshot({ path: libraryFreshShot, fullPage: true, animations: 'disabled' });
         manifest.push({ page: 'library', width, scenario: 'fresh', screenshot: libraryFreshShot });
 
-        await page.getByRole('tab', { name: '规则', exact: true }).click();
-        await page.getByRole('heading', { name: 'R1 空头拥挤点火', exact: true }).waitFor();
-        await page.getByText('前瞻实测 · 2026-12-24 起', { exact: true }).first().waitFor();
+        if (await page.getByRole('tab', { name: '规则', exact: true }).count() !== 0) {
+          throw new Error('Fresh-start Library must not render 规则 tab');
+        }
 
         if (hasMarket) {
           evidence.stage = 'fresh-market';
