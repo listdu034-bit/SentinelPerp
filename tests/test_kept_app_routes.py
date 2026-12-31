@@ -103,7 +103,6 @@ def test_app_imports_and_registers_kept_routes_only():
         "/api/library/cycles",
         "/api/library/cycles/stats",
         "/api/library/cycles/open",
-        "/api/library/cycles/rules",
         "/api/library/cycles/{cycle_id}",
         "/api/v1/status/pipeline",
         "/api/exchanges",
@@ -112,6 +111,7 @@ def test_app_imports_and_registers_kept_routes_only():
         "/api/features/{symbol}/rolling",
     ):
         assert kept in paths
+    assert "/api/library/cycles/rules" not in paths
     for removed_prefix in (
         "/api/picks/",
         "/api/analysis",
@@ -138,6 +138,12 @@ async def test_removed_old_rule_routes_return_404(app_client, path):
     assert resp.status_code == 404
 
 
+async def test_removed_library_rules_route_no_longer_registered(app_client):
+    client, _ = app_client
+    resp = await client.get("/api/library/cycles/rules")
+    assert resp.status_code == 422
+
+
 async def test_kept_desk_status_account_and_settings_routes_answer_200(app_client):
     client, _ = app_client
 
@@ -148,6 +154,7 @@ async def test_kept_desk_status_account_and_settings_routes_answer_200(app_clien
     assert "stars" in desk_body
     assert "feed" not in desk_body
     assert "paper" not in desk_body
+    assert "signals" not in desk_body
 
     pipe_resp = await client.get("/api/v1/status/pipeline")
     assert pipe_resp.status_code == 200

@@ -17,12 +17,12 @@ import DeskSystemHealth from './DeskSystemHealth';
 import {
   beijing, beijingClock, botChipState, coin,
   deskLivePositions, deskLiveState, filterMarketStars, formatAge,
-  formatFreshStartNotice, formatSignalPaperStatus, formatSignalVersion, FRESH_START_FULL_HOURS,
+  formatFreshStartNotice, FRESH_START_FULL_HOURS,
   heatCellColor, isDeskTradingDisabled, isFreshStartAccumulating,
   lagClock, lagSource, lagTone, multiple, parseCoinTags, price,
   resolveCoin, retTone, signedPercent, sortMarketStars, utcClock,
   type Bar, type DeskData, type HeatRow, type MarketSortKey,
-  type MarketStateFilter, type SignalRecord, type StarCoin,
+  type MarketStateFilter, type StarCoin,
 } from './deskData';
 import {
   disarmReasonLabel, formatHeldMinutes, formatPerfMetaLine, formatPerfPct,
@@ -629,93 +629,6 @@ function MarketOverviewPanel({
   </section>;
 }
 
-function SignalsPanel({
-  signals,
-  symbol,
-  pick,
-  status,
-}: {
-  signals: SignalRecord[];
-  symbol?: string;
-  pick: (sym: string) => void;
-  status?: string;
-}) {
-  return <section className="dn-panel dn-signals" aria-label="信号记录">
-    <div className="dn-panel-head">
-      <h2>◆ 信号记录 <span className="dn-panel-head-sub">· 近 7 天 R1 / R2 / R3</span></h2>
-      <span className="dn-panel-sub">最新 {signals.length} 条</span>
-    </div>
-    <div className="dn-panel-body dn-signals-body">
-      {status ? (
-        <p className="dn-empty" role={status.includes('失败') ? 'alert' : 'status'}>{status}</p>
-      ) : signals.length === 0 ? (
-        <p className="dn-empty">近 7 天暂无 R1 / R2 / R3 信号记录</p>
-      ) : (
-        <div className="dn-signals-wrap">
-          <div className="dn-signals-head" aria-hidden="true">
-            <span>规则</span>
-            <span>币</span>
-            <span>触发时间 (北京)</span>
-            <span className="dn-col-r">触发价</span>
-            <span className="dn-col-r">现在</span>
-            <span className="dn-col-r">期间最高</span>
-            <span className="dn-col-r">期间最低</span>
-            <span className="dn-col-r">已过</span>
-            <span className="dn-col-r">模拟单</span>
-          </div>
-          <div className="dn-signals-list">
-            {signals.map(sig => {
-              const name = coin(sig.symbol);
-              const selected = sig.symbol === symbol;
-              const paperText = formatSignalPaperStatus(sig);
-              const versionChip = formatSignalVersion(sig);
-              return (
-                <button
-                  type="button"
-                  key={sig.id}
-                  className={`dn-signal-row${selected ? ' is-selected' : ''}`}
-                  aria-pressed={selected}
-                  onClick={() => pick(sig.symbol)}
-                >
-                  <span className={`dn-sig-rule is-${sig.rule.toLowerCase()}`}>
-                    {sig.rule_label}
-                  </span>
-                  <span className="dn-sig-sym-wrap">
-                    <span className="dn-sig-sym">{name}</span>
-                    {versionChip && (
-                      <span
-                        className={`dn-sig-ver ${sig.version_a ? 'is-a' : 'is-b'}`}
-                        title={sig.version_a ? 'A版：24h 成交额 ≥ $2M' : 'B版：24h 成交额 < $2M'}
-                      >
-                        {versionChip}
-                      </span>
-                    )}
-                  </span>
-                  <span className="dn-sig-time">{beijing(sig.triggered_at, true)}</span>
-                  <span className="dn-col-r dn-sig-px">{price(sig.trigger_price)}</span>
-                  <span className={`dn-col-r ${retTone(sig.now_pct)}`}>
-                    {signedPercent(sig.now_pct, 1)}
-                  </span>
-                  <span className={`dn-col-r ${retTone(sig.max_pct)}`}>
-                    {signedPercent(sig.max_pct, 1)}
-                  </span>
-                  <span className={`dn-col-r ${retTone(sig.min_pct)}`}>
-                    {signedPercent(sig.min_pct, 1)}
-                  </span>
-                  <span className="dn-col-r dn-muted">{sig.hours_elapsed.toFixed(1)}h</span>
-                  <span className={`dn-col-r dn-sig-paper${sig.paper_status === 'open' ? ' is-open' : ''}`}>
-                    {paperText}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </div>
-  </section>;
-}
-
 function HeatPanel({
   heat, heatEnd, symbol, pick, status,
 }: {
@@ -877,7 +790,6 @@ export default function Desk() {
         ordersKey={ordersKey}
       />
       <HeatPanel heat={data?.heat ?? []} heatEnd={data?.heat_end} symbol={symbol} pick={setSelection} status={status} />
-      <SignalsPanel signals={data?.signals ?? []} symbol={symbol} pick={setSelection} status={status} />
     </div>
   </div>;
 }

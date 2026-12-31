@@ -6,7 +6,6 @@ import logging
 import math
 from datetime import datetime, timedelta, timezone
 from time import monotonic
-from typing import Any
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
@@ -22,21 +21,10 @@ from backend.features.invalidation import (
     queue_table,
 )
 from backend.features.quality_state import queue_snapshot
-from backend.library.case_anchors import (
-    LOCK as CASE_ANCHORS_LOCK,
-)
-from backend.library.case_anchors import (
-    run_case_anchors_hourly,
-)
 from backend.library.cycle_analysis import run_pending as run_cycle_analysis
 from backend.library.cycle_review import run_pending as run_cycle_review
 from backend.library.cycles import LOCK as CYCLE_LIBRARY_LOCK
 from backend.library.cycles import run as run_cycle_library
-from backend.opportunities.cycle_watch import LOCK as CYCLE_WATCH_LOCK
-from backend.opportunities.cycle_watch import run as run_cycle_watch
-from backend.opportunities.shadow_signals import (
-    run_shadow_signals_tick,
-)
 from backend.storage.collection_floors import CollectionFloors
 from backend.storage.collection_modes import QUERY as MODES_QUERY
 from backend.storage.collection_modes import reference_floors
@@ -108,7 +96,6 @@ class M2Runtime:
         self.basis_backlog = {}
         self.liquidation_cleanup_cursor = None
         self.liquidation_backlog = {}
-        self._cycle_watch_state: dict[str, Any] = {}
         self._feature_summary_logged_at = None
 
     @property
@@ -163,9 +150,7 @@ class M2Runtime:
                         "integrity": 420212,
                         "pipeline_hours": 420213,
                         "hourly": HOURLY_LOCK,
-                        "cycle_watch": CYCLE_WATCH_LOCK,
                         "cycle_library": CYCLE_LIBRARY_LOCK,
-                        "case_anchors": CASE_ANCHORS_LOCK,
                     }[name]
                     if not await db.fetchval(
                         "SELECT pg_try_advisory_xact_lock($1)", key
@@ -761,20 +746,6 @@ class M2Runtime:
             monotonic() - began,
         )
 
-    async def cycle_watch_tick(self):
-        async def write(db):
-            await run_cycle_watch(
-                db,
-                datetime.now(timezone.utc),
-                state=self._cycle_watch_state,
-                venue=self._venue,
-            )
-
-        try:
-            await self._job("cycle_watch", write, with_connection=True)
-        except Exception:
-            log.exception("cycle_watch_tick failed")
-
     async def cycle_library_tick(self):
         async def write(db):
             summary = await run_cycle_library(
@@ -791,25 +762,6 @@ class M2Runtime:
             await self._job("cycle_library", write, with_connection=True)
         except Exception:
             log.exception("cycle_library failed")
-
-    async def case_anchors_tick(self):
-        async def write(db):
-            now = datetime.now(timezone.utc)
-            summary = await (
-                run_case_anchors_hourly(db, now, venue=self._venue)
-                if self._is_binance_venue
-                else run_case_anchors_hourly(db, now)
-            )
-            log.info(
-                "case_anchors created=%(created)d labeled=%(labeled)d "
-                "scored=%(scored)d",
-                summary,
-            )
-
-        try:
-            await self._job("case_anchors", write, with_connection=True)
-        except Exception:
-            log.exception("case_anchors failed")
 
     async def cycle_analysis_tick(self):
         if self.stopping:
@@ -837,45 +789,6 @@ class M2Runtime:
                 )
         except Exception:
             log.exception("cycle_review failed")
-        finally:
-            self.running.discard(task)
-
-    async def shadow_signals_tick(self):
-        if (
-            self.stopping
-            or not self._is_binance_venue
-            or not getattr(self.settings, "shadow_signals_enabled", True)
-        ):
-            return
-        task = asyncio.current_task()
-        self.running.add(task)
-        try:
-            summary = await run_shadow_signals_tick(
-                self.pool,
-                r1_paper_enabled=bool(
-                    getattr(self.settings, "shadow_r1_paper_enabled", False)
-                ),
-            )
-            if (
-                summary.get("signal_a_inserted")
-                or summary.get("signal_b_inserted")
-                or summary.get("signal_c_inserted")
-                or summary.get("outcomes_filled")
-                or summary.get("paired_closed")
-            ):
-                log.info(
-                    "long_rules latest_final=%s bars15_chunks=%d "
-                    "sig_a=%d sig_b=%d sig_c=%d outcomes=%d paired=%d",
-                    summary.get("latest_final") or summary.get("mark"),
-                    summary.get("bars15_chunks", 0),
-                    summary.get("signal_a_inserted", 0),
-                    summary.get("signal_b_inserted", 0),
-                    summary.get("signal_c_inserted", 0),
-                    summary.get("outcomes_filled", 0),
-                    summary.get("paired_closed", 0),
-                )
-        except Exception:
-            log.exception("shadow_signals failed")
         finally:
             self.running.discard(task)
 
@@ -926,7 +839,6 @@ class M2Runtime:
         if self.settings.m2_scheduler_enabled:
             periodic = [
                 ("cycle_analysis", self.cycle_analysis_tick, 1, 55),
-                ("cycle_watch", self.cycle_watch_tick, 1, 52),
             ]
             if self._is_binance_venue:
                 periodic = [
@@ -950,19 +862,6 @@ class M2Runtime:
                     coalesce=True,
                     misfire_grace_time=30,
                 )
-            if self._is_binance_venue and getattr(
-                self.settings, "shadow_signals_enabled", True
-            ):
-                self.scheduler.add_job(
-                    self.shadow_signals_tick,
-                    "cron",
-                    minute="*/1",
-                    second=25,
-                    id="shadow_signals",
-                    max_instances=1,
-                    coalesce=True,
-                    misfire_grace_time=30,
-                )
             if not self._is_binance_venue:
                 self.scheduler.add_job(
                     self.hourly_tick,
@@ -979,16 +878,6 @@ class M2Runtime:
                 "cron",
                 minute=16,
                 id="cycle_library",
-                max_instances=1,
-                coalesce=True,
-                misfire_grace_time=30,
-            )
-            self.scheduler.add_job(
-                self.case_anchors_tick,
-                "cron",
-                minute=18,
-                second=0,
-                id="case_anchors",
                 max_instances=1,
                 coalesce=True,
                 misfire_grace_time=30,

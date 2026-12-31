@@ -61,13 +61,13 @@ const deskFixture: DeskData = {
       symbol: 'EDEN-USDT-SWAP', vol_x: 12.4,
       price: 0.09524, change_24h: 0.42,
       ls: 1.08, tp: 0.88, funding: -0.0005, oi: 4_200_000, oi_coins: 44_099_118,
-      tags: ['cycle:主升', 'r1'],
+      tags: ['cycle:主升'],
     },
     {
       symbol: 'MEME-USDT-SWAP', vol_x: 24.0,
       price: 0.00037, change_24h: 0.188,
       ls: 1.37, tp: 0.92, funding: -0.0025, oi: 1_500_000, oi_coins: 4_054_054_054,
-      tags: ['cycle:回落', 'r2'],
+      tags: ['cycle:起涨'],
     },
     {
       symbol: 'FALL-USDT-SWAP', vol_x: 9.0,
@@ -99,70 +99,6 @@ const deskFixture: DeskData = {
   heat_end: '2026-12-15T14:32:00Z',
   heat: [
     { symbol: 'MEME-USDT-SWAP', cells: Array.from({ length: 30 }, (_, i) => (i === 20 ? 2108 : 0)), total: 2108 },
-  ],
-  signals: [
-    {
-      id: 701,
-      rule: 'R1',
-      rule_label: 'R1 做多进场',
-      symbol: 'EDEN-USDT-SWAP',
-      triggered_at: '2026-12-15T10:00:00Z',
-      trigger_price: 0.08,
-      current_price: 0.09524,
-      now_pct: 0.1905,
-      max_pct: 0.25,
-      min_pct: -0.025,
-      hours_elapsed: 4.6,
-      paper_status: 'open',
-      paper_exit_reason: null,
-    },
-    {
-      id: 702,
-      rule: 'R2',
-      rule_label: 'R2 做多离场',
-      symbol: 'MEME-USDT-SWAP',
-      triggered_at: '2026-12-15T06:00:00Z',
-      trigger_price: 0.00042,
-      current_price: 0.00037,
-      now_pct: -0.119,
-      max_pct: 0.03,
-      min_pct: -0.145,
-      hours_elapsed: 8.6,
-      paper_status: null,
-      paper_exit_reason: null,
-    },
-    {
-      id: 703,
-      rule: 'R3',
-      rule_label: 'R3 溢价转空',
-      symbol: 'FALL-USDT-SWAP',
-      triggered_at: '2026-12-15T11:00:00Z',
-      trigger_price: 0.061,
-      current_price: 0.0661,
-      now_pct: 0.0836,
-      max_pct: 0.12,
-      min_pct: -0.015,
-      hours_elapsed: 3.6,
-      paper_status: null,
-      paper_exit_reason: null,
-      version_a: true,
-    },
-    {
-      id: 704,
-      rule: 'R3',
-      rule_label: 'R3 溢价转空',
-      symbol: 'OTHER-USDT-SWAP',
-      triggered_at: '2026-12-15T12:00:00Z',
-      trigger_price: 1.13,
-      current_price: 1.2,
-      now_pct: 0.0619,
-      max_pct: 0.08,
-      min_pct: -0.01,
-      hours_elapsed: 2.6,
-      paper_status: null,
-      paper_exit_reason: null,
-      version_a: false,
-    },
   ],
 };
 
@@ -478,9 +414,7 @@ it('renders kept neon desk panels without removed rule counters, ticker, candida
   expect(within(legend).getByText('下跌')).toBeTruthy();
   expect(within(legend).getByText('平盘')).toBeTruthy();
   expect(within(legend).getByText('周期')).toBeTruthy();
-  expect(within(legend).getByText('R1')).toBeTruthy();
-  expect(within(legend).getByText('R2')).toBeTruthy();
-  for (const retired of ['候选·做多', '候选·做空', '见顶信号', '别碰']) {
+  for (const retired of ['候选·做多', '候选·做空', '见顶信号', '别碰', 'R1', 'R2', 'R3']) {
     expect(within(legend).queryByText(retired)).toBeNull();
   }
 
@@ -493,7 +427,7 @@ it('renders kept neon desk panels without removed rule counters, ticker, candida
 });
 
 it('renders MarketOverviewPanel (行情) with prices, 24h changes, sorting, filtering, selection, and market detail links', async () => {
-  renderDesk();
+  const view = renderDesk();
   const chart = await screen.findByRole('region', { name: '选中币图' });
   await within(chart).findByRole('heading', { level: 2, name: '◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h' });
 
@@ -516,10 +450,9 @@ it('renders MarketOverviewPanel (行情) with prices, 24h changes, sorting, filt
   fireEvent.click(within(markets).getByRole('button', { name: '成交倍数' }));
   expect(getRowSyms()[0]).toBe('MEME');
 
-  // Tag chips render in 状态 column & 有状态 filter shows only tagged coins
+  // Cycle tag chips render in 状态 column & 有状态 filter shows only tagged coins
   expect(within(markets).getByText('主升')).toBeTruthy();
-  expect(within(markets).getByText('R1')).toBeTruthy();
-  expect(within(markets).getByText('R2')).toBeTruthy();
+  expect(within(markets).getByText('起涨')).toBeTruthy();
   fireEvent.click(within(markets).getByRole('button', { name: '有状态' }));
   expect(getRowSyms()).toEqual(['MEME', 'EDEN']);
   fireEvent.click(within(markets).getByRole('button', { name: '全部' }));
@@ -536,18 +469,11 @@ it('renders MarketOverviewPanel (行情) with prices, 24h changes, sorting, filt
   fireEvent.click(within(markets).getByRole('button', { name: /BTC/ }));
   await within(chart).findByRole('heading', { level: 2, name: '◆ BTC · 价格 / 持仓量（币） / 资金费 · 36h' });
 
-  // Signal records panel renders R1/R2 triggers, paper status, and clicking selects coin
-  const signals = screen.getByRole('region', { name: '信号记录' });
-  expect(within(signals).getByText('R1 做多进场')).toBeTruthy();
-  expect(within(signals).getByText('R2 做多离场')).toBeTruthy();
-  expect(within(signals).getAllByText('R3 溢价转空')).toHaveLength(2);
-  expect(within(signals).getByText('A版')).toBeTruthy();
-  expect(within(signals).getByText('B版')).toBeTruthy();
-  expect(within(signals).getByText('持有中')).toBeTruthy();
-  expect(within(signals).getByText('12-15 18:00')).toBeTruthy();
-  expect(within(signals).getByText('+19.1%')).toBeTruthy();
-  fireEvent.click(within(signals).getByRole('button', { name: /MEME/ }));
-  await within(chart).findByRole('heading', { level: 2, name: '◆ MEME · 价格 / 持仓量（币） / 资金费 · 36h' });
+  // Old signal records panel and R1/R2/R3/规则 text must be absent
+  expect(screen.queryByRole('region', { name: '信号记录' })).toBeNull();
+  for (const forbidden of ['规则', '信号记录', 'R1', 'R2', 'R3']) {
+    expect(view.container.textContent).not.toContain(forbidden);
+  }
 
   // Clicking MEME in 爆仓热力 selects MEME and switches bar to 4H
   const heat = screen.getByRole('region', { name: '爆仓热力' });
@@ -560,7 +486,7 @@ it('renders MarketOverviewPanel (行情) with prices, 24h changes, sorting, filt
   });
 });
 
-it('disables motion classes under prefers-reduced-motion and locks 6-panel desktop/mobile layout in CSS', async () => {
+it('disables motion classes under prefers-reduced-motion and locks 8-panel desktop/tablet/mobile layout in CSS', async () => {
   reducedMotion = true;
   const view = renderDesk();
   await screen.findByRole('heading', { level: 2, name: '◆ EDEN · 价格 / 持仓量（币） / 资金费 · 36h' });
@@ -568,7 +494,8 @@ it('disables motion classes under prefers-reduced-motion and locks 6-panel deskt
   expect(root?.className).toContain('is-reduced-motion');
 
   const css = readFileSync(new NodeURL('./desk.css', import.meta.url), 'utf8');
-  expect(css).toContain('grid-template-rows: 300px 300px 620px 280px 300px;');
+  expect(css).toContain('grid-template-rows: 300px 300px 620px 280px;');
+  expect(css).toContain('grid-template-rows: 300px 300px 300px 620px 380px 260px;');
   expect(css).toContain('.dn-hero { grid-column: 1 / 4; grid-row: 1; }');
   expect(css).toContain('.dn-balance { grid-column: 4 / 9; grid-row: 1; }');
   expect(css).toContain('.dn-ai { grid-column: 9 / 13; grid-row: 1; }');
@@ -576,7 +503,7 @@ it('disables motion classes under prefers-reduced-motion and locks 6-panel deskt
   expect(css).toContain('.dn-orders { grid-column: 7 / 10; grid-row: 3; }');
   expect(css).toContain('.dn-markets { grid-column: 10 / 13; grid-row: 3; }');
   expect(css).toContain('.dn-heat { grid-column: 1 / 13; grid-row: 4; }');
-  expect(css).toContain('.dn-signals { grid-column: 1 / 13; grid-row: 5; }');
+  expect(css).not.toContain('.dn-signals');
   expect(css).toContain('min-height: 44px;');
 
   const gridPanels = Array.from(view.container.querySelectorAll('.dn-grid > section')).map(el =>
@@ -591,7 +518,6 @@ it('disables motion classes under prefers-reduced-motion and locks 6-panel deskt
     '下单',
     '行情',
     '爆仓热力',
-    '信号记录',
   ]);
 });
 
@@ -1715,6 +1641,7 @@ it('shows 数据延迟 notice and keeps desk panels populated when snapshot is s
   expect(screen.queryByText('交易台数据加载失败')).toBeNull();
   const markets = screen.getByLabelText('行情');
   expect(within(markets).getByText('EDEN')).toBeTruthy();
-  const signals = screen.getByLabelText('信号记录');
-  expect(within(signals).getByText('R1 做多进场')).toBeTruthy();
+  const heat = screen.getByLabelText('爆仓热力');
+  expect(within(heat).getByText('MEME')).toBeTruthy();
+  expect(screen.queryByLabelText('信号记录')).toBeNull();
 });

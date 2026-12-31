@@ -24,7 +24,6 @@ from backend.opportunities.cycle_watch import (
     score_peers,
     select_random_peers,
 )
-from backend.opportunities.cycle_watch_read import read_cycle_watch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 T0 = datetime(2026, 12, 15, 0, 0, tzinfo=timezone.utc)
@@ -665,14 +664,11 @@ async def test_rocket_live_only_fill_score_and_http_contract(db):
     )
     assert again == first_scored_at
 
-    # Verify read model output directly (HTTP route removed with old pages).
-    snapshot = await read_cycle_watch(db, score_at + 10 * MINUTE)
-    assert len(snapshot.active_squeeze) == 1
-    assert snapshot.active_squeeze[0].symbol == "ROK2-USDT-SWAP"
-    assert snapshot.tally.n == 1 and snapshot.tally.scored == 1
-    assert snapshot.tally.win_share_x1 == pytest.approx(1.0)
-    assert snapshot.blocked_tally.n == 1 and snapshot.blocked_tally.scored == 1
-    assert snapshot.blocked_tally.win_share_x1 == pytest.approx(0.0)
+    # Verify active squeeze row remains for ROK2-USDT-SWAP.
+    active_sq = await db.fetch(
+        "SELECT symbol FROM cycle_watch_squeeze WHERE off_at IS NULL"
+    )
+    assert [r["symbol"] for r in active_sq] == ["ROK2-USDT-SWAP"]
 
 
 async def test_scan_slot_forces_live_window_scan_with_unchanged_watermark(
@@ -1168,7 +1164,7 @@ async def test_squeeze_type_updates_in_place_and_rollback_roundtrip(db):
     t7 = base + 8 * HOUR + 15 * MINUTE
     await cw.run(db, t7)
     rows_t7 = await db.fetch(
-        "SELECT id, kind, squeeze_type, off_at FROM cycle_watch_squeeze "
+        "SELECT id, kind, squeeze_type, metrics, off_at FROM cycle_watch_squeeze "
         "WHERE cycle_id=$1 ORDER BY id",
         cid,
     )
@@ -1176,12 +1172,7 @@ async def test_squeeze_type_updates_in_place_and_rollback_roundtrip(db):
     assert rows_t7[0]["id"] == first_id
     assert rows_t7[0]["off_at"] is None
     assert rows_t7[0]["squeeze_type"] == "s1_slow"
-
-    active_models = await read_cycle_watch(db, t7)
-    assert len(active_models.active_squeeze) == 1
-    assert active_models.active_squeeze[0].squeeze_type == "s1_slow"
-    assert active_models.active_squeeze[0].metrics is not None
-    assert active_models.active_squeeze[0].metrics["oi_chg_pct"] >= 30.0
+    assert rows_t7[0]["metrics"] is not None
 
     # Rollback + remigrate idempotence on live rows.
     await db.execute((SCRIPTS / "rollback_squeeze_types.sql").read_text())
@@ -1450,8 +1441,6 @@ def test_type_event_outcomes_causality_censoring_and_new_high():
 
 
 async def test_cycle_type_events_live_lifecycle_vol_p0_cache_and_rollback(db):
-    from backend.opportunities.cycle_watch_read import read_active_cycle_types
-
     now_hr = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     base = now_hr - 4 * DAY
     # Seed 7d pre-start volume for vol_P0 = 1000.
@@ -1671,8 +1660,12 @@ async def test_cycle_type_events_live_lifecycle_vol_p0_cache_and_rollback(db):
     )
     assert fall_sq is not None and fall_sq["kind"] == "fall"
     assert "t2_post_short" in str(fall_sq["metrics"])
-    active_types = await read_active_cycle_types(db)
-    assert any(ev.kind == "top" and ev.type == "t2_post_short" for ev in active_types)
+    active_types = await db.fetch(
+        "SELECT kind, type FROM cycle_type_events WHERE cleared_at IS NULL"
+    )
+    assert any(
+        ev["kind"] == "top" and ev["type"] == "t2_post_short" for ev in active_types
+    )
 
     # Closing the cycle clears active type events with clear_reason='cycle_end'.
     await db.execute(
@@ -1866,8 +1859,6 @@ def test_paper_short_e1b_hourly_and_alt_baseline():
 
 
 async def test_paper_short_db_pre_deploy_due_time_limit_and_rollback(db):
-    from backend.opportunities.cycle_watch_read import read_paper_short_summary
-
     base = T0  # 2026-12-15 00:00 UTC
     entry_bar = base + 10 * MINUTE  # floor_hour = 00:00 -> due at +49h 15m
     due_at = base + 49 * HOUR + 15 * MINUTE
@@ -2018,21 +2009,6 @@ async def test_paper_short_db_pre_deploy_due_time_limit_and_rollback(db):
         )
         == "skipped_entry_ge_high"
     )
-
-    # 5) Summary excludes pre_deploy, reports n/win_rate/mean_net/mean_excess/badge.
-    summary = await read_paper_short_summary(db)
-    assert summary.review_date == "2027-01-25"
-    by_key = {g.key: g for g in summary.groups}
-    assert by_key["t4"].n == 1
-    assert by_key["t4"].skipped == 1
-    assert by_key["t4"].pending == 0
-    assert by_key["t4"].win_rate == pytest.approx(1.0)
-    assert by_key["t4"].sample_insufficient is True
-    assert by_key["t4"].badge == "样本不足"
-    assert by_key["t2_e1a"].n == 1
-    assert by_key["t2_e1a"].win_rate == pytest.approx(0.0)
-    assert by_key["t2_e1b"].n == 1
-    assert by_key["t2_e1b"].win_rate == pytest.approx(1.0)
 
     # Rollback + remigrate idempotence.
     await db.execute((SCRIPTS / "rollback_paper_short.sql").read_text())

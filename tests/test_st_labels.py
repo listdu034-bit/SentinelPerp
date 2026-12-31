@@ -1,4 +1,4 @@
-"""Tests for hindsight S/T labels, rules registry, backfill, filters, and API."""
+"""Tests for hindsight S/T labels, backfill, filters, and API."""
 
 from __future__ import annotations
 
@@ -17,14 +17,6 @@ from backend.api.dependencies import get_db, get_redis
 from backend.api.routes.library_cycles import router
 from backend.features.hourly import HOUR
 from backend.library.cycles import finish_snapshot
-from backend.library.rules_registry import (
-    FORWARD_BADGE,
-    LIBRARY_RULES_CACHE_KEY,
-    LIBRARY_RULES_CACHE_TTL,
-    R1_SPEC,
-    R2_SPEC,
-    R3_SPEC,
-)
 from backend.library.st_labels import (
     FORCE_CUSTOM_PLAN_SQL,
     ST_HOURLY_SQL,
@@ -641,7 +633,7 @@ def test_classify_st_insufficient_and_excluded_majors():
     assert res_fmin.top_type is None
 
 
-def test_zero_live_leakage_and_unified_registry_names():
+def test_zero_live_leakage():
     live_files = (
         "backend/opportunities/cycle_watch.py",
         "backend/opportunities/slots.py",
@@ -655,15 +647,6 @@ def test_zero_live_leakage_and_unified_registry_names():
         assert "st_type_basis" not in text, f"live file {rel} read st_type_basis"
         assert "library_cycles.rise_type" not in text
         assert "library_cycles.top_type" not in text
-
-    assert R1_SPEC["label"] == "R1 空头拥挤点火"
-    assert R2_SPEC["label"] == "R2 高位杀空结束"
-    assert R3_SPEC["key"] == "r3_premium_flip"
-    assert R3_SPEC["label"] == "R3 上涨中散户转空+新空单（溢价）"
-    assert R3_SPEC["note"] == "离场：动态离场设计中，暂只记录"
-    assert R3_SPEC["min_n"] == 40
-    assert FORWARD_BADGE == "前瞻实测 · 2026-12-24 起"
-    assert LIBRARY_RULES_CACHE_KEY == "api:library:cycles:rules:v4"
 
 
 def test_migration_mirrored_verbatim_rollback_and_sql_casts():
@@ -732,52 +715,20 @@ async def test_compute_and_store_st_labels_sets_timeout_and_custom_plan():
     assert any("set_config('statement_timeout'" in sql for sql in sqls)
 
 
-async def test_rules_route_order_and_redis_60s_cache(monkeypatch):
+async def test_rules_route_removed():
     paths = [route.path for route in router.routes]
-    assert paths.index("/library/cycles/rules") < paths.index(
-        "/library/cycles/{cycle_id}"
-    )
-
-    calls = 0
-    sample_payload = {"rules": []}
-
-    async def fake_read_rules(_db):
-        nonlocal calls
-        calls += 1
-        return sample_payload
-
-    monkeypatch.setattr(
-        "backend.api.routes.library_cycles.read_library_rules", fake_read_rules
-    )
-
-    store: dict[str, tuple[str, int]] = {}
-
-    class FakeRedis:
-        async def get(self, key):
-            item = store.get(key)
-            return item[0] if item else None
-
-        async def set(self, key, val, ex=None):
-            store[key] = (val, ex)
+    assert "/library/cycles/rules" not in paths
 
     app = FastAPI()
     app.include_router(router, prefix="/api")
     app.dependency_overrides[get_db] = lambda: object()
-    app.dependency_overrides[get_redis] = lambda: FakeRedis()
+    app.dependency_overrides[get_redis] = lambda: None
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        r1 = await client.get("/api/library/cycles/rules")
-        assert r1.status_code == 200
-        assert r1.json() == sample_payload
-        assert calls == 1
-        assert store[LIBRARY_RULES_CACHE_KEY][1] == LIBRARY_RULES_CACHE_TTL
-
-        r2 = await client.get("/api/library/cycles/rules")
-        assert r2.status_code == 200
-        assert r2.json() == sample_payload
-        assert calls == 1
+        resp = await client.get("/api/library/cycles/rules")
+        assert resp.status_code == 422
 
 
 @pytest.fixture
@@ -1031,15 +982,9 @@ async def test_finish_snapshot_backfill_rules_api_filters_and_rollback(db):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # 1. GET /api/library/cycles/rules (ONLY R1 & R2; fails soft if no table)
+        # 1. GET /api/library/cycles/rules is no longer a rules endpoint (422)
         rules_resp = await client.get("/api/library/cycles/rules")
-        assert rules_resp.status_code == 200
-        rules_data = rules_resp.json()
-        assert rules_data["badges"]["forward"] == FORWARD_BADGE
-        assert [r["code"] for r in rules_data["rules"]] == ["R1", "R2", "R3"]
-        assert "sections" not in rules_data
-        assert rules_data["rules"][0]["triggers"]["count"] == 0
-        assert rules_data["rules"][1]["triggers"]["count"] == 0
+        assert rules_resp.status_code == 422
 
         # 2. List filters (uniform hindsight denominator)
         by_s4 = (
