@@ -142,9 +142,7 @@ async def test_scheduler_job_registration_and_shutdown():
         "pipeline_hours",
         "hourly",
         "cycle_analysis",
-        "cycle_watch",
         "cycle_library",
-        "case_anchors",
     }
     assert set(jobs) == expected
     source = (
@@ -168,13 +166,12 @@ async def test_scheduler_job_registration_and_shutdown():
         "top_watch",
         "pick_slots",
         "phase_hourly",
+        "cycle_watch",
+        "case_anchors",
+        "shadow_signals",
     ):
         assert retired not in jobs
-    assert "second='52'" in str(jobs["cycle_watch"].trigger)
     assert "minute='16'" in str(jobs["cycle_library"].trigger)
-    assert "minute='18'" in str(jobs["case_anchors"].trigger)
-    assert "second='0'" in str(jobs["case_anchors"].trigger)
-    assert '"case_anchors": CASE_ANCHORS_LOCK' in source
     hourly = jobs["hourly"]
     assert hourly.max_instances == 1 and hourly.coalesce
     assert hourly.misfire_grace_time == 30

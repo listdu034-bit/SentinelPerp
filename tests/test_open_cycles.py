@@ -50,25 +50,17 @@ def test_derive_open_cycle_stage_plain_price_facts_only():
     assert derive_open_cycle_stage({"rise_now_pct": 30.0}) == "主升"
     assert derive_open_cycle_stage({"rise_now_pct": 55.0}) == "主升"
     # Old rule fields and drawdown no longer produce 见顶 or 回落.
-    assert (
-        derive_open_cycle_stage(
-            {
-                "rise_now_pct": 12.0,
-                "drawdown_from_high_pct": -15.0,
-                "top_type": "t1_blowoff",
-                "exit_signal": "t1_blowoff",
-                "t3_platform_warning": True,
-                "rise_type": "s1_slow",
-            }
-        )
-        == "起涨"
-    )
-    assert (
-        derive_open_cycle_stage(
-            {"rise_now_pct": 40.0, "drawdown_from_high_pct": -12.0}
-        )
-        == "主升"
-    )
+    old_rule_cycle = {
+        "rise_now_pct": 12.0,
+        "drawdown_from_high_pct": -15.0,
+        "top_type": "t1_blowoff",
+        "exit_signal": "t1_blowoff",
+        "t3_platform_warning": True,
+        "rise_type": "s1_slow",
+    }
+    assert derive_open_cycle_stage(old_rule_cycle) == "起涨"
+    drawn_down_cycle = {"rise_now_pct": 40.0, "drawdown_from_high_pct": -12.0}
+    assert derive_open_cycle_stage(drawn_down_cycle) == "主升"
 
 
 async def test_read_open_cycles_live_price_drawdown_and_readonly_guards():

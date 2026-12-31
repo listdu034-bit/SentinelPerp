@@ -171,7 +171,7 @@ function Location() {
 }
 
 function mount(path: string, element: React.ReactNode) {
-  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}>
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}>
     <Routes><Route path="*" element={<>{element}<Location /></>} /></Routes>
   </MemoryRouter></QueryClientProvider>);
 }

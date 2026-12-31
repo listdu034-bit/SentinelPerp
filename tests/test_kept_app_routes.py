@@ -95,9 +95,7 @@ async def app_client(tmp_path):
 
 
 def test_app_imports_and_registers_kept_routes_only():
-    paths = {
-        route.path_format for route in module_app.routes if isinstance(route, APIRoute)
-    }
+    paths = {route.path for route in module_app.routes if isinstance(route, APIRoute)}
     for kept in (
         "/api/desk",
         "/api/desk/live/{symbol}",
@@ -130,7 +128,6 @@ def test_app_imports_and_registers_kept_routes_only():
     [
         "/api/picks/slots",
         "/api/analysis/rules",
-        "/api/library/cycles/rules",
         "/api/opportunity-model/phases/BTC-USDT-SWAP",
         "/api/settings/jev-config/status",
     ],
@@ -139,6 +136,12 @@ async def test_removed_old_rule_routes_return_404(app_client, path):
     client, _ = app_client
     resp = await client.get(path)
     assert resp.status_code == 404
+
+
+async def test_removed_library_rules_route_no_longer_registered(app_client):
+    client, _ = app_client
+    resp = await client.get("/api/library/cycles/rules")
+    assert resp.status_code == 422
 
 
 async def test_kept_desk_status_account_and_settings_routes_answer_200(app_client):

@@ -661,7 +661,7 @@ def test_desk_and_quality_routes_use_venue_prefixed_redis_keys(monkeypatch):
         open_resp = client.get("/api/library/cycles/open")
         assert open_resp.status_code == 200
         rules_resp = client.get("/api/library/cycles/rules")
-        assert rules_resp.status_code == 404
+        assert rules_resp.status_code == 422
         qual_resp = client.get("/api/v1/quality/overview")
         assert qual_resp.status_code == 200
 

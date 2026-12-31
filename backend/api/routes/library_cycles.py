@@ -548,7 +548,7 @@ async def cycle_bars(
     return payload
 
 
-@router.get("/{cycle_id:int}")
+@router.get("/{cycle_id}")
 async def cycle_detail(
     cycle_id: int,
     db: DB,

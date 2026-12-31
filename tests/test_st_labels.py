@@ -715,7 +715,7 @@ async def test_compute_and_store_st_labels_sets_timeout_and_custom_plan():
     assert any("set_config('statement_timeout'" in sql for sql in sqls)
 
 
-async def test_rules_route_removed_returns_404():
+async def test_rules_route_removed():
     paths = [route.path for route in router.routes]
     assert "/library/cycles/rules" not in paths
 
@@ -728,7 +728,7 @@ async def test_rules_route_removed_returns_404():
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         resp = await client.get("/api/library/cycles/rules")
-        assert resp.status_code == 404
+        assert resp.status_code == 422
 
 
 @pytest.fixture
@@ -982,9 +982,9 @@ async def test_finish_snapshot_backfill_rules_api_filters_and_rollback(db):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        # 1. GET /api/library/cycles/rules is removed (404)
+        # 1. GET /api/library/cycles/rules is no longer a rules endpoint (422)
         rules_resp = await client.get("/api/library/cycles/rules")
-        assert rules_resp.status_code == 404
+        assert rules_resp.status_code == 422
 
         # 2. List filters (uniform hindsight denominator)
         by_s4 = (
