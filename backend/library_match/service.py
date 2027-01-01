@@ -814,10 +814,14 @@ class LivePicksService:
             cov = 1.0
             n_present = len(eligible_symbols)
 
-        # 4. Refresh ONLY the last 2 hours in day-file store (Review 1 #2 & #3)
+        # 4. Pick up any builder-updated day files + refresh ONLY the last 2 hours
         if refresh_store:
+            changed_disk_days = self.store.sync_from_disk_if_changed()
+            if changed_disk_days:
+                self.tcache._post.clear()
+                self.tcache.clear_windows()
             upd = await self.store.refresh_before_scan(db, bar_epoch)
-            if upd.new_symbols and self.snapshot is not None:
+            if (upd.new_symbols or changed_disk_days) and self.snapshot is not None:
                 self.pool.close()
                 if self.snapshot.snapshot_dir is not None:
                     self.snapshot = LibrarySnapshot.load_mmap(

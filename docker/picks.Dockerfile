@@ -23,6 +23,6 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements-p
     && install -d -m 0755 -o picks -g picks /app/cache /app/cache/numba
 COPY backend /app/backend
 USER picks
-HEALTHCHECK --interval=60s --timeout=5s --start-period=480s --retries=3 \
+HEALTHCHECK --interval=60s --timeout=5s --start-period=600s --retries=3 \
     CMD ["python", "-m", "backend.library_match.main", "--check-health"]
 CMD ["nice", "-n", "10", "python", "-m", "backend.library_match.main"]

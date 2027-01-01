@@ -27,14 +27,14 @@
 
 ## 运行、首次启动与回滚
 
-选币扫描服务为独立容器 `bn-picks`（`docker/picks.Dockerfile`，`profiles: ["binance"]`，独立命名卷 `bn-picks-cache`，内存上限 `6g`、CPU `4` 核、低优先级 `nice -n 10`）。**不挂交易所密钥、不引交易/交易所代码、不对外开端口**，通过数据库会话级咨询锁（`BN_PICKS_LOCK = 420305`）保证单实例运行，并通过心跳文件 `/app/cache/library_match/heartbeat.json` 执行 Docker 健康检查（首次启动宽限 `start_period: 480s`，正常运行后超过 12 分钟未完成扫描判定为不健康）。
+选币扫描服务为独立容器 `bn-picks`（`docker/picks.Dockerfile`，`profiles: ["binance"]`，独立命名卷 `bn-picks-cache`，内存上限 `6g`、CPU `4` 核、低优先级 `nice -n 10`）。**不挂交易所密钥、不引交易/交易所代码、不对外开端口**，通过数据库会话级咨询锁（`BN_PICKS_LOCK = 420305`）保证单实例运行，并通过心跳文件 `/app/cache/library_match/heartbeat.json` 执行 Docker 健康检查（首次启动宽限 `start_period: 600s`，覆盖约 2–3 秒/天×历史天数的首次建库、首次流式参考库构建与首次 Numba 编译扫描；正常运行后超过 12 分钟未完成扫描判定为不健康）。
 
 - **启动服务**：先确认 `scripts/migrate_live_picks.sql` 已应用，建议带入当前 `GIT_COMMIT` 构建参数以便在扫描与选币记录中追溯代码版本，随后启动服务：
   ```bash
   GIT_COMMIT=$(git rev-parse --short HEAD) docker compose --profile binance up -d --build bn-picks
   ```
 - **首次启动**：
-  1. 按天从 `bn.market_features_5m` 顺序拉取历史 5 分钟数据（单天单查询、显式时间范围、`statement_timeout = 30s`、逐天停顿），仅在派生缓存中修正历史 OI 时间标签（`[2026-11-16 00:00, 2026-12-21 00:00)` UTC），以按天分片文件（`days/<YYYY-MM-DD>/`）落盘到 `bn-picks-cache` 卷；此后每 5 分钟仅重读最近 2 小时、只原子写回实际发生变更的当天分片（避免全库重写），历史更早修订则在每日构建参考库前由低优先级子进程按天巡检更新。
+  1. 按天从 `bn.market_features_5m` 顺序拉取历史 5 分钟数据（单天单查询、显式时间范围、`statement_timeout = 30s`、逐天停顿），通过向量化 NumPy 批量清洗写入派生缓存并仅在派生缓存中修正历史 OI 时间标签（`[2026-11-16 00:00, 2026-12-21 00:00)` UTC），以按天分片文件（`days/<YYYY-MM-DD>/`）落盘到 `bn-picks-cache` 卷；此后每 5 分钟仅重读最近 2 小时、只原子写回实际发生变更的当天分片（避免全库重写），历史更早修订则在每日构建参考库前由低优先级子进程按天增量巡检（首次全量，之后仅拉取 `updated_at > last_revision_sweep_at` 且仅在整轮巡检完成后推进水位线），扫描与构建的落盘写入通过文件锁（`flock`）与写前重读合并防止元数据与币种表互相覆盖。
   2. 从 `bn.library_cycles`、`bn.library_cycle_reports` 与 `bn.feature_hourly` 流式逐条写入当日不可变参考库 mmap 文件及 `manifest.json`（构建与扫描并行总内存低于 `6g` 上限）；此后每日北京时间 00:05 在独立低优先级子进程（`nice -n 19`）构建新版本，构建前校验存储 `generation` 一致性，构建失败时保留旧版本并记录错误（最多重试 3 次、每次间隔 30 分钟，仍失败则等次日）。历史版本仅保留最新 2 个及当前在用版本的大数组 `.npy`，所有版本的 `manifest.json` 与 `items.json` 永久保留。
   3. 之后每 5 分钟在 K 线收盘 + 295 秒起仅等待价格覆盖率达到 90%（最多再等 60 秒；不等待轮询比率入库，选中记录的 `missing` 字段会标明决策时各比率最近连续缺了几根）；处于 `candles_only` / `reference` 采集模式（如 `HYPE`、`ZEC`、`BTC`、`ETH`）的币列入 `skipped` 并说明原因，不计入缺失或覆盖率分母。停机恢复后漏掉的 5 分钟记为 `not_scanned`，待成交/待离场记录从本地存储回查触发后 3 根内首个有数据的收盘价成交（否则 `entry_missing`），持有中记录只对最新一根做判断；若扫描过程抛错，会通过独立连接写入 `status = 'failed'` 与简短错误信息，咨询锁连接断开时进程立即退出由 Docker 自动拉起。每轮输出一行结构化日志（币数、合格数、耗时、RSS、库版本）。
 - **回滚**：直接停止 `bn-picks` 容器即可，不影响行情采集与交易台其他功能：
