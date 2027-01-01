@@ -1331,7 +1331,6 @@ def test_extract_window_per_kind_90pct_completeness_and_spot_rules(
     )
     assert w_co is None
     expected_co = (
-        "incomplete:oi,trades,funding,basis,"
-        "account_ls,top_account_ls,top_position_ls"
+        "incomplete:oi,trades,funding,basis,account_ls,top_account_ls,top_position_ls"
     )
     assert r_co == expected_co

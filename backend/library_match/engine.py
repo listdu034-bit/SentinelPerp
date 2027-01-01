@@ -715,36 +715,17 @@ def evaluate_open_position(
         store, pos.coin_idx, bar_idx, decision_time=decision_time
     )
     if win is None:
-        if w_reason in ("heavy_gaps", "missing_bar") or w_reason.startswith(
-            "incomplete:"
-        ):
-            action = f"incomplete_post:fallback_{w_reason}"
-            log.error(
-                "library_match_incomplete_post_fallback",
-                symbol=pos.symbol,
-                pick_id=pos.pick_id,
-                bar_idx=bar_idx,
-                hold_bars=hold_bars,
-                reason=w_reason,
-                action=action,
-            )
-            return None, action, []
-        return (
-            ExitSignalEvent(
-                bar_idx=bar_idx,
-                epoch=store.idx_to_time(bar_idx),
-                decision_time=decision_time,
-                version_bj=snapshot.version_bj,
-                symbol=pos.symbol,
-                coin_idx=pos.coin_idx,
-                reason=f"fallback_sell_{w_reason}",
-                hold_bars=hold_bars,
-                n_comparable=k_cnt,
-                matches=[],
-            ),
-            "fallback_sell",
-            [],
+        action = f"incomplete_post:fallback_{w_reason}"
+        log.error(
+            "library_match_incomplete_post_fallback",
+            symbol=pos.symbol,
+            pick_id=pos.pick_id,
+            bar_idx=bar_idx,
+            hold_bars=hold_bars,
+            reason=w_reason,
+            action=action,
         )
+        return None, action, []
 
     thresh = snapshot.thresh_spot if win.has_spot else snapshot.thresh_nospot
     q_w7 = preweight_g7(win.features)

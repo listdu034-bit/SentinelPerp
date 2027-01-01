@@ -816,6 +816,16 @@ def test_fallback_with_missing_data_keeps_holding_and_gap_check_late96(
         store, snap, tcache, pos, check_bar, check_dt
     )
     assert ex2 is None and act2 == "incomplete_post:fallback_heavy_gaps" and m2 == []
+    store.set_coin_slice("bar_present", 0, 550, 1, 560)
+
+    # Same with no_history (first hour of 48h window ending at check_bar missing)
+    s_48h = check_bar - (WINDOW_BARS - 1)
+    store.set_coin_slice("bar_present", 0, s_48h, 0, s_48h + 12)
+    ex3, act3, m3 = evaluate_open_position(
+        store, snap, tcache, pos, check_bar, check_dt
+    )
+    assert ex3 is None and act3 == "incomplete_post:fallback_no_history" and m3 == []
+    store.set_coin_slice("bar_present", 0, s_48h, 1, s_48h + 12)
 
     # Fix 4: refs._window_passes_gap_check enforces last-96 <= 9 missing bars too
     bp = np.ones(600, dtype=np.uint8)
