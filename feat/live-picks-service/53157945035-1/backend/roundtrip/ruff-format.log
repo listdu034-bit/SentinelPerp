@@ -1,0 +1,84 @@
+unformatted: File would be reformatted
+   --> backend/api/desk_picks.py:108:22
+    |
+107 | PickState = Literal["pending", "holding", "left"]
+    - ExitReason = Literal[
+    -     "wrong_buy", "sell_top_fall", "split", "extended", "entry_missing"
+    - ]
+108 + ExitReason = Literal["wrong_buy", "sell_top_fall", "split", "extended", "entry_missing"]
+109 | ScanStatus = Literal["ok", "late", "failed", "not_scanned"]
+    |
+
+unformatted: File would be reformatted
+   --> backend/library_match/dist.py:230:19
+    |
+229 |         if has_cap:
+    -             rem = (
+    -                 suffix_lb_sq[j + 1] if (has_lb and j + 1 < len2) else np.float32(0.0)
+    -             )
+230 +             rem = suffix_lb_sq[j + 1] if (has_lb and j + 1 < len2) else np.float32(0.0)
+231 |             if min_row + rem > cap_sq:
+    |
+
+unformatted: File would be reformatted
+   --> backend/library_match/engine.py:151:26
+    |
+150 |         n_failed = sum(1 for m in matches if m.post_label == "failed_pump")
+    -         n_top_fall = sum(
+    -             1 for m in matches if m.post_label in ("at_top", "falling")
+    -         )
+151 +         n_top_fall = sum(1 for m in matches if m.post_label in ("at_top", "falling"))
+152 |         n_normal = max(0, k - n_rise - n_failed - n_top_fall)
+--------------------------------------------------------------------------------
+816 |         if store.n_coins > 0 and store.n_bars >= WINDOW_BARS:
+    -             evaluate_coin_buy(
+    -                 store, snapshot, 0, store.n_bars - 1, use_pruning=True
+    -             )
+817 +             evaluate_coin_buy(store, snapshot, 0, store.n_bars - 1, use_pruning=True)
+818 |         global _FORK_STORE, _FORK_SNAP
+    |
+
+unformatted: File would be reformatted
+  --> backend/library_match/main.py:89:17
+   |
+88 | def _heartbeat_path(cache_dir: Path) -> Path:
+   -     return Path(
+   -         os.getenv("PICKS_HEARTBEAT_FILE", str(cache_dir / "heartbeat.json"))
+   -     )
+89 +     return Path(os.getenv("PICKS_HEARTBEAT_FILE", str(cache_dir / "heartbeat.json")))
+90 |
+   |
+
+unformatted: File would be reformatted
+   --> backend/library_match/refs.py:225:30
+    |
+224 |     if brk is not None:
+    -         return prior_hi, max(
+    -             int(cycle.trigger_at.timestamp()), int(brk.timestamp())
+    -         )
+225 +         return prior_hi, max(int(cycle.trigger_at.timestamp()), int(brk.timestamp()))
+226 |
+    |
+
+unformatted: File would be reformatted
+    --> backend/library_match/service.py:1033:34
+     |
+1032 |             for pid, px, _ in exit_fills:
+     -                 await db.execute(
+     -                     UPDATE_PICK_EXIT_FILL_SQL, pid, bar_dt, px, decided_at
+     -                 )
+1033 +                 await db.execute(UPDATE_PICK_EXIT_FILL_SQL, pid, bar_dt, px, decided_at)
+1034 |             for hc in hold_checks:
+     |
+
+unformatted: File would be reformatted
+   --> backend/library_match/store.py:470:52
+    |
+469 |             if upd is not None and (
+    -                 result.max_updated_at_epoch is None
+    -                 or upd > result.max_updated_at_epoch
+470 +                 result.max_updated_at_epoch is None or upd > result.max_updated_at_epoch
+471 |             ):
+    |
+
+7 files would be reformatted, 370 files already formatted

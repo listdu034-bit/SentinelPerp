@@ -1,0 +1,396 @@
+2027-01-01T15:21:59Z START start
+2027-01-01T15:22:22Z END start exit=0 elapsed_ms=23185
+2027-01-01T15:22:22Z START initialize
+2027-01-01T15:22:30Z END initialize exit=0 elapsed_ms=8022
+2027-01-01T15:22:30Z START roundtrip
+2027-01-01T15:22:34Z START roundtrip-account_balance_snapshots-migrate
+2027-01-01T15:22:34Z END roundtrip-account_balance_snapshots-migrate exit=0 elapsed_ms=45
+2027-01-01T15:22:34Z START roundtrip-account_balance_snapshots-rollback
+2027-01-01T15:22:34Z END roundtrip-account_balance_snapshots-rollback exit=0 elapsed_ms=45
+2027-01-01T15:22:34Z START roundtrip-account_balance_snapshots-remigrate
+2027-01-01T15:22:34Z END roundtrip-account_balance_snapshots-remigrate exit=0 elapsed_ms=47
+2027-01-01T15:22:37Z START roundtrip-bn_book-migrate
+2027-01-01T15:22:37Z END roundtrip-bn_book-migrate exit=0 elapsed_ms=46
+2027-01-01T15:22:37Z START roundtrip-bn_book-rollback
+2027-01-01T15:22:37Z END roundtrip-bn_book-rollback exit=0 elapsed_ms=48
+2027-01-01T15:22:37Z START roundtrip-bn_book-remigrate
+2027-01-01T15:22:37Z END roundtrip-bn_book-remigrate exit=0 elapsed_ms=51
+2027-01-01T15:22:41Z START roundtrip-bn_features-migrate
+2027-01-01T15:22:41Z END roundtrip-bn_features-migrate exit=0 elapsed_ms=53
+2027-01-01T15:22:41Z START roundtrip-bn_features-rollback
+2027-01-01T15:22:41Z END roundtrip-bn_features-rollback exit=0 elapsed_ms=50
+2027-01-01T15:22:41Z START roundtrip-bn_features-remigrate
+2027-01-01T15:22:41Z END roundtrip-bn_features-remigrate exit=0 elapsed_ms=53
+2027-01-01T15:22:45Z START roundtrip-bn_features_5m-migrate
+2027-01-01T15:22:45Z END roundtrip-bn_features_5m-migrate exit=0 elapsed_ms=53
+2027-01-01T15:22:45Z START roundtrip-bn_features_5m-rollback
+2027-01-01T15:22:45Z END roundtrip-bn_features_5m-rollback exit=0 elapsed_ms=48
+2027-01-01T15:22:45Z START roundtrip-bn_features_5m-remigrate
+2027-01-01T15:22:45Z END roundtrip-bn_features_5m-remigrate exit=0 elapsed_ms=54
+2027-01-01T15:22:49Z START roundtrip-bn_features_5m_v2-migrate
+2027-01-01T15:22:49Z END roundtrip-bn_features_5m_v2-migrate exit=0 elapsed_ms=46
+2027-01-01T15:22:49Z START roundtrip-bn_features_5m_v2-rollback
+2027-01-01T15:22:49Z END roundtrip-bn_features_5m_v2-rollback exit=0 elapsed_ms=48
+2027-01-01T15:22:49Z START roundtrip-bn_features_5m_v2-remigrate
+2027-01-01T15:22:49Z END roundtrip-bn_features_5m_v2-remigrate exit=0 elapsed_ms=46
+2027-01-01T15:22:53Z START roundtrip-bn_funding_interval_changed_at-migrate
+2027-01-01T15:22:53Z END roundtrip-bn_funding_interval_changed_at-migrate exit=0 elapsed_ms=40
+2027-01-01T15:22:53Z START roundtrip-bn_funding_interval_changed_at-rollback
+2027-01-01T15:22:53Z END roundtrip-bn_funding_interval_changed_at-rollback exit=0 elapsed_ms=40
+2027-01-01T15:22:53Z START roundtrip-bn_funding_interval_changed_at-remigrate
+2027-01-01T15:22:53Z END roundtrip-bn_funding_interval_changed_at-remigrate exit=0 elapsed_ms=43
+2027-01-01T15:22:56Z START roundtrip-bn_history-migrate
+2027-01-01T15:22:56Z END roundtrip-bn_history-migrate exit=0 elapsed_ms=45
+2027-01-01T15:22:56Z START roundtrip-bn_history-rollback
+2027-01-01T15:22:56Z END roundtrip-bn_history-rollback exit=0 elapsed_ms=51
+2027-01-01T15:22:56Z START roundtrip-bn_history-remigrate
+2027-01-01T15:22:56Z END roundtrip-bn_history-remigrate exit=0 elapsed_ms=48
+2027-01-01T15:22:59Z START roundtrip-bn_oi_ratios-migrate
+2027-01-01T15:23:00Z END roundtrip-bn_oi_ratios-migrate exit=0 elapsed_ms=48
+2027-01-01T15:23:00Z START roundtrip-bn_oi_ratios-rollback
+2027-01-01T15:23:00Z END roundtrip-bn_oi_ratios-rollback exit=0 elapsed_ms=52
+2027-01-01T15:23:00Z START roundtrip-bn_oi_ratios-remigrate
+2027-01-01T15:23:00Z END roundtrip-bn_oi_ratios-remigrate exit=0 elapsed_ms=57
+2027-01-01T15:23:04Z START roundtrip-bn_spot-migrate
+2027-01-01T15:23:04Z END roundtrip-bn_spot-migrate exit=0 elapsed_ms=52
+2027-01-01T15:23:04Z START roundtrip-bn_spot-rollback
+2027-01-01T15:23:04Z END roundtrip-bn_spot-rollback exit=0 elapsed_ms=48
+2027-01-01T15:23:04Z START roundtrip-bn_spot-remigrate
+2027-01-01T15:23:04Z END roundtrip-bn_spot-remigrate exit=0 elapsed_ms=52
+2027-01-01T15:23:08Z START roundtrip-bn_spot_features-migrate
+2027-01-01T15:23:08Z END roundtrip-bn_spot_features-migrate exit=0 elapsed_ms=49
+2027-01-01T15:23:08Z START roundtrip-bn_spot_features-rollback
+2027-01-01T15:23:08Z END roundtrip-bn_spot_features-rollback exit=0 elapsed_ms=52
+2027-01-01T15:23:08Z START roundtrip-bn_spot_features-remigrate
+2027-01-01T15:23:08Z END roundtrip-bn_spot_features-remigrate exit=0 elapsed_ms=49
+2027-01-01T15:23:11Z START roundtrip-bn_streams-migrate
+2027-01-01T15:23:11Z END roundtrip-bn_streams-migrate exit=0 elapsed_ms=46
+2027-01-01T15:23:11Z START roundtrip-bn_streams-rollback
+2027-01-01T15:23:11Z END roundtrip-bn_streams-rollback exit=0 elapsed_ms=55
+2027-01-01T15:23:11Z START roundtrip-bn_streams-remigrate
+2027-01-01T15:23:11Z END roundtrip-bn_streams-remigrate exit=0 elapsed_ms=62
+2027-01-01T15:23:14Z START roundtrip-bn_switch-migrate
+2027-01-01T15:23:14Z END roundtrip-bn_switch-migrate exit=0 elapsed_ms=158
+2027-01-01T15:23:14Z START roundtrip-bn_switch-rollback
+2027-01-01T15:23:15Z END roundtrip-bn_switch-rollback exit=0 elapsed_ms=111
+2027-01-01T15:23:15Z START roundtrip-bn_switch-remigrate
+2027-01-01T15:23:15Z END roundtrip-bn_switch-remigrate exit=0 elapsed_ms=161
+2027-01-01T15:23:18Z START roundtrip-bn_symbols-migrate
+2027-01-01T15:23:18Z END roundtrip-bn_symbols-migrate exit=0 elapsed_ms=44
+2027-01-01T15:23:18Z START roundtrip-bn_symbols-rollback
+2027-01-01T15:23:18Z END roundtrip-bn_symbols-rollback exit=0 elapsed_ms=48
+2027-01-01T15:23:18Z START roundtrip-bn_symbols-remigrate
+2027-01-01T15:23:18Z END roundtrip-bn_symbols-remigrate exit=0 elapsed_ms=51
+2027-01-01T15:23:21Z START roundtrip-bn_top_account_ratio-migrate
+2027-01-01T15:23:21Z END roundtrip-bn_top_account_ratio-migrate exit=0 elapsed_ms=44
+2027-01-01T15:23:21Z START roundtrip-bn_top_account_ratio-rollback
+2027-01-01T15:23:22Z END roundtrip-bn_top_account_ratio-rollback exit=0 elapsed_ms=43
+2027-01-01T15:23:22Z START roundtrip-bn_top_account_ratio-remigrate
+2027-01-01T15:23:22Z END roundtrip-bn_top_account_ratio-remigrate exit=0 elapsed_ms=44
+2027-01-01T15:23:24Z START roundtrip-candidate_pool-migrate
+2027-01-01T15:23:24Z END roundtrip-candidate_pool-migrate exit=0 elapsed_ms=43
+2027-01-01T15:23:24Z START roundtrip-candidate_pool-rollback
+2027-01-01T15:23:24Z END roundtrip-candidate_pool-rollback exit=0 elapsed_ms=43
+2027-01-01T15:23:24Z START roundtrip-candidate_pool-remigrate
+2027-01-01T15:23:24Z END roundtrip-candidate_pool-remigrate exit=0 elapsed_ms=42
+2027-01-01T15:23:26Z START roundtrip-candles_only_mode-migrate
+2027-01-01T15:23:26Z END roundtrip-candles_only_mode-migrate exit=0 elapsed_ms=45
+2027-01-01T15:23:26Z START roundtrip-candles_only_mode-rollback
+2027-01-01T15:23:26Z END roundtrip-candles_only_mode-rollback exit=0 elapsed_ms=43
+2027-01-01T15:23:26Z START roundtrip-candles_only_mode-remigrate
+2027-01-01T15:23:26Z END roundtrip-candles_only_mode-remigrate exit=0 elapsed_ms=45
+2027-01-01T15:23:28Z START roundtrip-case_analysis-migrate
+2027-01-01T15:23:28Z END roundtrip-case_analysis-migrate exit=0 elapsed_ms=51
+2027-01-01T15:23:28Z START roundtrip-case_analysis-rollback
+2027-01-01T15:23:28Z END roundtrip-case_analysis-rollback exit=0 elapsed_ms=47
+2027-01-01T15:23:28Z START roundtrip-case_analysis-remigrate
+2027-01-01T15:23:28Z END roundtrip-case_analysis-remigrate exit=0 elapsed_ms=51
+2027-01-01T15:23:30Z START roundtrip-case_anchors-migrate
+2027-01-01T15:23:30Z END roundtrip-case_anchors-migrate exit=0 elapsed_ms=43
+2027-01-01T15:23:30Z START roundtrip-case_anchors-rollback
+2027-01-01T15:23:30Z END roundtrip-case_anchors-rollback exit=0 elapsed_ms=47
+2027-01-01T15:23:30Z START roundtrip-case_anchors-remigrate
+2027-01-01T15:23:31Z END roundtrip-case_anchors-remigrate exit=0 elapsed_ms=52
+2027-01-01T15:23:32Z START roundtrip-case_library-migrate
+2027-01-01T15:23:32Z END roundtrip-case_library-migrate exit=0 elapsed_ms=50
+2027-01-01T15:23:32Z START roundtrip-case_library-rollback
+2027-01-01T15:23:32Z END roundtrip-case_library-rollback exit=0 elapsed_ms=47
+2027-01-01T15:23:32Z START roundtrip-case_library-remigrate
+2027-01-01T15:23:32Z END roundtrip-case_library-remigrate exit=0 elapsed_ms=49
+2027-01-01T15:23:34Z START roundtrip-case_minutes_top_position-migrate
+2027-01-01T15:23:34Z END roundtrip-case_minutes_top_position-migrate exit=0 elapsed_ms=40
+2027-01-01T15:23:34Z START roundtrip-case_minutes_top_position-rollback
+2027-01-01T15:23:34Z END roundtrip-case_minutes_top_position-rollback exit=0 elapsed_ms=41
+2027-01-01T15:23:34Z START roundtrip-case_minutes_top_position-remigrate
+2027-01-01T15:23:34Z END roundtrip-case_minutes_top_position-remigrate exit=0 elapsed_ms=40
+2027-01-01T15:23:36Z START roundtrip-collection_modes-migrate
+2027-01-01T15:23:36Z END roundtrip-collection_modes-migrate exit=0 elapsed_ms=85
+2027-01-01T15:23:36Z START roundtrip-collection_modes-rollback
+2027-01-01T15:23:36Z END roundtrip-collection_modes-rollback exit=0 elapsed_ms=50
+2027-01-01T15:23:36Z START roundtrip-collection_modes-remigrate
+2027-01-01T15:23:36Z END roundtrip-collection_modes-remigrate exit=0 elapsed_ms=42
+2027-01-01T15:23:38Z START roundtrip-complete_cycles-migrate
+2027-01-01T15:23:38Z END roundtrip-complete_cycles-migrate exit=0 elapsed_ms=61
+2027-01-01T15:23:38Z START roundtrip-complete_cycles-rollback
+2027-01-01T15:23:38Z END roundtrip-complete_cycles-rollback exit=0 elapsed_ms=49
+2027-01-01T15:23:38Z START roundtrip-complete_cycles-remigrate
+2027-01-01T15:23:38Z END roundtrip-complete_cycles-remigrate exit=0 elapsed_ms=54
+2027-01-01T15:23:42Z START roundtrip-cvd_invalidation-migrate
+2027-01-01T15:23:42Z END roundtrip-cvd_invalidation-migrate exit=0 elapsed_ms=40
+2027-01-01T15:23:42Z START roundtrip-cvd_invalidation-rollback
+2027-01-01T15:23:42Z END roundtrip-cvd_invalidation-rollback exit=0 elapsed_ms=43
+2027-01-01T15:23:42Z START roundtrip-cvd_invalidation-remigrate
+2027-01-01T15:23:42Z END roundtrip-cvd_invalidation-remigrate exit=0 elapsed_ms=43
+2027-01-01T15:23:45Z START roundtrip-cycle_feedback-migrate
+2027-01-01T15:23:45Z END roundtrip-cycle_feedback-migrate exit=0 elapsed_ms=53
+2027-01-01T15:23:45Z START roundtrip-cycle_feedback-rollback
+2027-01-01T15:23:46Z END roundtrip-cycle_feedback-rollback exit=0 elapsed_ms=48
+2027-01-01T15:23:46Z START roundtrip-cycle_feedback-remigrate
+2027-01-01T15:23:46Z END roundtrip-cycle_feedback-remigrate exit=0 elapsed_ms=52
+2027-01-01T15:23:48Z START roundtrip-cycle_library-migrate
+2027-01-01T15:23:48Z END roundtrip-cycle_library-migrate exit=0 elapsed_ms=49
+2027-01-01T15:23:48Z START roundtrip-cycle_library-rollback
+2027-01-01T15:23:48Z END roundtrip-cycle_library-rollback exit=0 elapsed_ms=52
+2027-01-01T15:23:48Z START roundtrip-cycle_library-remigrate
+2027-01-01T15:23:48Z END roundtrip-cycle_library-remigrate exit=0 elapsed_ms=56
+2027-01-01T15:23:50Z START roundtrip-cycle_matches-migrate
+2027-01-01T15:23:50Z END roundtrip-cycle_matches-migrate exit=0 elapsed_ms=45
+2027-01-01T15:23:50Z START roundtrip-cycle_matches-rollback
+2027-01-01T15:23:50Z END roundtrip-cycle_matches-rollback exit=0 elapsed_ms=44
+2027-01-01T15:23:50Z START roundtrip-cycle_matches-remigrate
+2027-01-01T15:23:50Z END roundtrip-cycle_matches-remigrate exit=0 elapsed_ms=45
+2027-01-01T15:23:54Z START roundtrip-cycle_reports-migrate
+2027-01-01T15:23:54Z END roundtrip-cycle_reports-migrate exit=0 elapsed_ms=53
+2027-01-01T15:23:54Z START roundtrip-cycle_reports-rollback
+2027-01-01T15:23:54Z END roundtrip-cycle_reports-rollback exit=0 elapsed_ms=51
+2027-01-01T15:23:54Z START roundtrip-cycle_reports-remigrate
+2027-01-01T15:23:54Z END roundtrip-cycle_reports-remigrate exit=0 elapsed_ms=52
+2027-01-01T15:23:57Z START roundtrip-cycle_review_claims-migrate
+2027-01-01T15:23:57Z END roundtrip-cycle_review_claims-migrate exit=0 elapsed_ms=51
+2027-01-01T15:23:57Z START roundtrip-cycle_review_claims-rollback
+2027-01-01T15:23:57Z END roundtrip-cycle_review_claims-rollback exit=0 elapsed_ms=49
+2027-01-01T15:23:57Z START roundtrip-cycle_review_claims-remigrate
+2027-01-01T15:23:57Z END roundtrip-cycle_review_claims-remigrate exit=0 elapsed_ms=50
+2027-01-01T15:24:01Z START roundtrip-cycle_reviews-migrate
+2027-01-01T15:24:01Z END roundtrip-cycle_reviews-migrate exit=0 elapsed_ms=54
+2027-01-01T15:24:01Z START roundtrip-cycle_reviews-rollback
+2027-01-01T15:24:01Z END roundtrip-cycle_reviews-rollback exit=0 elapsed_ms=51
+2027-01-01T15:24:01Z START roundtrip-cycle_reviews-remigrate
+2027-01-01T15:24:01Z END roundtrip-cycle_reviews-remigrate exit=0 elapsed_ms=53
+2027-01-01T15:24:04Z START roundtrip-cycle_superseded_merge_next-migrate
+2027-01-01T15:24:04Z END roundtrip-cycle_superseded_merge_next-migrate exit=0 elapsed_ms=49
+2027-01-01T15:24:04Z START roundtrip-cycle_superseded_merge_next-rollback
+2027-01-01T15:24:04Z END roundtrip-cycle_superseded_merge_next-rollback exit=0 elapsed_ms=51
+2027-01-01T15:24:04Z START roundtrip-cycle_superseded_merge_next-remigrate
+2027-01-01T15:24:04Z END roundtrip-cycle_superseded_merge_next-remigrate exit=0 elapsed_ms=45
+2027-01-01T15:24:07Z START roundtrip-cycle_type_events-migrate
+2027-01-01T15:24:07Z END roundtrip-cycle_type_events-migrate exit=0 elapsed_ms=43
+2027-01-01T15:24:07Z START roundtrip-cycle_type_events-rollback
+2027-01-01T15:24:07Z END roundtrip-cycle_type_events-rollback exit=0 elapsed_ms=45
+2027-01-01T15:24:07Z START roundtrip-cycle_type_events-remigrate
+2027-01-01T15:24:07Z END roundtrip-cycle_type_events-remigrate exit=0 elapsed_ms=47
+2027-01-01T15:24:09Z START roundtrip-cycle_watch-migrate
+2027-01-01T15:24:09Z END roundtrip-cycle_watch-migrate exit=0 elapsed_ms=44
+2027-01-01T15:24:09Z START roundtrip-cycle_watch-rollback
+2027-01-01T15:24:09Z END roundtrip-cycle_watch-rollback exit=0 elapsed_ms=47
+2027-01-01T15:24:09Z START roundtrip-cycle_watch-remigrate
+2027-01-01T15:24:09Z END roundtrip-cycle_watch-remigrate exit=0 elapsed_ms=52
+2027-01-01T15:24:11Z START roundtrip-cycle_watch_kind-migrate
+2027-01-01T15:24:11Z END roundtrip-cycle_watch_kind-migrate exit=0 elapsed_ms=47
+2027-01-01T15:24:11Z START roundtrip-cycle_watch_kind-rollback
+2027-01-01T15:24:11Z END roundtrip-cycle_watch_kind-rollback exit=0 elapsed_ms=46
+2027-01-01T15:24:12Z START roundtrip-cycle_watch_kind-remigrate
+2027-01-01T15:24:12Z END roundtrip-cycle_watch_kind-remigrate exit=0 elapsed_ms=47
+2027-01-01T15:24:13Z START roundtrip-demo_real_compare-migrate
+2027-01-01T15:24:13Z END roundtrip-demo_real_compare-migrate exit=0 elapsed_ms=41
+2027-01-01T15:24:13Z START roundtrip-demo_real_compare-rollback
+2027-01-01T15:24:13Z END roundtrip-demo_real_compare-rollback exit=0 elapsed_ms=42
+2027-01-01T15:24:13Z START roundtrip-demo_real_compare-remigrate
+2027-01-01T15:24:13Z END roundtrip-demo_real_compare-remigrate exit=0 elapsed_ms=43
+2027-01-01T15:24:15Z START roundtrip-demo_trigger_recheck-migrate
+2027-01-01T15:24:15Z END roundtrip-demo_trigger_recheck-migrate exit=0 elapsed_ms=42
+2027-01-01T15:24:15Z START roundtrip-demo_trigger_recheck-rollback
+2027-01-01T15:24:15Z END roundtrip-demo_trigger_recheck-rollback exit=0 elapsed_ms=37
+2027-01-01T15:24:15Z START roundtrip-demo_trigger_recheck-remigrate
+2027-01-01T15:24:15Z END roundtrip-demo_trigger_recheck-remigrate exit=0 elapsed_ms=41
+2027-01-01T15:24:19Z START roundtrip-drop_feature_aggregates-migrate
+2027-01-01T15:24:19Z END roundtrip-drop_feature_aggregates-migrate exit=0 elapsed_ms=66
+2027-01-01T15:24:19Z START roundtrip-drop_feature_aggregates-rollback
+2027-01-01T15:24:19Z END roundtrip-drop_feature_aggregates-rollback exit=0 elapsed_ms=59
+2027-01-01T15:24:19Z START roundtrip-drop_feature_aggregates-remigrate
+2027-01-01T15:24:20Z END roundtrip-drop_feature_aggregates-remigrate exit=0 elapsed_ms=77
+2027-01-01T15:24:22Z START roundtrip-fall_labels-migrate
+2027-01-01T15:24:22Z END roundtrip-fall_labels-migrate exit=0 elapsed_ms=44
+2027-01-01T15:24:22Z START roundtrip-fall_labels-rollback
+2027-01-01T15:24:22Z END roundtrip-fall_labels-rollback exit=0 elapsed_ms=45
+2027-01-01T15:24:22Z START roundtrip-fall_labels-remigrate
+2027-01-01T15:24:22Z END roundtrip-fall_labels-remigrate exit=0 elapsed_ms=46
+2027-01-01T15:24:24Z START roundtrip-feature_hourly-migrate
+2027-01-01T15:24:24Z END roundtrip-feature_hourly-migrate exit=0 elapsed_ms=41
+2027-01-01T15:24:24Z START roundtrip-feature_hourly-rollback
+2027-01-01T15:24:24Z END roundtrip-feature_hourly-rollback exit=0 elapsed_ms=42
+2027-01-01T15:24:24Z START roundtrip-feature_hourly-remigrate
+2027-01-01T15:24:24Z END roundtrip-feature_hourly-remigrate exit=0 elapsed_ms=44
+2027-01-01T15:24:28Z START roundtrip-feature_invalidation_recent-migrate
+2027-01-01T15:24:28Z END roundtrip-feature_invalidation_recent-migrate exit=0 elapsed_ms=39
+2027-01-01T15:24:28Z START roundtrip-feature_invalidation_recent-rollback
+2027-01-01T15:24:28Z END roundtrip-feature_invalidation_recent-rollback exit=0 elapsed_ms=44
+2027-01-01T15:24:28Z START roundtrip-feature_invalidation_recent-remigrate
+2027-01-01T15:24:28Z END roundtrip-feature_invalidation_recent-remigrate exit=0 elapsed_ms=43
+2027-01-01T15:24:32Z START roundtrip-feature_retention_180d-migrate
+2027-01-01T15:24:32Z END roundtrip-feature_retention_180d-migrate exit=0 elapsed_ms=42
+2027-01-01T15:24:32Z START roundtrip-feature_retention_180d-rollback
+2027-01-01T15:24:32Z END roundtrip-feature_retention_180d-rollback exit=0 elapsed_ms=41
+2027-01-01T15:24:32Z START roundtrip-feature_retention_180d-remigrate
+2027-01-01T15:24:32Z END roundtrip-feature_retention_180d-remigrate exit=0 elapsed_ms=42
+2027-01-01T15:24:36Z START roundtrip-feature_status_1h-migrate
+2027-01-01T15:24:36Z END roundtrip-feature_status_1h-migrate exit=0 elapsed_ms=48
+2027-01-01T15:24:36Z START roundtrip-feature_status_1h-backfill
+2027-01-01T15:24:36Z END roundtrip-feature_status_1h-backfill exit=0 elapsed_ms=42
+2027-01-01T15:24:36Z START roundtrip-feature_status_1h-rollback
+2027-01-01T15:24:36Z END roundtrip-feature_status_1h-rollback exit=0 elapsed_ms=47
+2027-01-01T15:24:36Z START roundtrip-feature_status_1h-remigrate
+2027-01-01T15:24:36Z END roundtrip-feature_status_1h-remigrate exit=0 elapsed_ms=47
+2027-01-01T15:24:38Z START roundtrip-feed_episodes-migrate
+2027-01-01T15:24:38Z END roundtrip-feed_episodes-migrate exit=0 elapsed_ms=43
+2027-01-01T15:24:38Z START roundtrip-feed_episodes-rollback
+2027-01-01T15:24:38Z END roundtrip-feed_episodes-rollback exit=0 elapsed_ms=44
+2027-01-01T15:24:38Z START roundtrip-feed_episodes-remigrate
+2027-01-01T15:24:38Z END roundtrip-feed_episodes-remigrate exit=0 elapsed_ms=46
+2027-01-01T15:24:40Z START roundtrip-jev_v3-migrate
+2027-01-01T15:24:40Z END roundtrip-jev_v3-migrate exit=0 elapsed_ms=46
+2027-01-01T15:24:40Z START roundtrip-jev_v3-rollback
+2027-01-01T15:24:40Z END roundtrip-jev_v3-rollback exit=0 elapsed_ms=46
+2027-01-01T15:24:40Z START roundtrip-jev_v3-remigrate
+2027-01-01T15:24:40Z END roundtrip-jev_v3-remigrate exit=0 elapsed_ms=45
+2027-01-01T15:24:44Z START roundtrip-library_cycle_reports_v4_archive-migrate
+2027-01-01T15:24:45Z END roundtrip-library_cycle_reports_v4_archive-migrate exit=0 elapsed_ms=52
+2027-01-01T15:24:45Z START roundtrip-library_cycle_reports_v4_archive-rollback
+2027-01-01T15:24:45Z END roundtrip-library_cycle_reports_v4_archive-rollback exit=0 elapsed_ms=50
+2027-01-01T15:24:45Z START roundtrip-library_cycle_reports_v4_archive-remigrate
+2027-01-01T15:24:45Z END roundtrip-library_cycle_reports_v4_archive-remigrate exit=0 elapsed_ms=50
+2027-01-01T15:24:46Z START roundtrip-liquidation_row_queue-migrate
+2027-01-01T15:24:46Z END roundtrip-liquidation_row_queue-migrate exit=0 elapsed_ms=40
+2027-01-01T15:24:46Z START roundtrip-liquidation_row_queue-rollback
+2027-01-01T15:24:46Z END roundtrip-liquidation_row_queue-rollback exit=0 elapsed_ms=43
+2027-01-01T15:24:46Z START roundtrip-liquidation_row_queue-remigrate
+2027-01-01T15:24:46Z END roundtrip-liquidation_row_queue-remigrate exit=0 elapsed_ms=44
+2027-01-01T15:24:49Z START roundtrip-live_auto-migrate
+2027-01-01T15:24:49Z END roundtrip-live_auto-migrate exit=0 elapsed_ms=45
+2027-01-01T15:24:49Z START roundtrip-live_auto-rollback
+2027-01-01T15:24:49Z END roundtrip-live_auto-rollback exit=0 elapsed_ms=45
+2027-01-01T15:24:49Z START roundtrip-live_auto-remigrate
+2027-01-01T15:24:49Z END roundtrip-live_auto-remigrate exit=0 elapsed_ms=50
+2027-01-01T15:24:52Z START roundtrip-live_auto_20x-migrate
+2027-01-01T15:24:52Z END roundtrip-live_auto_20x-migrate exit=0 elapsed_ms=46
+2027-01-01T15:24:52Z START roundtrip-live_auto_20x-rollback
+2027-01-01T15:24:52Z END roundtrip-live_auto_20x-rollback exit=0 elapsed_ms=46
+2027-01-01T15:24:52Z START roundtrip-live_auto_20x-remigrate
+2027-01-01T15:24:52Z END roundtrip-live_auto_20x-remigrate exit=0 elapsed_ms=45
+2027-01-01T15:24:55Z START roundtrip-live_auto_leverage-migrate
+2027-01-01T15:24:55Z END roundtrip-live_auto_leverage-migrate exit=0 elapsed_ms=42
+2027-01-01T15:24:55Z START roundtrip-live_auto_leverage-rollback
+2027-01-01T15:24:55Z END roundtrip-live_auto_leverage-rollback exit=0 elapsed_ms=43
+2027-01-01T15:24:55Z START roundtrip-live_auto_leverage-remigrate
+2027-01-01T15:24:55Z END roundtrip-live_auto_leverage-remigrate exit=0 elapsed_ms=42
+2027-01-01T15:24:58Z START roundtrip-live_book_gate-migrate
+2027-01-01T15:24:58Z END roundtrip-live_book_gate-migrate exit=0 elapsed_ms=42
+2027-01-01T15:24:58Z START roundtrip-live_book_gate-rollback
+2027-01-01T15:24:58Z END roundtrip-live_book_gate-rollback exit=0 elapsed_ms=41
+2027-01-01T15:24:58Z START roundtrip-live_book_gate-remigrate
+2027-01-01T15:24:58Z END roundtrip-live_book_gate-remigrate exit=0 elapsed_ms=41
+2027-01-01T15:25:02Z START roundtrip-live_picks-migrate
+2027-01-01T15:25:02Z END roundtrip-live_picks-migrate exit=0 elapsed_ms=42
+2027-01-01T15:25:02Z START roundtrip-live_picks-rollback
+2027-01-01T15:25:02Z END roundtrip-live_picks-rollback exit=0 elapsed_ms=50
+2027-01-01T15:25:02Z START roundtrip-live_picks-remigrate
+2027-01-01T15:25:02Z END roundtrip-live_picks-remigrate exit=0 elapsed_ms=54
+2027-01-01T15:25:04Z START roundtrip-live_risk_settings-migrate
+2027-01-01T15:25:05Z END roundtrip-live_risk_settings-migrate exit=0 elapsed_ms=46
+2027-01-01T15:25:05Z START roundtrip-live_risk_settings-rollback
+2027-01-01T15:25:05Z END roundtrip-live_risk_settings-rollback exit=0 elapsed_ms=44
+2027-01-01T15:25:05Z START roundtrip-live_risk_settings-remigrate
+2027-01-01T15:25:05Z END roundtrip-live_risk_settings-remigrate exit=0 elapsed_ms=46
+2027-01-01T15:25:06Z START roundtrip-manual_trade-migrate
+2027-01-01T15:25:07Z END roundtrip-manual_trade-migrate exit=0 elapsed_ms=42
+2027-01-01T15:25:07Z START roundtrip-manual_trade-rollback
+2027-01-01T15:25:07Z END roundtrip-manual_trade-rollback exit=0 elapsed_ms=46
+2027-01-01T15:25:07Z START roundtrip-manual_trade-remigrate
+2027-01-01T15:25:07Z END roundtrip-manual_trade-remigrate exit=0 elapsed_ms=49
+2027-01-01T15:25:09Z START roundtrip-no_daily-migrate
+2027-01-01T15:25:09Z END roundtrip-no_daily-migrate exit=0 elapsed_ms=43
+2027-01-01T15:25:09Z START roundtrip-no_daily-rollback
+2027-01-01T15:25:09Z END roundtrip-no_daily-rollback exit=0 elapsed_ms=43
+2027-01-01T15:25:09Z START roundtrip-no_daily-remigrate
+2027-01-01T15:25:09Z END roundtrip-no_daily-remigrate exit=0 elapsed_ms=42
+2027-01-01T15:25:12Z START roundtrip-open_rebound_gate-migrate
+2027-01-01T15:25:12Z END roundtrip-open_rebound_gate-migrate exit=0 elapsed_ms=42
+2027-01-01T15:25:12Z START roundtrip-open_rebound_gate-rollback
+2027-01-01T15:25:12Z END roundtrip-open_rebound_gate-rollback exit=0 elapsed_ms=42
+2027-01-01T15:25:12Z START roundtrip-open_rebound_gate-remigrate
+2027-01-01T15:25:12Z END roundtrip-open_rebound_gate-remigrate exit=0 elapsed_ms=43
+2027-01-01T15:25:14Z START roundtrip-paper_short-migrate
+2027-01-01T15:25:14Z END roundtrip-paper_short-migrate exit=0 elapsed_ms=44
+2027-01-01T15:25:14Z START roundtrip-paper_short-rollback
+2027-01-01T15:25:15Z END roundtrip-paper_short-rollback exit=0 elapsed_ms=44
+2027-01-01T15:25:15Z START roundtrip-paper_short-remigrate
+2027-01-01T15:25:15Z END roundtrip-paper_short-remigrate exit=0 elapsed_ms=45
+2027-01-01T15:25:17Z START roundtrip-pick_slots-migrate
+2027-01-01T15:25:17Z END roundtrip-pick_slots-migrate exit=0 elapsed_ms=45
+2027-01-01T15:25:17Z START roundtrip-pick_slots-rollback
+2027-01-01T15:25:17Z END roundtrip-pick_slots-rollback exit=0 elapsed_ms=48
+2027-01-01T15:25:17Z START roundtrip-pick_slots-remigrate
+2027-01-01T15:25:17Z END roundtrip-pick_slots-remigrate exit=0 elapsed_ms=49
+2027-01-01T15:25:20Z START roundtrip-review_lessons-migrate
+2027-01-01T15:25:21Z END roundtrip-review_lessons-migrate exit=0 elapsed_ms=49
+2027-01-01T15:25:21Z START roundtrip-review_lessons-rollback
+2027-01-01T15:25:21Z END roundtrip-review_lessons-rollback exit=0 elapsed_ms=46
+2027-01-01T15:25:21Z START roundtrip-review_lessons-remigrate
+2027-01-01T15:25:21Z END roundtrip-review_lessons-remigrate exit=0 elapsed_ms=49
+2027-01-01T15:25:24Z START roundtrip-shadow_r1_paper_stop-migrate
+2027-01-01T15:25:24Z END roundtrip-shadow_r1_paper_stop-migrate exit=0 elapsed_ms=42
+2027-01-01T15:25:24Z START roundtrip-shadow_r1_paper_stop-rollback
+2027-01-01T15:25:24Z END roundtrip-shadow_r1_paper_stop-rollback exit=0 elapsed_ms=43
+2027-01-01T15:25:24Z START roundtrip-shadow_r1_paper_stop-remigrate
+2027-01-01T15:25:24Z END roundtrip-shadow_r1_paper_stop-remigrate exit=0 elapsed_ms=42
+2027-01-01T15:25:28Z START roundtrip-shadow_r3_premium_flip-migrate
+2027-01-01T15:25:28Z END roundtrip-shadow_r3_premium_flip-migrate exit=0 elapsed_ms=47
+2027-01-01T15:25:28Z START roundtrip-shadow_r3_premium_flip-rollback
+2027-01-01T15:25:28Z END roundtrip-shadow_r3_premium_flip-rollback exit=0 elapsed_ms=47
+2027-01-01T15:25:28Z START roundtrip-shadow_r3_premium_flip-remigrate
+2027-01-01T15:25:28Z END roundtrip-shadow_r3_premium_flip-remigrate exit=0 elapsed_ms=46
+2027-01-01T15:25:31Z START roundtrip-shadow_signals-migrate
+2027-01-01T15:25:31Z END roundtrip-shadow_signals-migrate exit=0 elapsed_ms=53
+2027-01-01T15:25:31Z START roundtrip-shadow_signals-rollback
+2027-01-01T15:25:31Z END roundtrip-shadow_signals-rollback exit=0 elapsed_ms=50
+2027-01-01T15:25:31Z START roundtrip-shadow_signals-remigrate
+2027-01-01T15:25:31Z END roundtrip-shadow_signals-remigrate exit=0 elapsed_ms=53
+2027-01-01T15:25:34Z START roundtrip-squeeze_types-migrate
+2027-01-01T15:25:34Z END roundtrip-squeeze_types-migrate exit=0 elapsed_ms=42
+2027-01-01T15:25:34Z START roundtrip-squeeze_types-rollback
+2027-01-01T15:25:34Z END roundtrip-squeeze_types-rollback exit=0 elapsed_ms=41
+2027-01-01T15:25:34Z START roundtrip-squeeze_types-remigrate
+2027-01-01T15:25:34Z END roundtrip-squeeze_types-remigrate exit=0 elapsed_ms=41
+2027-01-01T15:25:36Z START roundtrip-st_labels-migrate
+2027-01-01T15:25:36Z END roundtrip-st_labels-migrate exit=0 elapsed_ms=44
+2027-01-01T15:25:36Z START roundtrip-st_labels-rollback
+2027-01-01T15:25:36Z END roundtrip-st_labels-rollback exit=0 elapsed_ms=43
+2027-01-01T15:25:36Z START roundtrip-st_labels-remigrate
+2027-01-01T15:25:36Z END roundtrip-st_labels-remigrate exit=0 elapsed_ms=45
+2027-01-01T15:25:38Z START roundtrip-top_position_ratio-migrate
+2027-01-01T15:25:38Z END roundtrip-top_position_ratio-migrate exit=0 elapsed_ms=42
+2027-01-01T15:25:38Z START roundtrip-top_position_ratio-rollback
+2027-01-01T15:25:38Z END roundtrip-top_position_ratio-rollback exit=0 elapsed_ms=43
+2027-01-01T15:25:38Z START roundtrip-top_position_ratio-remigrate
+2027-01-01T15:25:38Z END roundtrip-top_position_ratio-remigrate exit=0 elapsed_ms=41
+2027-01-01T15:25:40Z START roundtrip-trade_bot-migrate
+2027-01-01T15:25:40Z END roundtrip-trade_bot-migrate exit=0 elapsed_ms=41
+2027-01-01T15:25:40Z START roundtrip-trade_bot-rollback
+2027-01-01T15:25:40Z END roundtrip-trade_bot-rollback exit=0 elapsed_ms=48
+2027-01-01T15:25:40Z START roundtrip-trade_bot-remigrate
+2027-01-01T15:25:40Z END roundtrip-trade_bot-remigrate exit=0 elapsed_ms=49
+2027-01-01T15:25:40Z END roundtrip exit=0 elapsed_ms=190078
+2027-01-01T15:25:40Z START diff
+2027-01-01T15:25:41Z END diff exit=0 elapsed_ms=91
+2027-01-01T15:25:41Z START cleanup
+2027-01-01T15:25:41Z END cleanup exit=0 elapsed_ms=323
