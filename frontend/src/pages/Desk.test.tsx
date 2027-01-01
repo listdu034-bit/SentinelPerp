@@ -264,6 +264,7 @@ const makeDeskPicksFixture = (
     decided_at: '2026-12-15T11:24:55Z',
     entry_bar: '2026-12-15T11:25:00Z',
     entry_price: 0.00035,
+    missing: ['spot', 'account_ls:1bars', 'top_account_ls:1bars', 'top_position_ls:1bars', 'basis', 'raw_extra'],
     state: 'holding',
     change_pct: 6.4,
     pips: ['rise', 'rise', 'rise', 'rise', 'rise', 'rise', 'failed', 'top', 'fall'],
@@ -613,6 +614,17 @@ it('renders 实时选币 panel with state words, accessible 9 pips, coin search,
     fireEvent.click(within(detail).getByRole('button', { name: '关闭选币详情' }));
     await waitFor(() => expect(screen.queryByRole('region', { name: '选币详情' })).toBeNull());
     expect(view.container.querySelector('.dn-grid')?.className).not.toContain('has-pick-detail');
+
+    // Detail translates pick.missing codes to plain Chinese (never raw codes)
+    const memePickBtn = picks.querySelector('[data-pick-id="102"]') as HTMLButtonElement;
+    fireEvent.click(memePickBtn);
+    const detailMissing = await screen.findByRole('region', { name: '选币详情' });
+    await within(detailMissing).findByText(
+      '缺数据：没有现货、三种多空比最近 1 根还没公布、最新一根没有基差、raw_extra',
+    );
+    expect(within(detailMissing).queryByText(/account_ls:1bars/)).toBeNull();
+    fireEvent.click(within(detailMissing).getByRole('button', { name: '关闭选币详情' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: '选币详情' })).toBeNull());
 
     // Search box finds ANY coin from data.stars with price, 24h change, and 详情 link
     const searchInput = within(picks).getByRole('searchbox', { name: '搜币' });

@@ -5,6 +5,7 @@ import {
   beijing,
   coin,
   formatMonthDay,
+  formatPickMissing,
   formatPickPct,
   neighbourClassDisplay,
   pickStateDisplay,
@@ -148,6 +149,7 @@ export default function DeskPickDetail({
   const summary = detail?.pick ?? fallbackPick;
   const badge = summary ? pickStateDisplay(summary) : null;
   const symName = summary ? coin(summary.symbol) : `#${pickId}`;
+  const missingLabels = detail ? formatPickMissing(detail.pick.missing) : [];
 
   return (
     <section className="dn-panel dn-pick-detail" aria-label="选币详情">
@@ -200,8 +202,8 @@ export default function DeskPickDetail({
                   {detail.pick.library_version && (
                     <span>库版本 {detail.pick.library_version}</span>
                   )}
-                  {detail.pick.missing.length > 0 && (
-                    <span className="dn-amber">缺数据：{detail.pick.missing.join('、')}</span>
+                  {missingLabels.length > 0 && (
+                    <span className="dn-amber">缺数据：{missingLabels.join('、')}</span>
                   )}
                 </div>
               </div>
