@@ -6,12 +6,11 @@ import {
   formatAge, formatFreshStartNotice,
   FRESH_START_FULL_HOURS,
   fundingPercent, heatCellColor, isFreshStartAccumulating,
-  lagClock, lagSource, lagTone, mergeLiveCoin, parseCoinTag, parseCoinTags,
+  lagClock, lagSource, lagTone, linePath, mergeLiveCoin, parseCoinTag, parseCoinTags,
   price, resolveCoin, retTone,
   signedPercent, sortMarketStars,
   type DeskData, type LiveCoinData, type StarCoin,
 } from './deskData';
-import { linePath } from './DeskChart';
 import { elapsedMinutesSince, formatHeldMinutes, formatUsdtSigned } from './orderProgress';
 import type { LiveAutoStatusResponse } from '../types';
 

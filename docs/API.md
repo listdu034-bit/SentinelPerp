@@ -276,9 +276,8 @@ Authenticated `GET /api/v1/mark-index/{symbol}` uses the history pagination and 
 | 全市场星图、持仓量（币）、爆仓热力、别碰 | `market_features_1m`（含 provisional）、`top_warning_live` | 10 s | 15 s | 1–2 分钟 |
 | 逼空中 / 空头拥挤状态 | `feature_hourly`（≤ 已发布小时）+ `market_features_1m` 部分小时叠加 | 10 s（每分钟更新） | 15 s | 1–2 分钟 |
 | 24h 涨幅基线、7 天量比、开放周期、纸面统计 | `feature_hourly`、`library_cycles`、`top_watch`/`rocket` | 60 s | 15 s | 小时 / 1 分钟级 |
-| 选中币 K 线与周期相位图 | `market_features_1m`（final）、`feature_hourly` | 60 s | 60 s | 6–8 分钟 / 小时 |
 
-The chart accepts `1H`, `4H`, and `1D`. Invalid intervals or symbol formats return 422. A valid symbol without data returns empty buckets and a null phase portrait.
+`GET /api/desk/chart/{symbol}` remains available as a backend endpoint (`1H`, `4H`, `1D`; invalid intervals or symbol formats return 422), though `/desk` no longer renders or polls the candle chart panel (per-contract charts live on `/markets/:symbol`).
 
 Hosted CI records fixture payload sizes and TimescaleDB query plans in `backend/desk-query-plans.json` on the `ci-results` branch.
 
