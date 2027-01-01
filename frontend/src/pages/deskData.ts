@@ -366,6 +366,65 @@ export function pickExitReasonLabel(reason: ExitReason | null | undefined): stri
   return '';
 }
 
+const PICK_RATIO_LABELS: Record<string, string> = {
+  account_ls: '账户多空比',
+  top_account_ls: '大户账户多空比',
+  top_position_ls: '大户持仓多空比',
+};
+
+const PICK_RATIO_RE = /^(account_ls|top_account_ls|top_position_ls):(\d+)bars$/;
+
+export function formatPickMissing(missing: readonly string[] | null | undefined): string[] {
+  if (!missing?.length) return [];
+  const codes = missing.map(raw => String(raw).trim()).filter(Boolean);
+  if (!codes.length) return [];
+
+  const ratioMatches = new Map<string, string>();
+  let ratioCount = 0;
+  for (const code of codes) {
+    const match = PICK_RATIO_RE.exec(code);
+    if (match) {
+      ratioCount += 1;
+      ratioMatches.set(match[1], match[2]);
+    }
+  }
+
+  const allThreeSameN =
+    ratioCount === 3 &&
+    ratioMatches.size === 3 &&
+    ratioMatches.get('account_ls') === ratioMatches.get('top_account_ls') &&
+    ratioMatches.get('account_ls') === ratioMatches.get('top_position_ls')
+      ? ratioMatches.get('account_ls')!
+      : null;
+
+  const out: string[] = [];
+  let emittedCombined = false;
+  for (const code of codes) {
+    if (code === 'spot') {
+      out.push('没有现货');
+      continue;
+    }
+    if (code === 'basis') {
+      out.push('最新一根没有基差');
+      continue;
+    }
+    const match = PICK_RATIO_RE.exec(code);
+    if (match) {
+      if (allThreeSameN != null) {
+        if (!emittedCombined) {
+          out.push(`三种多空比最近 ${allThreeSameN} 根还没公布`);
+          emittedCombined = true;
+        }
+      } else {
+        out.push(`${PICK_RATIO_LABELS[match[1]]}最近 ${match[2]} 根还没公布`);
+      }
+      continue;
+    }
+    out.push(code);
+  }
+  return out;
+}
+
 export function formatPickPct(value: number | null | undefined, digits = 1): string {
   if (value == null || !Number.isFinite(value)) return '—';
   const sign = value < 0 ? '−' : value > 0 ? '+' : '';

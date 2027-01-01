@@ -4,7 +4,7 @@ import {
   botChipState, bpsPercent, compactCoins,
   deskLivePositions, deskLiveState,
   formatAge, formatFreshStartNotice, formatMonthDay,
-  formatPickDuration, formatPickPct,
+  formatPickDuration, formatPickMissing, formatPickPct,
   FRESH_START_FULL_HOURS,
   fundingPercent, heatCellColor, isFreshStartAccumulating,
   lagClock, lagSource, lagTone, linePath, mergeLiveCoin,
@@ -335,5 +335,43 @@ describe('desk neon data helpers', () => {
     expect(neighbourClassDisplay('fall')).toEqual({ label: '已在跌', tone: 'down' });
     expect(neighbourClassDisplay('failed')).toEqual({ label: '没成', tone: 'muted' });
     expect(neighbourClassDisplay('normal')).toEqual({ label: '平常', tone: 'muted' });
+  });
+
+  it('translates live pick missing codes into plain Chinese and collapses matching ratios', () => {
+    expect(formatPickMissing([])).toEqual([]);
+    expect(formatPickMissing(null)).toEqual([]);
+    expect(formatPickMissing(['spot'])).toEqual(['没有现货']);
+    expect(formatPickMissing(['basis'])).toEqual(['最新一根没有基差']);
+    expect(formatPickMissing(['account_ls:1bars'])).toEqual(['账户多空比最近 1 根还没公布']);
+    expect(formatPickMissing(['top_account_ls:2bars'])).toEqual(['大户账户多空比最近 2 根还没公布']);
+    expect(formatPickMissing(['top_position_ls:3bars'])).toEqual(['大户持仓多空比最近 3 根还没公布']);
+    expect(
+      formatPickMissing(['account_ls:1bars', 'top_account_ls:1bars', 'top_position_ls:1bars']),
+    ).toEqual(['三种多空比最近 1 根还没公布']);
+    expect(
+      formatPickMissing([
+        'spot',
+        'account_ls:2bars',
+        'top_account_ls:2bars',
+        'top_position_ls:2bars',
+        'basis',
+      ]),
+    ).toEqual(['没有现货', '三种多空比最近 2 根还没公布', '最新一根没有基差']);
+    expect(
+      formatPickMissing(['account_ls:1bars', 'top_account_ls:2bars', 'top_position_ls:1bars']),
+    ).toEqual([
+      '账户多空比最近 1 根还没公布',
+      '大户账户多空比最近 2 根还没公布',
+      '大户持仓多空比最近 1 根还没公布',
+    ]);
+    expect(formatPickMissing(['account_ls:1bars', 'top_account_ls:1bars'])).toEqual([
+      '账户多空比最近 1 根还没公布',
+      '大户账户多空比最近 1 根还没公布',
+    ]);
+    expect(formatPickMissing(['spot', 'unknown_field:x', 'account_ls:bad'])).toEqual([
+      '没有现货',
+      'unknown_field:x',
+      'account_ls:bad',
+    ]);
   });
 });
