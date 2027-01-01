@@ -86,9 +86,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def _heartbeat_path(cache_dir: Path) -> Path:
-    return Path(
-        os.getenv("PICKS_HEARTBEAT_FILE", str(cache_dir / "heartbeat.json"))
-    )
+    return Path(os.getenv("PICKS_HEARTBEAT_FILE", str(cache_dir / "heartbeat.json")))
 
 
 def _load_or_create_store(store_dir: Path) -> MarketStore:

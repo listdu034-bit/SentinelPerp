@@ -227,9 +227,7 @@ def dtw_masked_numba(
                     min_row = val
 
         if has_cap:
-            rem = (
-                suffix_lb_sq[j + 1] if (has_lb and j + 1 < len2) else np.float32(0.0)
-            )
+            rem = suffix_lb_sq[j + 1] if (has_lb and j + 1 < len2) else np.float32(0.0)
             if min_row + rem > cap_sq:
                 return np.float32(np.inf)
 

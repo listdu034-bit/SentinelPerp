@@ -148,9 +148,7 @@ def build_counts_payload(matches: Sequence[MatchRecord]) -> dict[str, int]:
     if any(m.post_label is not None for m in matches):
         n_rise = sum(1 for m in matches if m.post_label == "still_rising")
         n_failed = sum(1 for m in matches if m.post_label == "failed_pump")
-        n_top_fall = sum(
-            1 for m in matches if m.post_label in ("at_top", "falling")
-        )
+        n_top_fall = sum(1 for m in matches if m.post_label in ("at_top", "falling"))
         n_normal = max(0, k - n_rise - n_failed - n_top_fall)
     else:
         n_rise = sum(1 for m in matches if m.cls == CLS_CONTINUE_RISE)
@@ -816,9 +814,7 @@ class ForkedScanPool:
         gc.collect()
         # Warm up readonly-mmap Numba dispatch once in parent before fork
         if store.n_coins > 0 and store.n_bars >= WINDOW_BARS:
-            evaluate_coin_buy(
-                store, snapshot, 0, store.n_bars - 1, use_pruning=True
-            )
+            evaluate_coin_buy(store, snapshot, 0, store.n_bars - 1, use_pruning=True)
         global _FORK_STORE, _FORK_SNAP
         _FORK_STORE = store
         _FORK_SNAP = snapshot

@@ -222,9 +222,7 @@ def _trace_causal_breakout(
         recompute_prior=False,
     )
     if brk is not None:
-        return prior_hi, max(
-            int(cycle.trigger_at.timestamp()), int(brk.timestamp())
-        )
+        return prior_hi, max(int(cycle.trigger_at.timestamp()), int(brk.timestamp()))
 
     for r in bars_in_span:
         h = r["hour"]

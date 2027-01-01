@@ -105,9 +105,7 @@ ORDER BY symbol, time DESC
 
 PipClass = Literal["rise", "failed", "top", "fall", "normal"]
 PickState = Literal["pending", "holding", "left"]
-ExitReason = Literal[
-    "wrong_buy", "sell_top_fall", "split", "extended", "entry_missing"
-]
+ExitReason = Literal["wrong_buy", "sell_top_fall", "split", "extended", "entry_missing"]
 ScanStatus = Literal["ok", "late", "failed", "not_scanned"]
 DeskPicksStatus = Literal["ok", "empty", "late", "failed", "stale", "never_ran"]
 

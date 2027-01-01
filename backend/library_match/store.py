@@ -467,8 +467,7 @@ class MarketStore:
                 max_bar_idx = bidx
             upd = _to_epoch(row.get("updated_at")) if hasattr(row, "get") else None
             if upd is not None and (
-                result.max_updated_at_epoch is None
-                or upd > result.max_updated_at_epoch
+                result.max_updated_at_epoch is None or upd > result.max_updated_at_epoch
             ):
                 result.max_updated_at_epoch = upd
             parsed.append((sym, bidx, row, upd))

@@ -1030,9 +1030,7 @@ class LivePicksService:
                     UPDATE_PICK_DROPPED_ENTRY_SQL, pid, missed_n, bar_dt, decided_at
                 )
             for pid, px, _ in exit_fills:
-                await db.execute(
-                    UPDATE_PICK_EXIT_FILL_SQL, pid, bar_dt, px, decided_at
-                )
+                await db.execute(UPDATE_PICK_EXIT_FILL_SQL, pid, bar_dt, px, decided_at)
             for hc in hold_checks:
                 await db.execute(
                     UPDATE_PICK_HOLD_CHECK_SQL,
