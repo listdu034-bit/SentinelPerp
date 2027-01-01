@@ -138,17 +138,120 @@ def _client(
     return adapter.factory(request.app.state.settings, keys, env)
 
 
+ORDER_MAX_ORDERS_MIN = 1
+ORDER_MAX_ORDERS_MAX = 100
+ORDER_USDT_MAX = Decimal("1000000")
+ORDER_LEVERAGE_MIN = 1
+ORDER_LEVERAGE_MAX = 125
+
+_SELECT_ORDER_SETTINGS_SQL = """
+SELECT exchange, env, max_orders, order_usdt, leverage, updated_at
+FROM exchange_order_settings
+"""
+
+_UPSERT_ORDER_SETTINGS_SQL = """
+INSERT INTO exchange_order_settings (
+    exchange, env, max_orders, order_usdt, leverage, updated_at
+)
+VALUES ($1, $2, $3, $4, $5, now())
+ON CONFLICT (exchange, env) DO UPDATE SET
+    max_orders = EXCLUDED.max_orders,
+    order_usdt = EXCLUDED.order_usdt,
+    leverage = EXCLUDED.leverage,
+    updated_at = now()
+RETURNING max_orders, order_usdt, leverage, updated_at
+"""
+
+
+def _serialize_order_settings(row) -> dict:
+    return {
+        "max_orders": int(row["max_orders"]),
+        "order_usdt": float(row["order_usdt"]),
+        "leverage": int(row["leverage"]),
+        "updated_at": row["updated_at"].isoformat(),
+    }
+
+
+def _validate_order_usdt(value: object) -> Decimal:
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        raise ValueError("每单金额必须为数字")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("每单金额必须为有效数字")
+    try:
+        dec = value if isinstance(value, Decimal) else Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError("每单金额格式无效") from exc
+    if not dec.is_finite() or dec <= 0 or dec > ORDER_USDT_MAX:
+        raise ValueError("每单金额须大于 0 且不超过 1000000")
+    return dec
+
+
+class ExchangeOrderSettingsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    max_orders: Annotated[
+        int, Field(strict=True, ge=ORDER_MAX_ORDERS_MIN, le=ORDER_MAX_ORDERS_MAX)
+    ]
+    order_usdt: Decimal
+    leverage: Annotated[
+        int, Field(strict=True, ge=ORDER_LEVERAGE_MIN, le=ORDER_LEVERAGE_MAX)
+    ]
+
+    @field_validator("order_usdt", mode="before")
+    @classmethod
+    def _check_order_usdt(cls, value: object) -> Decimal:
+        return _validate_order_usdt(value)
+
+
+def _order_settings_connection(exchange: str, env: str) -> tuple[ExchangeAdapter, str]:
+    adapter = EXCHANGES.get(exchange)
+    if adapter is None or not adapter.supported or env not in adapter.envs:
+        raise HTTPException(404, "不支持这个交易所或交易环境")
+    return adapter, env
+
+
+OrderSettingsConnection = Annotated[
+    tuple[ExchangeAdapter, str], Depends(_order_settings_connection)
+]
+
+
+async def _load_order_settings(
+    request: Request,
+) -> tuple[bool, dict[tuple[str, str], dict]]:
+    database = getattr(request.app.state, "database", None)
+    pool = getattr(database, "pool", None)
+    if pool is None:
+        return False, {}
+    try:
+        async with pool.acquire(timeout=2) as db:
+            rows = await db.fetch(_SELECT_ORDER_SETTINGS_SQL, timeout=2)
+    except (PostgresError, TimeoutError, OSError):
+        log.warning("Failed to load exchange order settings", exc_info=True)
+        return False, {}
+    result: dict[tuple[str, str], dict] = {}
+    for row in rows:
+        result[(row["exchange"], row["env"])] = _serialize_order_settings(row)
+    return True, result
+
+
 @router.get("")
 async def list_exchanges(request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
     store = _store(request)
+    order_settings_available, saved_order_settings = await _load_order_settings(request)
     exchanges = []
     for adapter in EXCHANGES.values():
         statuses = {}
+        order_settings = {}
         for env in adapter.envs:
             record = store.load(adapter.id, env) if adapter.supported else None
             statuses[env] = (
                 record.status(adapter.fields[0].id) if record else _EMPTY_STATUS
+            )
+            order_settings[env] = (
+                saved_order_settings.get((adapter.id, env))
+                if adapter.supported and order_settings_available
+                else None
             )
         exchanges.append(
             {
@@ -158,9 +261,43 @@ async def list_exchanges(request: Request, response: Response):
                 "envs": adapter.envs,
                 "fields": adapter.fields,
                 "status": statuses,
+                "order_settings": order_settings,
+                "order_settings_available": order_settings_available,
             }
         )
     return exchanges
+
+
+@router.put("/{exchange}/order-settings/{env}")
+async def save_order_settings(
+    connection: OrderSettingsConnection,
+    payload: ExchangeOrderSettingsInput,
+    request: Request,
+    response: Response,
+):
+    adapter, env = connection
+    database = getattr(request.app.state, "database", None)
+    pool = getattr(database, "pool", None)
+    if pool is None:
+        raise HTTPException(503, "Database unavailable")
+    try:
+        async with pool.acquire(timeout=2) as db:
+            row = await db.fetchrow(
+                _UPSERT_ORDER_SETTINGS_SQL,
+                adapter.id,
+                env,
+                payload.max_orders,
+                payload.order_usdt,
+                payload.leverage,
+                timeout=2,
+            )
+    except TimeoutError:
+        raise HTTPException(503, "Database request timed out") from None
+    except (PostgresError, OSError):
+        log.warning("Failed to save exchange order settings", exc_info=True)
+        raise HTTPException(503, "Database unavailable") from None
+    response.headers["Cache-Control"] = "no-store"
+    return _serialize_order_settings(row)
 
 
 async def _disarm_live_on_key_change(request: Request, exchange: str) -> None:

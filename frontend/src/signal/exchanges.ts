@@ -17,6 +17,13 @@ export interface ExchangeKeyStatus {
   saved_at: string | null;
 }
 
+export interface ExchangeOrderSettings {
+  max_orders: number;
+  order_usdt: number;
+  leverage: number;
+  updated_at: string;
+}
+
 export interface ExchangeConnection {
   id: string;
   name: string;
@@ -24,6 +31,8 @@ export interface ExchangeConnection {
   envs: string[];
   fields: { id: string; label: string }[];
   status: Record<string, ExchangeKeyStatus>;
+  order_settings?: Record<string, ExchangeOrderSettings | null>;
+  order_settings_available?: boolean;
 }
 
 export function useExchanges() {
