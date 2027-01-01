@@ -184,8 +184,13 @@ export function linePath(
 
 export type PipClass = 'rise' | 'failed' | 'top' | 'fall' | 'normal';
 export type PickState = 'pending' | 'holding' | 'left';
-export type ExitReason = 'wrong_buy' | 'sell_top_fall' | 'split' | 'extended';
-export type ScanStatus = 'ok' | 'late' | 'failed';
+export type ExitReason =
+  | 'wrong_buy'
+  | 'sell_top_fall'
+  | 'split'
+  | 'extended'
+  | 'entry_missing';
+export type ScanStatus = 'ok' | 'late' | 'failed' | 'not_scanned';
 export type DeskPicksStatus = 'ok' | 'empty' | 'late' | 'failed' | 'stale' | 'never_ran';
 
 export interface LivePickNeighbourLater {
@@ -357,6 +362,7 @@ export function pickExitReasonLabel(reason: ExitReason | null | undefined): stri
   if (reason === 'sell_top_fall') return '更像到顶或下跌的';
   if (reason === 'extended') return '拿久重比不再像涨';
   if (reason === 'split') return '说法不一';
+  if (reason === 'entry_missing') return '连续缺数，未成交';
   return '';
 }
 

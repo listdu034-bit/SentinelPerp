@@ -2085,7 +2085,7 @@ CREATE TABLE IF NOT EXISTS bn.live_pick_scans (
     qualified INTEGER NOT NULL DEFAULT 0 CHECK (qualified >= 0),
     near_misses JSONB NOT NULL DEFAULT '[]'::jsonb,
     duration_ms INTEGER CHECK (duration_ms IS NULL OR duration_ms >= 0),
-    status TEXT NOT NULL CHECK (status IN ('ok', 'late', 'failed')),
+    status TEXT NOT NULL CHECK (status IN ('ok', 'late', 'failed', 'not_scanned')),
     error TEXT
 );
 
@@ -2109,11 +2109,15 @@ CREATE TABLE IF NOT EXISTS bn.live_picks (
     counts JSONB NOT NULL DEFAULT '{}'::jsonb,
     last_checked_bar TIMESTAMPTZ,
     last_price DOUBLE PRECISION CHECK (last_price IS NULL OR last_price > 0),
+    pending_missed_bars SMALLINT NOT NULL DEFAULT 0 CHECK (pending_missed_bars >= 0),
+    exit_signal_bar TIMESTAMPTZ,
     exit_bar TIMESTAMPTZ,
     exit_price DOUBLE PRECISION CHECK (exit_price IS NULL OR exit_price > 0),
     exit_reason TEXT CHECK (
         exit_reason IS NULL
-        OR exit_reason IN ('wrong_buy', 'sell_top_fall', 'split', 'extended')
+        OR exit_reason IN (
+            'wrong_buy', 'sell_top_fall', 'split', 'extended', 'entry_missing'
+        )
     ),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -2137,6 +2141,13 @@ CREATE TABLE IF NOT EXISTS bn.live_pick_checks (
     price DOUBLE PRECISION CHECK (price IS NULL OR price > 0),
     neighbours JSONB NOT NULL DEFAULT '[]'::jsonb,
     PRIMARY KEY (pick_id, bar_time)
+);
+
+CREATE TABLE IF NOT EXISTS bn.live_pick_symbol_state (
+    symbol TEXT PRIMARY KEY,
+    last_exit_bar TIMESTAMPTZ,
+    seen_not_buy_since_exit BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 COMMIT;

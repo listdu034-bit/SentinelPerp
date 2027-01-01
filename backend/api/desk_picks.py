@@ -105,8 +105,10 @@ ORDER BY symbol, time DESC
 
 PipClass = Literal["rise", "failed", "top", "fall", "normal"]
 PickState = Literal["pending", "holding", "left"]
-ExitReason = Literal["wrong_buy", "sell_top_fall", "split", "extended"]
-ScanStatus = Literal["ok", "late", "failed"]
+ExitReason = Literal[
+    "wrong_buy", "sell_top_fall", "split", "extended", "entry_missing"
+]
+ScanStatus = Literal["ok", "late", "failed", "not_scanned"]
 DeskPicksStatus = Literal["ok", "empty", "late", "failed", "stale", "never_ran"]
 
 
@@ -477,7 +479,7 @@ async def read_desk_picks(
                     status: DeskPicksStatus = "stale"
                 elif latest_scan.status == "failed":
                     status = "failed"
-                elif latest_scan.status == "late":
+                elif latest_scan.status in ("late", "not_scanned"):
                     status = "late"
                 elif latest_scan.qualified == 0 and not scan_picks:
                     status = "empty"

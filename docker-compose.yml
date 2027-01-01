@@ -151,6 +151,36 @@ services:
         condition: service_healthy
     stop_grace_period: 60s
     restart: unless-stopped
+  bn-picks:
+    profiles: ["binance"]
+    logging: *default-logging
+    mem_limit: ${BN_PICKS_MEM_LIMIT:-6g}
+    cpus: 4
+    build:
+      context: .
+      dockerfile: docker/picks.Dockerfile
+    command: ["nice", "-n", "10", "python", "-m", "backend.library_match.main"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      PICKS_CACHE_DIR: /app/cache/library_match
+      PICKS_HEARTBEAT_FILE: /app/cache/library_match/heartbeat.json
+      PICKS_WORKERS: "4"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    volumes:
+      - bn-picks-cache:/app/cache
+    healthcheck:
+      test: ["CMD", "python", "-m", "backend.library_match.main", "--check-health"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    stop_grace_period: 60s
+    restart: unless-stopped
   trades-0: &trade-shard
     profiles: ["trades"]
     logging: *default-logging
@@ -218,4 +248,5 @@ services:
     restart: unless-stopped
 volumes:
   api-settings:
+  bn-picks-cache:
   timescale-data:

@@ -6,9 +6,10 @@
 
 迁移脚本：`scripts/migrate_live_picks.sql`（幂等，配套 `scripts/rollback_live_picks.sql`，并同步写入 `scripts/init_db.sql`）。
 
-- `bn.live_pick_scans`：每轮扫描记录，主键 `bar_time`，记录 `decided_at`、`library_version`、`code_commit`、`coins_scanned`、`skipped`、`qualified`、`near_misses`（最多 5 个最接近但未合格的币）、`duration_ms`、`status`（`ok` / `late` / `failed`）和 `error`。
-- `bn.live_picks`：每次选中的币及状态，主键 `id`，包含 `symbol`、`decision_bar`、`entry_bar`、`entry_price`（下一根收盘前为 `NULL`）、`median_distance`、`threshold`、`closeness`、`has_spot`、`missing`、最像 9 段 `neighbours`、叠加走势 `path`、`state`（`pending` / `holding` / `left`）、`counts`、`last_checked_bar`、`last_price`、`exit_bar`、`exit_price`、`exit_reason`（`wrong_buy` / `sell_top_fall` / `split` / `extended`）。带 `UNIQUE (symbol, decision_bar)` 与部分唯一索引（同一币同时最多一条 `state <> 'left'`）。
+- `bn.live_pick_scans`：每轮扫描记录，主键 `bar_time`，记录 `decided_at`、`library_version`、`code_commit`、`coins_scanned`、`skipped`、`qualified`、`near_misses`（最多 5 个最接近但未合格的币）、`duration_ms`、`status`（`ok` / `late` / `failed` / `not_scanned`）和 `error`。
+- `bn.live_picks`：每次选中的币及状态，主键 `id`，包含 `symbol`、`decision_bar`、`entry_bar`、`entry_price`（下一根收盘前为 `NULL`）、`pending_missed_bars`、`exit_signal_bar`、`median_distance`、`threshold`、`closeness`、`has_spot`、`missing`、最像 9 段 `neighbours`、叠加走势 `path`、`state`（`pending` / `holding` / `left`）、`counts`、`last_checked_bar`、`last_price`、`exit_bar`、`exit_price`、`exit_reason`（`wrong_buy` / `sell_top_fall` / `split` / `extended` / `entry_missing`）。带 `UNIQUE (symbol, decision_bar)` 与部分唯一索引（同一币同时最多一条 `state <> 'left'`）。
 - `bn.live_pick_checks`：持有期间每 5 分钟复查记录，复合主键 `(pick_id, bar_time)`，外键级联删除。
+- `bn.live_pick_symbol_state`：按币种持久化离场后的复买状态（`last_exit_bar`、`seen_not_buy_since_exit`），重启不丢失；缺数、重缺段或迟到轮次不会把该标记置为真。
 
 ## 只读接口
 
@@ -23,3 +24,21 @@
 - 列表按「这一轮选中 / 已经选中，还在跟 / 刚走的」分组；无人合格时展示「这一轮没有合格的」及「最接近的，还不能买」和缺了什么条件。每行展示币名、状态词（`选中`、`拿着`、`买错，走`、`卖`、`走`）、9 格相似段色块（含无障碍文字说明）及一句白话说明。
 - 点击任意选币行在当前行下方横跨全宽展开「选币详情」（手机端紧跟列表下方），展示叠加走势图与 9 段历史参考及其后续涨跌，可关闭。
 - 状态如实提示：`还没开始选币`、`选币停了 N 分钟`、`这一轮数据没到齐，没有选`、`这一轮选币出错`、`读取失败`；时间统一显示北京时间，底部固定提示「只选币，不下单」。
+
+## 运行、首次启动与回滚
+
+选币扫描服务为独立容器 `bn-picks`（`docker/picks.Dockerfile`，`profiles: ["binance"]`，独立命名卷 `bn-picks-cache`，内存上限 `6g`、CPU `4` 核、低优先级 `nice -n 10`）。**不挂交易所密钥、不引交易/交易所代码、不对外开端口**，通过数据库会话级咨询锁（`BN_PICKS_LOCK = 420305`）保证单实例运行，并通过心跳文件 `/app/cache/library_match/heartbeat.json` 执行 Docker 健康检查（超过 12 分钟未完成扫描判定为不健康）。
+
+- **启动服务**：先确认 `scripts/migrate_live_picks.sql` 已应用，随后启动服务：
+  ```bash
+  docker compose --profile binance up -d --build bn-picks
+  ```
+- **首次启动**：
+  1. 按天从 `bn.market_features_5m` 顺序拉取历史 5 分钟数据（单天单查询、显式时间范围、`statement_timeout = 30s`、逐天停顿），仅在派生缓存中修正历史 OI 时间标签（`[2026-11-16 00:00, 2026-12-21 00:00)` UTC），落盘到 `bn-picks-cache` 卷；之后每 5 分钟仅增量追加并重读最近 2 小时修订行。
+  2. 从 `bn.library_cycles`、`bn.library_cycle_reports` 与 `bn.feature_hourly` 构建当日不可变参考库快照及 `manifest.json`（mmap 只读映射），此后每日北京时间 00:05 在独立低优先级子进程（`nice -n 19`）构建新版本，构建期间扫描继续使用旧版本；构建失败时保留旧版本并记录错误日志，新版本就绪后在两轮扫描间隙重新 fork 工作进程。
+  3. 之后每 5 分钟在 K 线收盘 + 295 秒起等待比率入库（最多再等 60 秒），覆盖率不足 90% 记为 `late`（不选币、不改变离场复买标记）；停机恢复后漏掉的 5 分钟记为 `not_scanned`，只对最新一根做判断。每轮输出一行结构化日志（币数、合格数、耗时、RSS、库版本）。
+- **回滚**：直接停止 `bn-picks` 容器即可，不影响行情采集与交易台其他功能：
+  ```bash
+  docker compose --profile binance stop bn-picks
+  ```
+  停止 12 分钟后，交易台「实时选币」面板会自动提示「选币停了 N 分钟」；若需连同数据表一起回滚，须先停止 `bn-picks` 与回退接口代码，再执行 `scripts/rollback_live_picks.sql`。

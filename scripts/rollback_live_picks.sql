@@ -4,6 +4,7 @@
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 
+DROP TABLE IF EXISTS bn.live_pick_symbol_state;
 DROP TABLE IF EXISTS bn.live_pick_checks;
 DROP TABLE IF EXISTS bn.live_picks;
 DROP TABLE IF EXISTS bn.live_pick_scans;

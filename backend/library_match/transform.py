@@ -1,0 +1,672 @@
+"""Section 3 shared feature transformation (ported identically from audited engine).
+
+One shared Numba-accelerated transform used by historical references and live
+evaluation alike. Preserves exact NaN masks for every missing cell and enforces:
+  - Per-bar ratio ``known_at <= decision_time`` causality.
+  - Spot ``ZERO`` trades = 0 (not missing); ``has_spot`` decided by pair mapping
+    (not NO_SPOT_PAIR) plus any finite spot observation in the 48h window.
+  - Median == 0: log-ratio and cum-delta channels dividing by that median stay
+    NaN for the entire window, for references and live alike.
+  - Heavy gaps: a 577-bar window with > 10% missing bars (> 57 bars) is rejected
+    with reason ``heavy_gaps``, for references and live alike.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numba
+import numpy as np
+
+from backend.library_match.constants import BAR_SEC, DECISION_DELAY_SEC
+
+WINDOW_BARS = 577  # 48h (576) + latest 5m bar (1)
+EARLY_BARS = 481  # first 40h
+LATE_BARS = 96  # last 8h
+MAX_MISSING_BARS = int(0.10 * WINDOW_BARS)  # 57; > 10% (>= 58) => heavy_gaps
+N_FEATURES_NO_SPOT = 22  # groups 0..5
+N_FEATURES_ALL = 28  # groups 0..6
+
+# Group layout: (start_col, size) for each of the 7 groups
+GROUP_STARTS = np.array([0, 4, 5, 10, 13, 17, 22], dtype=np.int32)
+GROUP_SIZES = np.array([4, 1, 5, 3, 4, 5, 6], dtype=np.int32)
+
+
+def _make_weights(n_groups: int) -> np.ndarray:
+    n_feat = N_FEATURES_ALL if n_groups == 7 else N_FEATURES_NO_SPOT
+    w = np.empty(n_feat, dtype=np.float32)
+    for g in range(n_groups):
+        s = int(GROUP_STARTS[g])
+        sz = int(GROUP_SIZES[g])
+        w[s : s + sz] = np.float32(1.0 / np.sqrt(float(n_groups * sz)))
+    return w
+
+
+WEIGHTS_G6 = _make_weights(6)  # shape (22,)
+WEIGHTS_G7 = _make_weights(7)  # shape (28,)
+# Exact scaling between G6 and G7 on channels 0..21: w6[c] = sqrt(7/6) * w7[c]
+SQRT_7_OVER_6 = np.float32(np.sqrt(7.0 / 6.0))
+SQRT_6_OVER_7 = np.float32(np.sqrt(6.0 / 7.0))
+
+INV_LN2 = np.float32(1.0 / np.log(2.0))
+
+
+@dataclass
+class BaseParams:
+    """Fixed 48h baseline parameters (used for initial 577-bar window & post-buy)."""
+
+    open_0: float
+    oi_0: float
+    med_vol: float
+    med_tc: float
+    med_ats: float
+    acc_0: float
+    tacc_0: float
+    tpos_0: float
+    has_spot: bool
+    med_svol: float
+    med_stc: float
+    med_sshare: float
+    end_cum_delta: float
+    end_cum_sdelta: float
+
+    def to_array(self) -> np.ndarray:
+        return np.array(
+            [
+                self.open_0,
+                self.oi_0,
+                self.med_vol,
+                self.med_tc,
+                self.med_ats,
+                self.acc_0,
+                self.tacc_0,
+                self.tpos_0,
+                1.0 if self.has_spot else 0.0,
+                self.med_svol,
+                self.med_stc,
+                self.med_sshare,
+                self.end_cum_delta,
+                self.end_cum_sdelta,
+            ],
+            dtype=np.float64,
+        )
+
+    @classmethod
+    def from_array(cls, a: np.ndarray) -> BaseParams:
+        return cls(
+            open_0=float(a[0]),
+            oi_0=float(a[1]),
+            med_vol=float(a[2]),
+            med_tc=float(a[3]),
+            med_ats=float(a[4]),
+            acc_0=float(a[5]),
+            tacc_0=float(a[6]),
+            tpos_0=float(a[7]),
+            has_spot=bool(a[8] > 0.5),
+            med_svol=float(a[9]),
+            med_stc=float(a[10]),
+            med_sshare=float(a[11]),
+            end_cum_delta=float(a[12]),
+            end_cum_sdelta=float(a[13]),
+        )
+
+
+@dataclass
+class TransformedWindow:
+    features: np.ndarray  # (L, 28) float32, NaN for missing cells
+    valid_mask: np.ndarray  # (L,) uint32 bitmask (bit c = 1 iff features[i, c] finite)
+    has_spot: bool
+    base: BaseParams
+
+
+@numba.njit(cache=True)
+def _first_valid_pos(arr: np.ndarray, s: int, e: int) -> float:
+    for i in range(s, e):
+        v = arr[i]
+        if np.isfinite(v) and v > 0.0:
+            return float(v)
+    return np.nan
+
+
+@numba.njit(cache=True)
+def _first_valid_ratio(
+    arr: np.ndarray,
+    lag: np.ndarray,
+    s: int,
+    e: int,
+    t0_epoch: int,
+    decision_time: int,
+) -> float:
+    for i in range(s, e):
+        v = arr[i]
+        if np.isfinite(v) and v > 0.0:
+            bar_t = t0_epoch + i * 300
+            if bar_t + int(lag[i]) <= decision_time:
+                return float(v)
+    return np.nan
+
+
+@numba.njit(cache=True)
+def _nanmedian_slice(arr: np.ndarray, s: int, e: int) -> float:
+    buf = np.empty(e - s, dtype=np.float32)
+    n = 0
+    for i in range(s, e):
+        v = arr[i]
+        if np.isfinite(v):
+            buf[n] = v
+            n += 1
+    if n == 0:
+        return np.nan
+    sub = buf[:n]
+    sub.sort()
+    mid = n // 2
+    if n % 2 == 1:
+        return float(sub[mid])
+    return 0.5 * (float(sub[mid - 1]) + float(sub[mid]))
+
+
+@numba.njit(cache=True)
+def _compute_base_params_numba(
+    s: int,
+    e: int,  # exclusive, e - s == 577
+    t0_epoch: int,
+    decision_time: int,
+    open_a: np.ndarray,
+    oi_a: np.ndarray,
+    vol_a: np.ndarray,
+    tc_a: np.ndarray,
+    ats_a: np.ndarray,
+    acc_a: np.ndarray,
+    acc_lag: np.ndarray,
+    tacc_a: np.ndarray,
+    tacc_lag: np.ndarray,
+    tpos_a: np.ndarray,
+    tpos_lag: np.ndarray,
+    spot_valid_a: np.ndarray,
+    svol_a: np.ndarray,
+    stc_a: np.ndarray,
+    sshare_a: np.ndarray,
+    sprem_a: np.ndarray,
+) -> np.ndarray:
+    out = np.full(14, np.nan, dtype=np.float64)
+    out[0] = _first_valid_pos(open_a, s, e)
+    out[1] = _first_valid_pos(oi_a, s, e)
+    out[2] = _nanmedian_slice(vol_a, s, e)
+    out[3] = _nanmedian_slice(tc_a, s, e)
+    out[4] = _nanmedian_slice(ats_a, s, e)
+    out[5] = _first_valid_ratio(acc_a, acc_lag, s, e, t0_epoch, decision_time)
+    out[6] = _first_valid_ratio(tacc_a, tacc_lag, s, e, t0_epoch, decision_time)
+    out[7] = _first_valid_ratio(tpos_a, tpos_lag, s, e, t0_epoch, decision_time)
+
+    # has_spot belongs to the coin's pair (spot_valid[e-1] != 0, i.e., not NO_SPOT_PAIR)
+    # plus any finite spot observation in the 48h window. One ZERO or MISSING bar at
+    # e-1 does NOT flip a spot coin to no_spot.
+    has_spot = False
+    if spot_valid_a[e - 1] != 0:
+        for i in range(s, e):
+            if (
+                np.isfinite(svol_a[i])
+                or np.isfinite(stc_a[i])
+                or np.isfinite(sshare_a[i])
+                or np.isfinite(sprem_a[i])
+            ):
+                has_spot = True
+                break
+    out[8] = 1.0 if has_spot else 0.0
+    if has_spot:
+        out[9] = _nanmedian_slice(svol_a, s, e)
+        out[10] = _nanmedian_slice(stc_a, s, e)
+        out[11] = _nanmedian_slice(sshare_a, s, e)
+    out[12] = 0.0
+    out[13] = 0.0
+    return out
+
+
+@numba.njit(cache=True)
+def _transform_slice_numba(
+    s: int,
+    e: int,
+    t0_epoch: int,
+    decision_time: int,
+    base: np.ndarray,
+    init_cum_delta: float,
+    init_cum_sdelta: float,
+    open_a: np.ndarray,
+    high_a: np.ndarray,
+    low_a: np.ndarray,
+    close_a: np.ndarray,
+    oi_a: np.ndarray,
+    vol_a: np.ndarray,
+    tc_a: np.ndarray,
+    ats_a: np.ndarray,
+    delta_a: np.ndarray,
+    fr_a: np.ndarray,
+    fi_a: np.ndarray,
+    b_avg_a: np.ndarray,
+    b_last_a: np.ndarray,
+    b_min_a: np.ndarray,
+    b_max_a: np.ndarray,
+    acc_a: np.ndarray,
+    acc_lag: np.ndarray,
+    tacc_a: np.ndarray,
+    tacc_lag: np.ndarray,
+    tpos_a: np.ndarray,
+    tpos_lag: np.ndarray,
+    svol_a: np.ndarray,
+    stc_a: np.ndarray,
+    sdelta_a: np.ndarray,
+    sshare_a: np.ndarray,
+    sprem_a: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, float, float]:
+    length = e - s
+    feat = np.full((length, N_FEATURES_ALL), np.nan, dtype=np.float32)
+    mask = np.zeros(length, dtype=np.uint32)
+
+    open_0 = base[0]
+    oi_0 = base[1]
+    med_vol = base[2]
+    med_tc = base[3]
+    med_ats = base[4]
+    acc_0 = base[5]
+    tacc_0 = base[6]
+    tpos_0 = base[7]
+    has_spot = base[8] > 0.5
+    med_svol = base[9]
+    med_stc = base[10]
+    med_sshare = base[11]
+
+    has_open0 = np.isfinite(open_0) and open_0 > 0.0
+    has_oi0 = np.isfinite(oi_0) and oi_0 > 0.0
+
+    # When median == 0 (or NaN), channels scaling by that median stay NaN.
+    has_med_vol = np.isfinite(med_vol) and med_vol > 0.0
+    c_vol = 0.1 * med_vol if has_med_vol else 0.0
+    d_vol = (med_vol + c_vol) if has_med_vol else 1.0
+    d_cdel = (med_vol * 12.0) if has_med_vol else 1.0
+
+    has_med_tc = np.isfinite(med_tc) and med_tc > 0.0
+    c_tc = 0.1 * med_tc if has_med_tc else 0.0
+    d_tc = (med_tc + c_tc) if has_med_tc else 1.0
+
+    has_med_ats = np.isfinite(med_ats) and med_ats > 0.0
+    c_ats = 0.1 * med_ats if has_med_ats else 0.0
+    d_ats = (med_ats + c_ats) if has_med_ats else 1.0
+
+    has_acc0 = np.isfinite(acc_0) and acc_0 > 0.0
+    has_tacc0 = np.isfinite(tacc_0) and tacc_0 > 0.0
+    has_tpos0 = np.isfinite(tpos_0) and tpos_0 > 0.0
+
+    has_med_svol = has_spot and np.isfinite(med_svol) and med_svol > 0.0
+    c_svol = 0.1 * med_svol if has_med_svol else 0.0
+    d_svol = (med_svol + c_svol) if has_med_svol else 1.0
+    d_scdel = (med_svol * 12.0) if has_med_svol else 1.0
+
+    has_med_stc = has_spot and np.isfinite(med_stc) and med_stc > 0.0
+    c_stc = 0.1 * med_stc if has_med_stc else 0.0
+    d_stc = (med_stc + c_stc) if has_med_stc else 1.0
+
+    has_med_sshare = has_spot and np.isfinite(med_sshare)
+
+    cum_delta = init_cum_delta
+    cum_sdelta = init_cum_sdelta
+
+    for k in range(length):
+        idx = s + k
+        bar_t = t0_epoch + idx * 300
+        m = np.uint32(0)
+
+        # Group 0: Price (0..3)
+        if has_open0:
+            v0 = open_a[idx]
+            if np.isfinite(v0) and v0 > 0.0:
+                feat[k, 0] = np.float32(np.log(float(v0) / open_0) * 10.0)
+                m |= np.uint32(1 << 0)
+            v1 = high_a[idx]
+            if np.isfinite(v1) and v1 > 0.0:
+                feat[k, 1] = np.float32(np.log(float(v1) / open_0) * 10.0)
+                m |= np.uint32(1 << 1)
+            v2 = low_a[idx]
+            if np.isfinite(v2) and v2 > 0.0:
+                feat[k, 2] = np.float32(np.log(float(v2) / open_0) * 10.0)
+                m |= np.uint32(1 << 2)
+            v3 = close_a[idx]
+            if np.isfinite(v3) and v3 > 0.0:
+                feat[k, 3] = np.float32(np.log(float(v3) / open_0) * 10.0)
+                m |= np.uint32(1 << 3)
+
+        # Group 1: OI (4)
+        if has_oi0:
+            voi = oi_a[idx]
+            if np.isfinite(voi) and voi > 0.0:
+                feat[k, 4] = np.float32(np.log(float(voi) / oi_0) * 10.0)
+                m |= np.uint32(1 << 4)
+
+        # Group 2: Perp trades (5..9)
+        v_vol = vol_a[idx]
+        if has_med_vol and np.isfinite(v_vol) and v_vol >= 0.0:
+            feat[k, 5] = np.float32(np.log((float(v_vol) + c_vol) / d_vol) * INV_LN2)
+            m |= np.uint32(1 << 5)
+
+        v_tc = tc_a[idx]
+        if has_med_tc and np.isfinite(v_tc) and v_tc >= 0.0:
+            feat[k, 6] = np.float32(np.log((float(v_tc) + c_tc) / d_tc) * INV_LN2)
+            m |= np.uint32(1 << 6)
+
+        v_ats = ats_a[idx]
+        if has_med_ats and np.isfinite(v_ats) and v_ats >= 0.0:
+            feat[k, 7] = np.float32(np.log((float(v_ats) + c_ats) / d_ats) * INV_LN2)
+            m |= np.uint32(1 << 7)
+
+        v_del = delta_a[idx]
+        if np.isfinite(v_vol) and np.isfinite(v_del):
+            if v_vol > 0.0:
+                ratio = float(v_del) / float(v_vol)
+                if ratio > 1.0:
+                    ratio = 1.0
+                elif ratio < -1.0:
+                    ratio = -1.0
+                feat[k, 8] = np.float32(ratio)
+            else:
+                feat[k, 8] = np.float32(0.0)
+            m |= np.uint32(1 << 8)
+
+        if np.isfinite(v_del):
+            cum_delta += float(v_del)
+            if has_med_vol:
+                feat[k, 9] = np.float32(np.arcsinh(cum_delta / d_cdel))
+                m |= np.uint32(1 << 9)
+
+        # Group 3: Funding (10..12)
+        v_fr = fr_a[idx]
+        v_fi = fi_a[idx]
+        if np.isfinite(v_fr):
+            fr_scaled = float(v_fr) * 1000.0
+            feat[k, 10] = np.float32(fr_scaled)
+            m |= np.uint32(1 << 10)
+            if np.isfinite(v_fi) and v_fi > 0.0:
+                period_sec = int(round(float(v_fi))) * 3600
+                if period_sec > 0 and ((bar_t + 300) % period_sec == 0):
+                    feat[k, 11] = np.float32(fr_scaled)
+                else:
+                    feat[k, 11] = np.float32(0.0)
+                m |= np.uint32(1 << 11)
+        if np.isfinite(v_fi) and v_fi > 0.0:
+            feat[k, 12] = np.float32(4.0 / float(v_fi) - 1.0)
+            m |= np.uint32(1 << 12)
+
+        # Group 4: Basis (13..16)
+        b0 = b_avg_a[idx]
+        if np.isfinite(b0):
+            feat[k, 13] = np.float32(float(b0) * 0.01)
+            m |= np.uint32(1 << 13)
+        b1 = b_last_a[idx]
+        if np.isfinite(b1):
+            feat[k, 14] = np.float32(float(b1) * 0.01)
+            m |= np.uint32(1 << 14)
+        b2 = b_min_a[idx]
+        if np.isfinite(b2):
+            feat[k, 15] = np.float32(float(b2) * 0.01)
+            m |= np.uint32(1 << 15)
+        b3 = b_max_a[idx]
+        if np.isfinite(b3):
+            feat[k, 16] = np.float32(float(b3) * 0.01)
+            m |= np.uint32(1 << 16)
+
+        # Group 5: Ratios (17..21) with known_at <= decision_time mask
+        r_acc = np.nan
+        r_tacc = np.nan
+        r_tpos = np.nan
+        if has_acc0:
+            va = acc_a[idx]
+            if (
+                np.isfinite(va)
+                and va > 0.0
+                and (bar_t + int(acc_lag[idx]) <= decision_time)
+            ):
+                r_acc = np.log(float(va) / acc_0) * 10.0
+                feat[k, 17] = np.float32(r_acc)
+                m |= np.uint32(1 << 17)
+        if has_tacc0:
+            vta = tacc_a[idx]
+            if (
+                np.isfinite(vta)
+                and vta > 0.0
+                and (bar_t + int(tacc_lag[idx]) <= decision_time)
+            ):
+                r_tacc = np.log(float(vta) / tacc_0) * 10.0
+                feat[k, 18] = np.float32(r_tacc)
+                m |= np.uint32(1 << 18)
+        if has_tpos0:
+            vtp = tpos_a[idx]
+            if (
+                np.isfinite(vtp)
+                and vtp > 0.0
+                and (bar_t + int(tpos_lag[idx]) <= decision_time)
+            ):
+                r_tpos = np.log(float(vtp) / tpos_0) * 10.0
+                feat[k, 19] = np.float32(r_tpos)
+                m |= np.uint32(1 << 19)
+        if np.isfinite(r_tpos) and np.isfinite(r_tacc):
+            feat[k, 20] = np.float32(r_tpos - r_tacc)
+            m |= np.uint32(1 << 20)
+        if np.isfinite(r_tacc) and np.isfinite(r_acc):
+            feat[k, 21] = np.float32(r_tacc - r_acc)
+            m |= np.uint32(1 << 21)
+
+        # Group 6: Spot (22..27)
+        if has_spot:
+            v_sv = svol_a[idx]
+            if has_med_svol and np.isfinite(v_sv) and v_sv >= 0.0:
+                feat[k, 22] = np.float32(
+                    np.log((float(v_sv) + c_svol) / d_svol) * INV_LN2
+                )
+                m |= np.uint32(1 << 22)
+
+            v_stc = stc_a[idx]
+            if has_med_stc and np.isfinite(v_stc) and v_stc >= 0.0:
+                feat[k, 23] = np.float32(
+                    np.log((float(v_stc) + c_stc) / d_stc) * INV_LN2
+                )
+                m |= np.uint32(1 << 23)
+
+            v_sd = sdelta_a[idx]
+            if np.isfinite(v_sv) and np.isfinite(v_sd):
+                if v_sv > 0.0:
+                    sr = float(v_sd) / float(v_sv)
+                    if sr > 1.0:
+                        sr = 1.0
+                    elif sr < -1.0:
+                        sr = -1.0
+                    feat[k, 24] = np.float32(sr)
+                else:
+                    feat[k, 24] = np.float32(0.0)
+                m |= np.uint32(1 << 24)
+
+            if np.isfinite(v_sd):
+                cum_sdelta += float(v_sd)
+                if has_med_svol:
+                    feat[k, 25] = np.float32(np.arcsinh(cum_sdelta / d_scdel))
+                    m |= np.uint32(1 << 25)
+
+            v_sh = sshare_a[idx]
+            if has_med_sshare and np.isfinite(v_sh):
+                feat[k, 26] = np.float32((float(v_sh) - med_sshare) * 10.0)
+                m |= np.uint32(1 << 26)
+
+            v_sp = sprem_a[idx]
+            if np.isfinite(v_sp):
+                feat[k, 27] = np.float32(float(v_sp) * 100.0)
+                m |= np.uint32(1 << 27)
+
+        mask[k] = m
+
+    return feat, mask, cum_delta, cum_sdelta
+
+
+def extract_window_577_checked(
+    store: Any,
+    coin_idx: int,
+    end_bar: int,
+    decision_time: int | None = None,
+) -> tuple[TransformedWindow | None, str]:
+    """Extract and transform the 577-bar (48h + 5m) window ending at end_bar.
+
+    Returns ``(TransformedWindow, 'ok')`` or ``(None, reason)`` where reason is
+    one of ``'no_history'``, ``'missing_bar'``, ``'heavy_gaps'``.
+    Heavy-gaps ruling: > 10% missing bars (> 57 of 577) => ``'heavy_gaps'``.
+    """
+    if end_bar < WINDOW_BARS - 1 or end_bar >= store.n_bars:
+        return None, "no_history"
+    a = store.arrays
+    if a["bar_present"][coin_idx, end_bar] == 0:
+        return None, "missing_bar"
+    s = end_bar - (WINDOW_BARS - 1)
+    e = end_bar + 1
+    bp_win = a["bar_present"][coin_idx, s:e]
+    if not np.any(bp_win[:12]):
+        return None, "no_history"
+    missing_bars = int(WINDOW_BARS - int(np.count_nonzero(bp_win)))
+    if missing_bars > MAX_MISSING_BARS:
+        return None, "heavy_gaps"
+
+    t0_epoch = int(store.meta["t0_epoch"])
+    if decision_time is None:
+        decision_time = t0_epoch + end_bar * BAR_SEC + DECISION_DELAY_SEC
+
+    base_arr = _compute_base_params_numba(
+        s,
+        e,
+        t0_epoch,
+        decision_time,
+        a["open"][coin_idx],
+        a["oi"][coin_idx],
+        a["volume_usd"][coin_idx],
+        a["trade_count"][coin_idx],
+        a["avg_trade_size_usd"][coin_idx],
+        a["account_ls_ratio"][coin_idx],
+        a["account_ls_lag"][coin_idx],
+        a["top_account_ls_ratio"][coin_idx],
+        a["top_account_ls_lag"][coin_idx],
+        a["top_position_ls_ratio"][coin_idx],
+        a["top_position_ls_lag"][coin_idx],
+        a["spot_valid"][coin_idx],
+        a["spot_volume_usd"][coin_idx],
+        a["spot_trades"][coin_idx],
+        a["spot_share"][coin_idx],
+        a["spot_premium"][coin_idx],
+    )
+    if not np.isfinite(base_arr[0]):
+        return None, "no_history"
+
+    feat, mask, end_cdel, end_csdel = _transform_slice_numba(
+        s,
+        e,
+        t0_epoch,
+        decision_time,
+        base_arr,
+        0.0,
+        0.0,
+        a["open"][coin_idx],
+        a["high"][coin_idx],
+        a["low"][coin_idx],
+        a["close"][coin_idx],
+        a["oi"][coin_idx],
+        a["volume_usd"][coin_idx],
+        a["trade_count"][coin_idx],
+        a["avg_trade_size_usd"][coin_idx],
+        a["delta_usd"][coin_idx],
+        a["funding_rate"][coin_idx],
+        a["funding_interval_hours"][coin_idx],
+        a["basis_avg"][coin_idx],
+        a["basis_last"][coin_idx],
+        a["basis_min"][coin_idx],
+        a["basis_max"][coin_idx],
+        a["account_ls_ratio"][coin_idx],
+        a["account_ls_lag"][coin_idx],
+        a["top_account_ls_ratio"][coin_idx],
+        a["top_account_ls_lag"][coin_idx],
+        a["top_position_ls_ratio"][coin_idx],
+        a["top_position_ls_lag"][coin_idx],
+        a["spot_volume_usd"][coin_idx],
+        a["spot_trades"][coin_idx],
+        a["spot_delta_usd"][coin_idx],
+        a["spot_share"][coin_idx],
+        a["spot_premium"][coin_idx],
+    )
+    base_arr[12] = end_cdel
+    base_arr[13] = end_csdel
+    return (
+        TransformedWindow(
+            features=feat,
+            valid_mask=mask,
+            has_spot=bool(base_arr[8] > 0.5),
+            base=BaseParams.from_array(base_arr),
+        ),
+        "ok",
+    )
+
+
+def extract_window_577(
+    store: Any,
+    coin_idx: int,
+    end_bar: int,
+    decision_time: int | None = None,
+) -> TransformedWindow | None:
+    """Convenience wrapper returning TransformedWindow or None."""
+    win, _ = extract_window_577_checked(
+        store, coin_idx, end_bar, decision_time=decision_time
+    )
+    return win
+
+
+def extract_post_segment(
+    store: Any,
+    coin_idx: int,
+    start_bar: int,
+    end_bar: int,
+    base: BaseParams,
+    decision_time: int | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Transform bars [start_bar .. end_bar] inclusive using frozen BaseParams."""
+    a = store.arrays
+    t0_epoch = int(store.meta["t0_epoch"])
+    if decision_time is None:
+        decision_time = t0_epoch + end_bar * BAR_SEC + DECISION_DELAY_SEC
+    base_arr = base.to_array()
+    feat, mask, _, _ = _transform_slice_numba(
+        start_bar,
+        end_bar + 1,
+        t0_epoch,
+        decision_time,
+        base_arr,
+        base.end_cum_delta,
+        base.end_cum_sdelta,
+        a["open"][coin_idx],
+        a["high"][coin_idx],
+        a["low"][coin_idx],
+        a["close"][coin_idx],
+        a["oi"][coin_idx],
+        a["volume_usd"][coin_idx],
+        a["trade_count"][coin_idx],
+        a["avg_trade_size_usd"][coin_idx],
+        a["delta_usd"][coin_idx],
+        a["funding_rate"][coin_idx],
+        a["funding_interval_hours"][coin_idx],
+        a["basis_avg"][coin_idx],
+        a["basis_last"][coin_idx],
+        a["basis_min"][coin_idx],
+        a["basis_max"][coin_idx],
+        a["account_ls_ratio"][coin_idx],
+        a["account_ls_lag"][coin_idx],
+        a["top_account_ls_ratio"][coin_idx],
+        a["top_account_ls_lag"][coin_idx],
+        a["top_position_ls_ratio"][coin_idx],
+        a["top_position_ls_lag"][coin_idx],
+        a["spot_volume_usd"][coin_idx],
+        a["spot_trades"][coin_idx],
+        a["spot_delta_usd"][coin_idx],
+        a["spot_share"][coin_idx],
+        a["spot_premium"][coin_idx],
+    )
+    return feat, mask
