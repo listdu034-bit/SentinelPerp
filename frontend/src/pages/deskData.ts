@@ -186,7 +186,7 @@ export type PipClass = 'rise' | 'failed' | 'top' | 'fall' | 'normal';
 export type PickState = 'pending' | 'holding' | 'left';
 export type ExitReason = 'wrong_buy' | 'sell_top_fall' | 'split' | 'extended';
 export type ScanStatus = 'ok' | 'late' | 'failed';
-export type DeskPicksStatus = 'ok' | 'empty' | 'stale' | 'never_ran';
+export type DeskPicksStatus = 'ok' | 'empty' | 'late' | 'failed' | 'stale' | 'never_ran';
 
 export interface LivePickNeighbourLater {
   change_pct?: number | null;

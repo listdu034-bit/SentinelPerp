@@ -262,7 +262,7 @@ Authenticated `GET /api/v1/mark-index/{symbol}` uses the history pagination and 
 | GET | `/api/desk` | Bearer session | 10 s (`api:desk:v14`, 慢路径 `api:desk:slow:v2` 60 s) |
 | GET | `/api/desk/live/{symbol}` | Bearer session | 2 s (`api:desk:live:v1:{symbol}`) |
 | GET | `/api/desk/chart/{symbol}?bar=1H` | Bearer session | 60 s per symbol and interval |
-| GET | `/api/desk/picks` | Bearer session | 10 s (`api:desk:picks:v1`), `Cache-Control: no-store` |
+| GET | `/api/desk/picks` | Bearer session | 10 s (`api:desk:picks:v1`), `Cache-Control: no-store`, `status` (`ok`/`empty`/`late`/`failed`/`stale`/`never_ran`), 5m close bounded to 2h |
 | GET | `/api/desk/picks/{id}` | Bearer session | 10 s (`api:desk:picks:detail:v1:{id}`), `Cache-Control: no-store` |
 
 `GET /api/desk` 返回全市场快照，包含 `header`、`generated_at`、`market_minute_at`、`slow_cached_at`、`stars`、`extra_coins`、`feed`、`heat_mode`、`heat_end`、`heat` 与 `paper`。每颗星图合约包含实时 `rise_type` / `rise_metrics`（`s1_slow`、`s2_rocket`、`s3_retail_long`、`s4_build`）与 `top_type` / `top_metrics`（`t1_blowoff`、`t2_post_short`、`t3_platform`、`t4_long_crowd`，源自 `cycle_type_events` 活跃行并按 `T1 > T2 > T3 > T4` 取优）。分钟统计、过顶状态、爆仓热力与爆仓突发直接读取最新分钟行（含 provisional，`time >= now - 5m`），不再等待 `is_final`；`heat_end` 对齐最新分钟。较重的小时上下文（7 天成交量中位数、开放周期、30/60 天纸面统计、小时阶段基线）独立缓存 60 秒，快路径缓存 10 秒。

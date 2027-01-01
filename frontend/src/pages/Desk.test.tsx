@@ -676,19 +676,67 @@ it('renders honest 实时选币 states: empty with near misses, never ran, stale
   const picksNever = screen.getByRole('region', { name: '实时选币' });
   await within(picksNever).findByText('还没开始选币');
 
-  // 3) Stale (> 12 minutes)
+  // 3) Late scan (fresh) -> never says 这一轮没有合格的
+  cleanup();
+  mock.onGet('/api/desk/picks').reply(200, makeDeskPicksFixture({
+    status: 'late',
+    stale: false,
+    latest_scan: {
+      ...makeDeskPicksFixture().latest_scan!,
+      qualified: 0,
+      status: 'late',
+      error: '5m data behind',
+    },
+    scan_picks: [],
+    near_misses: [],
+  }));
+  renderDesk();
+  const picksLate = screen.getByRole('region', { name: '实时选币' });
+  await within(picksLate).findByText('这一轮数据没到齐，没有选');
+  expect(within(picksLate).queryByText('这一轮没有合格的')).toBeNull();
+  expect(within(picksLate).getByText('已经选中，还在跟')).toBeTruthy();
+
+  // 4) Failed scan (fresh) -> never says 这一轮没有合格的
+  cleanup();
+  mock.onGet('/api/desk/picks').reply(200, makeDeskPicksFixture({
+    status: 'failed',
+    stale: false,
+    latest_scan: {
+      ...makeDeskPicksFixture().latest_scan!,
+      qualified: 0,
+      status: 'failed',
+      error: 'matcher crashed',
+    },
+    scan_picks: [],
+    near_misses: [],
+  }));
+  renderDesk();
+  const picksFailed = screen.getByRole('region', { name: '实时选币' });
+  await within(picksFailed).findByText('这一轮选币出错');
+  expect(within(picksFailed).queryByText('这一轮没有合格的')).toBeNull();
+
+  // 5) Stale (> 12 minutes) with failed latest scan -> stale wins and still avoids 这一轮没有合格的
   cleanup();
   mock.onGet('/api/desk/picks').reply(200, makeDeskPicksFixture({
     status: 'stale',
     stale: true,
     scan_age_seconds: 18 * 60,
     scan_age_minutes: 18,
+    latest_scan: {
+      ...makeDeskPicksFixture().latest_scan!,
+      qualified: 0,
+      status: 'failed',
+    },
+    scan_picks: [],
+    near_misses: [],
   }));
   renderDesk();
   const picksStale = screen.getByRole('region', { name: '实时选币' });
   await within(picksStale).findByText('选币停了 18 分钟');
+  expect(within(picksStale).getByText('这一轮选币出错')).toBeTruthy();
+  expect(within(picksStale).queryByText('这一轮没有合格的')).toBeNull();
 
-  // 4) Read failure (503)
+  // 6) Read failure (503)
   cleanup();
   mock.onGet('/api/desk/picks').reply(503, { error: { message: '实时选币数据表不可用' } });
   renderDesk();

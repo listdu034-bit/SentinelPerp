@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from math import isfinite
 from typing import Any, Literal
 
@@ -21,6 +21,7 @@ DESK_PICKS_CACHE_KEY = "api:desk:picks:v1"
 DESK_PICK_DETAIL_CACHE_PREFIX = "api:desk:picks:detail:v1:"
 DESK_PICKS_CACHE_TTL = 10
 PICKS_STALE_AFTER_SECONDS = 12 * 60
+LATEST_5M_CLOSE_LOOKBACK = timedelta(hours=2)
 PICKS_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '2s'"
 PICKS_QUERY_TIMEOUT = 2
 RECENT_LEFT_LIMIT = 10
@@ -96,6 +97,7 @@ LATEST_5M_CLOSE_SQL = """
 SELECT DISTINCT ON (symbol) symbol, close, time
 FROM bn.market_features_5m
 WHERE symbol = ANY($1::text[])
+  AND time >= $2
   AND close IS NOT NULL
   AND close > 0
 ORDER BY symbol, time DESC
@@ -105,7 +107,7 @@ PipClass = Literal["rise", "failed", "top", "fall", "normal"]
 PickState = Literal["pending", "holding", "left"]
 ExitReason = Literal["wrong_buy", "sell_top_fall", "split", "extended"]
 ScanStatus = Literal["ok", "late", "failed"]
-DeskPicksStatus = Literal["ok", "empty", "stale", "never_ran"]
+DeskPicksStatus = Literal["ok", "empty", "late", "failed", "stale", "never_ran"]
 
 
 class LivePickScanSummary(BaseModel):
@@ -331,7 +333,10 @@ def _parse_near_misses(raw: Any) -> list[NearMissItem]:
 
 
 async def _fetch_latest_5m_closes(
-    db: Any, symbols: Sequence[str]
+    db: Any,
+    symbols: Sequence[str],
+    *,
+    now: datetime,
 ) -> dict[str, tuple[float, datetime]]:
     unique_symbols = sorted({s for s in symbols if s})
     if not unique_symbols:
@@ -339,8 +344,12 @@ async def _fetch_latest_5m_closes(
     has_5m = await db.fetchval(FEATURES_5M_EXISTS_SQL, timeout=PICKS_QUERY_TIMEOUT)
     if not has_5m:
         return {}
+    since = now.astimezone(timezone.utc) - LATEST_5M_CLOSE_LOOKBACK
     rows = await db.fetch(
-        LATEST_5M_CLOSE_SQL, unique_symbols, timeout=PICKS_QUERY_TIMEOUT
+        LATEST_5M_CLOSE_SQL,
+        unique_symbols,
+        since,
+        timeout=PICKS_QUERY_TIMEOUT,
     )
     out: dict[str, tuple[float, datetime]] = {}
     for row in rows:
@@ -423,7 +432,9 @@ async def read_desk_picks(
                     str(r["symbol"])
                     for r in (*scan_pick_rows, *open_pick_rows, *left_pick_rows)
                 ]
-                latest_closes = await _fetch_latest_5m_closes(db, all_symbols)
+                latest_closes = await _fetch_latest_5m_closes(
+                    db, all_symbols, now=as_of
+                )
 
                 skipped_raw = _decode_json(scan_row["skipped"], [])
                 if isinstance(skipped_raw, list):
@@ -464,6 +475,10 @@ async def read_desk_picks(
 
                 if is_stale:
                     status: DeskPicksStatus = "stale"
+                elif latest_scan.status == "failed":
+                    status = "failed"
+                elif latest_scan.status == "late":
+                    status = "late"
                 elif latest_scan.qualified == 0 and not scan_picks:
                     status = "empty"
                 else:
@@ -499,6 +514,7 @@ async def read_desk_pick_detail(
     redis: Any = None,
     *,
     venue: Literal["okx", "binance"] = "binance",
+    now: datetime | None = None,
 ) -> DeskPickDetailResponse:
     """Read one live pick's nine neighbours, overlaid path, and check history."""
     if pick_id <= 0:
@@ -509,6 +525,7 @@ async def read_desk_pick_detail(
     if cached:
         return DeskPickDetailResponse.model_validate_json(cached)
 
+    as_of = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     try:
         async with db.transaction(readonly=True):
             await db.execute(PICKS_STATEMENT_TIMEOUT_SQL)
@@ -527,7 +544,9 @@ async def read_desk_pick_detail(
             check_rows = await db.fetch(
                 PICK_CHECKS_SQL, pick_id, timeout=PICKS_QUERY_TIMEOUT
             )
-            latest_closes = await _fetch_latest_5m_closes(db, [str(row["symbol"])])
+            latest_closes = await _fetch_latest_5m_closes(
+                db, [str(row["symbol"])], now=as_of
+            )
     except HTTPException:
         raise
     except TimeoutError:

@@ -14,7 +14,7 @@
 
 与交易台其他接口共用 Bearer 鉴权，响应头 `Cache-Control: no-store`，查询超时 2 秒，短时 Redis 缓存 10 秒。数据表缺失或不可用时返回 `503`（绝不伪装为空列表）。
 
-- `GET /api/desk/picks`：返回 `status`（`never_ran` / `stale` / `empty` / `ok`）、`stale`（最近一轮超过 12 分钟为 `true` 并附 `scan_age_seconds` / `scan_age_minutes`）、`latest_scan`、`scan_picks`、`open_picks`、最近 10 条 `recent_left` 和 `near_misses`。每条选币的 `change_pct`（百分点，例如 `6.4` 表示 `+6.4%`）按 `bn.market_features_5m` 最新 5 分钟收盘价相对 `entry_price` 计算。
+- `GET /api/desk/picks`：返回 `status`（`never_ran` / `stale` / `failed` / `late` / `empty` / `ok`，超过 12 分钟时 `stale` 优先）、`stale`（最近一轮超过 12 分钟为 `true` 并附 `scan_age_seconds` / `scan_age_minutes`）、`latest_scan`、`scan_picks`、`open_picks`、最近 10 条 `recent_left` 和 `near_misses`。每条选币的 `change_pct`（百分点，例如 `6.4` 表示 `+6.4%`）按 `bn.market_features_5m` 近 2 小时内最新 5 分钟收盘价相对 `entry_price` 计算（近 2 小时无数据时回退 `last_price`）。
 - `GET /api/desk/picks/{id}`：返回单条选币摘要、最像 9 段 `neighbours`、叠加曲线 `path`（`{live, best, now_index}`）和复查历史 `checks`；不存在返回 `404`。
 
 ## 交易台面板
@@ -22,4 +22,4 @@
 - 顶部搜索框支持搜索 `data.stars` 中的任意合约（显示币名、价格、24h 涨跌和前往 `/markets/<symbol>` 的「详情」链接），点击同步高亮星图。
 - 列表按「这一轮选中 / 已经选中，还在跟 / 刚走的」分组；无人合格时展示「这一轮没有合格的」及「最接近的，还不能买」和缺了什么条件。每行展示币名、状态词（`选中`、`拿着`、`买错，走`、`卖`、`走`）、9 格相似段色块（含无障碍文字说明）及一句白话说明。
 - 点击任意选币行在当前行下方横跨全宽展开「选币详情」（手机端紧跟列表下方），展示叠加走势图与 9 段历史参考及其后续涨跌，可关闭。
-- 状态如实提示：`还没开始选币`、`选币停了 N 分钟`、`读取失败`；时间统一显示北京时间，底部固定提示「只选币，不下单」。
+- 状态如实提示：`还没开始选币`、`选币停了 N 分钟`、`这一轮数据没到齐，没有选`、`这一轮选币出错`、`读取失败`；时间统一显示北京时间，底部固定提示「只选币，不下单」。

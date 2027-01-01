@@ -15,6 +15,11 @@ from prometheus_client import REGISTRY
 
 from backend.api.auth import current_user
 from backend.api.dependencies import get_db, get_redis
+from backend.api.desk_picks import (
+    LATEST_5M_CLOSE_LOOKBACK,
+    LATEST_5M_CLOSE_SQL,
+    _fetch_latest_5m_closes,
+)
 from backend.api.main import create_app
 from backend.config.settings import Settings
 
@@ -159,6 +164,29 @@ async def test_desk_picks_missing_tables_and_timeout_return_503_not_empty(tmp_pa
             assert (await client.get("/api/desk/picks/1")).status_code == 503
     finally:
         _clear_inprogress_collector()
+
+
+async def test_latest_5m_close_query_passes_2h_lower_bound():
+    captured: list[tuple[str, tuple]] = []
+
+    class _CaptureDB:
+        async def fetchval(self, sql, *args, **kwargs):
+            return True
+
+        async def fetch(self, sql, *args, **kwargs):
+            captured.append((sql, args))
+            return []
+
+    fixed_now = datetime(2027, 1, 1, 14, 0, tzinfo=timezone.utc)
+    result = await _fetch_latest_5m_closes(
+        _CaptureDB(), ["BTC-USDT-SWAP"], now=fixed_now
+    )
+    assert result == {}
+    assert len(captured) == 1
+    sql, args = captured[0]
+    assert "time >= $2" in sql
+    assert sql == LATEST_5M_CLOSE_SQL
+    assert args == (["BTC-USDT-SWAP"], fixed_now - LATEST_5M_CLOSE_LOOKBACK)
 
 
 @pytest.mark.skipif(
@@ -413,18 +441,77 @@ async def test_live_picks_migration_roundtrip_and_api_states_db(tmp_path):
             assert len(body_empty["near_misses"]) == 1
             assert body_empty["near_misses"][0]["missing"] == "只有 5 段接着涨，要 6 段"
 
-            # 6) State: stale (latest scan older than 12 minutes)
+            # 6) 5m close older than 2 hours is ignored; falls back to last_price
+            redis.clear()
+            await conn.execute(
+                "DELETE FROM bn.market_features_5m WHERE symbol = 'LPICKB-USDT-SWAP'"
+            )
+            await conn.execute(
+                "INSERT INTO bn.market_features_5m(symbol, time, close) "
+                "VALUES ('LPICKB-USDT-SWAP', $1, 200.0)",
+                bar_now - timedelta(hours=3),
+            )
+            res_old_5m = await client.get("/api/desk/picks")
+            assert res_old_5m.status_code == 200
+            holding_fb = next(
+                p for p in res_old_5m.json()["open_picks"] if p["id"] == holding_id
+            )
+            assert holding_fb["latest_close"] == pytest.approx(105.0)
+            assert holding_fb["latest_close_bar"] is None
+            assert holding_fb["change_pct"] == pytest.approx(5.0)
+
+            res_det_fb = await client.get(f"/api/desk/picks/{holding_id}")
+            assert res_det_fb.status_code == 200
+            assert res_det_fb.json()["pick"]["latest_close"] == pytest.approx(105.0)
+            assert res_det_fb.json()["pick"]["change_pct"] == pytest.approx(5.0)
+
+            # 7) State: late scan (fresh) returns status='late', never 'empty'
+            redis.clear()
+            bar_late = bar_empty + timedelta(minutes=5)
+            await conn.execute(
+                """INSERT INTO bn.live_pick_scans (
+                       bar_time, decided_at, library_version, coins_scanned,
+                       qualified, near_misses, status, error
+                   ) VALUES ($1, $2, 'v2027-01-01', 0, 0, '[]'::jsonb, 'late', $3)""",
+                bar_late,
+                now,
+                "5m features lagging",
+            )
+            res_late = await client.get("/api/desk/picks")
+            assert res_late.status_code == 200
+            body_late = res_late.json()
+            assert body_late["status"] == "late"
+            assert body_late["stale"] is False
+            assert body_late["latest_scan"]["status"] == "late"
+
+            # 8) State: failed scan (fresh) returns status='failed', never 'empty'
+            redis.clear()
+            await conn.execute(
+                "UPDATE bn.live_pick_scans SET status = 'failed', error = $1 "
+                "WHERE bar_time = $2",
+                "db timeout",
+                bar_late,
+            )
+            res_failed = await client.get("/api/desk/picks")
+            assert res_failed.status_code == 200
+            body_failed = res_failed.json()
+            assert body_failed["status"] == "failed"
+            assert body_failed["stale"] is False
+            assert body_failed["latest_scan"]["status"] == "failed"
+
+            # 9) State: stale (> 12 minutes) still wins over failed/late/empty
             redis.clear()
             await conn.execute(
                 "UPDATE bn.live_pick_scans SET decided_at = $1 WHERE bar_time = $2",
                 now - timedelta(minutes=18),
-                bar_empty,
+                bar_late,
             )
             res_stale = await client.get("/api/desk/picks")
             assert res_stale.status_code == 200
             body_stale = res_stale.json()
             assert body_stale["status"] == "stale"
             assert body_stale["stale"] is True
+            assert body_stale["latest_scan"]["status"] == "failed"
             assert body_stale["scan_age_minutes"] >= 18
             assert body_stale["scan_age_seconds"] >= 18 * 60
 

@@ -157,6 +157,8 @@ export default function DeskPicksPanel({
   const openPicks = (data?.open_picks ?? []).filter(p => !scanPickIds.has(p.id));
   const recentLeft = data?.recent_left ?? [];
   const nearMisses = data?.near_misses ?? [];
+  const isScanFailed = data?.status === 'failed' || latestScan?.status === 'failed';
+  const isScanLate = !isScanFailed && (data?.status === 'late' || latestScan?.status === 'late');
 
   return (
     <section className="dn-panel dn-picks" aria-label="实时选币">
@@ -249,6 +251,14 @@ export default function DeskPicksPanel({
                         onSelect={onSelectPick}
                       />
                     ))}
+                  </div>
+                ) : isScanFailed ? (
+                  <div className="dn-picks-status is-error" role="status">
+                    这一轮选币出错
+                  </div>
+                ) : isScanLate ? (
+                  <div className="dn-picks-status is-warn" role="status">
+                    这一轮数据没到齐，没有选
                   </div>
                 ) : (
                   <div className="dn-picks-group">

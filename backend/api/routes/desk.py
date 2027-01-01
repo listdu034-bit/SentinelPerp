@@ -1058,4 +1058,5 @@ async def desk_pick_detail(
 ):
     response.headers["Cache-Control"] = "no-store"
     venue = request_venue(request)
-    return await read_desk_pick_detail(db, pick_id, redis, venue=venue)
+    now = datetime.now(timezone.utc)
+    return await read_desk_pick_detail(db, pick_id, redis, venue=venue, now=now)
