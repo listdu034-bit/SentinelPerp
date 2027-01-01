@@ -31,6 +31,7 @@ NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 def _error(code: int, message: str) -> HTTPException:
     return HTTPException(code, message, headers=NO_STORE_HEADERS)
 
+
 VALID_PIP_CLASSES = frozenset({"rise", "failed", "top", "fall", "normal"})
 
 PICKS_TABLES_EXIST_SQL = """
