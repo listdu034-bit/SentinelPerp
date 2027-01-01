@@ -199,7 +199,7 @@ UPDATE_PICK_HOLD_CHECK_SQL = """
 UPDATE bn.live_picks
 SET last_checked_bar = $2,
     last_price = $3,
-    counts = $4::jsonb,
+    counts = coalesce($4::jsonb, counts),
     path = coalesce($5::jsonb, path),
     updated_at = $6
 WHERE id = $1
@@ -269,12 +269,17 @@ class SymbolBuybackState:
     def observe_status(self, status_str: str) -> bool:
         """Update ``seen_not_buy_since_exit`` per Ruling #4.
 
-        ``heavy_gaps``, ``missing_bar``, and ``'late'`` scans NEVER count as
-        a non-buy state seen! Returns True if flag changed.
+        ``heavy_gaps``, ``missing_bar``, ``incomplete:*``, and ``'late'`` scans
+        NEVER count as a non-buy state seen! Returns True if flag changed.
         """
         if self.last_exit_bar_epoch is None or self.seen_not_buy_since_exit:
             return False
-        if status_str in ("buy", "missing_bar", "heavy_gaps", "late"):
+        if status_str in (
+            "buy",
+            "missing_bar",
+            "heavy_gaps",
+            "late",
+        ) or status_str.startswith("incomplete:"):
             return False
         self.seen_not_buy_since_exit = True
         return True
@@ -587,8 +592,16 @@ class LivePicksService:
     def _rebuild_frozen_position(
         self,
         pick_row: Mapping[str, Any],
+        *,
+        enforce_completeness: bool = True,
     ) -> ActivePosition | None:
-        """Rebuild frozen 577-bar base ending at ``entry_bar`` (Ruling #3)."""
+        """Rebuild frozen 577-bar base ending at ``entry_bar`` (Ruling #3).
+
+        Pending entry fills enforce the current completeness gate (dropping with
+        ``entry_missing`` on failure). Already-holding picks rebuild with
+        ``enforce_completeness=False`` so restarts, revised bars, or stricter
+        rule versions never freeze checks on open positions.
+        """
         pid = int(pick_row["id"])
         cached = self._active_positions.get(pid)
         sym = str(pick_row["symbol"])
@@ -614,6 +627,7 @@ class LivePicksService:
             cidx,
             entry_bidx,
             decision_time=entry_ep + DECISION_DELAY_SEC,
+            enforce_completeness=enforce_completeness,
         )
         if win is None:
             return None
@@ -814,10 +828,14 @@ class LivePicksService:
             cov = 1.0
             n_present = len(eligible_symbols)
 
-        # 4. Refresh ONLY the last 2 hours in day-file store (Review 1 #2 & #3)
+        # 4. Pick up any builder-updated day files + refresh ONLY the last 2 hours
         if refresh_store:
+            changed_disk_days = self.store.sync_from_disk_if_changed()
+            if changed_disk_days:
+                self.tcache._post.clear()
+                self.tcache.clear_windows()
             upd = await self.store.refresh_before_scan(db, bar_epoch)
-            if upd.new_symbols and self.snapshot is not None:
+            if (upd.new_symbols or changed_disk_days) and self.snapshot is not None:
                 self.pool.close()
                 if self.snapshot.snapshot_dir is not None:
                     self.snapshot = LibrarySnapshot.load_mmap(
@@ -989,17 +1007,26 @@ class LivePicksService:
                     if fill_b is not None and fill_px is not None:
                         fill_ep = self.store.idx_to_time(fill_b)
                         fill_dt = datetime.fromtimestamp(fill_ep, tz=UTC)
-                        entry_fills.append((pid, fill_dt, fill_px))
-                        active_syms_now.add(sym)
                         filled_row = {
                             **dict(r),
                             "entry_bar": fill_dt,
                             "entry_price": fill_px,
                         }
-                        self._rebuild_frozen_position(filled_row)
-                        # If downtime passed after fill_b, judge on newest bar_idx only!
-                        if bar_idx > fill_b:
-                            holding_to_check.append(filled_row)
+                        frozen_pos = self._rebuild_frozen_position(
+                            filled_row, enforce_completeness=True
+                        )
+                        if frozen_pos is None:
+                            missed_n = min(
+                                PENDING_ENTRY_MAX_MISSED_BARS,
+                                max(1, fill_b - dec_bar),
+                            )
+                            dropped_pending.append((pid, missed_n, fill_dt, sym))
+                        else:
+                            entry_fills.append((pid, fill_dt, fill_px))
+                            active_syms_now.add(sym)
+                            # If downtime passed after fill_b, judge on newest bar_idx
+                            if bar_idx > fill_b:
+                                holding_to_check.append(filled_row)
                     elif bar_idx >= dec_bar + PENDING_ENTRY_MAX_MISSED_BARS:
                         drop_ep = dec_ep + PENDING_ENTRY_MAX_MISSED_BARS * BAR_SEC
                         dropped_pending.append(
@@ -1031,8 +1058,38 @@ class LivePicksService:
         for r in holding_to_check:
             pid = int(r["id"])
             sym = str(r["symbol"])
-            pos = self._rebuild_frozen_position(r)
+            pos = self._rebuild_frozen_position(r, enforce_completeness=False)
             if pos is None:
+                cidx_opt = self.store.sym_to_idx.get(sym)
+                cur_px_opt = (
+                    self.store.get_close(cidx_opt, bar_idx)
+                    if (
+                        cidx_opt is not None
+                        and self.store.get_bar_present(cidx_opt, bar_idx) == 1
+                    )
+                    else None
+                )
+                action_err = "incomplete_post:base_rebuild_failed"
+                log.error(
+                    "library_match_holding_base_rebuild_failed",
+                    pick_id=pid,
+                    symbol=sym,
+                    bar_idx=bar_idx,
+                    entry_bar=str(r.get("entry_bar")),
+                    action=action_err,
+                )
+                hold_checks.append(
+                    {
+                        "pick_id": pid,
+                        "symbol": sym,
+                        "price": cur_px_opt,
+                        "counts": {},
+                        "counts_for_pick": None,
+                        "neighbours": [],
+                        "path": None,
+                        "action": action_err,
+                    }
+                )
                 continue
             cidx = pos.coin_idx
             has_bar = self.store.get_bar_present(cidx, bar_idx) == 1
@@ -1045,17 +1102,26 @@ class LivePicksService:
                 bar_idx,
                 decision_time,
             )
-            counts_p = build_counts_payload(matches)
-            neigh_p = build_neighbours_payload(
-                matches, store=self.store, snapshot=self.snapshot
+            is_incomplete_post = action.startswith("incomplete_post:")
+            counts_p = {} if is_incomplete_post else build_counts_payload(matches)
+            neigh_p = (
+                []
+                if is_incomplete_post
+                else build_neighbours_payload(
+                    matches, store=self.store, snapshot=self.snapshot
+                )
             )
-            path_p = build_path_payload(
-                self.store,
-                self.snapshot,
-                cidx,
-                bar_idx,
-                matches[0] if matches else None,
-                entry_bar=pos.entry_fill_bar,
+            path_p = (
+                None
+                if is_incomplete_post
+                else build_path_payload(
+                    self.store,
+                    self.snapshot,
+                    cidx,
+                    bar_idx,
+                    matches[0] if matches else None,
+                    entry_bar=pos.entry_fill_bar,
+                )
             )
             if exit_ev is not None:
                 db_reason = map_exit_reason_to_db(exit_ev.reason)
@@ -1082,6 +1148,7 @@ class LivePicksService:
                         "symbol": sym,
                         "price": cur_px,
                         "counts": counts_p,
+                        "counts_for_pick": None if is_incomplete_post else counts_p,
                         "neighbours": neigh_p,
                         "path": path_p,
                         "action": action,
@@ -1110,7 +1177,12 @@ class LivePicksService:
 
         for cidx, st in statuses.items():
             sym = self.store.symbols[cidx]
-            if st in ("missing_bar", "no_history", "heavy_gaps", "unclear_no_thresh"):
+            if st in (
+                "missing_bar",
+                "no_history",
+                "heavy_gaps",
+                "unclear_no_thresh",
+            ) or st.startswith("incomplete:"):
                 skipped.append({"symbol": sym, "reason": st})
             s_st = buyback_state.get(sym)
             if s_st is not None and s_st.observe_status(st):
@@ -1177,12 +1249,17 @@ class LivePicksService:
                     UPDATE_PICK_EXIT_FILL_SQL, pid, fill_dt, px, decided_at
                 )
             for hc in hold_checks:
+                pick_counts_json = (
+                    _json_dumps(hc["counts_for_pick"])
+                    if hc["counts_for_pick"] is not None
+                    else None
+                )
                 await conn.execute(
                     UPDATE_PICK_HOLD_CHECK_SQL,
                     hc["pick_id"],
                     bar_dt,
                     hc["price"],
-                    _json_dumps(hc["counts"]),
+                    pick_counts_json,
                     _json_dumps(hc["path"]) if hc["path"] is not None else None,
                     decided_at,
                 )

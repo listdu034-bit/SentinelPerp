@@ -37,6 +37,7 @@ from backend.library_match.constants import (
     CLS_NEAR_TOP,
     CLS_NORMAL,
     DECISION_DELAY_SEC,
+    LIBRARY_RULE_VERSION,
     UTC,
 )
 from backend.library_match.db import (
@@ -45,7 +46,12 @@ from backend.library_match.db import (
     verify_service_lock,
 )
 from backend.library_match.library import LibrarySnapshot, read_current_version_dir
-from backend.library_match.main import _parse_args, _run_build_library, _run_service
+from backend.library_match.main import (
+    _parse_args,
+    _run_build_library,
+    _run_service,
+    compute_next_scan_action,
+)
 from backend.library_match.service import (
     DAILY_BUILD_RETRY_DELAY_SEC,
     LivePicksService,
@@ -258,7 +264,8 @@ class _InMemoryPicksDB:
             p = self.picks[pid]
             p["last_checked_bar"] = bar_dt
             p["last_price"] = px
-            p["counts"] = json.loads(cnt)
+            if cnt is not None:
+                p["counts"] = json.loads(cnt)
             if path is not None:
                 p["path"] = json.loads(path)
             return
@@ -853,3 +860,236 @@ async def test_real_pool_main_once_build_library_and_lock_loss(
         )
         await c1.close()
         await c2.close()
+
+
+async def test_incomplete_live_coin_skipped_and_does_not_flip_buyback_state(
+    tmp_path: Path,
+) -> None:
+    """Incomplete live coin goes into skipped and never flips buy-back flag."""
+    store, snap = _plant_buy_fixture(tmp_path, n_bars=630, ref_bar=600)
+    sym0 = store.symbols[0]
+    bar_idx = 610
+    bar_ep = store.idx_to_time(bar_idx)
+    bar_dt = datetime.fromtimestamp(bar_ep, tz=UTC)
+
+    # Clear OI on 60 bars inside [bar_idx-576..bar_idx] => incomplete:oi
+    store.set_coin_slice("oi", 0, bar_idx - 100, np.nan, bar_idx - 40)
+
+    db = _InMemoryPicksDB(active_symbols=[sym0, *store.symbols[8:16]])
+    db.symbol_state[sym0] = {
+        "symbol": sym0,
+        "last_exit_bar": datetime.fromtimestamp(store.idx_to_time(500), tz=UTC),
+        "seen_not_buy_since_exit": False,
+    }
+    svc = LivePicksService(
+        store=store,
+        library_root=tmp_path / "lib",
+        heartbeat_path=tmp_path / "hb.json",
+        snapshot=snap,
+        n_procs=1,
+    )
+    res = await svc.run_scan(db, bar_ep, skip_wait=True, refresh_store=False)
+    assert res.status == "ok"
+    skipped_map = {x["symbol"]: x["reason"] for x in db.scans[bar_dt]["skipped"]}
+    assert skipped_map[sym0] == "incomplete:oi"
+    assert db.symbol_state[sym0]["seen_not_buy_since_exit"] is False
+
+
+async def test_frozen_base_incomplete_at_entry_bar_drops_with_entry_missing(
+    tmp_path: Path,
+) -> None:
+    """If frozen base fails completeness at entry_bar, do not enter: entry_missing."""
+    store, snap = _plant_buy_fixture(tmp_path, n_bars=630, ref_bar=600)
+    sym0 = store.symbols[0]
+    db = _InMemoryPicksDB(active_symbols=[sym0, *store.symbols[8:16]])
+    svc = LivePicksService(
+        store=store,
+        library_root=tmp_path / "lib",
+        heartbeat_path=tmp_path / "hb.json",
+        snapshot=snap,
+        n_procs=1,
+    )
+
+    # Bar 600: sym0 qualifies -> pending pick
+    r600 = await svc.run_scan(
+        db, store.idx_to_time(600), skip_wait=True, refresh_store=False
+    )
+    assert sym0 in r600.buy_symbols
+    pid = next(iter(db.picks.keys()))
+    assert db.picks[pid]["state"] == "pending"
+
+    # At entry bar 601: close price IS present, but OI becomes incomplete (< 90%)!
+    store.set_coin_slice("oi", 0, 500, np.nan, 560)
+    assert store.get_bar_present(0, 601) == 1
+
+    r601 = await svc.run_scan(
+        db, store.idx_to_time(601), skip_wait=True, refresh_store=False
+    )
+    assert sym0 in r601.dropped_pending
+    assert db.picks[pid]["state"] == "left"
+    assert db.picks[pid]["exit_reason"] == "entry_missing"
+    assert db.picks[pid]["entry_bar"] is None
+    assert db.picks[pid]["entry_price"] is None
+
+
+def test_old_library_rule_version_rejected_and_rebuilt_at_start(
+    tmp_path: Path,
+) -> None:
+    """Old library with mismatched rule_version is rejected and triggers rebuild."""
+    store, snap = _plant_buy_fixture(tmp_path, n_bars=610, ref_bar=600)
+    lib_root = tmp_path / "lib"
+    v_dir = snap.save_immutable(lib_root)
+
+    # Saved manifest carries current LIBRARY_RULE_VERSION
+    man_path = v_dir / "manifest.json"
+    man = json.loads(man_path.read_text(encoding="utf-8"))
+    assert man["rule_version"] == LIBRARY_RULE_VERSION
+    assert read_current_version_dir(lib_root) == (snap.version_bj, v_dir)
+
+    # Simulate an old library built under rule v1 (or missing rule_version)
+    man["rule_version"] = LIBRARY_RULE_VERSION - 1
+    man_path.write_text(json.dumps(man), encoding="utf-8")
+    assert read_current_version_dir(lib_root) is None
+    with pytest.raises(ValueError, match="rule_version"):
+        LibrarySnapshot.load_mmap(v_dir, store.sym_to_idx, store.t0_epoch)
+
+    # Missing rule_version key altogether (legacy manifest) is also rejected
+    del man["rule_version"]
+    man_path.write_text(json.dumps(man), encoding="utf-8")
+    assert read_current_version_dir(lib_root) is None
+
+    # Rebuilding on the same version_bj produces a new valid dir & updates current.json
+    rebuilt_dir = snap.save_immutable(lib_root)
+    assert rebuilt_dir != v_dir
+    assert read_current_version_dir(lib_root) == (snap.version_bj, rebuilt_dir)
+    loaded = LibrarySnapshot.load_mmap(rebuilt_dir, store.sym_to_idx, store.t0_epoch)
+    assert loaded.version_bj == snap.version_bj
+
+
+def test_bar_becoming_ready_during_scan_is_scanned_immediately_next() -> None:
+    """A bar becoming ready during a scan is scanned directly after, never skipped."""
+    # Example from production: bar 16:50 scanned; 16:55 becomes ready during scan!
+    bar_1650 = int(datetime(2027, 1, 1, 16, 50, tzinfo=UTC).timestamp())
+    bar_1655 = bar_1650 + BAR_SEC
+    bar_1700 = bar_1655 + BAR_SEC
+
+    # Scan of 16:50 finished at 17:05:10 (15s after 16:55 became ready at 17:04:55)
+    now_after_slow_scan = float(bar_1655 + DECISION_DELAY_SEC + 15)
+    next_bar, sleep_s = compute_next_scan_action(now_after_slow_scan, bar_1650)
+    assert next_bar == bar_1655 and sleep_s == 0.0
+
+    # Once 16:55 finishes at 17:05:20, next bar (17:00) is not ready yet -> sleep
+    now_after_1655 = float(bar_1655 + DECISION_DELAY_SEC + 25)
+    next_bar2, sleep_s2 = compute_next_scan_action(now_after_1655, bar_1655)
+    assert next_bar2 is None
+    expected_sleep = float(bar_1700 + DECISION_DELAY_SEC) - now_after_1655
+    assert sleep_s2 == pytest.approx(expected_sleep)
+
+    # If a scan ran past TWO bars (both 16:55 and 17:00 ready), scan ONLY newest (17:00)
+    now_two_bars_later = float(bar_1700 + DECISION_DELAY_SEC + 5)
+    next_bar3, sleep_s3 = compute_next_scan_action(now_two_bars_later, bar_1650)
+    assert next_bar3 == bar_1700 and sleep_s3 == 0.0
+
+
+async def test_catchup_scan_uses_bar_decision_time_not_now(tmp_path: Path) -> None:
+    """Ruling #6: a catch-up scan uses its own bar's decision_time, never wall `now`."""
+    store, snap = _plant_buy_fixture(tmp_path, n_bars=630, ref_bar=600)
+    sym0 = store.symbols[0]
+    bar_idx = 600
+    bar_ep = store.idx_to_time(bar_idx)
+    # Ratio on bar 600 arrived 15s AFTER bar 600's decision_time (bar_ep + 595),
+    # yet 45s BEFORE wall-clock `now` during a catch-up scan!
+    store.set_coin_slice(
+        "account_ls_lag", 0, bar_idx, DECISION_DELAY_SEC + 15, bar_idx + 1
+    )
+
+    db = _InMemoryPicksDB(active_symbols=[sym0, *store.symbols[8:16]])
+    svc = LivePicksService(
+        store=store,
+        library_root=tmp_path / "lib",
+        heartbeat_path=tmp_path / "hb.json",
+        snapshot=snap,
+        n_procs=1,
+    )
+    catchup_now = datetime.fromtimestamp(bar_ep + DECISION_DELAY_SEC + 60, tz=UTC)
+    res = await svc.run_scan(
+        db, bar_ep, now=catchup_now, skip_wait=True, refresh_store=False
+    )
+    assert res.status == "ok"
+    assert sym0 in res.buy_symbols
+    pid = next(iter(db.picks.keys()))
+    # Ratio must have been masked at bar_ep + 595 (NOT visible at catchup_now)!
+    assert "account_ls:1bars" in db.picks[pid]["missing"]
+
+
+async def test_holding_pick_rebuilds_after_restart_and_preserves_counts_on_incomplete(
+    tmp_path: Path,
+) -> None:
+    """Holding pick rebuilds without completeness gate; incomplete_post keeps counts."""
+    store, snap = _plant_buy_fixture(tmp_path, n_bars=640, ref_bar=600)
+    lib_root = tmp_path / "lib"
+    snap.save_immutable(lib_root)
+    sym0 = store.symbols[0]
+    db = _InMemoryPicksDB(active_symbols=[sym0, *store.symbols[8:16]])
+
+    svc1 = LivePicksService(
+        store=store,
+        library_root=lib_root,
+        heartbeat_path=tmp_path / "hb.json",
+        snapshot=snap,
+        n_procs=1,
+    )
+    await svc1.run_scan(db, store.idx_to_time(600), skip_wait=True, refresh_store=False)
+    await svc1.run_scan(db, store.idx_to_time(601), skip_wait=True, refresh_store=False)
+    pid = next(iter(db.picks.keys()))
+    assert db.picks[pid]["state"] == "holding"
+    saved_counts = dict(db.picks[pid]["counts"])
+    assert saved_counts["k"] == 9
+    svc1.close()
+
+    # Corrupt OI inside entry_bar=601's 48h window so completeness gate WOULD fail,
+    # then restart with a brand-new LivePicksService (empty _active_positions)!
+    store.set_coin_slice("oi", 0, 500, np.nan, 560)
+    svc2 = LivePicksService(
+        store=store,
+        library_root=lib_root,
+        heartbeat_path=tmp_path / "hb.json",
+        n_procs=1,
+    )
+    assert svc2.load_latest_snapshot_from_disk() is True
+
+    # Scan at bar 605: frozen base MUST rebuild (enforce_completeness=False) & check!
+    bar_605_ep = store.idx_to_time(605)
+    dt_605 = datetime.fromtimestamp(bar_605_ep, tz=UTC)
+    await svc2.run_scan(db, bar_605_ep, skip_wait=True, refresh_store=False)
+    assert pid in svc2._active_positions
+    assert (pid, dt_605) in db.checks
+
+    # Now trigger incomplete_post:oi on q_post at bar 611 (H=10, 2 missing OI bars):
+    # pick stays holding, check records incomplete_post:oi, counts NOT overwritten!
+    counts_before_611 = dict(db.picks[pid]["counts"])
+    assert counts_before_611["k"] > 0
+    store.set_coin_slice("oi", 0, 602, np.nan, 604)
+    bar_611_ep = store.idx_to_time(611)
+    dt_611 = datetime.fromtimestamp(bar_611_ep, tz=UTC)
+    await svc2.run_scan(db, bar_611_ep, skip_wait=True, refresh_store=False)
+    assert db.picks[pid]["state"] == "holding"
+    assert db.checks[(pid, dt_611)]["action"] == "incomplete_post:oi"
+    assert db.picks[pid]["counts"] == counts_before_611
+
+    # Finally simulate an unrebuildable holding pick (e.g. open_0 wiped on restart):
+    # must NOT silently skip: records incomplete_post:base_rebuild_failed & keeps counts
+    svc3 = LivePicksService(
+        store=store,
+        library_root=lib_root,
+        heartbeat_path=tmp_path / "hb.json",
+        n_procs=1,
+    )
+    assert svc3.load_latest_snapshot_from_disk() is True
+    store.set_coin_slice("open", 0, 0, np.nan, 602)
+    bar_612_ep = store.idx_to_time(612)
+    dt_612 = datetime.fromtimestamp(bar_612_ep, tz=UTC)
+    await svc3.run_scan(db, bar_612_ep, skip_wait=True, refresh_store=False)
+    assert db.picks[pid]["state"] == "holding"
+    assert db.checks[(pid, dt_612)]["action"] == "incomplete_post:base_rebuild_failed"
+    assert db.picks[pid]["counts"] == counts_before_611

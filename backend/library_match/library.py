@@ -31,6 +31,7 @@ from backend.library_match.constants import (
     BAR_SEC,
     CLS_CONTINUE_RISE,
     DECISION_DELAY_SEC,
+    LIBRARY_RULE_VERSION,
     UTC,
 )
 from backend.library_match.dist import (
@@ -67,6 +68,19 @@ def _atomic_save_npy(path: Path, arr: np.ndarray) -> None:
     with open(tmp, "wb") as f:
         np.save(f, arr)
     os.replace(tmp, path)
+
+
+def _unique_version_dir(library_root: Path, version_bj: str) -> Path:
+    final_dir = library_root / version_bj
+    if not final_dir.exists():
+        return final_dir
+    suffix = int(datetime.now(tz=UTC).timestamp())
+    cand = library_root / f"{version_bj}_{suffix}"
+    n_try = 1
+    while cand.exists():
+        cand = library_root / f"{version_bj}_{suffix}_{n_try}"
+        n_try += 1
+    return cand
 
 
 def _atomic_write_json(path: Path, payload: Any) -> None:
@@ -148,7 +162,11 @@ class TransformCache:
         if key not in self._win:
             ep = self.store.idx_to_time(bar_idx)
             w, _ = extract_window_577_checked(
-                self.store, coin_idx, bar_idx, decision_time=ep + DECISION_DELAY_SEC
+                self.store,
+                coin_idx,
+                bar_idx,
+                decision_time=ep + DECISION_DELAY_SEC,
+                allow_zero_spot_fallback=True,
             )
             self._win[key] = None if w is None else (w, preweight_g7(w.features))
         return self._win[key]
@@ -432,6 +450,7 @@ class LibrarySnapshot:
                 item.coin_idx,
                 item.bar_idx,
                 decision_time=ep + DECISION_DELAY_SEC,
+                allow_zero_spot_fallback=True,
             )
             if w is None:
                 continue
@@ -490,6 +509,7 @@ class LibrarySnapshot:
         )
         manifest = {
             "created_by": MANIFEST_CREATOR,
+            "rule_version": LIBRARY_RULE_VERSION,
             "version_bj": version_bj,
             "version_epoch": int(version_epoch),
             "n_refs": written,
@@ -504,10 +524,7 @@ class LibrarySnapshot:
         }
         _atomic_write_json(stage_dir / "manifest.json", manifest)
 
-        final_dir = library_root / version_bj
-        if final_dir.exists():
-            suffix = int(datetime.now(tz=UTC).timestamp())
-            final_dir = library_root / f"{version_bj}_{suffix}"
+        final_dir = _unique_version_dir(library_root, version_bj)
         os.replace(stage_dir, final_dir)
 
         _atomic_write_json(
@@ -548,6 +565,7 @@ class LibrarySnapshot:
         )
         manifest = {
             "created_by": MANIFEST_CREATOR,
+            "rule_version": LIBRARY_RULE_VERSION,
             "version_bj": self.version_bj,
             "version_epoch": int(self.version_epoch),
             "n_refs": len(self.items),
@@ -562,10 +580,7 @@ class LibrarySnapshot:
         }
         _atomic_write_json(stage_dir / "manifest.json", manifest)
 
-        final_dir = library_root / self.version_bj
-        if final_dir.exists():
-            suffix = int(datetime.now(tz=UTC).timestamp())
-            final_dir = library_root / f"{self.version_bj}_{suffix}"
+        final_dir = _unique_version_dir(library_root, self.version_bj)
         os.replace(stage_dir, final_dir)
 
         _atomic_write_json(
@@ -590,6 +605,12 @@ class LibrarySnapshot:
         """Load an immutable daily library snapshot via read-only mmap."""
         version_dir = Path(version_dir)
         manifest = json.loads((version_dir / "manifest.json").read_text("utf-8"))
+        found_rule = manifest.get("rule_version")
+        if found_rule != LIBRARY_RULE_VERSION:
+            raise ValueError(
+                f"Incompatible library rule_version: found={found_rule!r}, "
+                f"required={LIBRARY_RULE_VERSION}"
+            )
         raw_items = json.loads((version_dir / "items.json").read_text("utf-8"))
         items = [ReferenceItem.from_dict(d) for d in raw_items]
 
@@ -730,19 +751,35 @@ def prune_old_library_versions(
     return pruned_dirs
 
 
-def read_current_version_dir(library_root: Path) -> tuple[str, Path] | None:
-    """Return ``(version_bj, version_dir)`` from ``current.json`` if valid."""
+def read_current_version_dir(
+    library_root: Path,
+    *,
+    required_rule_version: int | None = LIBRARY_RULE_VERSION,
+) -> tuple[str, Path] | None:
+    """Return ``(version_bj, version_dir)`` from ``current.json`` if valid & current."""
     ptr = Path(library_root) / "current.json"
     if not ptr.exists():
         return None
     try:
         data = json.loads(ptr.read_text(encoding="utf-8"))
         v_dir = Path(library_root) / str(data["dir"])
-        if (v_dir / "manifest.json").exists() and (v_dir / "ref_raw.npy").exists():
-            return str(data["version_bj"]), v_dir
+        man_path = v_dir / "manifest.json"
+        if not (man_path.exists() and (v_dir / "ref_raw.npy").exists()):
+            return None
+        if required_rule_version is not None:
+            manifest = json.loads(man_path.read_text(encoding="utf-8"))
+            found_rule = manifest.get("rule_version")
+            if found_rule != required_rule_version:
+                log.warning(
+                    "library_match_incompatible_rule_version",
+                    dir=v_dir.name,
+                    found_rule=found_rule,
+                    required_rule=required_rule_version,
+                )
+                return None
+        return str(data["version_bj"]), v_dir
     except (ValueError, KeyError, OSError):
         return None
-    return None
 
 
 async def build_daily_library_version(

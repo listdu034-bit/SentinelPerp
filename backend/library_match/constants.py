@@ -61,3 +61,7 @@ EXCLUDED_SYMBOLS: frozenset[str] = frozenset({"BTC-USDT-SWAP", "ETH-USDT-SWAP"})
 
 # Heartbeat staleness threshold (seconds) matching Docker healthcheck & UI
 HEARTBEAT_STALE_SECONDS = 12 * 60
+
+# Library build rule version stored in manifest.json; mismatch forces rebuild at start.
+# v2: per-kind >= 90% validity gate inside extract_window_577_checked.
+LIBRARY_RULE_VERSION = 2

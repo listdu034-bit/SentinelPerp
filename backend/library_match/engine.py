@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any
 
 import numpy as np
+import structlog
 
 from backend.library_match.constants import (
     BAR_SEC,
@@ -38,9 +39,12 @@ from backend.library_match.store import MarketStore
 from backend.library_match.transform import (
     WINDOW_BARS,
     TransformedWindow,
+    check_q_post_completeness,
     extract_post_segment,
     extract_window_577_checked,
 )
+
+log = structlog.get_logger(__name__)
 
 # Map internal audited exit reasons to bn.live_picks.exit_reason DB literals
 EXIT_REASON_DB_MAP: dict[str, str] = {
@@ -563,6 +567,18 @@ def evaluate_open_position(
         pos.base_48h.base,
         decision_time=decision_time,
     )
+    bad_post = check_q_post_completeness(q_post_mask)
+    if bad_post:
+        action = "incomplete_post:" + ",".join(bad_post)
+        log.error(
+            "library_match_incomplete_post",
+            symbol=pos.symbol,
+            pick_id=pos.pick_id,
+            bar_idx=bar_idx,
+            hold_bars=hold_bars,
+            action=action,
+        )
+        return None, action, []
     q_post_w7 = preweight_g7(q_post_raw)
 
     cand_list: list[tuple[float, int]] = []
@@ -699,22 +715,17 @@ def evaluate_open_position(
         store, pos.coin_idx, bar_idx, decision_time=decision_time
     )
     if win is None:
-        return (
-            ExitSignalEvent(
-                bar_idx=bar_idx,
-                epoch=store.idx_to_time(bar_idx),
-                decision_time=decision_time,
-                version_bj=snapshot.version_bj,
-                symbol=pos.symbol,
-                coin_idx=pos.coin_idx,
-                reason=f"fallback_sell_{w_reason}",
-                hold_bars=hold_bars,
-                n_comparable=k_cnt,
-                matches=[],
-            ),
-            "fallback_sell",
-            [],
+        action = f"incomplete_post:fallback_{w_reason}"
+        log.error(
+            "library_match_incomplete_post_fallback",
+            symbol=pos.symbol,
+            pick_id=pos.pick_id,
+            bar_idx=bar_idx,
+            hold_bars=hold_bars,
+            reason=w_reason,
+            action=action,
         )
+        return None, action, []
 
     thresh = snapshot.thresh_spot if win.has_spot else snapshot.thresh_nospot
     q_w7 = preweight_g7(win.features)

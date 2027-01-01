@@ -25,8 +25,32 @@ WINDOW_BARS = 577  # 48h (576) + latest 5m bar (1)
 EARLY_BARS = 481  # first 40h
 LATE_BARS = 96  # last 8h
 MAX_MISSING_BARS = int(0.10 * WINDOW_BARS)  # 57; > 10% (>= 58) => heavy_gaps
+MAX_MISSING_LATE_BARS = int(0.10 * LATE_BARS)  # 9; > 10% (>= 10) => heavy_gaps
+MIN_VALID_GROUP_BARS = WINDOW_BARS - MAX_MISSING_BARS  # 520 (>= 90% of 577)
+MIN_VALID_LATE_BARS = LATE_BARS - MAX_MISSING_LATE_BARS  # 87 (>= 90% of 96)
 N_FEATURES_NO_SPOT = 22  # groups 0..5
 N_FEATURES_ALL = 28  # groups 0..6
+
+# Core channel per required non-spot data kind (>= 90% in both 577 & last 96 bars)
+REQUIRED_GROUP_MASKS: tuple[tuple[str, np.uint32], ...] = (
+    ("oi", np.uint32(1 << 4)),
+    ("trades", np.uint32(1 << 5)),
+    ("funding", np.uint32(1 << 10)),
+    ("basis", np.uint32((1 << 13) | (1 << 14))),
+    ("account_ls", np.uint32(1 << 17)),
+    ("top_account_ls", np.uint32(1 << 18)),
+    ("top_position_ls", np.uint32(1 << 19)),
+)
+SPOT_CORE_MASK = np.uint32(1 << 22)
+
+# Core kinds checked on held-coin post-buy continuation q_post (ratios never block)
+POST_HELD_CORE_MASKS: tuple[tuple[str, np.uint32], ...] = (
+    ("price", np.uint32(1 << 3)),
+    ("oi", np.uint32(1 << 4)),
+    ("trades", np.uint32(1 << 5)),
+    ("funding", np.uint32(1 << 10)),
+    ("basis", np.uint32((1 << 13) | (1 << 14))),
+)
 
 # Group layout: (start_col, size) for each of the 7 groups
 GROUP_STARTS = np.array([0, 4, 5, 10, 13, 17, 22], dtype=np.int32)
@@ -509,26 +533,43 @@ def extract_window_577_checked(
     coin_idx: int,
     end_bar: int,
     decision_time: int | None = None,
+    *,
+    allow_zero_spot_fallback: bool = False,
+    enforce_completeness: bool = True,
 ) -> tuple[TransformedWindow | None, str]:
     """Extract and transform the 577-bar (48h + 5m) window ending at end_bar.
 
     Returns ``(TransformedWindow, 'ok')`` or ``(None, reason)`` where reason is
-    one of ``'no_history'``, ``'missing_bar'``, ``'heavy_gaps'``.
-    Heavy-gaps ruling: > 10% missing bars (> 57 of 577) => ``'heavy_gaps'``.
+    one of ``'no_history'``, ``'missing_bar'``, ``'heavy_gaps'``, or
+    ``'incomplete:<kinds>'``.
+    Dual 90% rule (full 577 bars AND last 96 bars alone, <= 57 and <= 9 missing):
+      - ``bar_present`` must pass both (>= 520/577 and >= 87/96), else ``heavy_gaps``.
+      - Core channels per required kind (oi:4, trades:5, funding:10, basis:13|14,
+        account_ls:17, top_account_ls:18, top_position_ls:19) must pass both.
+      - Spot (core channel 22): coins without a spot pair (``spot_valid == 0``)
+        stay no-spot windows. Live coins with a spot pair must pass spot >= 90%
+        in both 577 and last 96 (0% spot data on a paired coin is
+        ``incomplete:spot``). Historical references before the spot pair was
+        listed (``allow_zero_spot_fallback=True``) keep the 0% no-spot fallback.
+      - When ``enforce_completeness=False`` (rebuilding the frozen base of an
+        already-holding pick), skips gap and per-kind gates so restarts, revised
+        bars, or stricter rule versions never freeze checks on open positions.
     """
     if end_bar < WINDOW_BARS - 1 or end_bar >= store.n_bars:
         return None, "no_history"
-    if store.get_bar_present(coin_idx, end_bar) == 0:
+    if enforce_completeness and store.get_bar_present(coin_idx, end_bar) == 0:
         return None, "missing_bar"
     s = end_bar - (WINDOW_BARS - 1)
     e = end_bar + 1
     f32, lag, flg = store.extract_coin_window_buffers(coin_idx, s, e)
-    bp_win = flg[:, 0]
-    if not np.any(bp_win[:12]):
-        return None, "no_history"
-    missing_bars = int(WINDOW_BARS - int(np.count_nonzero(bp_win)))
-    if missing_bars > MAX_MISSING_BARS:
-        return None, "heavy_gaps"
+    if enforce_completeness:
+        bp_win = flg[:, 0]
+        if not np.any(bp_win[:12]):
+            return None, "no_history"
+        missing_bars = int(WINDOW_BARS - int(np.count_nonzero(bp_win)))
+        missing_late = int(LATE_BARS - int(np.count_nonzero(bp_win[-LATE_BARS:])))
+        if missing_bars > MAX_MISSING_BARS or missing_late > MAX_MISSING_LATE_BARS:
+            return None, "heavy_gaps"
 
     t0_slice_epoch = store.idx_to_time(s)
     if decision_time is None:
@@ -596,15 +637,63 @@ def extract_window_577_checked(
     )
     base_arr[12] = end_cdel
     base_arr[13] = end_csdel
+
+    has_spot = bool(base_arr[8] > 0.5)
+    if enforce_completeness:
+        # Dual 90% core-channel gate (577 bars AND last 96 bars alone)
+        late_mask = mask[-LATE_BARS:]
+        missing_kinds: list[str] = []
+        for kind_name, gmask in REQUIRED_GROUP_MASKS:
+            if (
+                int(np.count_nonzero(mask & gmask)) < MIN_VALID_GROUP_BARS
+                or int(np.count_nonzero(late_mask & gmask)) < MIN_VALID_LATE_BARS
+            ):
+                missing_kinds.append(kind_name)
+
+        has_spot_pair = int(flg[-1, 1]) != 0
+        if has_spot_pair:
+            if not has_spot:
+                if not allow_zero_spot_fallback:
+                    missing_kinds.append("spot")
+            else:
+                if (
+                    int(np.count_nonzero(mask & SPOT_CORE_MASK)) < MIN_VALID_GROUP_BARS
+                    or int(np.count_nonzero(late_mask & SPOT_CORE_MASK))
+                    < MIN_VALID_LATE_BARS
+                ):
+                    missing_kinds.append("spot")
+
+        if missing_kinds:
+            return None, "incomplete:" + ",".join(missing_kinds)
+
     return (
         TransformedWindow(
             features=feat,
             valid_mask=mask,
-            has_spot=bool(base_arr[8] > 0.5),
+            has_spot=has_spot,
             base=BaseParams.from_array(base_arr),
         ),
         "ok",
     )
+
+
+def check_q_post_completeness(q_post_mask: np.ndarray) -> list[str]:
+    """Check held-coin post-buy continuation for severe outages (>10% AND >1 bar).
+
+    Checks ONLY price (3), oi (4), trades (5), funding (10), and basis (13|14).
+    The three polling ratios (17, 18, 19) are masked equally against every
+    reference and never stop a hold/exit judgement.
+    """
+    hold = int(q_post_mask.shape[0])
+    if hold <= 1:
+        return []
+    max_miss = max(1, hold // 10)
+    bad: list[str] = []
+    for kind_name, gmask in POST_HELD_CORE_MASKS:
+        missing = hold - int(np.count_nonzero(q_post_mask & gmask))
+        if missing > max_miss:
+            bad.append(kind_name)
+    return bad
 
 
 def extract_window_577(

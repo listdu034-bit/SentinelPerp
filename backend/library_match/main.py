@@ -178,6 +178,23 @@ def _next_target_bar_and_wake(now_epoch: float) -> tuple[int, float]:
     return next_bar, float(next_bar + DECISION_DELAY_SEC)
 
 
+def compute_next_scan_action(
+    now_epoch: float, last_scanned_bar: int
+) -> tuple[int | None, float]:
+    """Decide whether to scan the newest ready bar immediately or sleep.
+
+    When a newer bar became ready while the previous scan was running, returns
+    ``(newest_ready_bar, 0.0)`` so the loop scans it directly after instead of
+    sleeping past it. Otherwise returns ``(None, sleep_seconds)`` until the next
+    bar's ``close + 295s`` wake time.
+    """
+    ready_bar = floor_5m_epoch(int(now_epoch - DECISION_DELAY_SEC))
+    if ready_bar > last_scanned_bar:
+        return ready_bar, 0.0
+    _, wake_epoch = _next_target_bar_and_wake(now_epoch)
+    return None, max(1.0, wake_epoch - now_epoch)
+
+
 async def _run_service(args: argparse.Namespace) -> int:
     try:
         os.nice(10)
@@ -259,9 +276,8 @@ async def _run_service(args: argparse.Namespace) -> int:
                 exit_code = 1
                 break
 
-            now_f = time.time()
-            ready_bar = floor_5m_epoch(int(now_f - DECISION_DELAY_SEC))
-            if ready_bar > last_scanned_bar:
+            ready_bar, sleep_s = compute_next_scan_action(time.time(), last_scanned_bar)
+            if ready_bar is not None:
                 pool = await _ensure_pool(pool, database_url)
                 await service.maybe_trigger_or_collect_daily_build(
                     decision_epoch=ready_bar + DECISION_DELAY_SEC,
@@ -275,9 +291,9 @@ async def _run_service(args: argparse.Namespace) -> int:
                     skip_wait=bool(getattr(args, "skip_wait", False)),
                 )
                 last_scanned_bar = ready_bar
+                # Check immediately if a newer bar became ready during the scan
+                continue
 
-            _, wake_epoch = _next_target_bar_and_wake(time.time())
-            sleep_s = max(1.0, wake_epoch - time.time())
             try:
                 await asyncio.wait_for(stop_event.wait(), timeout=sleep_s)
             except TimeoutError:
