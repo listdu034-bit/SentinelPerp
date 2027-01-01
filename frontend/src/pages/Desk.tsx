@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Link } from 'react-router-dom';
 import { authHttp } from '../auth';
 import type {
   LiveAutoPerformance,
@@ -10,18 +9,19 @@ import type {
 import { CollectionModes, useCollectionModes } from '../signal/CollectionModes';
 import DeskAIPanel from './DeskAIPanel';
 import DeskBalancePanel from './DeskBalancePanel';
+import DeskPickDetail from './DeskPickDetail';
+import DeskPicksPanel, { useDeskPicks } from './DeskPicksPanel';
 import StarMapTorus, { type TorusAnchorTelemetry } from './StarMapTorus';
 import DeskOrderPulses from './DeskOrderPulses';
 import DeskSystemHealth from './DeskSystemHealth';
 import {
   beijing, beijingClock, botChipState, coin,
-  deskLivePositions, deskLiveState, filterMarketStars, formatAge,
+  deskLivePositions, deskLiveState, formatAge,
   formatFreshStartNotice, FRESH_START_FULL_HOURS,
   heatCellColor, isDeskTradingDisabled, isFreshStartAccumulating,
-  lagClock, lagSource, lagTone, multiple, parseCoinTags, price,
-  resolveCoin, retTone, signedPercent, sortMarketStars, utcClock,
-  type DeskData, type HeatRow, type MarketSortKey,
-  type MarketStateFilter, type StarCoin,
+  lagClock, lagSource, lagTone, price,
+  resolveCoin, retTone, signedPercent, utcClock,
+  type DeskData, type HeatRow, type LivePickSummary,
 } from './deskData';
 import {
   disarmReasonLabel, formatHeldMinutes, formatPerfMetaLine, formatPerfPct,
@@ -451,183 +451,6 @@ function OrdersPanel({
   </section>;
 }
 
-const MARKET_SORTS: ReadonlyArray<{ key: MarketSortKey; label: string }> = [
-  { key: 'change_desc', label: '24h 涨' },
-  { key: 'change_asc', label: '24h 跌' },
-  { key: 'vol_desc', label: '成交倍数' },
-];
-
-const MARKET_FILTERS: ReadonlyArray<{ key: MarketStateFilter; label: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'tagged', label: '有状态' },
-];
-
-const INITIAL_MARKET_ROWS = 50;
-
-function MarketOverviewPanel({
-  stars,
-  totalContracts,
-  symbol,
-  pick,
-  status,
-}: {
-  stars: StarCoin[];
-  totalContracts?: number;
-  symbol?: string;
-  pick: (sym: string) => void;
-  status?: string;
-}) {
-  const [sortKey, setSortKey] = useState<MarketSortKey>('change_desc');
-  const [stateFilter, setStateFilter] = useState<MarketStateFilter>('all');
-  const [query, setQuery] = useState('');
-  const [showAll, setShowAll] = useState(false);
-
-  const taggedCount = useMemo(
-    () => stars.filter(item => item.tags && item.tags.length > 0).length,
-    [stars],
-  );
-
-  const filtered = useMemo(() => {
-    const base = filterMarketStars(stars, query, stateFilter);
-    return sortMarketStars(base, sortKey);
-  }, [stars, sortKey, stateFilter, query]);
-
-  const visible =
-    query.trim() || stateFilter === 'tagged' || showAll
-      ? filtered
-      : filtered.slice(0, INITIAL_MARKET_ROWS);
-  const count = totalContracts ?? stars.length;
-
-  return <section className="dn-panel dn-markets" aria-label="行情">
-    <div className="dn-panel-head">
-      <h2>◆ 行情 <span className="dn-panel-head-sub">· {count}</span></h2>
-      <span className="dn-panel-sub">有状态 {taggedCount}</span>
-    </div>
-    <div className="dn-panel-body dn-markets-body">
-      {status ? (
-        <p className="dn-empty" role={status.includes('失败') ? 'alert' : 'status'}>{status}</p>
-      ) : stars.length === 0 ? (
-        <p className="dn-empty">暂无行情数据</p>
-      ) : (
-        <>
-          <div className="dn-markets-controls">
-            <input
-              type="search"
-              className="dn-markets-search"
-              aria-label="筛选行情合约"
-              placeholder="筛选币种…"
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-            />
-            <div className="dn-markets-filters" role="group" aria-label="状态筛选">
-              {MARKET_FILTERS.map(opt => (
-                <button
-                  type="button"
-                  key={opt.key}
-                  className="dn-filter-chip"
-                  aria-pressed={stateFilter === opt.key}
-                  onClick={() => setStateFilter(opt.key)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            <div className="dn-markets-sorts" role="group" aria-label="行情排序">
-              {MARKET_SORTS.map(opt => (
-                <button
-                  type="button"
-                  key={opt.key}
-                  className="dn-sort-btn"
-                  aria-pressed={sortKey === opt.key}
-                  onClick={() => setSortKey(opt.key)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          {visible.length === 0 ? (
-            <p className="dn-empty">
-              {stateFilter === 'tagged' && !query.trim() ? '暂无有状态合约' : '无匹配合约'}
-            </p>
-          ) : (
-            <>
-              <div className="dn-markets-head" aria-hidden="true">
-                <span>币</span>
-                <span className="dn-col-r">24h</span>
-                <span className="dn-col-r">成交倍数</span>
-                <span className="dn-col-r">状态</span>
-              </div>
-              <div className="dn-markets-list">
-                {visible.map(item => {
-                  const name = coin(item.symbol);
-                  const selected = item.symbol === symbol;
-                  const parsedTags = parseCoinTags(item.tags);
-                  return (
-                    <div
-                      key={item.symbol}
-                      className={`dn-market-row${selected ? ' is-selected' : ''}`}
-                    >
-                      <button
-                        type="button"
-                        className="dn-market-pick"
-                        aria-pressed={selected}
-                        onClick={() => pick(item.symbol)}
-                      >
-                        <span className="dn-market-coin">
-                          <span className="dn-market-sym">{name}</span>
-                          <span className="dn-market-px">{price(item.price)}</span>
-                        </span>
-                        <span className={`dn-market-chg ${retTone(item.change_24h)}`}>
-                          {signedPercent(item.change_24h)}
-                        </span>
-                        <span className="dn-market-vol">
-                          {item.vol_x != null ? multiple(item.vol_x, 1) : '—'}
-                        </span>
-                        <span className="dn-market-tags">
-                          {parsedTags.length > 0 ? (
-                            parsedTags.map(tag => (
-                              <span
-                                key={tag.raw}
-                                className={`dn-tag-chip is-${tag.kind}`}
-                                title={tag.title}
-                              >
-                                {tag.label}
-                              </span>
-                            ))
-                          ) : (
-                            <span className="dn-muted">—</span>
-                          )}
-                        </span>
-                      </button>
-                      <Link
-                        className="dn-market-link"
-                        to={`/markets/${encodeURIComponent(item.symbol)}`}
-                        aria-label={`查看 ${name} 详情`}
-                      >
-                        详情
-                      </Link>
-                    </div>
-                  );
-                })}
-                {!query.trim() && stateFilter === 'all' && !showAll && filtered.length > INITIAL_MARKET_ROWS && (
-                  <button
-                    type="button"
-                    className="dn-markets-more"
-                    onClick={() => setShowAll(true)}
-                  >
-                    展开全部 {filtered.length} 个合约
-                  </button>
-                )}
-              </div>
-            </>
-          )}
-        </>
-      )}
-    </div>
-  </section>;
-}
-
 function HeatPanel({
   heat, heatEnd, symbol, pick, status,
 }: {
@@ -683,6 +506,7 @@ function HeatPanel({
 
 export default function Desk() {
   const [selection, setSelection] = useState<string>();
+  const [selectedPickId, setSelectedPickId] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [hoveredOrderSymbol, setHoveredOrderSymbol] = useState<string | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -702,6 +526,7 @@ export default function Desk() {
     retry: false,
   });
   const liveAutoQuery = useLiveAutoBotStatus();
+  const picksQuery = useDeskPicks();
   const deskLive = useMemo(
     () => deskLiveState(liveAutoQuery.data),
     [liveAutoQuery.data],
@@ -711,6 +536,21 @@ export default function Desk() {
 
   const selected = resolveCoin(data, selection);
   const symbol = selected?.symbol;
+  const selectedPickSummary = useMemo(() => {
+    if (selectedPickId == null || !picksQuery.data) return undefined;
+    const all = [
+      ...picksQuery.data.scan_picks,
+      ...picksQuery.data.open_picks,
+      ...picksQuery.data.recent_left,
+    ];
+    return all.find(item => item.id === selectedPickId);
+  }, [selectedPickId, picksQuery.data]);
+
+  function handleSelectPick(pick: LivePickSummary) {
+    setSelection(pick.symbol);
+    setSelectedPickId(current => (current === pick.id ? null : pick.id));
+  }
+
   const status = isError && !data ? '交易台数据加载失败' : !data ? '加载交易台数据…' : undefined;
   const tradingDisabled = Boolean(
     data?.header.trading_disabled_reason?.trim()
@@ -745,7 +585,7 @@ export default function Desk() {
       </div>
     )}
     {isError && <div className="dn-alert" role="alert">交易台数据加载失败</div>}
-    <div ref={gridRef} className="dn-grid">
+    <div ref={gridRef} className={`dn-grid${selectedPickId != null ? ' has-pick-detail' : ''}`}>
       <LiveHeroPanel
         live={deskLive}
         liveError={liveAutoQuery.isError}
@@ -770,13 +610,22 @@ export default function Desk() {
         nowMs={nowMs}
         onHoverOrder={setHoveredOrderSymbol}
       />
-      <MarketOverviewPanel
+      <DeskPicksPanel
         stars={data?.stars ?? []}
-        totalContracts={data?.header.contracts}
-        symbol={symbol}
-        pick={setSelection}
-        status={status}
+        selectedSymbol={symbol}
+        selectedPickId={selectedPickId}
+        onSelectPick={handleSelectPick}
+        onPickSymbol={setSelection}
+        nowMs={nowMs}
+        query={picksQuery}
       />
+      {selectedPickId != null && (
+        <DeskPickDetail
+          pickId={selectedPickId}
+          fallbackPick={selectedPickSummary}
+          onClose={() => setSelectedPickId(null)}
+        />
+      )}
       <DeskOrderPulses
         gridRef={gridRef}
         torusAnchorRef={torusAnchorRef}

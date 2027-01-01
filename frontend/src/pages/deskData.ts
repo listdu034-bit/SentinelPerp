@@ -182,8 +182,116 @@ export function linePath(
     `${index > 0 && values[index - 1] != null ? 'L' : 'M'}${x(index).toFixed(1)} ${y(value).toFixed(1)}`).join(' ');
 }
 
-export type MarketSortKey = 'change_desc' | 'change_asc' | 'vol_desc';
-export type MarketStateFilter = 'all' | 'tagged';
+export type PipClass = 'rise' | 'failed' | 'top' | 'fall' | 'normal';
+export type PickState = 'pending' | 'holding' | 'left';
+export type ExitReason = 'wrong_buy' | 'sell_top_fall' | 'split' | 'extended';
+export type ScanStatus = 'ok' | 'late' | 'failed';
+export type DeskPicksStatus = 'ok' | 'empty' | 'stale' | 'never_ran';
+
+export interface LivePickNeighbourLater {
+  change_pct?: number | null;
+  hours?: number | null;
+}
+
+export interface LivePickNeighbour {
+  rank: number;
+  symbol: string;
+  cycle_id?: number | null;
+  class: PipClass;
+  ref_at?: string | null;
+  leg?: string | null;
+  distance?: number | null;
+  later?: LivePickNeighbourLater | null;
+}
+
+export interface LivePickPath {
+  live: (number | null)[];
+  best: (number | null)[];
+  now_index: number;
+}
+
+export interface LivePickScanSummary {
+  bar_time: string;
+  decided_at: string;
+  library_version: string | null;
+  code_commit: string | null;
+  coins_scanned: number;
+  skipped_count: number;
+  skipped: Array<{ symbol?: string; reason?: string }>;
+  qualified: number;
+  duration_ms: number | null;
+  status: ScanStatus;
+  error: string | null;
+}
+
+export interface NearMissItem {
+  symbol: string;
+  n_rise: number;
+  closeness: number | null;
+  missing: string | null;
+  counts?: { rise?: number; failed?: number; top_fall?: number; k?: number } | null;
+  neighbours?: LivePickNeighbour[];
+}
+
+export interface LivePickSummary {
+  id: number;
+  symbol: string;
+  decision_bar: string;
+  decided_at: string;
+  entry_bar: string | null;
+  entry_price: number | null;
+  library_version: string | null;
+  code_commit: string | null;
+  median_distance: number | null;
+  threshold: number | null;
+  closeness: number | null;
+  has_spot: boolean;
+  missing: string[];
+  state: PickState;
+  counts: { rise?: number; failed?: number; top_fall?: number; k?: number };
+  pips: PipClass[];
+  top_neighbour: LivePickNeighbour | null;
+  last_checked_bar: string | null;
+  last_price: number | null;
+  latest_close: number | null;
+  latest_close_bar: string | null;
+  change_pct: number | null;
+  exit_bar: string | null;
+  exit_price: number | null;
+  exit_change_pct: number | null;
+  exit_reason: ExitReason | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DeskPicksResponse {
+  as_of: string;
+  status: DeskPicksStatus;
+  stale: boolean;
+  scan_age_seconds: number | null;
+  scan_age_minutes: number | null;
+  latest_scan: LivePickScanSummary | null;
+  scan_picks: LivePickSummary[];
+  open_picks: LivePickSummary[];
+  recent_left: LivePickSummary[];
+  near_misses: NearMissItem[];
+}
+
+export interface LivePickCheckItem {
+  bar_time: string;
+  counts: { rise?: number; failed?: number; top_fall?: number; k?: number };
+  action: string;
+  price: number | null;
+  neighbours: LivePickNeighbour[];
+}
+
+export interface DeskPickDetailResponse {
+  pick: LivePickSummary;
+  neighbours: LivePickNeighbour[];
+  path: LivePickPath | null;
+  checks: LivePickCheckItem[];
+}
+
 export type CoinTagKind = 'cycle';
 
 export interface ParsedCoinTag {
@@ -214,19 +322,104 @@ export function parseCoinTags(tags: readonly string[] | undefined): ParsedCoinTa
   return out;
 }
 
-export function filterMarketStars(
-  stars: readonly StarCoin[],
-  query: string,
-  stateFilter: MarketStateFilter = 'all',
-): StarCoin[] {
+export function searchDeskStars(stars: readonly StarCoin[], query: string): StarCoin[] {
   const q = query.trim().toUpperCase();
-  return stars.filter(item => {
-    if (stateFilter === 'tagged' && !(item.tags && item.tags.length > 0)) {
-      return false;
-    }
-    if (!q) return true;
-    return coin(item.symbol).toUpperCase().includes(q) || item.symbol.toUpperCase().includes(q);
+  if (!q) return [];
+  const matched = stars.filter(
+    item => coin(item.symbol).toUpperCase().includes(q) || item.symbol.toUpperCase().includes(q),
+  );
+  matched.sort((a, b) => {
+    const aStarts = coin(a.symbol).toUpperCase().startsWith(q) ? 0 : 1;
+    const bStarts = coin(b.symbol).toUpperCase().startsWith(q) ? 0 : 1;
+    if (aStarts !== bStarts) return aStarts - bStarts;
+    return a.symbol.localeCompare(b.symbol);
   });
+  return matched;
+}
+
+export function pickStateDisplay(
+  pick: Pick<LivePickSummary, 'state' | 'exit_reason'>,
+): { label: string; tone: 'cyan' | 'green' | 'red' | 'muted' } {
+  if (pick.state === 'pending') return { label: '选中', tone: 'cyan' };
+  if (pick.state === 'holding') return { label: '拿着', tone: 'green' };
+  if (pick.exit_reason === 'wrong_buy') return { label: '买错，走', tone: 'red' };
+  if (pick.exit_reason === 'sell_top_fall' || pick.exit_reason === 'extended') {
+    return { label: '卖', tone: 'red' };
+  }
+  return { label: '走', tone: 'muted' };
+}
+
+export function pickExitReasonLabel(reason: ExitReason | null | undefined): string {
+  if (reason === 'wrong_buy') return '更像没涨成的';
+  if (reason === 'sell_top_fall') return '更像到顶或下跌的';
+  if (reason === 'extended') return '拿久重比不再像涨';
+  if (reason === 'split') return '说法不一';
+  return '';
+}
+
+export function formatPickPct(value: number | null | undefined, digits = 1): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  const sign = value < 0 ? '−' : value > 0 ? '+' : '';
+  return `${sign}${Math.abs(value).toFixed(digits)}%`;
+}
+
+export function formatPickDuration(startIso: string | null | undefined, endMs: number): string {
+  if (!startIso) return '';
+  const startMs = Date.parse(startIso);
+  if (Number.isNaN(startMs)) return '';
+  const mins = Math.max(0, Math.round((endMs - startMs) / 60_000));
+  if (mins < 1) return '不到 1 分钟';
+  if (mins < 60) return `${mins} 分钟`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m === 0 ? `${h} 小时` : `${h} 小时 ${m} 分`;
+}
+
+export function formatMonthDay(time: string | null | undefined): string {
+  if (!time) return '';
+  const parsed = new Date(time);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return bjParts(parsed).md;
+}
+
+export function pipVisualTone(cls: PipClass): 'rise' | 'top-fall' | 'grey' {
+  if (cls === 'rise') return 'rise';
+  if (cls === 'top' || cls === 'fall') return 'top-fall';
+  return 'grey';
+}
+
+export function summarizePips(pips: readonly PipClass[]): string {
+  let rise = 0;
+  let topFall = 0;
+  let grey = 0;
+  for (const cls of pips) {
+    if (cls === 'rise') rise += 1;
+    else if (cls === 'top' || cls === 'fall') topFall += 1;
+    else grey += 1;
+  }
+  return `最像 ${pips.length} 段：${rise} 段接着涨，${grey} 段没成或平常，${topFall} 段到顶或下跌`;
+}
+
+export function nearMissPips(item: NearMissItem): PipClass[] {
+  if (item.neighbours && item.neighbours.length > 0) {
+    return item.neighbours.slice(0, 9).map(n => n.class);
+  }
+  const total = Math.min(9, Math.max(item.counts?.k ?? 9, item.n_rise));
+  const rise = Math.min(total, Math.max(0, item.n_rise));
+  const topFall = Math.min(total - rise, Math.max(0, item.counts?.top_fall ?? 0));
+  const out: PipClass[] = [];
+  for (let i = 0; i < rise; i++) out.push('rise');
+  for (let i = 0; i < topFall; i++) out.push('top');
+  while (out.length < total) out.push('failed');
+  return out;
+}
+
+export function neighbourClassDisplay(cls: string): { label: string; tone: 'up' | 'down' | 'muted' } {
+  if (cls === 'rise') return { label: '接着涨', tone: 'up' };
+  if (cls === 'top') return { label: '快到顶', tone: 'down' };
+  if (cls === 'fall') return { label: '已在跌', tone: 'down' };
+  if (cls === 'failed') return { label: '没成', tone: 'muted' };
+  return { label: '平常', tone: 'muted' };
 }
 
 const bjFmt = new Intl.DateTimeFormat('en-US', {
@@ -352,34 +545,6 @@ export function resolveCoin(data: DeskData | undefined, selection: string | unde
     return data.stars.find(item => item.symbol === sym) ?? data.extra_coins?.[sym];
   };
   return find(selection) ?? find(data.default_symbol) ?? data.stars[0];
-}
-
-export function sortMarketStars(
-  stars: readonly StarCoin[],
-  sortKey: MarketSortKey,
-): StarCoin[] {
-  const copy = [...stars];
-  const compareNullable = (a: number | null, b: number | null, desc: boolean): number => {
-    const aOk = a != null && Number.isFinite(a);
-    const bOk = b != null && Number.isFinite(b);
-    if (!aOk && !bOk) return 0;
-    if (!aOk) return 1;
-    if (!bOk) return -1;
-    return desc ? b - a : a - b;
-  };
-  copy.sort((a, b) => {
-    let diff = 0;
-    if (sortKey === 'change_desc') {
-      diff = compareNullable(a.change_24h, b.change_24h, true);
-    } else if (sortKey === 'change_asc') {
-      diff = compareNullable(a.change_24h, b.change_24h, false);
-    } else {
-      diff = compareNullable(a.vol_x, b.vol_x, true);
-    }
-    if (diff !== 0) return diff;
-    return a.symbol.localeCompare(b.symbol);
-  });
-  return copy;
 }
 
 const BOT_DISARM_REASON_LABELS: Record<string, string> = {

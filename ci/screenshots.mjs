@@ -11,12 +11,16 @@ import {
   deskFixture,
   deskLiveAutoFixture,
   deskLiveFixture,
+  deskPickDetailFixture,
+  deskPicksEmptyFixture,
+  deskPicksFixture,
   deskTime,
 } from '../frontend/e2e/fixtures/desk.mjs';
 import { directionalArchivedV4, directionalCycles, directionalDetail, directionalDetailBars, directionalDetailProgram, directionalOpenCycles, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 import {
   freshDeskBalanceFixture,
   freshDeskFixture,
+  freshDeskPicksFixture,
   freshDirectionalCycles,
   freshDirectionalOpenCycles,
   freshDirectionalStats,
@@ -328,6 +332,16 @@ try {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
           return reply(deskAIStatusFixture);
         }
+        if (path === '/api/desk/picks') {
+          if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
+          if (isFresh) return reply(freshDeskPicksFixture);
+          if (evidence.stage === 'desk-picks-empty') return reply(deskPicksEmptyFixture);
+          return reply(deskPicksFixture);
+        }
+        if (/^\/api\/desk\/picks\/\d+$/.test(path)) {
+          if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
+          return reply(deskPickDetailFixture(path.split('/').at(-1)));
+        }
         if (path.startsWith('/api/desk/live/')) {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
           return reply(deskLiveFixture(decodeURIComponent(path.split('/').at(-1))));
@@ -394,7 +408,7 @@ try {
         await desk.getByText('自动交易 已暂停', { exact: true }).waitFor();
 
         // Removed panels must be absent
-        for (const removed of ['实时信号滚动条', '周期相位', '选币', '信号流', '信号记录', '选中币图']) {
+        for (const removed of ['实时信号滚动条', '周期相位', '选币', '信号流', '信号记录', '选中币图', '行情']) {
           if (await desk.getByRole('region', { name: removed, exact: true }).count() !== 0) {
             throw new Error(`Desk must not render removed region "${removed}"`);
           }
@@ -414,14 +428,13 @@ try {
         await starSrList.getByRole('button', { name: '持仓 EDEN 空', exact: true }).waitFor({ state: 'attached' });
         await starSrList.getByRole('button', { name: '持仓 MEME 多', exact: true }).waitFor({ state: 'attached' });
 
-        const marketsRegion = desk.getByRole('region', { name: '行情', exact: true });
-        await marketsRegion.getByRole('heading', { level: 2, name: '◆ 行情 · 289', exact: true }).waitFor();
-        await marketsRegion.getByText('BTW', { exact: true }).waitFor();
-        await marketsRegion.getByText('+62.0%', { exact: true }).waitFor();
-        const btwDetailHref = await marketsRegion.getByRole('link', { name: '查看 BTW 详情', exact: true }).getAttribute('href');
-        if (btwDetailHref !== '/markets/BTW-USDT-SWAP') {
-          throw new Error(`Expected MarketOverviewPanel detail link /markets/BTW-USDT-SWAP, got ${btwDetailHref}`);
-        }
+        const picksRegion = desk.getByRole('region', { name: '实时选币', exact: true });
+        await picksRegion.getByRole('heading', { level: 2, name: '◆ 实时选币', exact: true }).waitFor();
+        await picksRegion.getByText('看了 512 个币 · 22:35', { exact: true }).waitFor();
+        await picksRegion.getByText('这一轮选中', { exact: true }).waitFor();
+        await picksRegion.getByText('已经选中，还在跟', { exact: true }).waitFor();
+        await picksRegion.getByText('刚走的', { exact: true }).waitFor();
+        await picksRegion.getByText('只选币，不下单', { exact: true }).waitFor();
 
         const heroRegion = desk.getByRole('region', { name: '实盘绩效', exact: true });
         await heroRegion.getByText('◆ 实盘', { exact: true }).waitFor();
@@ -667,9 +680,9 @@ try {
           const aiBox = await desk.getByRole('region', { name: 'AI 面板', exact: true }).boundingBox();
           const starBox = await starmapRegion.boundingBox();
           const ordersBox = await ordersRegion.boundingBox();
-          const marketsBox = await marketsRegion.boundingBox();
+          const picksBox = await picksRegion.boundingBox();
           const heatBox = await desk.getByRole('region', { name: '爆仓热力', exact: true }).boundingBox();
-          if (!heroBox || !balanceBox || !aiBox || !starBox || !ordersBox || !marketsBox || !heatBox) {
+          if (!heroBox || !balanceBox || !aiBox || !starBox || !ordersBox || !picksBox || !heatBox) {
             throw new Error('Missing Desk panel bounding boxes at 1440');
           }
           if (Math.abs(heroBox.height - balanceBox.height) > 2 || Math.abs(balanceBox.height - aiBox.height) > 2
@@ -680,10 +693,10 @@ try {
           if (starBox.y < heroBox.y + heroBox.height - 2 || starBox.y - (heroBox.y + heroBox.height) > 24) {
             throw new Error('Desk Row 2 全市场星图 must sit directly below Row 1 with no gap at 1440');
           }
-          if (Math.abs(starBox.height - ordersBox.height) > 2 || Math.abs(ordersBox.height - marketsBox.height) > 2
-            || Math.abs(starBox.y - ordersBox.y) > 2 || Math.abs(ordersBox.y - marketsBox.y) > 2
-            || starBox.x + starBox.width > ordersBox.x + 2 || ordersBox.x + ordersBox.width > marketsBox.x + 2) {
-            throw new Error('Desk Row 2 must place 全市场星图 | 下单 | 行情 side by side with equal height at 1440');
+          if (Math.abs(starBox.height - ordersBox.height) > 2 || Math.abs(ordersBox.height - picksBox.height) > 2
+            || Math.abs(starBox.y - ordersBox.y) > 2 || Math.abs(ordersBox.y - picksBox.y) > 2
+            || starBox.x + starBox.width > ordersBox.x + 2 || ordersBox.x + ordersBox.width > picksBox.x + 2) {
+            throw new Error('Desk Row 2 must place 全市场星图 | 下单 | 实时选币 side by side with equal height at 1440');
           }
           if (heatBox.y < starBox.y + starBox.height - 2) {
             throw new Error('Desk Row 3 爆仓热力 must sit below Row 2 at 1440');
@@ -706,7 +719,7 @@ try {
           const order = await desk.locator('.dn-grid > section').evaluateAll(elements =>
             [...elements].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
               .map(element => element.getAttribute('aria-label')));
-          if (order.join('|') !== '实盘绩效|账户余额|AI 面板|下单|全市场星图|行情|爆仓热力') {
+          if (order.join('|') !== '实盘绩效|账户余额|AI 面板|下单|全市场星图|实时选币|爆仓热力') {
             throw new Error(`Desk phone panel order differs: ${order.join('|')}`);
           }
           const starBox390 = await starmapRegion.boundingBox();
@@ -799,13 +812,59 @@ try {
           evidence.stage = 'desk';
         }
 
-        const btwPick = marketsRegion.getByRole('button', { name: /BTW/ }).first();
-        await btwPick.click();
-        if (await btwPick.getAttribute('aria-pressed') !== 'true') {
-          throw new Error(`Clicking BTW in 行情 must mark it selected at ${width}px`);
+        // Search box finds any coin with 详情 link
+        const searchBox = picksRegion.getByRole('searchbox', { name: '搜币', exact: true });
+        await searchBox.fill('BTW');
+        const btwDetailHref = await picksRegion.getByRole('link', { name: '查看 BTW 详情', exact: true }).getAttribute('href');
+        if (btwDetailHref !== '/markets/BTW-USDT-SWAP') {
+          throw new Error(`Expected 实时选币 search link /markets/BTW-USDT-SWAP, got ${btwDetailHref}`);
         }
+        await searchBox.fill('');
 
+        // Open pick detail across full width directly under the grid row
         if (width === 1440 || width === 390) {
+          evidence.stage = 'desk-picks-detail';
+          const firstPickBtn = picksRegion.locator('[data-pick-id="201"]');
+          await firstPickBtn.click();
+          const detailRegion = desk.getByRole('region', { name: '选币详情', exact: true });
+          await detailRegion.getByRole('img', { name: '现在的走势和最像的一段叠在一起', exact: true }).waitFor();
+          await detailRegion.getByText('EUL 11-30', { exact: true }).waitFor();
+          if (width === 1440) {
+            const picksBox = await picksRegion.boundingBox();
+            const detailBox = await detailRegion.boundingBox();
+            const starBox = await starmapRegion.boundingBox();
+            if (!picksBox || !detailBox || !starBox) throw new Error('Missing detail bounding boxes at 1440');
+            if (detailBox.y < picksBox.y + picksBox.height - 2 || detailBox.y - (picksBox.y + picksBox.height) > 24) {
+              throw new Error('选币详情 must sit directly under the picks grid row at 1440');
+            }
+            if (Math.abs(detailBox.x - starBox.x) > 4 || detailBox.width < starBox.width * 1.5) {
+              throw new Error('选币详情 must span full desk width at 1440');
+            }
+          }
+          await paint(page);
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+            throw new Error(`Desk pick detail caused horizontal overflow at ${width}px`);
+          }
+          const detailShot = `${screenshotDir}/desk-picks-detail-${width}.png`;
+          await page.screenshot({ path: detailShot, fullPage: true, animations: 'disabled' });
+          manifest.push({ page: 'desk', width, scenario: 'picks-detail', screenshot: detailShot });
+          await detailRegion.getByRole('button', { name: '关闭选币详情', exact: true }).click();
+          await detailRegion.waitFor({ state: 'detached' });
+
+          // Nothing qualified scenario
+          evidence.stage = 'desk-picks-empty';
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          const emptyPicks = desk.getByRole('region', { name: '实时选币', exact: true });
+          await emptyPicks.getByText('这一轮没有合格的', { exact: true }).waitFor();
+          await emptyPicks.getByText('最接近的，还不能买', { exact: true }).waitFor();
+          await paint(page);
+          if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+            throw new Error(`Desk empty picks caused horizontal overflow at ${width}px`);
+          }
+          const emptyShot = `${screenshotDir}/desk-picks-empty-${width}.png`;
+          await page.screenshot({ path: emptyShot, fullPage: true, animations: 'disabled' });
+          manifest.push({ page: 'desk', width, scenario: 'picks-empty', screenshot: emptyShot });
+
           evidence.stage = 'desk-error';
           await page.reload({ waitUntil: 'domcontentloaded' });
           await desk.getByRole('alert').first().waitFor();
@@ -1079,8 +1138,8 @@ try {
         }
         const freshStarmap = freshDesk.getByRole('region', { name: '全市场星图', exact: true });
         await freshStarmap.getByText('512 合约 · 持仓 0', { exact: true }).waitFor();
-        const freshMarkets = freshDesk.getByRole('region', { name: '行情', exact: true });
-        await freshMarkets.getByRole('heading', { level: 2, name: '◆ 行情 · 512', exact: true }).waitFor();
+        const freshPicks = freshDesk.getByRole('region', { name: '实时选币', exact: true });
+        await freshPicks.getByText('还没开始选币', { exact: true }).waitFor();
         await freshDesk.locator('[data-desk-health="chip"][data-health-level="ok"]').waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
