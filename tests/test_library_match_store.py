@@ -1124,3 +1124,159 @@ def test_concurrent_scanner_and_builder_writes_never_clobber(
         assert final.get_close(
             final.sym_to_idx[f"BLD_{i}-USDT-SWAP"], BARS_PER_DAY + 10 + i
         ) == pytest.approx(75.0 + i)
+
+
+def test_extract_window_per_kind_90pct_completeness_and_spot_rules(
+    tmp_path: Path,
+) -> None:
+    """Every required data kind must be >= 90% valid (520/577); spot rules exact."""
+    t0 = 1797811200  # 2026-12-21 00:00 UTC
+    n_bars = WINDOW_BARS + 2
+    end_b = WINDOW_BARS - 1
+    end_ep = t0 + end_b * BAR_SEC
+    dt_ep = end_ep + DECISION_DELAY_SEC
+
+    def _base_rows(sym: str, **overrides: Any) -> list[dict[str, Any]]:
+        out = []
+        for i in range(n_bars):
+            kw = {k: (v(i) if callable(v) else v) for k, v in overrides.items()}
+            out.append(_row(sym, t0 + i * BAR_SEC, **kw))
+        return out
+
+    store = MarketStore.empty(tmp_path / "m5", t0_epoch=t0)
+    rows: list[dict[str, Any]] = []
+    # 1) Boundary pass: 57 missing OI bars (520/577 = 90.12% >= 90%) -> ok
+    rows += _base_rows(
+        "OI_OK-USDT-SWAP",
+        oi_status=lambda i: "MISSING" if i < MAX_MISSING_BARS else "VALID",
+    )
+    # 2) Boundary fail: 58 missing OI bars (519/577 = 89.95% < 90%) -> incomplete:oi
+    rows += _base_rows(
+        "OI_BAD-USDT-SWAP",
+        oi_status=lambda i: "MISSING" if i < MAX_MISSING_BARS + 1 else "VALID",
+    )
+    # 3) Missing trades (58 bars) -> incomplete:trades
+    rows += _base_rows(
+        "TRD_BAD-USDT-SWAP",
+        trade_status=lambda i: "MISSING" if i < MAX_MISSING_BARS + 1 else "VALID",
+    )
+    # 4) Missing each ratio individually & funding/basis (< 90% valid)
+    for i in range(n_bars):
+        r = _row("ACC_BAD-USDT-SWAP", t0 + i * BAR_SEC)
+        if i >= WINDOW_BARS - (MAX_MISSING_BARS + 1):
+            r["account_ls_known_at"] = datetime.fromtimestamp(dt_ep + 3600, tz=UTC)
+        rows.append(r)
+        r_ta = _row("TACC_BAD-USDT-SWAP", t0 + i * BAR_SEC)
+        if i < MAX_MISSING_BARS + 1:
+            r_ta["top_account_ls_ratio"] = None
+        rows.append(r_ta)
+        r_tp = _row("TPOS_BAD-USDT-SWAP", t0 + i * BAR_SEC)
+        if i < MAX_MISSING_BARS + 1:
+            r_tp["top_position_ls_ratio"] = None
+        rows.append(r_tp)
+        r_fn = _row("FUND_BAD-USDT-SWAP", t0 + i * BAR_SEC)
+        if i < MAX_MISSING_BARS + 1:
+            r_fn["funding_status"] = "MISSING"
+        rows.append(r_fn)
+        r_bs = _row("BASIS_BAD-USDT-SWAP", t0 + i * BAR_SEC)
+        if i < MAX_MISSING_BARS + 1:
+            r_bs["basis_status"] = "MISSING"
+        rows.append(r_bs)
+    # 5) Spot pair absent (NO_SPOT_PAIR) -> ok, has_spot=False
+    rows += _base_rows("NOSPOT-USDT-SWAP", spot_status="NO_SPOT_PAIR")
+    # 6) Spot pair present but 0 spot data in window -> ok, has_spot=False
+    for i in range(n_bars):
+        r = _row("PAIR_ZERO_DATA-USDT-SWAP", t0 + i * BAR_SEC, spot_status="VALID")
+        for sc in (
+            "spot_volume_usd",
+            "spot_delta_usd",
+            "spot_trades",
+            "spot_share",
+            "spot_premium",
+        ):
+            r[sc] = None
+        rows.append(r)
+    # 7) Spot pair with 519/577 valid spot bars (< 90%) -> incomplete:spot
+    rows += _base_rows(
+        "SPOT_BAD-USDT-SWAP",
+        spot_status=lambda i: "MISSING" if i < MAX_MISSING_BARS + 1 else "VALID",
+    )
+    # 8) Spot pair with 520/577 valid spot bars (>= 90%) -> ok, has_spot=True
+    rows += _base_rows(
+        "SPOT_OK-USDT-SWAP",
+        spot_status=lambda i: "MISSING" if i < MAX_MISSING_BARS else "VALID",
+    )
+    # 9) Candles-only (only OHLCV prices + spot; all 7 non-spot kinds empty)
+    for i in range(n_bars):
+        r = _row("CANDLES-USDT-SWAP", t0 + i * BAR_SEC)
+        r["oi_status"] = "MISSING"
+        r["trade_status"] = "MISSING"
+        r["funding_status"] = "MISSING"
+        r["basis_status"] = "MISSING"
+        r["account_ls_ratio"] = None
+        r["top_account_ls_ratio"] = None
+        r["top_position_ls_ratio"] = None
+        rows.append(r)
+
+    store.apply_rows(rows)
+
+    w_oi_ok, r_oi_ok = extract_window_577_checked(
+        store, store.sym_to_idx["OI_OK-USDT-SWAP"], end_b, decision_time=dt_ep
+    )
+    assert w_oi_ok is not None and r_oi_ok == "ok"
+
+    w_oi_bad, r_oi_bad = extract_window_577_checked(
+        store, store.sym_to_idx["OI_BAD-USDT-SWAP"], end_b, decision_time=dt_ep
+    )
+    assert w_oi_bad is None and r_oi_bad == "incomplete:oi"
+
+    w_trd, r_trd = extract_window_577_checked(
+        store, store.sym_to_idx["TRD_BAD-USDT-SWAP"], end_b, decision_time=dt_ep
+    )
+    assert w_trd is None and r_trd == "incomplete:trades"
+
+    w_acc, r_acc = extract_window_577_checked(
+        store, store.sym_to_idx["ACC_BAD-USDT-SWAP"], end_b, decision_time=dt_ep
+    )
+    assert w_acc is None and r_acc == "incomplete:account_ls"
+
+    for sym_bad, exp_reason in (
+        ("TACC_BAD-USDT-SWAP", "incomplete:top_account_ls"),
+        ("TPOS_BAD-USDT-SWAP", "incomplete:top_position_ls"),
+        ("FUND_BAD-USDT-SWAP", "incomplete:funding"),
+        ("BASIS_BAD-USDT-SWAP", "incomplete:basis"),
+    ):
+        wb, rb = extract_window_577_checked(
+            store, store.sym_to_idx[sym_bad], end_b, decision_time=dt_ep
+        )
+        assert wb is None and rb == exp_reason
+
+    w_ns, r_ns = extract_window_577_checked(
+        store, store.sym_to_idx["NOSPOT-USDT-SWAP"], end_b, decision_time=dt_ep
+    )
+    assert w_ns is not None and r_ns == "ok" and w_ns.has_spot is False
+
+    w_pz, r_pz = extract_window_577_checked(
+        store, store.sym_to_idx["PAIR_ZERO_DATA-USDT-SWAP"], end_b, decision_time=dt_ep
+    )
+    assert w_pz is not None and r_pz == "ok" and w_pz.has_spot is False
+
+    w_sb, r_sb = extract_window_577_checked(
+        store, store.sym_to_idx["SPOT_BAD-USDT-SWAP"], end_b, decision_time=dt_ep
+    )
+    assert w_sb is None and r_sb == "incomplete:spot"
+
+    w_so, r_so = extract_window_577_checked(
+        store, store.sym_to_idx["SPOT_OK-USDT-SWAP"], end_b, decision_time=dt_ep
+    )
+    assert w_so is not None and r_so == "ok" and w_so.has_spot is True
+
+    w_co, r_co = extract_window_577_checked(
+        store, store.sym_to_idx["CANDLES-USDT-SWAP"], end_b, decision_time=dt_ep
+    )
+    assert w_co is None
+    expected_co = (
+        "incomplete:oi,trades,funding,basis,"
+        "account_ls,top_account_ls,top_position_ls"
+    )
+    assert r_co == expected_co

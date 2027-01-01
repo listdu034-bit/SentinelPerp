@@ -541,3 +541,128 @@ def test_no_trading_or_exchange_imports_in_library_match() -> None:
                     assert not mod.startswith(bad), (
                         f"Forbidden import from {mod!r} in {path.name}"
                     )
+
+
+def test_candles_only_reference_excluded_from_library_and_does_not_block_buy(
+    tmp_path: Path,
+) -> None:
+    """Candles-only ref that would be rank 1 (blocking buy) is excluded by the rule."""
+    # Coin 0 = live target; coins 1..10 = valid continue_rise refs;
+    # coin 11 = candles-only normal ref with identical price+spot & NaN non-spot!
+    store = _make_synthetic_store(tmp_path, n_coins=12, n_bars=610)
+    bar_idx = 600
+    bar_ep = store.idx_to_time(bar_idx)
+    dt_ep = bar_ep + DECISION_DELAY_SEC
+
+    # Make coins 1..10 form a symmetric cluster around coin 0 so coin 0 sits at the
+    # centroid (median dist < thresh_spot, every ref dist > 0)
+    for c in range(1, 11):
+        _copy_coin_curve(store, 0, c, bar_idx + 1, scale=1.0)
+        oi_vals = store.get_coin_series("oi", c, 0, bar_idx + 1)
+        delta_ramp = 0.02 * (c - 5.5)
+        ramp = np.linspace(1.0, 1.0 + delta_ramp, bar_idx + 1, dtype=np.float32)
+        store.set_coin_slice("oi", c, 0, oi_vals * ramp)
+
+    # Coin 11: EXACT copy of coin 0 price + spot, but all 18 non-spot channels NaN!
+    _copy_coin_curve(store, 0, 11, bar_idx + 1, scale=1.0)
+    for field in (
+        "oi",
+        "volume_usd",
+        "trade_count",
+        "avg_trade_size_usd",
+        "delta_usd",
+        "funding_rate",
+        "funding_interval_hours",
+        "basis_avg",
+        "basis_last",
+        "basis_min",
+        "basis_max",
+        "account_ls_ratio",
+        "top_account_ls_ratio",
+        "top_position_ls_ratio",
+    ):
+        store.set_coin_slice(field, 11, 0, np.nan, bar_idx + 1)
+
+    items = [
+        ReferenceItem(
+            ref_id=i,
+            cls=CLS_CONTINUE_RISE,
+            symbol=store.symbols[i],
+            coin_idx=i,
+            bar_idx=bar_idx,
+            epoch=bar_ep,
+            known_at=bar_ep,
+            tag="主升_mid",
+        )
+        for i in range(1, 11)
+    ]
+    candles_item = ReferenceItem(
+        ref_id=11,
+        cls=CLS_NORMAL,
+        symbol=store.symbols[11],
+        coin_idx=11,
+        bar_idx=bar_idx,
+        epoch=bar_ep,
+        known_at=bar_ep,
+        tag="normal",
+    )
+
+    class _Cat:
+        def __init__(self, ref_items: list[ReferenceItem]):
+            self._items = ref_items
+
+        def as_of(self, version_epoch: int) -> list[ReferenceItem]:
+            return list(self._items)
+
+    # 1) WITH the per-kind completeness rule: candles-only ref (coin 11) is rejected
+    #    at library build time -> target coin 0 cleanly qualifies as a BUY!
+    tcache = TransformCache(store)
+    snap_clean = LibrarySnapshot.build(
+        "2026-12-30", dt_ep, _Cat([*items, candles_item]), tcache
+    )
+    assert len(snap_clean.items) == 10
+    assert all(it.coin_idx != 11 for it in snap_clean.items)
+    ev_clean, st_clean, _ = evaluate_coin_buy(
+        store, snap_clean, 0, bar_idx, decision_time=dt_ep, use_pruning=False
+    )
+    assert ev_clean is not None and st_clean == "buy"
+    assert ev_clean.matches[0].cls == CLS_CONTINUE_RISE
+
+    # 2) Prove that WITHOUT the rule (injecting coin 11's price+spot-only window
+    #    directly into the snapshot), coin 11 comes out Rank 1 (dist == 0.0, normal)
+    #    and BLOCKS the buy!
+    w0, r0 = extract_window_577_checked(store, 0, bar_idx, decision_time=dt_ep)
+    assert w0 is not None and r0 == "ok"
+    co_feat = w0.features.copy()
+    co_feat[:, 4:22] = np.nan
+    co_mask = w0.valid_mask & np.uint32(0xFC00000F)  # only bits 0..3 & 22..27
+    co_w7 = preweight_g7(co_feat)
+
+    snap_poisoned = LibrarySnapshot(
+        version_bj=snap_clean.version_bj,
+        version_epoch=snap_clean.version_epoch,
+        items=[*snap_clean.items, candles_item],
+        ref_raw=np.concatenate([snap_clean.ref_raw, co_feat[None, ...]], axis=0),
+        ref_w7=np.concatenate([snap_clean.ref_w7, co_w7[None, ...]], axis=0),
+        ref_mask=np.concatenate([snap_clean.ref_mask, co_mask[None, ...]], axis=0),
+        ref_has_spot=np.concatenate(
+            [snap_clean.ref_has_spot, np.array([1], dtype=np.uint8)]
+        ),
+        ref_coins=np.concatenate(
+            [snap_clean.ref_coins, np.array([11], dtype=np.int32)]
+        ),
+        ref_cls=np.concatenate(
+            [snap_clean.ref_cls, np.array([CLS_NORMAL], dtype=np.int32)]
+        ),
+        rise_indices=snap_clean.rise_indices,
+        non_rise_indices=np.array([len(snap_clean.items)], dtype=np.int32),
+        ref_bases=[*snap_clean.ref_bases, w0.base],
+        thresh_spot=snap_clean.thresh_spot,
+        thresh_nospot=snap_clean.thresh_nospot,
+        n_rise_spot_coins=snap_clean.n_rise_spot_coins,
+        n_rise_nospot_coins=snap_clean.n_rise_nospot_coins,
+    )
+    ev_poisoned, st_poisoned, _ = evaluate_coin_buy(
+        store, snap_poisoned, 0, bar_idx, decision_time=dt_ep, use_pruning=False
+    )
+    assert ev_poisoned is None and st_poisoned == "no_buy"

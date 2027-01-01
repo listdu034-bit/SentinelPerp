@@ -25,8 +25,21 @@ WINDOW_BARS = 577  # 48h (576) + latest 5m bar (1)
 EARLY_BARS = 481  # first 40h
 LATE_BARS = 96  # last 8h
 MAX_MISSING_BARS = int(0.10 * WINDOW_BARS)  # 57; > 10% (>= 58) => heavy_gaps
+MIN_VALID_GROUP_BARS = WINDOW_BARS - MAX_MISSING_BARS  # 520 (>= 90% of 577)
 N_FEATURES_NO_SPOT = 22  # groups 0..5
 N_FEATURES_ALL = 28  # groups 0..6
+
+# Required non-spot data kinds (>= 90% valid bars in the 577-bar window)
+REQUIRED_GROUP_MASKS: tuple[tuple[str, np.uint32], ...] = (
+    ("oi", np.uint32(1 << 4)),
+    ("trades", np.uint32(((1 << 5) - 1) << 5)),
+    ("funding", np.uint32(((1 << 3) - 1) << 10)),
+    ("basis", np.uint32(((1 << 4) - 1) << 13)),
+    ("account_ls", np.uint32(1 << 17)),
+    ("top_account_ls", np.uint32(1 << 18)),
+    ("top_position_ls", np.uint32(1 << 19)),
+)
+SPOT_GROUP_MASK = np.uint32(((1 << 6) - 1) << 22)
 
 # Group layout: (start_col, size) for each of the 7 groups
 GROUP_STARTS = np.array([0, 4, 5, 10, 13, 17, 22], dtype=np.int32)
@@ -513,8 +526,15 @@ def extract_window_577_checked(
     """Extract and transform the 577-bar (48h + 5m) window ending at end_bar.
 
     Returns ``(TransformedWindow, 'ok')`` or ``(None, reason)`` where reason is
-    one of ``'no_history'``, ``'missing_bar'``, ``'heavy_gaps'``.
+    one of ``'no_history'``, ``'missing_bar'``, ``'heavy_gaps'``, or
+    ``'incomplete:<kinds>'``.
     Heavy-gaps ruling: > 10% missing bars (> 57 of 577) => ``'heavy_gaps'``.
+    Per-kind completeness ruling (applied identically to references and live
+    coins after the transform): each required kind (oi, trades, funding, basis,
+    account_ls, top_account_ls, top_position_ls) must have >= 90% valid bars
+    (>= 520 of 577). For a coin with a spot pair, if spot has any valid bars in
+    the window (channels 22..27) but fewer than 90%, it is also incomplete; if
+    it has no spot data at all in the window, it stays a no-spot window.
     """
     if end_bar < WINDOW_BARS - 1 or end_bar >= store.n_bars:
         return None, "no_history"
@@ -596,11 +616,30 @@ def extract_window_577_checked(
     )
     base_arr[12] = end_cdel
     base_arr[13] = end_csdel
+
+    # Per-kind >= 90% validity gate (shared by references & live coins)
+    missing_kinds: list[str] = []
+    for kind_name, gmask in REQUIRED_GROUP_MASKS:
+        if int(np.count_nonzero(mask & gmask)) < MIN_VALID_GROUP_BARS:
+            missing_kinds.append(kind_name)
+
+    has_spot = bool(base_arr[8] > 0.5)
+    if has_spot:
+        spot_valid_cnt = int(np.count_nonzero(mask & SPOT_GROUP_MASK))
+        if spot_valid_cnt == 0:
+            has_spot = False
+            base_arr[8] = 0.0
+        elif spot_valid_cnt < MIN_VALID_GROUP_BARS:
+            missing_kinds.append("spot")
+
+    if missing_kinds:
+        return None, "incomplete:" + ",".join(missing_kinds)
+
     return (
         TransformedWindow(
             features=feat,
             valid_mask=mask,
-            has_spot=bool(base_arr[8] > 0.5),
+            has_spot=has_spot,
             base=BaseParams.from_array(base_arr),
         ),
         "ok",

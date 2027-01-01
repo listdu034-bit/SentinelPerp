@@ -269,12 +269,17 @@ class SymbolBuybackState:
     def observe_status(self, status_str: str) -> bool:
         """Update ``seen_not_buy_since_exit`` per Ruling #4.
 
-        ``heavy_gaps``, ``missing_bar``, and ``'late'`` scans NEVER count as
-        a non-buy state seen! Returns True if flag changed.
+        ``heavy_gaps``, ``missing_bar``, ``incomplete:*``, and ``'late'`` scans
+        NEVER count as a non-buy state seen! Returns True if flag changed.
         """
         if self.last_exit_bar_epoch is None or self.seen_not_buy_since_exit:
             return False
-        if status_str in ("buy", "missing_bar", "heavy_gaps", "late"):
+        if status_str in (
+            "buy",
+            "missing_bar",
+            "heavy_gaps",
+            "late",
+        ) or status_str.startswith("incomplete:"):
             return False
         self.seen_not_buy_since_exit = True
         return True
@@ -993,17 +998,24 @@ class LivePicksService:
                     if fill_b is not None and fill_px is not None:
                         fill_ep = self.store.idx_to_time(fill_b)
                         fill_dt = datetime.fromtimestamp(fill_ep, tz=UTC)
-                        entry_fills.append((pid, fill_dt, fill_px))
-                        active_syms_now.add(sym)
                         filled_row = {
                             **dict(r),
                             "entry_bar": fill_dt,
                             "entry_price": fill_px,
                         }
-                        self._rebuild_frozen_position(filled_row)
-                        # If downtime passed after fill_b, judge on newest bar_idx only!
-                        if bar_idx > fill_b:
-                            holding_to_check.append(filled_row)
+                        frozen_pos = self._rebuild_frozen_position(filled_row)
+                        if frozen_pos is None:
+                            missed_n = min(
+                                PENDING_ENTRY_MAX_MISSED_BARS,
+                                max(1, fill_b - dec_bar),
+                            )
+                            dropped_pending.append((pid, missed_n, fill_dt, sym))
+                        else:
+                            entry_fills.append((pid, fill_dt, fill_px))
+                            active_syms_now.add(sym)
+                            # If downtime passed after fill_b, judge on newest bar_idx
+                            if bar_idx > fill_b:
+                                holding_to_check.append(filled_row)
                     elif bar_idx >= dec_bar + PENDING_ENTRY_MAX_MISSED_BARS:
                         drop_ep = dec_ep + PENDING_ENTRY_MAX_MISSED_BARS * BAR_SEC
                         dropped_pending.append(
@@ -1114,7 +1126,12 @@ class LivePicksService:
 
         for cidx, st in statuses.items():
             sym = self.store.symbols[cidx]
-            if st in ("missing_bar", "no_history", "heavy_gaps", "unclear_no_thresh"):
+            if st in (
+                "missing_bar",
+                "no_history",
+                "heavy_gaps",
+                "unclear_no_thresh",
+            ) or st.startswith("incomplete:"):
                 skipped.append({"symbol": sym, "reason": st})
             s_st = buyback_state.get(sym)
             if s_st is not None and s_st.observe_status(st):
