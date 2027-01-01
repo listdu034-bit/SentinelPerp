@@ -85,6 +85,18 @@ beforeEach(() => {
     as_of: "2026-12-15T14:35:12Z",
     providers: [],
   });
+  authMock.onGet("/api/desk/picks").reply(200, {
+    as_of: "2026-12-15T14:35:12Z",
+    status: "never_ran",
+    stale: false,
+    scan_age_seconds: null,
+    scan_age_minutes: null,
+    latest_scan: null,
+    scan_picks: [],
+    open_picks: [],
+    recent_left: [],
+    near_misses: [],
+  });
   authMock.onGet("/api/exchanges/okx/bot/live-auto").reply(200, {
     armed: false, allow_long: false, allow_short: false,
     order_source: "jev", auto_leverage: 1, pct: 0.05, max_positions: 5,

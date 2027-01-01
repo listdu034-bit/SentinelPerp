@@ -325,8 +325,11 @@ export function parseCoinTags(tags: readonly string[] | undefined): ParsedCoinTa
 export function searchDeskStars(stars: readonly StarCoin[], query: string): StarCoin[] {
   const q = query.trim().toUpperCase();
   if (!q) return [];
-  const matched = stars.filter(
-    item => coin(item.symbol).toUpperCase().includes(q) || item.symbol.toUpperCase().includes(q),
+  const matchFullSymbol = q.includes('-');
+  const matched = stars.filter(item =>
+    matchFullSymbol
+      ? item.symbol.toUpperCase().includes(q)
+      : coin(item.symbol).toUpperCase().includes(q),
   );
   matched.sort((a, b) => {
     const aStarts = coin(a.symbol).toUpperCase().startsWith(q) ? 0 : 1;

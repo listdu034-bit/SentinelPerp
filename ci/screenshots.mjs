@@ -251,7 +251,7 @@ try {
         if (path === '/api/exchanges/okx/bot/live-auto' && request.method() === 'GET') {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
           if (isFresh) return reply(freshLiveAutoFixture);
-          if (evidence.stage === 'desk') return reply(deskLiveAutoFixture);
+          if (evidence.stage === 'desk' || evidence.stage.startsWith('desk-picks-')) return reply(deskLiveAutoFixture);
           return reply({
             armed: false,
             allow_long: false,

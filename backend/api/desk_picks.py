@@ -25,6 +25,11 @@ PICKS_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '2s'"
 PICKS_QUERY_TIMEOUT = 2
 RECENT_LEFT_LIMIT = 10
 NEAR_MISS_LIMIT = 5
+NO_STORE_HEADERS = {"Cache-Control": "no-store"}
+
+
+def _error(code: int, message: str) -> HTTPException:
+    return HTTPException(code, message, headers=NO_STORE_HEADERS)
 
 VALID_PIP_CLASSES = frozenset({"rise", "failed", "top", "fall", "normal"})
 
@@ -384,7 +389,7 @@ async def read_desk_picks(
                 PICKS_TABLES_EXIST_SQL, timeout=PICKS_QUERY_TIMEOUT
             )
             if not tables_ready:
-                raise HTTPException(503, "实时选币数据表不可用")
+                raise _error(503, "实时选币数据表不可用")
 
             scan_row = await db.fetchrow(LATEST_SCAN_SQL, timeout=PICKS_QUERY_TIMEOUT)
             if scan_row is None:
@@ -478,10 +483,10 @@ async def read_desk_picks(
     except HTTPException:
         raise
     except TimeoutError:
-        raise HTTPException(503, "实时选币读取超时") from None
+        raise _error(503, "实时选币读取超时") from None
     except (asyncpg.PostgresError, OSError):
         log.warning("Failed to read live picks", exc_info=True)
-        raise HTTPException(503, "实时选币数据暂不可用") from None
+        raise _error(503, "实时选币数据暂不可用") from None
 
     await _redis_set(redis, cache_key, result.model_dump_json(), DESK_PICKS_CACHE_TTL)
     return result
@@ -496,7 +501,7 @@ async def read_desk_pick_detail(
 ) -> DeskPickDetailResponse:
     """Read one live pick's nine neighbours, overlaid path, and check history."""
     if pick_id <= 0:
-        raise HTTPException(404, "未找到该选币记录")
+        raise _error(404, "未找到该选币记录")
 
     cache_key = venue_cache_key(f"{DESK_PICK_DETAIL_CACHE_PREFIX}{pick_id}", venue)
     cached = await _redis_get(redis, cache_key)
@@ -510,13 +515,13 @@ async def read_desk_pick_detail(
                 PICKS_TABLES_EXIST_SQL, timeout=PICKS_QUERY_TIMEOUT
             )
             if not tables_ready:
-                raise HTTPException(503, "实时选币数据表不可用")
+                raise _error(503, "实时选币数据表不可用")
 
             row = await db.fetchrow(
                 PICK_BY_ID_SQL, pick_id, timeout=PICKS_QUERY_TIMEOUT
             )
             if row is None:
-                raise HTTPException(404, "未找到该选币记录")
+                raise _error(404, "未找到该选币记录")
 
             check_rows = await db.fetch(
                 PICK_CHECKS_SQL, pick_id, timeout=PICKS_QUERY_TIMEOUT
@@ -525,10 +530,10 @@ async def read_desk_pick_detail(
     except HTTPException:
         raise
     except TimeoutError:
-        raise HTTPException(503, "选币详情读取超时") from None
+        raise _error(503, "选币详情读取超时") from None
     except (asyncpg.PostgresError, OSError):
         log.warning("Failed to read live pick detail id=%s", pick_id, exc_info=True)
-        raise HTTPException(503, "选币详情暂不可用") from None
+        raise _error(503, "选币详情暂不可用") from None
 
     summary, neighbours = _build_pick_summary(row, latest_closes)
     path_raw = _decode_json(row["path"], None)
