@@ -10,7 +10,7 @@ from statistics import median
 from typing import Any, Literal
 
 import asyncpg
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from backend.api.dependencies import Symbol, get_db, get_redis
@@ -19,6 +19,12 @@ from backend.api.desk_balance import (
     BalanceRange,
     DeskBalanceResponse,
     read_desk_balance,
+)
+from backend.api.desk_picks import (
+    DeskPickDetailResponse,
+    DeskPicksResponse,
+    read_desk_pick_detail,
+    read_desk_picks,
 )
 from backend.api.pipeline import pipeline_status, request_venue
 from backend.api.schemas import PipelineStatusResponse
@@ -1027,3 +1033,30 @@ async def desk_balance(
 async def desk_ai_status(request: Request, redis=Depends(get_redis)):
     now = datetime.now(timezone.utc)
     return await read_desk_ai_status(request.app.state.settings, redis, now=now)
+
+
+@router.get("/picks", response_model=DeskPicksResponse)
+async def desk_picks(
+    request: Request,
+    response: Response,
+    db=Depends(get_db),
+    redis=Depends(get_redis),
+):
+    response.headers["Cache-Control"] = "no-store"
+    venue = request_venue(request)
+    now = datetime.now(timezone.utc)
+    return await read_desk_picks(db, redis, venue=venue, now=now)
+
+
+@router.get("/picks/{pick_id}", response_model=DeskPickDetailResponse)
+async def desk_pick_detail(
+    pick_id: int,
+    request: Request,
+    response: Response,
+    db=Depends(get_db),
+    redis=Depends(get_redis),
+):
+    response.headers["Cache-Control"] = "no-store"
+    venue = request_venue(request)
+    now = datetime.now(timezone.utc)
+    return await read_desk_pick_detail(db, pick_id, redis, venue=venue, now=now)

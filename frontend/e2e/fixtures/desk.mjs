@@ -402,3 +402,186 @@ export const deskLiveAutoFixture = {
     },
   ],
 };
+
+const pickNeighbours = [
+  { rank: 1, symbol: symbol('EUL'), cycle_id: 1, class: 'rise', ref_at: '2026-11-30T06:00:00Z', leg: '主升', distance: 0.42, later: { change_pct: 31.4, hours: 18 } },
+  { rank: 2, symbol: symbol('BERA'), cycle_id: 2, class: 'rise', ref_at: '2026-11-30T08:00:00Z', leg: '主升', distance: 0.44, later: { change_pct: 25.1, hours: 14 } },
+  { rank: 3, symbol: symbol('VTHO'), cycle_id: 3, class: 'rise', ref_at: '2026-12-16T04:00:00Z', leg: '起涨', distance: 0.47, later: { change_pct: 19.6, hours: 12 } },
+  { rank: 4, symbol: symbol('ZKC'), cycle_id: 4, class: 'rise', ref_at: '2026-11-18T10:00:00Z', leg: '回调结束', distance: 0.49, later: { change_pct: 16.2, hours: 9 } },
+  { rank: 5, symbol: symbol('RIVER'), cycle_id: 5, class: 'rise', ref_at: '2026-12-01T02:00:00Z', leg: '主升', distance: 0.51, later: { change_pct: 21.8, hours: 15 } },
+  { rank: 6, symbol: symbol('INIT'), cycle_id: 6, class: 'rise', ref_at: '2026-11-09T11:00:00Z', leg: '主升', distance: 0.54, later: { change_pct: 12.4, hours: 7 } },
+  { rank: 7, symbol: symbol('BMT'), cycle_id: 7, class: 'rise', ref_at: '2026-12-22T05:00:00Z', leg: '主升', distance: 0.56, later: { change_pct: 17.5, hours: 11 } },
+  { rank: 8, symbol: symbol('ME'), cycle_id: 8, class: 'top', ref_at: '2026-11-26T09:00:00Z', leg: '冲顶', distance: 0.59, later: { change_pct: -9.2, hours: 6 } },
+  { rank: 9, symbol: symbol('BARD'), cycle_id: null, class: 'failed', ref_at: '2026-12-11T03:00:00Z', leg: null, distance: 0.61, later: { change_pct: -3.4, hours: 24 } },
+];
+
+const pickPath = {
+  live: Array.from({ length: 49 }, (_, i) => {
+    const x = i / 68;
+    return Number((1 + 0.04 * Math.sin(x * 9) + (x > 0.55 ? (x - 0.55) * 0.42 : 0)).toFixed(4));
+  }),
+  best: Array.from({ length: 69 }, (_, i) => {
+    const x = i / 68;
+    return Number((1 + 0.04 * Math.sin(x * 9 + 0.4) + (x > 0.52 ? (x - 0.52) * 0.46 : 0)).toFixed(4));
+  }),
+  now_index: 48,
+};
+
+const sampleScanPicks = [
+  {
+    id: 201,
+    symbol: symbol('VANA'),
+    decision_bar: stamp(-5 * 60_000),
+    decided_at: stamp(-12_000),
+    entry_bar: null,
+    entry_price: null,
+    library_version: 'v2026-12-15',
+    code_commit: 'abc1234',
+    median_distance: 0.49,
+    threshold: 0.64,
+    closeness: 0.77,
+    has_spot: true,
+    missing: [],
+    state: 'pending',
+    counts: { rise: 7, failed: 1, top_fall: 1, k: 9 },
+    pips: ['rise', 'rise', 'rise', 'rise', 'rise', 'rise', 'rise', 'top', 'failed'],
+    top_neighbour: pickNeighbours[0],
+    last_checked_bar: null,
+    last_price: null,
+    latest_close: 8.91,
+    latest_close_bar: stamp(-5 * 60_000),
+    change_pct: null,
+    exit_bar: null,
+    exit_price: null,
+    exit_change_pct: null,
+    exit_reason: null,
+    created_at: stamp(-12_000),
+    updated_at: stamp(-12_000),
+  },
+];
+
+const sampleHoldingPicks = [
+  {
+    id: 202,
+    symbol: symbol('BARD'),
+    decision_bar: stamp(-195 * 60_000),
+    decided_at: stamp(-190 * 60_000),
+    entry_bar: stamp(-190 * 60_000),
+    entry_price: 0.2049,
+    library_version: 'v2026-12-15',
+    code_commit: 'abc1234',
+    median_distance: 0.51,
+    threshold: 0.64,
+    closeness: 0.80,
+    has_spot: true,
+    missing: [],
+    state: 'holding',
+    counts: { rise: 6, failed: 1, top_fall: 2, k: 9 },
+    pips: ['rise', 'rise', 'rise', 'rise', 'rise', 'rise', 'failed', 'top', 'fall'],
+    top_neighbour: pickNeighbours[1],
+    last_checked_bar: stamp(-5 * 60_000),
+    last_price: 0.218,
+    latest_close: 0.218,
+    latest_close_bar: stamp(-5 * 60_000),
+    change_pct: 6.4,
+    exit_bar: null,
+    exit_price: null,
+    exit_change_pct: null,
+    exit_reason: null,
+    created_at: stamp(-190 * 60_000),
+    updated_at: stamp(-5 * 60_000),
+  },
+];
+
+const sampleLeftPicks = [
+  {
+    id: 203,
+    symbol: symbol('NES'),
+    decision_bar: stamp(-90 * 60_000),
+    decided_at: stamp(-85 * 60_000),
+    entry_bar: stamp(-85 * 60_000),
+    entry_price: 0.043,
+    library_version: 'v2026-12-15',
+    code_commit: 'abc1234',
+    median_distance: 0.58,
+    threshold: 0.64,
+    closeness: 0.91,
+    has_spot: false,
+    missing: ['spot'],
+    state: 'left',
+    counts: { rise: 2, failed: 6, top_fall: 1, k: 9 },
+    pips: ['rise', 'rise', 'failed', 'failed', 'failed', 'failed', 'failed', 'failed', 'top'],
+    top_neighbour: pickNeighbours[8],
+    last_checked_bar: stamp(-60 * 60_000),
+    last_price: 0.0421,
+    latest_close: 0.0421,
+    latest_close_bar: stamp(-5 * 60_000),
+    change_pct: -2.1,
+    exit_bar: stamp(-60 * 60_000),
+    exit_price: 0.0421,
+    exit_change_pct: -2.1,
+    exit_reason: 'wrong_buy',
+    created_at: stamp(-85 * 60_000),
+    updated_at: stamp(-60 * 60_000),
+  },
+];
+
+export const deskPicksFixture = {
+  as_of: deskTime,
+  status: 'ok',
+  stale: false,
+  scan_age_seconds: 12,
+  scan_age_minutes: 0,
+  latest_scan: {
+    bar_time: stamp(-5 * 60_000),
+    decided_at: stamp(-12_000),
+    library_version: 'v2026-12-15',
+    code_commit: 'abc1234',
+    coins_scanned: 512,
+    skipped_count: 3,
+    skipped: [],
+    qualified: 1,
+    duration_ms: 16800,
+    status: 'ok',
+    error: null,
+  },
+  scan_picks: sampleScanPicks,
+  open_picks: [...sampleScanPicks, ...sampleHoldingPicks],
+  recent_left: sampleLeftPicks,
+  near_misses: [],
+};
+
+export const deskPicksEmptyFixture = {
+  ...deskPicksFixture,
+  status: 'empty',
+  latest_scan: {
+    ...deskPicksFixture.latest_scan,
+    qualified: 0,
+  },
+  scan_picks: [],
+  open_picks: sampleHoldingPicks,
+  recent_left: [],
+  near_misses: [
+    { symbol: symbol('DATA'), n_rise: 5, closeness: 0.89, missing: '只有 5 段接着涨，要 6 段' },
+    { symbol: symbol('AT'), n_rise: 7, closeness: 1.09, missing: '有 7 段，但整体还不够像' },
+  ],
+};
+
+export function deskPickDetailFixture(id) {
+  const all = [...sampleScanPicks, ...sampleHoldingPicks, ...sampleLeftPicks];
+  const pick = all.find(item => item.id === Number(id)) ?? sampleScanPicks[0];
+  return {
+    pick,
+    neighbours: pickNeighbours,
+    path: pickPath,
+    checks: [
+      {
+        bar_time: stamp(-5 * 60_000),
+        counts: pick.counts,
+        action: pick.state === 'left' ? 'exit' : 'hold',
+        price: pick.latest_close,
+        neighbours: pickNeighbours,
+      },
+    ],
+  };
+}

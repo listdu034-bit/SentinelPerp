@@ -2,13 +2,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   botChipState, bpsPercent, compactCoins,
-  deskLivePositions, deskLiveState, filterMarketStars,
-  formatAge, formatFreshStartNotice,
+  deskLivePositions, deskLiveState,
+  formatAge, formatFreshStartNotice, formatMonthDay,
+  formatPickDuration, formatPickPct,
   FRESH_START_FULL_HOURS,
   fundingPercent, heatCellColor, isFreshStartAccumulating,
-  lagClock, lagSource, lagTone, linePath, mergeLiveCoin, parseCoinTag, parseCoinTags,
-  price, resolveCoin, retTone,
-  signedPercent, sortMarketStars,
+  lagClock, lagSource, lagTone, linePath, mergeLiveCoin,
+  nearMissPips, neighbourClassDisplay, parseCoinTag, parseCoinTags,
+  pickExitReasonLabel, pickStateDisplay, pipVisualTone,
+  price, resolveCoin, retTone, searchDeskStars,
+  signedPercent, summarizePips,
   type DeskData, type LiveCoinData, type StarCoin,
 } from './deskData';
 import { elapsedMinutesSince, formatHeldMinutes, formatUsdtSigned } from './orderProgress';
@@ -115,12 +118,12 @@ describe('desk neon data helpers', () => {
       .toEqual({ label: '自动交易 运行中', tone: 'running', active: true });
   });
 
-  it('resolves arbitrary extra_coins symbols and sorts market stars with nulls last', () => {
+  it('resolves arbitrary extra_coins symbols and searches stars by symbol prefix first', () => {
     const extra = makeCoin({ symbol: 'OLD-USDT-SWAP', change_24h: -0.05 });
     const stars = [
       makeCoin({ symbol: 'B-USDT-SWAP', change_24h: null, vol_x: null }),
       makeCoin({ symbol: 'A-USDT-SWAP', change_24h: 0.25, vol_x: 3.0 }),
-      makeCoin({ symbol: 'C-USDT-SWAP', change_24h: -0.15, vol_x: 12.0 }),
+      makeCoin({ symbol: 'BA-USDT-SWAP', change_24h: -0.15, vol_x: 12.0 }),
     ];
     const data: DeskData = {
       header: {
@@ -136,14 +139,9 @@ describe('desk neon data helpers', () => {
     };
     expect(resolveCoin(data, 'OLD-USDT-SWAP')?.symbol).toBe('OLD-USDT-SWAP');
     expect(resolveCoin(data, undefined)?.symbol).toBe('A-USDT-SWAP');
-    expect(sortMarketStars(stars, 'change_desc').map(s => s.symbol)).toEqual([
-      'A-USDT-SWAP', 'C-USDT-SWAP', 'B-USDT-SWAP',
-    ]);
-    expect(sortMarketStars(stars, 'change_asc').map(s => s.symbol)).toEqual([
-      'C-USDT-SWAP', 'A-USDT-SWAP', 'B-USDT-SWAP',
-    ]);
-    expect(sortMarketStars(stars, 'vol_desc').map(s => s.symbol)).toEqual([
-      'C-USDT-SWAP', 'A-USDT-SWAP', 'B-USDT-SWAP',
+    expect(searchDeskStars(stars, '')).toEqual([]);
+    expect(searchDeskStars(stars, 'a').map(s => s.symbol)).toEqual([
+      'A-USDT-SWAP', 'BA-USDT-SWAP',
     ]);
   });
 
@@ -293,7 +291,7 @@ describe('desk neon data helpers', () => {
     expect(deskLiveState(okxLive)).toBe(okxLive);
   });
 
-  it('parses cycle state tags and filters tagged coins (ignoring old r1/r2/r3 tags)', () => {
+  it('parses cycle state tags (ignoring old r1/r2/r3 tags) and formats live pick helpers', () => {
     expect(parseCoinTag('r1')).toBeNull();
     expect(parseCoinTag('r2')).toBeNull();
     expect(parseCoinTag('r3')).toBeNull();
@@ -307,19 +305,35 @@ describe('desk neon data helpers', () => {
     expect(parseCoinTag('unknown')).toBeNull();
     expect(parseCoinTags(['cycle:起涨', 'r1', 'r2', 'r3', 'bad'])).toHaveLength(1);
 
-    const stars = [
-      makeCoin({ symbol: 'A-USDT-SWAP', tags: ['cycle:起涨'] }),
-      makeCoin({ symbol: 'B-USDT-SWAP', tags: [] }),
-      makeCoin({ symbol: 'C-USDT-SWAP', tags: ['cycle:主升'] }),
-    ];
-    expect(filterMarketStars(stars, '', 'all').map(s => s.symbol)).toEqual([
-      'A-USDT-SWAP', 'B-USDT-SWAP', 'C-USDT-SWAP',
-    ]);
-    expect(filterMarketStars(stars, '', 'tagged').map(s => s.symbol)).toEqual([
-      'A-USDT-SWAP', 'C-USDT-SWAP',
-    ]);
-    expect(filterMarketStars(stars, 'c', 'tagged').map(s => s.symbol)).toEqual([
-      'C-USDT-SWAP',
-    ]);
+    expect(pickStateDisplay({ state: 'pending', exit_reason: null })).toEqual({ label: '选中', tone: 'cyan' });
+    expect(pickStateDisplay({ state: 'holding', exit_reason: null })).toEqual({ label: '拿着', tone: 'green' });
+    expect(pickStateDisplay({ state: 'left', exit_reason: 'wrong_buy' })).toEqual({ label: '买错，走', tone: 'red' });
+    expect(pickStateDisplay({ state: 'left', exit_reason: 'sell_top_fall' })).toEqual({ label: '卖', tone: 'red' });
+    expect(pickStateDisplay({ state: 'left', exit_reason: 'extended' })).toEqual({ label: '卖', tone: 'red' });
+    expect(pickStateDisplay({ state: 'left', exit_reason: 'split' })).toEqual({ label: '走', tone: 'muted' });
+    expect(pickExitReasonLabel('wrong_buy')).toBe('更像没涨成的');
+    expect(pickExitReasonLabel('sell_top_fall')).toBe('更像到顶或下跌的');
+    expect(pickExitReasonLabel('split')).toBe('说法不一');
+
+    expect(formatPickPct(6.4)).toBe('+6.4%');
+    expect(formatPickPct(-2.1)).toBe('−2.1%');
+    expect(formatPickPct(null)).toBe('—');
+    expect(formatPickDuration('2026-12-15T11:25:00Z', Date.parse('2026-12-15T14:35:00Z'))).toBe('3 小时 10 分');
+    expect(formatPickDuration('2026-12-15T13:45:00Z', Date.parse('2026-12-15T14:35:00Z'))).toBe('50 分钟');
+    expect(formatMonthDay('2026-11-30T12:00:00Z')).toBe('11-30');
+    expect(pipVisualTone('rise')).toBe('rise');
+    expect(pipVisualTone('top')).toBe('top-fall');
+    expect(pipVisualTone('fall')).toBe('top-fall');
+    expect(pipVisualTone('failed')).toBe('grey');
+    expect(pipVisualTone('normal')).toBe('grey');
+    expect(summarizePips(['rise', 'rise', 'top', 'failed', 'normal'])).toBe(
+      '最像 5 段：2 段接着涨，2 段没成或平常，1 段到顶或下跌',
+    );
+    expect(nearMissPips({ symbol: 'ME-USDT-SWAP', n_rise: 5, closeness: 0.9, missing: '只有 5 段' })).toHaveLength(9);
+    expect(neighbourClassDisplay('rise')).toEqual({ label: '接着涨', tone: 'up' });
+    expect(neighbourClassDisplay('top')).toEqual({ label: '快到顶', tone: 'down' });
+    expect(neighbourClassDisplay('fall')).toEqual({ label: '已在跌', tone: 'down' });
+    expect(neighbourClassDisplay('failed')).toEqual({ label: '没成', tone: 'muted' });
+    expect(neighbourClassDisplay('normal')).toEqual({ label: '平常', tone: 'muted' });
   });
 });

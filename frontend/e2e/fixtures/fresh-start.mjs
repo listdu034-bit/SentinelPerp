@@ -96,6 +96,19 @@ export const freshDeskBalanceFixture = {
   points: [],
 };
 
+export const freshDeskPicksFixture = {
+  as_of: freshTime,
+  status: 'never_ran',
+  stale: false,
+  scan_age_seconds: null,
+  scan_age_minutes: null,
+  latest_scan: null,
+  scan_picks: [],
+  open_picks: [],
+  recent_left: [],
+  near_misses: [],
+};
+
 export function freshDeskChartFixture(sym, bar = '1H') {
   const row = freshStars.find(item => item.symbol === sym);
   const basePx = row?.price ?? 0.00001182;
