@@ -1,0 +1,53 @@
+unformatted: File would be reformatted
+   --> backend/library_match/store.py:277:18
+    |
+276 |             ep = np.fromiter(
+    -                 (
+    -                     _EPOCH_SENTINEL if v is None else int(v.timestamp())
+    -                     for v in col
+    -                 ),
+277 +                 (_EPOCH_SENTINEL if v is None else int(v.timestamp()) for v in col),
+278 |                 dtype=np.int64,
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_library_match_store.py:546:23
+    |
+545 |                 if t_zero
+    -                 else (
+    -                     np.float32(del_v) if (t_valid and np.isfinite(del_v)) else np.nan
+    -                 )
+546 +                 else (np.float32(del_v) if (t_valid and np.isfinite(del_v)) else np.nan)
+547 |             )
+--------------------------------------------------------------------------------
+592 |             s_zero = sstat == "ZERO"
+    -             new_g[1] = np.uint8(
+    -                 1 if s_valid else (0 if sstat == "NO_SPOT_PAIR" else 2)
+    -             )
+593 +             new_g[1] = np.uint8(1 if s_valid else (0 if sstat == "NO_SPOT_PAIR" else 2))
+594 |             svol = _to_float(row["spot_volume_usd"])
+--------------------------------------------------------------------------------
+621 |                 sv = _to_float(row[col])
+    -                 new_f[si] = (
+    -                     np.float32(sv) if (s_valid and np.isfinite(sv)) else np.nan
+    -                 )
+622 +                 new_f[si] = np.float32(sv) if (s_valid and np.isfinite(sv)) else np.nan
+623 |
+--------------------------------------------------------------------------------
+878 |     assert r_vec3.cells_changed == r_ref3.cells_changed
+    -     assert r_vec3.new_symbols == r_ref3.new_symbols == [
+    -         "NEW1-USDT-SWAP",
+    -         "NEW2-USDT-SWAP",
+    -     ]
+879 +     assert (
+880 +         r_vec3.new_symbols
+881 +         == r_ref3.new_symbols
+882 +         == [
+883 +             "NEW1-USDT-SWAP",
+884 +             "NEW2-USDT-SWAP",
+885 +         ]
+886 +     )
+887 |     assert r_vec3.revised_old_bars == r_ref3.revised_old_bars
+    |
+
+2 files would be reformatted, 376 files already formatted
