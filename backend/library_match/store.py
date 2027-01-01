@@ -542,9 +542,7 @@ class MarketStore:
             take = min(BARS_PER_DAY - off, e - pos)
             blk = self._load_day_if_exists(d)
             if blk is not None and coin_idx < blk.flg.shape[0]:
-                out[pos - s : pos - s + take] = blk.flg[
-                    coin_idx, off : off + take, gi
-                ]
+                out[pos - s : pos - s + take] = blk.flg[coin_idx, off : off + take, gi]
             pos += take
         return out
 
@@ -746,11 +744,7 @@ class MarketStore:
                     else np.nan
                 )
                 in_oi_shift = i_start <= bidx < i_end
-                new_f[4] = (
-                    np.float32(np.nan)
-                    if in_oi_shift
-                    else oi_clean
-                )
+                new_f[4] = np.float32(np.nan) if in_oi_shift else oi_clean
 
                 tstat = str(row["trade_status"] or "")
                 t_valid = tstat in ("VALID", "ZERO")
@@ -814,9 +808,7 @@ class MarketStore:
                     start=11,
                 ):
                     bv = _to_float(row[src])
-                    new_f[bi] = (
-                        np.float32(bv) if (b_ok and np.isfinite(bv)) else np.nan
-                    )
+                    new_f[bi] = np.float32(bv) if (b_ok and np.isfinite(bv)) else np.nan
 
                 for li, (val_col, ka_col) in enumerate(
                     (
@@ -867,9 +859,7 @@ class MarketStore:
                     np.float32(0.0)
                     if s_zero
                     else (
-                        np.float32(sdel)
-                        if (s_valid and np.isfinite(sdel))
-                        else np.nan
+                        np.float32(sdel) if (s_valid and np.isfinite(sdel)) else np.nan
                     )
                 )
                 for si, col in enumerate(("spot_share", "spot_premium"), start=21):
@@ -1144,7 +1134,5 @@ class MarketStore:
 
 def estimate_store_daily_growth_bytes(n_coins: int) -> int:
     """Exact disk/mmap footprint added to the 5m store per day."""
-    bytes_per_bar_per_coin = (
-        N_FLOAT_FIELDS * 4 + N_LAG_FIELDS * 4 + N_FLAG_FIELDS * 1
-    )
+    bytes_per_bar_per_coin = N_FLOAT_FIELDS * 4 + N_LAG_FIELDS * 4 + N_FLAG_FIELDS * 1
     return int(n_coins) * BARS_PER_DAY * bytes_per_bar_per_coin

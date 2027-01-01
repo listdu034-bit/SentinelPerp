@@ -19,7 +19,7 @@ from typing import Any
 import numba
 import numpy as np
 
-from backend.library_match.constants import BAR_SEC, DECISION_DELAY_SEC
+from backend.library_match.constants import DECISION_DELAY_SEC
 
 WINDOW_BARS = 577  # 48h (576) + latest 5m bar (1)
 EARLY_BARS = 481  # first 40h

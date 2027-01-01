@@ -444,9 +444,7 @@ class LivePicksService:
         )
         return True
 
-    def _record_build_failure(
-        self, target_bj: str, now_ep: float, detail: str
-    ) -> None:
+    def _record_build_failure(self, target_bj: str, now_ep: float, detail: str) -> None:
         attempts = self._build_attempts.get(target_bj, 0) + 1
         self._build_attempts[target_bj] = attempts
         if attempts < DAILY_BUILD_MAX_ATTEMPTS:

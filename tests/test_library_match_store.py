@@ -128,9 +128,8 @@ def test_day_file_store_writes_only_changed_days_and_handles_listings(
     days_w2, _ = loaded.save_dirty(reload_mmap=True)
     assert days_w2 == ["2026-12-22"]
     assert (
-        (tmp_path / "m5" / "days" / "2026-12-21" / "f32.npy").stat().st_mtime_ns
-        == d0_mtime_before
-    )
+        tmp_path / "m5" / "days" / "2026-12-21" / "f32.npy"
+    ).stat().st_mtime_ns == d0_mtime_before
     assert loaded.sym_to_idx["AAA-USDT-SWAP"] == 0
     assert loaded.sym_to_idx["CCC-USDT-SWAP"] == 2
     assert loaded.get_bar_present(0, 9) == 1
