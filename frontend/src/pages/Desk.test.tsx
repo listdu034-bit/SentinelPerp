@@ -572,9 +572,9 @@ it('renders 下单 panel live-only with 5 slots (disarmed empty state, live posi
 
   const ordersPanel = screen.getByRole('region', { name: '下单' });
   expect(within(ordersPanel).getByRole('heading', { level: 2, name: '◆ 持仓' })).toBeTruthy();
+  expect(await within(ordersPanel).findByText('实盘自动交易未开启 · 在账户页开启')).toBeTruthy();
   expect(within(ordersPanel).queryByText(/模拟盘/)).toBeNull();
   expect(within(ordersPanel).queryByText(/Jev/)).toBeNull();
-  expect(within(ordersPanel).getByText('实盘自动交易未开启 · 在账户页开启')).toBeTruthy();
   expect(within(ordersPanel).getByText('最多 5 仓 · 实盘')).toBeTruthy();
 
   cleanup();
