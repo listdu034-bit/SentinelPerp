@@ -33,7 +33,12 @@ from backend.library_match.constants import (
 )
 from backend.library_match.db import db_transaction
 from backend.library_match.store import DEFAULT_STATEMENT_TIMEOUT_SQL, MarketStore
-from backend.library_match.transform import MAX_MISSING_BARS, WINDOW_BARS
+from backend.library_match.transform import (
+    LATE_BARS,
+    MAX_MISSING_BARS,
+    MAX_MISSING_LATE_BARS,
+    WINDOW_BARS,
+)
 
 MIN_SPACING_SEC = 30 * 60  # 30 minutes within same cycle class
 FAILED_COOLDOWN_BARS = 288  # 24 hours
@@ -453,7 +458,7 @@ class ReferenceItem:
 
 @numba.njit(cache=True)
 def _window_passes_gap_check(bar_present_coin: np.ndarray, bar_idx: int) -> bool:
-    """Require >= 48h history, latest bar present, first-hour presence, <= 10% gaps."""
+    """Require >= 48h history, latest bar, first-hour presence, <= 10% gaps (577+96)."""
     if bar_idx < WINDOW_BARS - 1 or bar_idx >= bar_present_coin.shape[0]:
         return False
     if bar_present_coin[bar_idx] == 0:
@@ -466,12 +471,18 @@ def _window_passes_gap_check(bar_present_coin: np.ndarray, bar_idx: int) -> bool
             break
     if not first_h_ok:
         return False
+    late_start = bar_idx - (LATE_BARS - 1)
     missing = 0
+    missing_late = 0
     for k in range(s, bar_idx + 1):
         if bar_present_coin[k] == 0:
             missing += 1
             if missing > MAX_MISSING_BARS:
                 return False
+            if k >= late_start:
+                missing_late += 1
+                if missing_late > MAX_MISSING_LATE_BARS:
+                    return False
     return True
 
 

@@ -715,6 +715,20 @@ def evaluate_open_position(
         store, pos.coin_idx, bar_idx, decision_time=decision_time
     )
     if win is None:
+        if w_reason in ("heavy_gaps", "missing_bar") or w_reason.startswith(
+            "incomplete:"
+        ):
+            action = f"incomplete_post:fallback_{w_reason}"
+            log.error(
+                "library_match_incomplete_post_fallback",
+                symbol=pos.symbol,
+                pick_id=pos.pick_id,
+                bar_idx=bar_idx,
+                hold_bars=hold_bars,
+                reason=w_reason,
+                action=action,
+            )
+            return None, action, []
         return (
             ExitSignalEvent(
                 bar_idx=bar_idx,

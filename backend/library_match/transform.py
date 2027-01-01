@@ -535,6 +535,7 @@ def extract_window_577_checked(
     decision_time: int | None = None,
     *,
     allow_zero_spot_fallback: bool = False,
+    enforce_completeness: bool = True,
 ) -> tuple[TransformedWindow | None, str]:
     """Extract and transform the 577-bar (48h + 5m) window ending at end_bar.
 
@@ -550,21 +551,25 @@ def extract_window_577_checked(
         in both 577 and last 96 (0% spot data on a paired coin is
         ``incomplete:spot``). Historical references before the spot pair was
         listed (``allow_zero_spot_fallback=True``) keep the 0% no-spot fallback.
+      - When ``enforce_completeness=False`` (rebuilding the frozen base of an
+        already-holding pick), skips gap and per-kind gates so restarts, revised
+        bars, or stricter rule versions never freeze checks on open positions.
     """
     if end_bar < WINDOW_BARS - 1 or end_bar >= store.n_bars:
         return None, "no_history"
-    if store.get_bar_present(coin_idx, end_bar) == 0:
+    if enforce_completeness and store.get_bar_present(coin_idx, end_bar) == 0:
         return None, "missing_bar"
     s = end_bar - (WINDOW_BARS - 1)
     e = end_bar + 1
     f32, lag, flg = store.extract_coin_window_buffers(coin_idx, s, e)
-    bp_win = flg[:, 0]
-    if not np.any(bp_win[:12]):
-        return None, "no_history"
-    missing_bars = int(WINDOW_BARS - int(np.count_nonzero(bp_win)))
-    missing_late = int(LATE_BARS - int(np.count_nonzero(bp_win[-LATE_BARS:])))
-    if missing_bars > MAX_MISSING_BARS or missing_late > MAX_MISSING_LATE_BARS:
-        return None, "heavy_gaps"
+    if enforce_completeness:
+        bp_win = flg[:, 0]
+        if not np.any(bp_win[:12]):
+            return None, "no_history"
+        missing_bars = int(WINDOW_BARS - int(np.count_nonzero(bp_win)))
+        missing_late = int(LATE_BARS - int(np.count_nonzero(bp_win[-LATE_BARS:])))
+        if missing_bars > MAX_MISSING_BARS or missing_late > MAX_MISSING_LATE_BARS:
+            return None, "heavy_gaps"
 
     t0_slice_epoch = store.idx_to_time(s)
     if decision_time is None:
@@ -633,32 +638,33 @@ def extract_window_577_checked(
     base_arr[12] = end_cdel
     base_arr[13] = end_csdel
 
-    # Dual 90% core-channel gate (577 bars AND last 96 bars alone)
-    late_mask = mask[-LATE_BARS:]
-    missing_kinds: list[str] = []
-    for kind_name, gmask in REQUIRED_GROUP_MASKS:
-        if (
-            int(np.count_nonzero(mask & gmask)) < MIN_VALID_GROUP_BARS
-            or int(np.count_nonzero(late_mask & gmask)) < MIN_VALID_LATE_BARS
-        ):
-            missing_kinds.append(kind_name)
-
-    has_spot_pair = int(flg[-1, 1]) != 0
     has_spot = bool(base_arr[8] > 0.5)
-    if has_spot_pair:
-        if not has_spot:
-            if not allow_zero_spot_fallback:
-                missing_kinds.append("spot")
-        else:
+    if enforce_completeness:
+        # Dual 90% core-channel gate (577 bars AND last 96 bars alone)
+        late_mask = mask[-LATE_BARS:]
+        missing_kinds: list[str] = []
+        for kind_name, gmask in REQUIRED_GROUP_MASKS:
             if (
-                int(np.count_nonzero(mask & SPOT_CORE_MASK)) < MIN_VALID_GROUP_BARS
-                or int(np.count_nonzero(late_mask & SPOT_CORE_MASK))
-                < MIN_VALID_LATE_BARS
+                int(np.count_nonzero(mask & gmask)) < MIN_VALID_GROUP_BARS
+                or int(np.count_nonzero(late_mask & gmask)) < MIN_VALID_LATE_BARS
             ):
-                missing_kinds.append("spot")
+                missing_kinds.append(kind_name)
 
-    if missing_kinds:
-        return None, "incomplete:" + ",".join(missing_kinds)
+        has_spot_pair = int(flg[-1, 1]) != 0
+        if has_spot_pair:
+            if not has_spot:
+                if not allow_zero_spot_fallback:
+                    missing_kinds.append("spot")
+            else:
+                if (
+                    int(np.count_nonzero(mask & SPOT_CORE_MASK)) < MIN_VALID_GROUP_BARS
+                    or int(np.count_nonzero(late_mask & SPOT_CORE_MASK))
+                    < MIN_VALID_LATE_BARS
+                ):
+                    missing_kinds.append("spot")
+
+        if missing_kinds:
+            return None, "incomplete:" + ",".join(missing_kinds)
 
     return (
         TransformedWindow(

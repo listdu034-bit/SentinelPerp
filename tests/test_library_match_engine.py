@@ -44,6 +44,7 @@ from backend.library_match.engine import (
 from backend.library_match.library import LibrarySnapshot, TransformCache
 from backend.library_match.refs import (
     ReferenceItem,
+    _window_passes_gap_check,
     parse_bj_mmdd_hhmm,
     version_for_decision_time,
 )
@@ -759,3 +760,66 @@ def test_post_buy_completeness_r_post_q_post_and_unpublished_ratios_at_h123(
     )
     assert ex_2 is None and act_2 == "incomplete_post:oi" and m_2 == []
     store.set_coin_slice("oi", 0, entry_bar + 1, saved_oi)
+
+
+def test_fallback_with_missing_data_keeps_holding_and_gap_check_late96(
+    tmp_path: Path,
+) -> None:
+    """Fallback with <5 comparable refs never sells on missing data; refs gap late96."""
+    # Refs have no post_end_epoch => k_cnt == 0 (< 5) => enters Section 6 fallback!
+    store = _make_synthetic_store(tmp_path, n_coins=11, n_bars=640)
+    entry_bar = 600
+    entry_ep = store.idx_to_time(entry_bar)
+    check_bar = 605
+    check_dt = store.idx_to_time(check_bar) + DECISION_DELAY_SEC
+
+    entries = [
+        (CLS_CONTINUE_RISE, c, entry_bar, None, None, None) for c in range(1, 11)
+    ]
+    snap = _build_snapshot_from_windows(
+        store,
+        entries,
+        thresh_spot=2.0,
+        thresh_nospot=2.0,
+        version_epoch=store.idx_to_time(635) + DECISION_DELAY_SEC,
+    )
+    tcache = TransformCache(store)
+    base_win, r_base = extract_window_577_checked(
+        store, 0, entry_bar, decision_time=entry_ep + DECISION_DELAY_SEC
+    )
+    assert base_win is not None and r_base == "ok"
+    pos = ActivePosition(
+        pick_id=7,
+        coin_idx=0,
+        symbol=store.symbols[0],
+        decision_bar=entry_bar - 1,
+        entry_fill_bar=entry_bar,
+        entry_price=store.get_close(0, entry_bar),
+        entry_version=snap.version_bj,
+        base_48h=base_win,
+        base_w7=preweight_g7(base_win.features),
+    )
+
+    # Corrupt OI on 60 bars BEFORE entry_bar: q_post (601..605) is 100% valid,
+    # so fallback runs and extract_window_577_checked returns incomplete:oi.
+    saved_oi = store.get_coin_series("oi", 0, 400, 460).copy()
+    store.set_coin_slice("oi", 0, 400, np.nan, 460)
+    ex1, act1, m1 = evaluate_open_position(
+        store, snap, tcache, pos, check_bar, check_dt
+    )
+    assert ex1 is None and act1 == "incomplete_post:fallback_incomplete:oi" and m1 == []
+    store.set_coin_slice("oi", 0, 400, saved_oi)
+
+    # Same with heavy_gaps in earlier 48h (10 missing bar_present in last 96 before 601)
+    store.set_coin_slice("bar_present", 0, 550, 0, 560)
+    ex2, act2, m2 = evaluate_open_position(
+        store, snap, tcache, pos, check_bar, check_dt
+    )
+    assert ex2 is None and act2 == "incomplete_post:fallback_heavy_gaps" and m2 == []
+
+    # Fix 4: refs._window_passes_gap_check enforces last-96 <= 9 missing bars too
+    bp = np.ones(600, dtype=np.uint8)
+    bp[550:559] = 0  # 9 missing in last 96 => pass
+    assert _window_passes_gap_check(bp, 599) is True
+    bp[559] = 0  # 10 missing in last 96 => fail
+    assert _window_passes_gap_check(bp, 599) is False

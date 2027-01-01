@@ -264,7 +264,8 @@ class _InMemoryPicksDB:
             p = self.picks[pid]
             p["last_checked_bar"] = bar_dt
             p["last_price"] = px
-            p["counts"] = json.loads(cnt)
+            if cnt is not None:
+                p["counts"] = json.loads(cnt)
             if path is not None:
                 p["path"] = json.loads(path)
             return
@@ -1019,3 +1020,76 @@ async def test_catchup_scan_uses_bar_decision_time_not_now(tmp_path: Path) -> No
     pid = next(iter(db.picks.keys()))
     # Ratio must have been masked at bar_ep + 595 (NOT visible at catchup_now)!
     assert "account_ls:1bars" in db.picks[pid]["missing"]
+
+
+async def test_holding_pick_rebuilds_after_restart_and_preserves_counts_on_incomplete(
+    tmp_path: Path,
+) -> None:
+    """Holding pick rebuilds without completeness gate; incomplete_post keeps counts."""
+    store, snap = _plant_buy_fixture(tmp_path, n_bars=640, ref_bar=600)
+    lib_root = tmp_path / "lib"
+    snap.save_immutable(lib_root)
+    sym0 = store.symbols[0]
+    db = _InMemoryPicksDB(active_symbols=[sym0, *store.symbols[8:16]])
+
+    svc1 = LivePicksService(
+        store=store,
+        library_root=lib_root,
+        heartbeat_path=tmp_path / "hb.json",
+        snapshot=snap,
+        n_procs=1,
+    )
+    await svc1.run_scan(db, store.idx_to_time(600), skip_wait=True, refresh_store=False)
+    await svc1.run_scan(db, store.idx_to_time(601), skip_wait=True, refresh_store=False)
+    pid = next(iter(db.picks.keys()))
+    assert db.picks[pid]["state"] == "holding"
+    saved_counts = dict(db.picks[pid]["counts"])
+    assert saved_counts["k"] == 9
+    svc1.close()
+
+    # Corrupt OI inside entry_bar=601's 48h window so completeness gate WOULD fail,
+    # then restart with a brand-new LivePicksService (empty _active_positions)!
+    store.set_coin_slice("oi", 0, 500, np.nan, 560)
+    svc2 = LivePicksService(
+        store=store,
+        library_root=lib_root,
+        heartbeat_path=tmp_path / "hb.json",
+        n_procs=1,
+    )
+    assert svc2.load_latest_snapshot_from_disk() is True
+
+    # Scan at bar 605: frozen base MUST rebuild (enforce_completeness=False) & check!
+    bar_605_ep = store.idx_to_time(605)
+    dt_605 = datetime.fromtimestamp(bar_605_ep, tz=UTC)
+    await svc2.run_scan(db, bar_605_ep, skip_wait=True, refresh_store=False)
+    assert pid in svc2._active_positions
+    assert (pid, dt_605) in db.checks
+
+    # Now trigger incomplete_post:oi on q_post at bar 611 (H=10, 2 missing OI bars):
+    # pick stays holding, check records incomplete_post:oi, counts NOT overwritten!
+    counts_before_611 = dict(db.picks[pid]["counts"])
+    assert counts_before_611["k"] > 0
+    store.set_coin_slice("oi", 0, 602, np.nan, 604)
+    bar_611_ep = store.idx_to_time(611)
+    dt_611 = datetime.fromtimestamp(bar_611_ep, tz=UTC)
+    await svc2.run_scan(db, bar_611_ep, skip_wait=True, refresh_store=False)
+    assert db.picks[pid]["state"] == "holding"
+    assert db.checks[(pid, dt_611)]["action"] == "incomplete_post:oi"
+    assert db.picks[pid]["counts"] == counts_before_611
+
+    # Finally simulate an unrebuildable holding pick (e.g. open_0 wiped on restart):
+    # must NOT silently skip: records incomplete_post:base_rebuild_failed & keeps counts
+    svc3 = LivePicksService(
+        store=store,
+        library_root=lib_root,
+        heartbeat_path=tmp_path / "hb.json",
+        n_procs=1,
+    )
+    assert svc3.load_latest_snapshot_from_disk() is True
+    store.set_coin_slice("open", 0, 0, np.nan, 602)
+    bar_612_ep = store.idx_to_time(612)
+    dt_612 = datetime.fromtimestamp(bar_612_ep, tz=UTC)
+    await svc3.run_scan(db, bar_612_ep, skip_wait=True, refresh_store=False)
+    assert db.picks[pid]["state"] == "holding"
+    assert db.checks[(pid, dt_612)]["action"] == "incomplete_post:base_rebuild_failed"
+    assert db.picks[pid]["counts"] == counts_before_611
