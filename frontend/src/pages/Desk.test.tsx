@@ -264,6 +264,7 @@ const makeDeskPicksFixture = (
     decided_at: '2026-12-15T11:24:55Z',
     entry_bar: '2026-12-15T11:25:00Z',
     entry_price: 0.00035,
+    missing: ['spot', 'account_ls:1bars', 'top_account_ls:1bars', 'top_position_ls:1bars', 'basis', 'raw_extra'],
     state: 'holding',
     change_pct: 6.4,
     pips: ['rise', 'rise', 'rise', 'rise', 'rise', 'rise', 'failed', 'top', 'fall'],
@@ -615,12 +616,6 @@ it('renders 实时选币 panel with state words, accessible 9 pips, coin search,
     expect(view.container.querySelector('.dn-grid')?.className).not.toContain('has-pick-detail');
 
     // Detail translates pick.missing codes to plain Chinese (never raw codes)
-    mock.onGet('/api/desk/picks/102').reply(200, makePickDetailFixture(makePickSummary({
-      id: 102,
-      symbol: 'MEME-USDT-SWAP',
-      state: 'holding',
-      missing: ['spot', 'account_ls:1bars', 'top_account_ls:1bars', 'top_position_ls:1bars', 'basis', 'raw_extra'],
-    })));
     const memePickBtn = picks.querySelector('[data-pick-id="102"]') as HTMLButtonElement;
     fireEvent.click(memePickBtn);
     const detailMissing = await screen.findByRole('region', { name: '选币详情' });
