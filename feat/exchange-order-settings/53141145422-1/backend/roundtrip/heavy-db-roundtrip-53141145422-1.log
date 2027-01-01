@@ -1,0 +1,371 @@
+The files belonging to this database system will be owned by user "postgres".
+This user must also own the server process.
+
+The database cluster will be initialized with locale "en_US.utf8".
+The default database encoding has accordingly been set to "UTF8".
+The default text search configuration will be set to "english".
+
+Data page checksums are disabled.
+
+fixing permissions on existing directory /var/lib/postgresql/data ... ok
+creating subdirectories ... ok
+selecting dynamic shared memory implementation ... posix
+selecting default max_connections ... 100
+selecting default shared_buffers ... 128MB
+selecting default time zone ... UTC
+creating configuration files ... ok
+running bootstrap script ... ok
+sh: locale: not found
+2027-01-01 12:54:02.754 UTC [35] WARNING:  no usable system locales were found
+performing post-bootstrap initialization ... ok
+initdb: warning: enabling "trust" authentication for local connections
+initdb: hint: You can change this by editing pg_hba.conf or using the option -A, or --auth-local and --auth-host, the next time you run initdb.
+syncing data to disk ... ok
+
+
+Success. You can now start the database server using:
+
+    pg_ctl -D /var/lib/postgresql/data -l logfile start
+
+waiting for server to start....2027-01-01 12:54:03.469 UTC [47] LOG:  starting PostgreSQL 15.10 on x86_64-pc-linux-musl, compiled by gcc (Alpine 13.2.1_git20240309) 13.2.1 20240309, 64-bit
+2027-01-01 12:54:03.470 UTC [47] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2027-01-01 12:54:03.473 UTC [50] LOG:  database system was shut down at 2027-01-01 12:54:03 UTC
+2027-01-01 12:54:03.478 UTC [47] LOG:  database system is ready to accept connections
+2027-01-01 12:54:03.479 UTC [53] LOG:  TimescaleDB background worker launcher connected to shared catalogs
+ done
+server started
+CREATE DATABASE
+
+
+/usr/local/bin/docker-entrypoint.sh: sourcing /docker-entrypoint-initdb.d/000_install_timescaledb.sh
+CREATE EXTENSION
+2027-01-01 12:54:03.935 UTC [69] LOG:  the "timescaledb" extension is not up-to-date
+2027-01-01 12:54:03.935 UTC [69] HINT:  The most up-to-date version is 2.32.3, the installed version is 2.17.2.
+CREATE EXTENSION
+2027-01-01 12:54:04.134 UTC [71] ERROR:  TimescaleDB background worker connected to template database, exiting
+2027-01-01 12:54:04.138 UTC [47] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 71) exited with exit code 1
+CREATE EXTENSION
+
+/usr/local/bin/docker-entrypoint.sh: running /docker-entrypoint-initdb.d/001_timescaledb_tune.sh
+[37;1mUsing postgresql.conf at this path:
+[0m/var/lib/postgresql/data/postgresql.conf
+
+[37;1mWriting backup to:
+[0m/tmp/timescaledb_tune.backup202701011254
+
+[37;1mRecommendations based on 3.00 GB of available memory and 4 CPUs for PostgreSQL 15
+shared_buffers = 768MB
+effective_cache_size = 2304MB
+maintenance_work_mem = 384MB
+work_mem = 3932kB
+timescaledb.max_background_workers = 16
+max_worker_processes = 23
+max_parallel_workers_per_gather = 2
+max_parallel_workers = 4
+wal_buffers = 16MB
+min_wal_size = 512MB
+default_statistics_target = 100
+random_page_cost = 1.1
+checkpoint_completion_target = 0.9
+max_connections = 50
+max_locks_per_transaction = 128
+autovacuum_max_workers = 10
+[0m[37;1mSaving changes to: /var/lib/postgresql/data/postgresql.conf
+autovacuum_naptime = 10
+default_toast_compression = lz4
+jit = off
+effective_io_concurrency = 256
+timescaledb.last_tuned = '2027-01-01T12:54:04Z'
+timescaledb.last_tuned_version = '0.18.0'
+
+waiting for server to shut down...2027-01-01 12:54:04.397 UTC [47] LOG:  received fast shutdown request
+.2027-01-01 12:54:04.397 UTC [47] LOG:  aborting any active transactions
+2027-01-01 12:54:04.398 UTC [74] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2027-01-01 12:54:04.398 UTC [53] FATAL:  terminating background worker "TimescaleDB Background Worker Launcher" due to administrator command
+2027-01-01 12:54:04.401 UTC [65] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2027-01-01 12:54:04.401 UTC [47] LOG:  background worker "logical replication launcher" (PID 54) exited with exit code 1
+2027-01-01 12:54:04.402 UTC [90] FATAL:  terminating background worker "Job History Log Retention Policy [3]" due to administrator command
+2027-01-01 12:54:04.402 UTC [90] CONTEXT:  SQL statement "DELETE
+	    FROM _timescaledb_internal.bgw_job_stat_history
+	    WHERE execution_finish < (now() - drop_after)"
+	PL/pgSQL function _timescaledb_functions.policy_job_stat_history_retention(integer,jsonb) line 8 at SQL statement
+2027-01-01 12:54:04.402 UTC [47] LOG:  background worker "TimescaleDB Background Worker Launcher" (PID 53) exited with exit code 1
+2027-01-01 12:54:04.402 UTC [47] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 74) exited with exit code 1
+2027-01-01 12:54:04.403 UTC [47] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 65) exited with exit code 1
+2027-01-01 12:54:04.405 UTC [47] LOG:  background worker "Job History Log Retention Policy [3]" (PID 90) exited with exit code 1
+2027-01-01 12:54:04.430 UTC [89] FATAL:  terminating background worker "Telemetry Reporter [1]" due to administrator command
+2027-01-01 12:54:04.433 UTC [47] LOG:  background worker "Telemetry Reporter [1]" (PID 89) exited with exit code 1
+2027-01-01 12:54:04.433 UTC [48] LOG:  shutting down
+2027-01-01 12:54:04.434 UTC [48] LOG:  checkpoint starting: shutdown immediate
+2027-01-01 12:54:04.463 UTC [48] LOG:  checkpoint complete: wrote 1722 buffers (5.3%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.025 s, sync=0.005 s, total=0.030 s; sync files=769, longest=0.001 s, average=0.001 s; distance=9719 kB, estimate=9719 kB
+2027-01-01 12:54:04.475 UTC [47] LOG:  database system is shut down
+ done
+server stopped
+
+PostgreSQL init process complete; ready for start up.
+
+[0m2027-01-01 12:54:04.533 UTC [1] LOG:  starting PostgreSQL 15.10 on x86_64-pc-linux-musl, compiled by gcc (Alpine 13.2.1_git20240309) 13.2.1 20240309, 64-bit
+2027-01-01 12:54:04.534 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
+2027-01-01 12:54:04.534 UTC [1] LOG:  listening on IPv6 address "::", port 5432
+2027-01-01 12:54:04.535 UTC [1] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2027-01-01 12:54:04.538 UTC [95] LOG:  database system was shut down at 2027-01-01 12:54:04 UTC
+2027-01-01 12:54:04.553 UTC [1] LOG:  database system is ready to accept connections
+2027-01-01 12:54:04.554 UTC [98] LOG:  TimescaleDB background worker launcher connected to shared catalogs
+2027-01-01 12:54:05.818 UTC [100] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2027-01-01 12:54:05.820 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 100) exited with exit code 1
+2027-01-01 12:54:05.972 UTC [131] LOG:  the "timescaledb" extension is not up-to-date
+2027-01-01 12:54:05.972 UTC [131] HINT:  The most up-to-date version is 2.32.3, the installed version is 2.17.2.
+2027-01-01 12:54:12.585 UTC [130] FATAL:  terminating background worker "TimescaleDB Background Worker Scheduler" due to administrator command
+2027-01-01 12:54:12.588 UTC [1] LOG:  background worker "TimescaleDB Background Worker Scheduler" (PID 130) exited with exit code 1
+2027-01-01 12:54:26.145 UTC [1827] LOG:  TimescaleDB background worker scheduler for database 24463 will be stopped
+2027-01-01 12:54:26.145 UTC [1827] STATEMENT:  DROP DATABASE ci_roundtrip_1 WITH (FORCE)
+2027-01-01 12:54:26.151 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:54:26.199 UTC [93] LOG:  checkpoint complete: wrote 2564 buffers (7.8%); 0 WAL file(s) added, 0 removed, 2 recycled; write=0.033 s, sync=0.014 s, total=0.049 s; sync files=1963, longest=0.001 s, average=0.001 s; distance=28942 kB, estimate=28942 kB
+2027-01-01 12:54:31.473 UTC [2285] LOG:  TimescaleDB background worker scheduler for database 27309 will be stopped
+2027-01-01 12:54:31.473 UTC [2285] STATEMENT:  DROP DATABASE ci_roundtrip_2 WITH (FORCE)
+2027-01-01 12:54:31.478 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:54:31.481 UTC [93] LOG:  checkpoint complete: wrote 52 buffers (0.2%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.002 s, sync=0.001 s, total=0.004 s; sync files=13, longest=0.001 s, average=0.001 s; distance=8828 kB, estimate=26931 kB
+2027-01-01 12:54:36.843 UTC [2750] LOG:  TimescaleDB background worker scheduler for database 29394 will be stopped
+2027-01-01 12:54:36.843 UTC [2750] STATEMENT:  DROP DATABASE ci_roundtrip_3 WITH (FORCE)
+2027-01-01 12:54:36.848 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:54:36.850 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8885 kB, estimate=25126 kB
+2027-01-01 12:54:43.656 UTC [3320] LOG:  TimescaleDB background worker scheduler for database 31515 will be stopped
+2027-01-01 12:54:43.656 UTC [3320] STATEMENT:  DROP DATABASE ci_roundtrip_4 WITH (FORCE)
+2027-01-01 12:54:43.661 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:54:43.664 UTC [93] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10519 kB, estimate=23665 kB
+2027-01-01 12:54:50.460 UTC [3900] LOG:  TimescaleDB background worker scheduler for database 34401 will be stopped
+2027-01-01 12:54:50.460 UTC [3900] STATEMENT:  DROP DATABASE ci_roundtrip_5 WITH (FORCE)
+2027-01-01 12:54:50.465 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:54:50.468 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10483 kB, estimate=22347 kB
+2027-01-01 12:54:57.461 UTC [4502] LOG:  TimescaleDB background worker scheduler for database 37264 will be stopped
+2027-01-01 12:54:57.461 UTC [4502] STATEMENT:  DROP DATABASE ci_roundtrip_6 WITH (FORCE)
+2027-01-01 12:54:57.466 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:54:57.469 UTC [93] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10517 kB, estimate=21164 kB
+2027-01-01 12:55:03.167 UTC [4981] LOG:  TimescaleDB background worker scheduler for database 40189 will be stopped
+2027-01-01 12:55:03.167 UTC [4981] STATEMENT:  DROP DATABASE ci_roundtrip_7 WITH (FORCE)
+2027-01-01 12:55:03.172 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:55:03.175 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=9883 kB, estimate=20036 kB
+2027-01-01 12:55:08.344 UTC [5430] LOG:  TimescaleDB background worker scheduler for database 42769 will be stopped
+2027-01-01 12:55:08.344 UTC [5430] STATEMENT:  DROP DATABASE ci_roundtrip_8 WITH (FORCE)
+2027-01-01 12:55:08.349 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:55:08.352 UTC [93] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8778 kB, estimate=18910 kB
+2027-01-01 12:55:15.180 UTC [6015] LOG:  TimescaleDB background worker scheduler for database 44862 will be stopped
+2027-01-01 12:55:15.180 UTC [6015] STATEMENT:  DROP DATABASE ci_roundtrip_9 WITH (FORCE)
+2027-01-01 12:55:15.185 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:55:15.188 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10542 kB, estimate=18073 kB
+2027-01-01 12:55:22.146 UTC [6607] LOG:  TimescaleDB background worker scheduler for database 47797 will be stopped
+2027-01-01 12:55:22.146 UTC [6607] STATEMENT:  DROP DATABASE ci_roundtrip_10 WITH (FORCE)
+2027-01-01 12:55:22.151 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:55:22.154 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10605 kB, estimate=17327 kB
+2027-01-01 12:55:27.313 UTC [7051] LOG:  TimescaleDB background worker scheduler for database 50698 will be stopped
+2027-01-01 12:55:27.313 UTC [7051] STATEMENT:  DROP DATABASE ci_roundtrip_11 WITH (FORCE)
+2027-01-01 12:55:27.318 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:55:27.320 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8906 kB, estimate=16484 kB
+2027-01-01 12:55:33.364 UTC [7522] LOG:  TimescaleDB background worker scheduler for database 52836 will be stopped
+2027-01-01 12:55:33.364 UTC [7522] STATEMENT:  DROP DATABASE ci_roundtrip_12 WITH (FORCE)
+2027-01-01 12:55:33.369 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:55:33.371 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=11100 kB, estimate=15946 kB
+2027-01-01 12:55:38.466 UTC [7958] LOG:  TimescaleDB background worker scheduler for database 55848 will be stopped
+2027-01-01 12:55:38.466 UTC [7958] STATEMENT:  DROP DATABASE ci_roundtrip_13 WITH (FORCE)
+2027-01-01 12:55:38.470 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:55:38.473 UTC [93] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8771 kB, estimate=15228 kB
+2027-01-01 12:55:45.295 UTC [8521] LOG:  TimescaleDB background worker scheduler for database 57940 will be stopped
+2027-01-01 12:55:45.295 UTC [8521] STATEMENT:  DROP DATABASE ci_roundtrip_14 WITH (FORCE)
+2027-01-01 12:55:45.301 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:55:45.304 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.004 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10305 kB, estimate=14736 kB
+2027-01-01 12:55:50.215 UTC [8928] LOG:  TimescaleDB background worker scheduler for database 60778 will be stopped
+2027-01-01 12:55:50.215 UTC [8928] STATEMENT:  DROP DATABASE ci_roundtrip_15 WITH (FORCE)
+2027-01-01 12:55:50.220 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:55:50.222 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8686 kB, estimate=14131 kB
+2027-01-01 12:55:53.195 UTC [9146] LOG:  TimescaleDB background worker scheduler for database 62835 will be stopped
+2027-01-01 12:55:53.195 UTC [9146] STATEMENT:  DROP DATABASE ci_roundtrip_16 WITH (FORCE)
+2027-01-01 12:55:53.200 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:55:53.203 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8381 kB, estimate=13556 kB
+2027-01-01 12:55:56.315 UTC [9380] LOG:  TimescaleDB background worker scheduler for database 64766 will be stopped
+2027-01-01 12:55:56.315 UTC [9380] STATEMENT:  DROP DATABASE ci_roundtrip_17 WITH (FORCE)
+2027-01-01 12:55:56.320 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:55:56.323 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.004 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8516 kB, estimate=13052 kB
+2027-01-01 12:56:00.999 UTC [9768] LOG:  TimescaleDB background worker scheduler for database 66762 will be stopped
+2027-01-01 12:56:00.999 UTC [9768] STATEMENT:  DROP DATABASE ci_roundtrip_18 WITH (FORCE)
+2027-01-01 12:56:01.004 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:56:01.007 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8782 kB, estimate=12625 kB
+2027-01-01 12:56:03.689 UTC [9973] LOG:  TimescaleDB background worker scheduler for database 68850 will be stopped
+2027-01-01 12:56:03.689 UTC [9973] STATEMENT:  DROP DATABASE ci_roundtrip_19 WITH (FORCE)
+2027-01-01 12:56:03.694 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:56:03.697 UTC [93] LOG:  checkpoint complete: wrote 7 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=7655 kB, estimate=12128 kB
+2027-01-01 12:56:07.369 UTC [10270] LOG:  TimescaleDB background worker scheduler for database 70142 will be stopped
+2027-01-01 12:56:07.369 UTC [10270] STATEMENT:  DROP DATABASE ci_roundtrip_20 WITH (FORCE)
+2027-01-01 12:56:07.374 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:56:07.377 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8443 kB, estimate=11759 kB
+2027-01-01 12:56:10.218 UTC [10481] LOG:  TimescaleDB background worker scheduler for database 72105 will be stopped
+2027-01-01 12:56:10.218 UTC [10481] STATEMENT:  DROP DATABASE ci_roundtrip_21 WITH (FORCE)
+2027-01-01 12:56:10.223 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:56:10.226 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8265 kB, estimate=11410 kB
+2027-01-01 12:56:14.106 UTC [10791] LOG:  TimescaleDB background worker scheduler for database 74029 will be stopped
+2027-01-01 12:56:14.106 UTC [10791] STATEMENT:  DROP DATABASE ci_roundtrip_22 WITH (FORCE)
+2027-01-01 12:56:14.111 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:56:14.114 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8710 kB, estimate=11140 kB
+2027-01-01 12:56:21.382 UTC [11389] LOG:  TimescaleDB background worker scheduler for database 76088 will be stopped
+2027-01-01 12:56:21.382 UTC [11389] STATEMENT:  DROP DATABASE ci_roundtrip_23 WITH (FORCE)
+2027-01-01 12:56:21.388 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:56:21.390 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10651 kB, estimate=11091 kB
+2027-01-01 12:56:27.686 UTC [11896] LOG:  TimescaleDB background worker scheduler for database 79027 will be stopped
+2027-01-01 12:56:27.686 UTC [11896] STATEMENT:  DROP DATABASE ci_roundtrip_24 WITH (FORCE)
+2027-01-01 12:56:27.691 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:56:27.694 UTC [93] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10100 kB, estimate=10992 kB
+2027-01-01 12:56:31.545 UTC [12200] LOG:  TimescaleDB background worker scheduler for database 81767 will be stopped
+2027-01-01 12:56:31.545 UTC [12200] STATEMENT:  DROP DATABASE ci_roundtrip_25 WITH (FORCE)
+2027-01-01 12:56:31.550 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:56:31.553 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8779 kB, estimate=10771 kB
+2027-01-01 12:56:35.442 UTC [12517] LOG:  TimescaleDB background worker scheduler for database 83819 will be stopped
+2027-01-01 12:56:35.442 UTC [12517] STATEMENT:  DROP DATABASE ci_roundtrip_26 WITH (FORCE)
+2027-01-01 12:56:35.447 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:56:35.450 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8542 kB, estimate=10548 kB
+2027-01-01 12:56:42.126 UTC [13067] LOG:  TimescaleDB background worker scheduler for database 85861 will be stopped
+2027-01-01 12:56:42.126 UTC [13067] STATEMENT:  DROP DATABASE ci_roundtrip_27 WITH (FORCE)
+2027-01-01 12:56:42.131 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:56:42.134 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10394 kB, estimate=10532 kB
+2027-01-01 12:56:48.210 UTC [13558] LOG:  TimescaleDB background worker scheduler for database 88743 will be stopped
+2027-01-01 12:56:48.210 UTC [13558] STATEMENT:  DROP DATABASE ci_roundtrip_28 WITH (FORCE)
+2027-01-01 12:56:48.215 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:56:48.218 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10068 kB, estimate=10486 kB
+2027-01-01 12:56:54.149 UTC [14044] LOG:  TimescaleDB background worker scheduler for database 91425 will be stopped
+2027-01-01 12:56:54.149 UTC [14044] STATEMENT:  DROP DATABASE ci_roundtrip_29 WITH (FORCE)
+2027-01-01 12:56:54.154 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:56:54.156 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10039 kB, estimate=10441 kB
+2027-01-01 12:57:00.634 UTC [14587] LOG:  TimescaleDB background worker scheduler for database 94074 will be stopped
+2027-01-01 12:57:00.634 UTC [14587] STATEMENT:  DROP DATABASE ci_roundtrip_30 WITH (FORCE)
+2027-01-01 12:57:00.639 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:57:00.642 UTC [93] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10317 kB, estimate=10429 kB
+2027-01-01 12:57:04.808 UTC [14932] LOG:  TimescaleDB background worker scheduler for database 96864 will be stopped
+2027-01-01 12:57:04.808 UTC [14932] STATEMENT:  DROP DATABASE ci_roundtrip_31 WITH (FORCE)
+2027-01-01 12:57:04.814 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:57:04.816 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8703 kB, estimate=10256 kB
+2027-01-01 12:57:08.768 UTC [15256] LOG:  TimescaleDB background worker scheduler for database 98922 will be stopped
+2027-01-01 12:57:08.768 UTC [15256] STATEMENT:  DROP DATABASE ci_roundtrip_32 WITH (FORCE)
+2027-01-01 12:57:08.772 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:57:08.778 UTC [93] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.006 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8729 kB, estimate=10104 kB
+2027-01-01 12:57:12.769 UTC [15587] LOG:  TimescaleDB background worker scheduler for database 100987 will be stopped
+2027-01-01 12:57:12.769 UTC [15587] STATEMENT:  DROP DATABASE ci_roundtrip_33 WITH (FORCE)
+2027-01-01 12:57:12.774 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:57:12.776 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8666 kB, estimate=9960 kB
+2027-01-01 12:57:16.035 UTC [15849] LOG:  TimescaleDB background worker scheduler for database 103035 will be stopped
+2027-01-01 12:57:16.035 UTC [15849] STATEMENT:  DROP DATABASE ci_roundtrip_34 WITH (FORCE)
+2027-01-01 12:57:16.040 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:57:16.042 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8452 kB, estimate=9809 kB
+2027-01-01 12:57:19.393 UTC [16116] LOG:  TimescaleDB background worker scheduler for database 104999 will be stopped
+2027-01-01 12:57:19.393 UTC [16116] STATEMENT:  DROP DATABASE ci_roundtrip_35 WITH (FORCE)
+2027-01-01 12:57:19.398 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:57:19.400 UTC [93] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8334 kB, estimate=9662 kB
+2027-01-01 12:57:26.626 UTC [16715] LOG:  TimescaleDB background worker scheduler for database 106957 will be stopped
+2027-01-01 12:57:26.626 UTC [16715] STATEMENT:  DROP DATABASE ci_roundtrip_36 WITH (FORCE)
+2027-01-01 12:57:26.631 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:57:26.634 UTC [93] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.004 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10893 kB, estimate=10893 kB
+2027-01-01 12:57:31.090 UTC [17089] LOG:  TimescaleDB background worker scheduler for database 109956 will be stopped
+2027-01-01 12:57:31.090 UTC [17089] STATEMENT:  DROP DATABASE ci_roundtrip_37 WITH (FORCE)
+2027-01-01 12:57:31.095 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:57:31.098 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8686 kB, estimate=10672 kB
+2027-01-01 12:57:34.268 UTC [17334] LOG:  TimescaleDB background worker scheduler for database 112008 will be stopped
+2027-01-01 12:57:34.268 UTC [17334] STATEMENT:  DROP DATABASE ci_roundtrip_38 WITH (FORCE)
+2027-01-01 12:57:34.273 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:57:34.276 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8472 kB, estimate=10452 kB
+2027-01-01 12:57:41.323 UTC [17934] LOG:  TimescaleDB background worker scheduler for database 113979 will be stopped
+2027-01-01 12:57:41.323 UTC [17934] STATEMENT:  DROP DATABASE ci_roundtrip_39 WITH (FORCE)
+2027-01-01 12:57:41.329 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:57:41.333 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.005 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10544 kB, estimate=10544 kB
+2027-01-01 12:57:48.435 UTC [18532] LOG:  TimescaleDB background worker scheduler for database 116913 will be stopped
+2027-01-01 12:57:48.435 UTC [18532] STATEMENT:  DROP DATABASE ci_roundtrip_40 WITH (FORCE)
+2027-01-01 12:57:48.439 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:57:48.443 UTC [93] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.002 s, sync=0.001 s, total=0.004 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10625 kB, estimate=10625 kB
+2027-01-01 12:57:55.537 UTC [19139] LOG:  TimescaleDB background worker scheduler for database 119842 will be stopped
+2027-01-01 12:57:55.537 UTC [19139] STATEMENT:  DROP DATABASE ci_roundtrip_41 WITH (FORCE)
+2027-01-01 12:57:55.542 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:57:55.545 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10606 kB, estimate=10623 kB
+2027-01-01 12:57:58.487 UTC [19364] LOG:  TimescaleDB background worker scheduler for database 122790 will be stopped
+2027-01-01 12:57:58.487 UTC [19364] STATEMENT:  DROP DATABASE ci_roundtrip_42 WITH (FORCE)
+2027-01-01 12:57:58.492 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:57:58.495 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8417 kB, estimate=10403 kB
+2027-01-01 12:58:02.778 UTC [19731] LOG:  TimescaleDB background worker scheduler for database 124731 will be stopped
+2027-01-01 12:58:02.778 UTC [19731] STATEMENT:  DROP DATABASE ci_roundtrip_43 WITH (FORCE)
+2027-01-01 12:58:02.783 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:58:02.786 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8574 kB, estimate=10220 kB
+2027-01-01 12:58:09.844 UTC [20330] LOG:  TimescaleDB background worker scheduler for database 126780 will be stopped
+2027-01-01 12:58:09.844 UTC [20330] STATEMENT:  DROP DATABASE ci_roundtrip_44 WITH (FORCE)
+2027-01-01 12:58:09.848 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:58:09.851 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10699 kB, estimate=10699 kB
+2027-01-01 12:58:12.909 UTC [20570] LOG:  TimescaleDB background worker scheduler for database 129737 will be stopped
+2027-01-01 12:58:12.909 UTC [20570] STATEMENT:  DROP DATABASE ci_roundtrip_45 WITH (FORCE)
+2027-01-01 12:58:12.914 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:58:12.917 UTC [93] LOG:  checkpoint complete: wrote 7 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.002 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8457 kB, estimate=10475 kB
+2027-01-01 12:58:17.515 UTC [20964] LOG:  TimescaleDB background worker scheduler for database 131708 will be stopped
+2027-01-01 12:58:17.515 UTC [20964] STATEMENT:  DROP DATABASE ci_roundtrip_46 WITH (FORCE)
+2027-01-01 12:58:17.520 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:58:17.522 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8699 kB, estimate=10297 kB
+2027-01-01 12:58:22.336 UTC [21379] LOG:  TimescaleDB background worker scheduler for database 133767 will be stopped
+2027-01-01 12:58:22.336 UTC [21379] STATEMENT:  DROP DATABASE ci_roundtrip_47 WITH (FORCE)
+2027-01-01 12:58:22.341 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:58:22.345 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.005 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8702 kB, estimate=10138 kB
+2027-01-01 12:58:27.040 UTC [21780] LOG:  TimescaleDB background worker scheduler for database 135831 will be stopped
+2027-01-01 12:58:27.040 UTC [21780] STATEMENT:  DROP DATABASE ci_roundtrip_48 WITH (FORCE)
+2027-01-01 12:58:27.045 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:58:27.047 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8581 kB, estimate=9982 kB
+2027-01-01 12:58:31.986 UTC [22209] LOG:  TimescaleDB background worker scheduler for database 137883 will be stopped
+2027-01-01 12:58:31.986 UTC [22209] STATEMENT:  DROP DATABASE ci_roundtrip_49 WITH (FORCE)
+2027-01-01 12:58:31.991 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:58:31.996 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.005 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8706 kB, estimate=9854 kB
+2027-01-01 12:58:36.866 UTC [22633] LOG:  TimescaleDB background worker scheduler for database 139948 will be stopped
+2027-01-01 12:58:36.866 UTC [22633] STATEMENT:  DROP DATABASE ci_roundtrip_50 WITH (FORCE)
+2027-01-01 12:58:36.871 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:58:36.874 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8724 kB, estimate=9741 kB
+2027-01-01 12:58:40.279 UTC [22908] LOG:  TimescaleDB background worker scheduler for database 142020 will be stopped
+2027-01-01 12:58:40.279 UTC [22908] STATEMENT:  DROP DATABASE ci_roundtrip_51 WITH (FORCE)
+2027-01-01 12:58:40.284 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:58:40.287 UTC [93] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.004 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8411 kB, estimate=9608 kB
+2027-01-01 12:58:43.787 UTC [23197] LOG:  TimescaleDB background worker scheduler for database 144012 will be stopped
+2027-01-01 12:58:43.787 UTC [23197] STATEMENT:  DROP DATABASE ci_roundtrip_52 WITH (FORCE)
+2027-01-01 12:58:43.792 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:58:43.794 UTC [93] LOG:  checkpoint complete: wrote 9 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=7, longest=0.001 s, average=0.001 s; distance=8450 kB, estimate=9492 kB
+2027-01-01 12:58:49.750 UTC [23695] LOG:  TimescaleDB background worker scheduler for database 145975 will be stopped
+2027-01-01 12:58:49.750 UTC [23695] STATEMENT:  DROP DATABASE ci_roundtrip_53 WITH (FORCE)
+2027-01-01 12:58:49.755 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:58:49.758 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.004 s; sync files=5, longest=0.001 s, average=0.001 s; distance=9993 kB, estimate=9993 kB
+2027-01-01 12:58:53.958 UTC [24047] LOG:  TimescaleDB background worker scheduler for database 148619 will be stopped
+2027-01-01 12:58:53.958 UTC [24047] STATEMENT:  DROP DATABASE ci_roundtrip_54 WITH (FORCE)
+2027-01-01 12:58:53.963 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:58:53.965 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8664 kB, estimate=9860 kB
+2027-01-01 12:58:58.256 UTC [24405] LOG:  TimescaleDB background worker scheduler for database 150664 will be stopped
+2027-01-01 12:58:58.256 UTC [24405] STATEMENT:  DROP DATABASE ci_roundtrip_55 WITH (FORCE)
+2027-01-01 12:58:58.261 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:58:58.265 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.004 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8681 kB, estimate=9742 kB
+2027-01-01 12:59:04.396 UTC [24921] LOG:  TimescaleDB background worker scheduler for database 152716 will be stopped
+2027-01-01 12:59:04.396 UTC [24921] STATEMENT:  DROP DATABASE ci_roundtrip_56 WITH (FORCE)
+2027-01-01 12:59:04.401 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:59:04.404 UTC [93] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10229 kB, estimate=10229 kB
+2027-01-01 12:59:10.708 UTC [25449] LOG:  TimescaleDB background worker scheduler for database 155482 will be stopped
+2027-01-01 12:59:10.708 UTC [25449] STATEMENT:  DROP DATABASE ci_roundtrip_57 WITH (FORCE)
+2027-01-01 12:59:10.713 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:59:10.716 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10244 kB, estimate=10244 kB
+2027-01-01 12:59:17.062 UTC [25983] LOG:  TimescaleDB background worker scheduler for database 158247 will be stopped
+2027-01-01 12:59:17.062 UTC [25983] STATEMENT:  DROP DATABASE ci_roundtrip_58 WITH (FORCE)
+2027-01-01 12:59:17.067 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:59:17.070 UTC [93] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.004 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10288 kB, estimate=10288 kB
+2027-01-01 12:59:23.314 UTC [26502] LOG:  TimescaleDB background worker scheduler for database 161030 will be stopped
+2027-01-01 12:59:23.314 UTC [26502] STATEMENT:  DROP DATABASE ci_roundtrip_59 WITH (FORCE)
+2027-01-01 12:59:23.319 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:59:23.322 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=10339 kB, estimate=10339 kB
+2027-01-01 12:59:27.408 UTC [26840] LOG:  TimescaleDB background worker scheduler for database 163824 will be stopped
+2027-01-01 12:59:27.408 UTC [26840] STATEMENT:  DROP DATABASE ci_roundtrip_60 WITH (FORCE)
+2027-01-01 12:59:27.412 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:59:27.415 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8532 kB, estimate=10158 kB
+2027-01-01 12:59:31.832 UTC [27221] LOG:  TimescaleDB background worker scheduler for database 165860 will be stopped
+2027-01-01 12:59:31.832 UTC [27221] STATEMENT:  DROP DATABASE ci_roundtrip_61 WITH (FORCE)
+2027-01-01 12:59:31.837 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:59:31.839 UTC [93] LOG:  checkpoint complete: wrote 6 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8587 kB, estimate=10001 kB
+2027-01-01 12:59:35.288 UTC [27503] LOG:  TimescaleDB background worker scheduler for database 167913 will be stopped
+2027-01-01 12:59:35.288 UTC [27503] STATEMENT:  DROP DATABASE ci_roundtrip_62 WITH (FORCE)
+2027-01-01 12:59:35.293 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:59:35.295 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8511 kB, estimate=9852 kB
+2027-01-01 12:59:38.504 UTC [27757] LOG:  TimescaleDB background worker scheduler for database 169886 will be stopped
+2027-01-01 12:59:38.504 UTC [27757] STATEMENT:  DROP DATABASE ci_roundtrip_63 WITH (FORCE)
+2027-01-01 12:59:38.509 UTC [93] LOG:  checkpoint starting: immediate force wait
+2027-01-01 12:59:38.512 UTC [93] LOG:  checkpoint complete: wrote 5 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=5, longest=0.001 s, average=0.001 s; distance=8430 kB, estimate=9710 kB
