@@ -10,7 +10,6 @@ import type {
 import { CollectionModes, useCollectionModes } from '../signal/CollectionModes';
 import DeskAIPanel from './DeskAIPanel';
 import DeskBalancePanel from './DeskBalancePanel';
-import { DeskChartPanel, useDeskChart } from './DeskChart';
 import StarMapTorus, { type TorusAnchorTelemetry } from './StarMapTorus';
 import DeskOrderPulses from './DeskOrderPulses';
 import DeskSystemHealth from './DeskSystemHealth';
@@ -21,7 +20,7 @@ import {
   heatCellColor, isDeskTradingDisabled, isFreshStartAccumulating,
   lagClock, lagSource, lagTone, multiple, parseCoinTags, price,
   resolveCoin, retTone, signedPercent, sortMarketStars, utcClock,
-  type Bar, type DeskData, type HeatRow, type MarketSortKey,
+  type DeskData, type HeatRow, type MarketSortKey,
   type MarketStateFilter, type StarCoin,
 } from './deskData';
 import {
@@ -684,7 +683,6 @@ function HeatPanel({
 
 export default function Desk() {
   const [selection, setSelection] = useState<string>();
-  const [bar, setBar] = useState<Bar>('1H');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [hoveredOrderSymbol, setHoveredOrderSymbol] = useState<string | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -713,7 +711,6 @@ export default function Desk() {
 
   const selected = resolveCoin(data, selection);
   const symbol = selected?.symbol;
-  const chartQuery = useDeskChart(symbol, bar);
   const status = isError && !data ? '交易台数据加载失败' : !data ? '加载交易台数据…' : undefined;
   const tradingDisabled = Boolean(
     data?.header.trading_disabled_reason?.trim()
@@ -755,7 +752,6 @@ export default function Desk() {
       />
       <DeskBalancePanel />
       <DeskAIPanel />
-      <DeskChartPanel symbol={symbol} bar={bar} setBar={setBar} query={chartQuery} deskStatus={status} />
       <StarMapTorus
         data={data}
         positions={deskPositions}

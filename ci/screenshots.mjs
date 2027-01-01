@@ -8,7 +8,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import {
   deskAIStatusFixture,
   deskBalanceFixture,
-  deskChartFixture,
   deskFixture,
   deskLiveAutoFixture,
   deskLiveFixture,
@@ -17,7 +16,6 @@ import {
 import { directionalArchivedV4, directionalCycles, directionalDetail, directionalDetailBars, directionalDetailProgram, directionalOpenCycles, directionalStats } from '../frontend/e2e/fixtures/directional-cycles.mjs';
 import {
   freshDeskBalanceFixture,
-  freshDeskChartFixture,
   freshDeskFixture,
   freshDirectionalCycles,
   freshDirectionalOpenCycles,
@@ -334,11 +332,6 @@ try {
           if (evidence.stage === 'desk-error') return route.fulfill({ status: 503, json: { detail: 'Fixture unavailable' } });
           return reply(deskLiveFixture(decodeURIComponent(path.split('/').at(-1))));
         }
-        if (path.startsWith('/api/desk/chart/')) return reply(
-          isFresh
-            ? freshDeskChartFixture(path.split('/').at(-1), url.searchParams.get('bar'))
-            : deskChartFixture(path.split('/').at(-1), url.searchParams.get('bar')),
-        );
         if (path === '/api/v1/status/pipeline') {
           return reply(isFresh ? freshPipelineFixture : deskPipelineFixture);
         }
@@ -399,10 +392,9 @@ try {
         await desk.getByRole('heading', { name: '交易台', level: 1, exact: true }).waitFor();
         await desk.getByText('数据自 12-21 起重新积累 · 72 小时', { exact: true }).waitFor();
         await desk.getByText('自动交易 已暂停', { exact: true }).waitFor();
-        await desk.getByRole('img', { name: '价格 K 线与持仓资金费' }).waitFor();
 
         // Removed panels must be absent
-        for (const removed of ['实时信号滚动条', '周期相位', '选币', '信号流', '信号记录']) {
+        for (const removed of ['实时信号滚动条', '周期相位', '选币', '信号流', '信号记录', '选中币图']) {
           if (await desk.getByRole('region', { name: removed, exact: true }).count() !== 0) {
             throw new Error(`Desk must not render removed region "${removed}"`);
           }
@@ -673,12 +665,11 @@ try {
           const heroBox = await heroRegion.boundingBox();
           const balanceBox = await desk.getByRole('region', { name: '账户余额', exact: true }).boundingBox();
           const aiBox = await desk.getByRole('region', { name: 'AI 面板', exact: true }).boundingBox();
-          const chartBox = await desk.getByRole('region', { name: '选中币图', exact: true }).boundingBox();
           const starBox = await starmapRegion.boundingBox();
           const ordersBox = await ordersRegion.boundingBox();
           const marketsBox = await marketsRegion.boundingBox();
           const heatBox = await desk.getByRole('region', { name: '爆仓热力', exact: true }).boundingBox();
-          if (!heroBox || !balanceBox || !aiBox || !chartBox || !starBox || !ordersBox || !marketsBox || !heatBox) {
+          if (!heroBox || !balanceBox || !aiBox || !starBox || !ordersBox || !marketsBox || !heatBox) {
             throw new Error('Missing Desk panel bounding boxes at 1440');
           }
           if (Math.abs(heroBox.height - balanceBox.height) > 2 || Math.abs(balanceBox.height - aiBox.height) > 2
@@ -686,16 +677,16 @@ try {
             || heroBox.x + heroBox.width > balanceBox.x + 2 || balanceBox.x + balanceBox.width > aiBox.x + 2) {
             throw new Error('Desk Row 1 must place 实盘绩效 | 账户余额 | AI 面板 side by side with equal height at 1440');
           }
-          if (chartBox.y < heroBox.y + heroBox.height - 2) {
-            throw new Error('Desk Row 2 选中币图 must sit below Row 1 at 1440');
+          if (starBox.y < heroBox.y + heroBox.height - 2 || starBox.y - (heroBox.y + heroBox.height) > 24) {
+            throw new Error('Desk Row 2 全市场星图 must sit directly below Row 1 with no gap at 1440');
           }
           if (Math.abs(starBox.height - ordersBox.height) > 2 || Math.abs(ordersBox.height - marketsBox.height) > 2
             || Math.abs(starBox.y - ordersBox.y) > 2 || Math.abs(ordersBox.y - marketsBox.y) > 2
             || starBox.x + starBox.width > ordersBox.x + 2 || ordersBox.x + ordersBox.width > marketsBox.x + 2) {
-            throw new Error('Desk Row 3 must place 全市场星图 | 下单 | 行情 side by side with equal height at 1440');
+            throw new Error('Desk Row 2 must place 全市场星图 | 下单 | 行情 side by side with equal height at 1440');
           }
           if (heatBox.y < starBox.y + starBox.height - 2) {
-            throw new Error('Desk Row 4 爆仓热力 must sit below Row 3 at 1440');
+            throw new Error('Desk Row 3 爆仓热力 must sit below Row 2 at 1440');
           }
         }
         if (width === 1024) {
@@ -708,14 +699,14 @@ try {
             throw new Error('Desk 1024 Row 1 must place 实盘绩效 | 账户余额 side by side');
           }
           if (Math.abs(starBox.height - ordersBox.height) > 2 || starBox.x + starBox.width > ordersBox.x + 2) {
-            throw new Error('Desk 1024 Row 4 must place 全市场星图 | 下单 side by side');
+            throw new Error('Desk 1024 Row 3 must place 全市场星图 | 下单 side by side');
           }
         }
         if (width === 390) {
           const order = await desk.locator('.dn-grid > section').evaluateAll(elements =>
             [...elements].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
               .map(element => element.getAttribute('aria-label')));
-          if (order.join('|') !== '实盘绩效|账户余额|AI 面板|下单|全市场星图|行情|选中币图|爆仓热力') {
+          if (order.join('|') !== '实盘绩效|账户余额|AI 面板|下单|全市场星图|行情|爆仓热力') {
             throw new Error(`Desk phone panel order differs: ${order.join('|')}`);
           }
           const starBox390 = await starmapRegion.boundingBox();
@@ -808,13 +799,11 @@ try {
           evidence.stage = 'desk';
         }
 
-        const chartRegion = desk.getByRole('region', { name: '选中币图', exact: true });
-        await marketsRegion.getByRole('button', { name: /BTW/ }).first().click();
-        await chartRegion.getByText('◆ BTW · 价格 / 持仓量（币） / 资金费 · 36h', { exact: true }).waitFor();
-        await Promise.all([
-          page.waitForResponse(response => response.url().endsWith('/BTW-USDT-SWAP?bar=4H')),
-          desk.getByRole('button', { name: '4H', exact: true }).click(),
-        ]);
+        const btwPick = marketsRegion.getByRole('button', { name: /BTW/ }).first();
+        await btwPick.click();
+        if (await btwPick.getAttribute('aria-pressed') !== 'true') {
+          throw new Error(`Clicking BTW in 行情 must mark it selected at ${width}px`);
+        }
 
         if (width === 1440 || width === 390) {
           evidence.stage = 'desk-error';

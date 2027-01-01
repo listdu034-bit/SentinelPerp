@@ -2,12 +2,12 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { authHttp } from '../auth';
-import { linePath } from './DeskChart';
 import {
   balanceRanges,
   beijing,
   formatBalanceUsdt,
   formatSignedBalanceUsdt,
+  linePath,
   retTone,
   signedPercent,
   type BalanceRange,

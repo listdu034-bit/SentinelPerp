@@ -93,9 +93,6 @@ export function mergeLiveCoin(
     : { ...selected, price: nextPrice, funding, ls, tp, ta };
 }
 
-export const chartBars = ['1H', '4H', '1D'] as const;
-export type Bar = typeof chartBars[number];
-
 export const balanceRanges = [
   { key: '24h', label: '24小时' },
   { key: '7d', label: '7天' },
@@ -165,21 +162,24 @@ export function formatSignedBalanceUsdt(value: number | null | undefined): strin
   return `${sign}${Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`;
 }
 
-export interface Bucket {
-  time: string;
-  open: number | null;
-  high: number | null;
-  low: number | null;
-  close: number | null;
-  oi: number | null;
-  oi_coins: number | null;
-  funding: number | null;
+function scale(values: (number | null)[], top: number, bottom: number) {
+  const known = values.filter((value): value is number => value != null);
+  if (!known.length) return () => (top + bottom) / 2;
+  const low = Math.min(...known);
+  const spread = Math.max(...known) - low;
+  return (value: number) => spread === 0 ? (top + bottom) / 2 :
+    bottom - (value - low) / spread * (bottom - top);
 }
 
-export interface ChartData {
-  symbol: string;
-  bar: Bar;
-  buckets: Bucket[];
+export function linePath(
+  values: (number | null)[],
+  x: (index: number) => number,
+  top: number,
+  bottom: number,
+) {
+  const y = scale(values, top, bottom);
+  return values.map((value, index) => value == null ? '' :
+    `${index > 0 && values[index - 1] != null ? 'L' : 'M'}${x(index).toFixed(1)} ${y(value).toFixed(1)}`).join(' ');
 }
 
 export type MarketSortKey = 'change_desc' | 'change_asc' | 'vol_desc';
