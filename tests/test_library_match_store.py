@@ -543,9 +543,7 @@ def _apply_rows_reference(
             new_f[8] = (
                 np.float32(0.0)
                 if t_zero
-                else (
-                    np.float32(del_v) if (t_valid and np.isfinite(del_v)) else np.nan
-                )
+                else (np.float32(del_v) if (t_valid and np.isfinite(del_v)) else np.nan)
             )
 
             f_ok = str(row["funding_status"] or "") == "VALID"
@@ -592,9 +590,7 @@ def _apply_rows_reference(
             sstat = str(row["spot_status"] or "")
             s_valid = sstat in ("VALID", "ZERO")
             s_zero = sstat == "ZERO"
-            new_g[1] = np.uint8(
-                1 if s_valid else (0 if sstat == "NO_SPOT_PAIR" else 2)
-            )
+            new_g[1] = np.uint8(1 if s_valid else (0 if sstat == "NO_SPOT_PAIR" else 2))
             svol = _to_float(row["spot_volume_usd"])
             new_f[18] = (
                 np.float32(0.0)
@@ -623,9 +619,7 @@ def _apply_rows_reference(
             )
             for si, col in enumerate(("spot_share", "spot_premium"), start=21):
                 sv = _to_float(row[col])
-                new_f[si] = (
-                    np.float32(sv) if (s_valid and np.isfinite(sv)) else np.nan
-                )
+                new_f[si] = np.float32(sv) if (s_valid and np.isfinite(sv)) else np.nan
 
             row_changed = False
             if blk is None or c >= blk.f32.shape[0]:
@@ -882,10 +876,14 @@ def test_vectorized_apply_rows_matches_per_row_oracle_bit_for_bit(
     r_ref3 = _apply_rows_reference(s_ref, batch3, track_revised_before_epoch=rev_cutoff)
     assert r_vec3.rows_applied == r_ref3.rows_applied
     assert r_vec3.cells_changed == r_ref3.cells_changed
-    assert r_vec3.new_symbols == r_ref3.new_symbols == [
-        "NEW1-USDT-SWAP",
-        "NEW2-USDT-SWAP",
-    ]
+    assert (
+        r_vec3.new_symbols
+        == r_ref3.new_symbols
+        == [
+            "NEW1-USDT-SWAP",
+            "NEW2-USDT-SWAP",
+        ]
+    )
     assert r_vec3.revised_old_bars == r_ref3.revised_old_bars
     assert r_vec3.max_updated_at_epoch == r_ref3.max_updated_at_epoch
     assert r_vec3.dirty_disk == r_ref3.dirty_disk

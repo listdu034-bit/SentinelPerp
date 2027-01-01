@@ -274,10 +274,7 @@ def _col_to_epoch_i64(col: Sequence[Any], n: int) -> tuple[np.ndarray, np.ndarra
     elif isinstance(sample, datetime):
         try:
             ep = np.fromiter(
-                (
-                    _EPOCH_SENTINEL if v is None else int(v.timestamp())
-                    for v in col
-                ),
+                (_EPOCH_SENTINEL if v is None else int(v.timestamp()) for v in col),
                 dtype=np.int64,
                 count=n,
             )
