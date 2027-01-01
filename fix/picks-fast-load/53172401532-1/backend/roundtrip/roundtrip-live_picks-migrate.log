@@ -1,0 +1,19 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_live_picks.sql:7: NOTICE:  schema "bn" already exists, skipping
+CREATE SCHEMA
+psql:/task-scripts/migrate_live_picks.sql:21: NOTICE:  relation "live_pick_scans" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_live_picks.sql:56: NOTICE:  relation "live_picks" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_live_picks.sql:59: NOTICE:  relation "idx_bn_live_picks_one_active_per_symbol" already exists, skipping
+CREATE INDEX
+CREATE INDEX
+psql:/task-scripts/migrate_live_picks.sql:62: NOTICE:  relation "idx_bn_live_picks_decision_bar" already exists, skipping
+psql:/task-scripts/migrate_live_picks.sql:65: NOTICE:  relation "idx_bn_live_picks_state_updated" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_live_picks.sql:75: NOTICE:  relation "live_pick_checks" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_live_picks.sql:82: NOTICE:  relation "live_pick_symbol_state" already exists, skipping
+CREATE TABLE
+COMMIT
