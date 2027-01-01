@@ -5,11 +5,12 @@
 .exchange-card h3 { font-size:14px; margin:0 0 10px; }
 .exchange-unsupported { grid-column:auto; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; color:var(--sg-text-3); }
 .exchange-unsupported h3 { margin:0; }
-.exchange-slots { display:grid; grid-template-columns:minmax(0,5fr) minmax(0,3fr); gap:10px; align-items:start; }
-.exchange-key-card { padding:12px; }
-.exchange-key-card header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; }
-.exchange-key-card h4 { font-size:14px; margin:0; }
-.exchange-key-card .sg-inline-error { padding:0 0 10px; overflow-wrap:anywhere; }
+.exchange-slots { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; align-items:stretch; }
+.exchange-key-card, .exchange-order-card { padding:12px; display:flex; flex-direction:column; }
+.exchange-key-card > .sg-button { align-self:flex-start; }
+.exchange-key-card header, .exchange-order-card header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; }
+.exchange-key-card h4, .exchange-order-card h4 { font-size:14px; margin:0; }
+.exchange-key-card .sg-inline-error, .exchange-order-card .sg-inline-error { padding:0 0 10px; overflow-wrap:anywhere; }
 .exchange-key-details { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:8px 14px; align-items:baseline; margin:0 0 12px; }
 .exchange-key-details dt { color:var(--sg-text-3); }
 .exchange-key-details dd { margin:0; overflow-wrap:anywhere; }
@@ -19,7 +20,27 @@
 .exchange-key-form label { display:grid; gap:4px; color:var(--sg-text-2); }
 .exchange-key-form input { width:100%; min-height:36px; padding:6px 9px; border:1px solid var(--sg-line-2); border-radius:8px; background:var(--sg-bg); }
 .exchange-key-form .exchange-save-button { justify-self:start; border-color:var(--sg-accent); color:var(--sg-accent); }
-@media (max-width:600px) { .exchange-list, .exchange-slots { grid-template-columns:minmax(0,1fr); } }
+.exchange-order-tag-set { color:var(--sg-accent); border-color:var(--sg-accent); }
+.exchange-order-form { display:flex; flex-direction:column; gap:10px; flex:1; }
+.exchange-order-fields { display:grid; gap:10px; }
+.exchange-order-field { display:grid; grid-template-columns:minmax(0,1fr) minmax(120px,164px); gap:8px 12px; align-items:center; }
+.exchange-order-label-col { display:grid; gap:2px; min-width:0; }
+.exchange-order-label-col label { color:var(--sg-text-2); cursor:pointer; }
+.exchange-order-hint { font-size:11.5px; line-height:1.4; }
+.exchange-order-input-wrap { display:flex; align-items:center; min-height:36px; border:1px solid var(--sg-line-2); border-radius:8px; background:var(--sg-bg); overflow:hidden; }
+.exchange-order-input-wrap:focus-within { outline:2px solid var(--sg-accent); outline-offset:2px; border-color:var(--sg-accent); }
+.exchange-order-input-wrap[data-invalid="true"] { border-color:var(--sg-warn); }
+.exchange-order-input-wrap input { flex:1; min-width:0; width:100%; min-height:36px; padding:6px 8px 6px 9px; border:0; background:none; text-align:right; color:var(--sg-text); }
+.exchange-order-input-wrap input:focus-visible { outline:none; }
+.exchange-order-unit { flex:none; padding:0 9px 0 4px; color:var(--sg-text-3); font-size:12px; white-space:nowrap; user-select:none; }
+.exchange-order-summary { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px; padding:8px 10px; border:1px solid var(--sg-line); border-radius:8px; background:var(--sg-bg); font-size:12px; color:var(--sg-text-2); }
+.exchange-order-summary strong { font-weight:500; color:var(--sg-text); }
+.exchange-order-sep { color:var(--sg-text-3); }
+.exchange-order-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+.exchange-order-actions .exchange-save-button { border-color:var(--sg-accent); color:var(--sg-accent); }
+.exchange-order-saved { font-size:12px; }
+.exchange-order-note { margin-top:auto !important; padding-top:4px; font-size:11.5px; }
+@media (max-width:600px) { .exchange-list, .exchange-slots { grid-template-columns:minmax(0,1fr); } .exchange-order-field { grid-template-columns:minmax(0,1fr) minmax(112px,148px); gap:6px 10px; } }
 .exchange-bot { border-top:1px solid var(--sg-line); margin-top:14px; padding-top:12px; overflow-wrap:anywhere; }
 .exchange-bot h5 { font-size:14px; margin:0 0 10px; }
 .exchange-bot-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,105px),1fr)); gap:8px; }

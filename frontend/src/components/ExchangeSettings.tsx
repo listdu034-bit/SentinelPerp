@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Popconfirm } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
 import {
   EXCHANGES_QUERY, envLabel, exchangeAccountQuery, exchangeContractsQuery, exchangePath, useExchanges,
-  type ExchangeConnection, type ExchangeKeyStatus,
+  type ExchangeConnection, type ExchangeKeyStatus, type ExchangeOrderSettings,
 } from '../signal/exchanges';
 import '../signal/signal.css';
 import '../signal/exchangeSettings.css';
@@ -13,6 +13,244 @@ import '../signal/exchangeSettings.css';
 const emptyStatus: ExchangeKeyStatus = {
   configured: false, masked_api_key: null, perm: null, ip_bound: null, label: null, saved_at: null,
 };
+
+interface ParsedField {
+  value: number | null;
+  error: boolean;
+}
+
+function parseIntField(raw: string, min: number, max: number): ParsedField {
+  const trimmed = raw.trim();
+  if (!trimmed) return { value: null, error: false };
+  if (!/^\d+$/.test(trimmed)) return { value: null, error: true };
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    return { value: null, error: true };
+  }
+  return { value: parsed, error: false };
+}
+
+function parseOrderUsdt(raw: string): ParsedField {
+  const trimmed = raw.trim();
+  if (!trimmed) return { value: null, error: false };
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(trimmed)) return { value: null, error: true };
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1000000) {
+    return { value: null, error: true };
+  }
+  return { value: parsed, error: false };
+}
+
+function formatUsdt(value: number): string {
+  const rounded = Number(value.toFixed(8));
+  return rounded.toLocaleString('en-US', { maximumFractionDigits: 8 });
+}
+
+function orderDraftFromSaved(saved: ExchangeOrderSettings | null) {
+  return saved
+    ? {
+        maxOrders: String(saved.max_orders),
+        orderUsdt: String(saved.order_usdt),
+        leverage: String(saved.leverage),
+      }
+    : { maxOrders: '', orderUsdt: '', leverage: '' };
+}
+
+function OrderSettingsSlot({ exchange, env }: { exchange: ExchangeConnection; env: string }) {
+  const client = useQueryClient();
+  const available = exchange.order_settings_available !== false;
+  const saved = available ? (exchange.order_settings?.[env] ?? null) : null;
+  const savedSignature = saved
+    ? `${saved.max_orders}|${saved.order_usdt}|${saved.leverage}|${saved.updated_at}`
+    : '';
+  const syncedRef = useRef(savedSignature);
+  const [draft, setDraft] = useState(() => orderDraftFromSaved(saved));
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    if (savedSignature !== syncedRef.current) {
+      syncedRef.current = savedSignature;
+      setDraft(orderDraftFromSaved(saved));
+    }
+  }, [savedSignature, saved]);
+
+  const maxOrders = parseIntField(draft.maxOrders, 1, 100);
+  const orderUsdt = parseOrderUsdt(draft.orderUsdt);
+  const leverage = parseIntField(draft.leverage, 1, 125);
+
+  const allValid = maxOrders.value != null && orderUsdt.value != null && leverage.value != null;
+  const changed = allValid && (
+    saved === null
+    || maxOrders.value !== saved.max_orders
+    || orderUsdt.value !== saved.order_usdt
+    || leverage.value !== saved.leverage
+  );
+  const canSave = !saving && changed;
+
+  const perOrderPosition = orderUsdt.value != null && leverage.value != null
+    ? orderUsdt.value * leverage.value
+    : null;
+  const totalMargin = orderUsdt.value != null && maxOrders.value != null
+    ? orderUsdt.value * maxOrders.value
+    : null;
+
+  const validationError = maxOrders.error
+    ? '同时下几单须为 1–100 的整数。'
+    : orderUsdt.error
+      ? '每单金额须大于 0 且不超过 1,000,000 USDT。'
+      : leverage.error
+        ? '杠杆倍数须为 1–125 的整数。'
+        : '';
+  const alertMessage = notice || validationError || (!available ? '暂无法读取下单设置，请稍后重试。' : '');
+
+  const idPrefix = `order-${exchange.id}-${env}`;
+  const maxOrdersId = `${idPrefix}-max-orders`;
+  const maxOrdersHintId = `${idPrefix}-max-orders-hint`;
+  const orderUsdtId = `${idPrefix}-order-usdt`;
+  const orderUsdtHintId = `${idPrefix}-order-usdt-hint`;
+  const leverageId = `${idPrefix}-leverage`;
+
+  const endpoint = `${exchangePath(exchange.id)}/order-settings/${encodeURIComponent(env)}`;
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canSave || maxOrders.value == null || orderUsdt.value == null || leverage.value == null) return;
+    setSaving(true);
+    setNotice('');
+    try {
+      const savedRow = (await authHttp.put<ExchangeOrderSettings>(endpoint, {
+        max_orders: maxOrders.value,
+        order_usdt: orderUsdt.value,
+        leverage: leverage.value,
+      })).data;
+      syncedRef.current = `${savedRow.max_orders}|${savedRow.order_usdt}|${savedRow.leverage}|${savedRow.updated_at}`;
+      setDraft(orderDraftFromSaved(savedRow));
+      await client.cancelQueries({ queryKey: EXCHANGES_QUERY });
+      client.setQueryData<ExchangeConnection[]>(EXCHANGES_QUERY, previous => previous?.map(connection =>
+        connection.id === exchange.id
+          ? {
+              ...connection,
+              order_settings_available: true,
+              order_settings: { ...connection.order_settings, [env]: savedRow },
+            }
+          : connection
+      ));
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const tagText = !available ? '读取失败' : saved ? '已设置' : '未设置';
+  const tagClass = !available
+    ? 'sg-tag sg-tag-warning'
+    : saved
+      ? 'sg-tag exchange-order-tag-set'
+      : 'sg-tag';
+
+  return <section className="sg-panel exchange-order-card" aria-label="下单设置">
+    <header>
+      <h4>下单设置</h4>
+      <span className={tagClass}>{tagText}</span>
+    </header>
+    {alertMessage && <div className="sg-inline-error" role="alert">{alertMessage}</div>}
+    <form onSubmit={save} autoComplete="off" className="exchange-order-form" noValidate>
+      <div className="exchange-order-fields">
+        <div className="exchange-order-field">
+          <div className="exchange-order-label-col">
+            <label htmlFor={maxOrdersId}>同时下几单</label>
+            <small id={maxOrdersHintId} className="sg-muted exchange-order-hint">已经拿着的也算，满了不开新单</small>
+          </div>
+          <div className="exchange-order-input-wrap" data-invalid={maxOrders.error || undefined}>
+            <input
+              id={maxOrdersId}
+              name="max_orders"
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              className="sg-number"
+              value={draft.maxOrders}
+              onChange={event => {
+                setNotice('');
+                setDraft(previous => ({ ...previous, maxOrders: event.target.value }));
+              }}
+              aria-describedby={maxOrdersHintId}
+              aria-invalid={maxOrders.error || undefined}
+              disabled={saving}
+            />
+            <span className="exchange-order-unit" aria-hidden="true">单</span>
+          </div>
+        </div>
+        <div className="exchange-order-field">
+          <div className="exchange-order-label-col">
+            <label htmlFor={orderUsdtId}>每单金额</label>
+            <small id={orderUsdtHintId} className="sg-muted exchange-order-hint">每单自己出的钱（保证金）</small>
+          </div>
+          <div className="exchange-order-input-wrap" data-invalid={orderUsdt.error || undefined}>
+            <input
+              id={orderUsdtId}
+              name="order_usdt"
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              className="sg-number"
+              value={draft.orderUsdt}
+              onChange={event => {
+                setNotice('');
+                setDraft(previous => ({ ...previous, orderUsdt: event.target.value }));
+              }}
+              aria-describedby={orderUsdtHintId}
+              aria-invalid={orderUsdt.error || undefined}
+              disabled={saving}
+            />
+            <span className="exchange-order-unit" aria-hidden="true">USDT</span>
+          </div>
+        </div>
+        <div className="exchange-order-field">
+          <div className="exchange-order-label-col">
+            <label htmlFor={leverageId}>杠杆倍数</label>
+          </div>
+          <div className="exchange-order-input-wrap" data-invalid={leverage.error || undefined}>
+            <input
+              id={leverageId}
+              name="leverage"
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              className="sg-number"
+              value={draft.leverage}
+              onChange={event => {
+                setNotice('');
+                setDraft(previous => ({ ...previous, leverage: event.target.value }));
+              }}
+              aria-invalid={leverage.error || undefined}
+              disabled={saving}
+            />
+            <span className="exchange-order-unit" aria-hidden="true">倍</span>
+          </div>
+        </div>
+      </div>
+      <p className="exchange-order-summary" aria-live="polite">
+        <span>每单仓位 = <strong className="sg-number">{perOrderPosition != null ? `${formatUsdt(perOrderPosition)} USDT` : '—'}</strong></span>
+        <span className="exchange-order-sep" aria-hidden="true">·</span>
+        <span>全部下满要用 = <strong className="sg-number">{totalMargin != null ? `${formatUsdt(totalMargin)} USDT` : '—'}</strong></span>
+      </p>
+      <div className="exchange-order-actions">
+        <button className="sg-button exchange-save-button" type="submit" disabled={!canSave}>
+          {saving ? '保存中…' : '保存'}
+        </button>
+        {saved?.updated_at && (
+          <span className="sg-muted exchange-order-saved">
+            已保存 <time dateTime={saved.updated_at}>{new Date(saved.updated_at).toLocaleString('zh-CN', { hour12: false })}</time>
+          </span>
+        )}
+      </div>
+      <p className="sg-muted exchange-order-note">目前只保存，自动下单接上后才会使用。</p>
+    </form>
+  </section>;
+}
 
 function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string }) {
   const client = useQueryClient();
@@ -127,7 +365,12 @@ export default function ExchangeSettings() {
         <h3>{exchange.name}</h3>
         {exchange.supported ? (
           <div className="exchange-slots">
-            {exchange.envs.filter(env => env === 'live').map(env => <KeySlot key={env} exchange={exchange} env={env} />)}
+            {exchange.envs.filter(env => env === 'live').map(env => (
+              <Fragment key={env}>
+                <KeySlot exchange={exchange} env={env} />
+                <OrderSettingsSlot exchange={exchange} env={env} />
+              </Fragment>
+            ))}
           </div>
         ) : <span className="sg-tag">暂未支持</span>}
       </section>)}

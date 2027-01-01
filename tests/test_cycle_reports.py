@@ -1492,7 +1492,8 @@ async def test_db_pack_1m_and_hourly_fallback_plus_happy_and_flagged_loops(rep_d
         assert g_after_fb.json()["deep_report"]["feedback_pending"] is True
 
     # Feedback rewrite exports automatically even with backlog_enabled=False
-    fb_tasks = await export_report_tasks(conn, 2, backlog_enabled=False, now=now)
+    fb_now = max(now, datetime.now(timezone.utc) + timedelta(seconds=1))
+    fb_tasks = await export_report_tasks(conn, 2, backlog_enabled=False, now=fb_now)
     assert [t["cycle_id"] for t in fb_tasks] == [c_full["id"]]
     assert "用户反馈（权威纠偏" in fb_tasks[0]["user_prompt"]
     assert "第二段卖方判断太笼统" in fb_tasks[0]["user_prompt"]
@@ -1508,7 +1509,7 @@ async def test_db_pack_1m_and_hourly_fallback_plus_happy_and_flagged_loops(rep_d
                     "response": valid_full,
                 }
             ],
-            now=now + timedelta(minutes=1),
+            now=fb_now + timedelta(minutes=1),
         )
     )["written"] == 1
     assert (
@@ -1521,7 +1522,7 @@ async def test_db_pack_1m_and_hourly_fallback_plus_happy_and_flagged_loops(rep_d
                     "response": {"verdict": "pass", "faults": [], "summary": "已落实"},
                 }
             ],
-            now=now + timedelta(minutes=2),
+            now=fb_now + timedelta(minutes=2),
         )
     )["passed"] == 1
     fb_stored = json.loads(

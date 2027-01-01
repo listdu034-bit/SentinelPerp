@@ -534,6 +534,16 @@ CREATE TABLE IF NOT EXISTS trade_bot_settings (
     PRIMARY KEY (exchange, env)
 );
 
+CREATE TABLE IF NOT EXISTS exchange_order_settings (
+    exchange TEXT NOT NULL,
+    env TEXT NOT NULL,
+    max_orders INTEGER NOT NULL CHECK (max_orders BETWEEN 1 AND 100),
+    order_usdt NUMERIC NOT NULL CHECK (order_usdt > 0 AND order_usdt <= 1000000),
+    leverage INTEGER NOT NULL CHECK (leverage BETWEEN 1 AND 125),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (exchange, env)
+);
+
 CREATE TABLE IF NOT EXISTS trade_bot_trades (
     id BIGSERIAL PRIMARY KEY,
     exchange TEXT NOT NULL,

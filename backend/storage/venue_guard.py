@@ -83,6 +83,7 @@ PUBLIC_ALLOWED_TABLES: frozenset[str] = frozenset(
     {
         "collection_modes",
         "trade_bot_settings",
+        "exchange_order_settings",
         "trade_bot_trades",
         "manual_trade_settings",
         "manual_trade_actions",
