@@ -221,12 +221,12 @@ def test_ratio_known_at_spot_zero_median_zero_and_heavy_gaps(tmp_path: Path) -> 
     assert ((int(w0.valid_mask[-1]) >> 17) & 1) == 0
     assert ((int(w0.valid_mask[-2]) >> 17) & 1) == 1
 
+    # MEDZ-USDT-SWAP: med_vol == 0 masks channel 5 (perp turnover) even though
+    # channel 8 (delta/vol = 0.0) is finite -> rejected under core-channel rule!
     w1, r1 = extract_window_577_checked(
         store, store.sym_to_idx["MEDZ-USDT-SWAP"], end_b
     )
-    assert w1 is not None and r1 == "ok"
-    assert np.all(np.isnan(w1.features[:, 5]))
-    assert np.all(np.isnan(w1.features[:, 9]))
+    assert w1 is None and r1 == "incomplete:trades"
 
     w2, r2 = extract_window_577_checked(
         store, store.sym_to_idx["GAPPY-USDT-SWAP"], end_b
@@ -1145,7 +1145,7 @@ def test_extract_window_per_kind_90pct_completeness_and_spot_rules(
 
     store = MarketStore.empty(tmp_path / "m5", t0_epoch=t0)
     rows: list[dict[str, Any]] = []
-    # 1) Boundary pass: 57 missing OI bars (520/577 = 90.12% >= 90%) -> ok
+    # 1) Boundary pass: 57 missing OI bars in early 481 (520/577 & 96/96) -> ok
     rows += _base_rows(
         "OI_OK-USDT-SWAP",
         oi_status=lambda i: "MISSING" if i < MAX_MISSING_BARS else "VALID",
@@ -1155,15 +1155,35 @@ def test_extract_window_per_kind_90pct_completeness_and_spot_rules(
         "OI_BAD-USDT-SWAP",
         oi_status=lambda i: "MISSING" if i < MAX_MISSING_BARS + 1 else "VALID",
     )
+    # 2b) Late-8h-only dropout: 54/96 missing in last 8h while 523/577 >= 90%!
+    rows += _base_rows(
+        "OI_LATE_DROP-USDT-SWAP",
+        oi_status=lambda i: "MISSING" if i >= WINDOW_BARS - 54 else "VALID",
+    )
+    # 2c) Late-8h boundary pass (9/96 missing) vs fail (10/96 missing) for OI & bar
+    rows += _base_rows(
+        "OI_LATE_OK-USDT-SWAP",
+        oi_status=lambda i: "MISSING" if i >= WINDOW_BARS - 9 else "VALID",
+    )
+    rows += _base_rows(
+        "OI_LATE_10-USDT-SWAP",
+        oi_status=lambda i: "MISSING" if i >= WINDOW_BARS - 10 else "VALID",
+    )
+    for i in range(n_bars):
+        # 10 missing bar_present inside last 96 (excluding end_b so not missing_bar)
+        if not (WINDOW_BARS - 11 <= i < WINDOW_BARS - 1):
+            rows.append(_row("BP_LATE_10-USDT-SWAP", t0 + i * BAR_SEC))
+        if not (WINDOW_BARS - 10 <= i < WINDOW_BARS - 1):
+            rows.append(_row("BP_LATE_9-USDT-SWAP", t0 + i * BAR_SEC))
     # 3) Missing trades (58 bars) -> incomplete:trades
     rows += _base_rows(
         "TRD_BAD-USDT-SWAP",
         trade_status=lambda i: "MISSING" if i < MAX_MISSING_BARS + 1 else "VALID",
     )
-    # 4) Missing each ratio individually & funding/basis (< 90% valid)
+    # 4) Missing each ratio individually, funding_rate-only (interval present), basis
     for i in range(n_bars):
         r = _row("ACC_BAD-USDT-SWAP", t0 + i * BAR_SEC)
-        if i >= WINDOW_BARS - (MAX_MISSING_BARS + 1):
+        if i >= WINDOW_BARS - 10:
             r["account_ls_known_at"] = datetime.fromtimestamp(dt_ep + 3600, tz=UTC)
         rows.append(r)
         r_ta = _row("TACC_BAD-USDT-SWAP", t0 + i * BAR_SEC)
@@ -1174,9 +1194,10 @@ def test_extract_window_per_kind_90pct_completeness_and_spot_rules(
         if i < MAX_MISSING_BARS + 1:
             r_tp["top_position_ls_ratio"] = None
         rows.append(r_tp)
+        # Funding interval valid (channel 12 valid), but funding_rate NULL -> rejected!
         r_fn = _row("FUND_BAD-USDT-SWAP", t0 + i * BAR_SEC)
         if i < MAX_MISSING_BARS + 1:
-            r_fn["funding_status"] = "MISSING"
+            r_fn["funding_rate"] = None
         rows.append(r_fn)
         r_bs = _row("BASIS_BAD-USDT-SWAP", t0 + i * BAR_SEC)
         if i < MAX_MISSING_BARS + 1:
@@ -1184,9 +1205,9 @@ def test_extract_window_per_kind_90pct_completeness_and_spot_rules(
         rows.append(r_bs)
     # 5) Spot pair absent (NO_SPOT_PAIR) -> ok, has_spot=False
     rows += _base_rows("NOSPOT-USDT-SWAP", spot_status="NO_SPOT_PAIR")
-    # 6) Spot pair present but 0 spot data in window -> ok, has_spot=False
+    # 6) Spot pair present but 0% spot data: incomplete:spot live, no-spot for refs!
     for i in range(n_bars):
-        r = _row("PAIR_ZERO_DATA-USDT-SWAP", t0 + i * BAR_SEC, spot_status="VALID")
+        r = _row("PAIR_ZERO_DATA-USDT-SWAP", t0 + i * BAR_SEC, spot_status="MISSING")
         for sc in (
             "spot_volume_usd",
             "spot_delta_usd",
@@ -1201,7 +1222,7 @@ def test_extract_window_per_kind_90pct_completeness_and_spot_rules(
         "SPOT_BAD-USDT-SWAP",
         spot_status=lambda i: "MISSING" if i < MAX_MISSING_BARS + 1 else "VALID",
     )
-    # 8) Spot pair with 520/577 valid spot bars (>= 90%) -> ok, has_spot=True
+    # 8) Spot pair with 520/577 valid spot bars in early 481 (>= 90% both) -> ok
     rows += _base_rows(
         "SPOT_OK-USDT-SWAP",
         spot_status=lambda i: "MISSING" if i < MAX_MISSING_BARS else "VALID",
@@ -1230,6 +1251,30 @@ def test_extract_window_per_kind_90pct_completeness_and_spot_rules(
     )
     assert w_oi_bad is None and r_oi_bad == "incomplete:oi"
 
+    # Late-8h-only dropout (54/96 and 10/96 missing) blocked; 9/96 passes
+    w_ld, r_ld = extract_window_577_checked(
+        store, store.sym_to_idx["OI_LATE_DROP-USDT-SWAP"], end_b, decision_time=dt_ep
+    )
+    assert w_ld is None and r_ld == "incomplete:oi"
+    w_l10, r_l10 = extract_window_577_checked(
+        store, store.sym_to_idx["OI_LATE_10-USDT-SWAP"], end_b, decision_time=dt_ep
+    )
+    assert w_l10 is None and r_l10 == "incomplete:oi"
+    w_l9, r_l9 = extract_window_577_checked(
+        store, store.sym_to_idx["OI_LATE_OK-USDT-SWAP"], end_b, decision_time=dt_ep
+    )
+    assert w_l9 is not None and r_l9 == "ok"
+
+    # Late-8h bar_present: 10/96 missing => heavy_gaps; 9/96 => ok
+    w_bp10, r_bp10 = extract_window_577_checked(
+        store, store.sym_to_idx["BP_LATE_10-USDT-SWAP"], end_b, decision_time=dt_ep
+    )
+    assert w_bp10 is None and r_bp10 == "heavy_gaps"
+    w_bp9, r_bp9 = extract_window_577_checked(
+        store, store.sym_to_idx["BP_LATE_9-USDT-SWAP"], end_b, decision_time=dt_ep
+    )
+    assert w_bp9 is not None and r_bp9 == "ok"
+
     w_trd, r_trd = extract_window_577_checked(
         store, store.sym_to_idx["TRD_BAD-USDT-SWAP"], end_b, decision_time=dt_ep
     )
@@ -1256,10 +1301,20 @@ def test_extract_window_per_kind_90pct_completeness_and_spot_rules(
     )
     assert w_ns is not None and r_ns == "ok" and w_ns.has_spot is False
 
-    w_pz, r_pz = extract_window_577_checked(
+    # 0% spot outage on a spot-listed coin: incomplete:spot live, no-spot for refs!
+    w_pz_live, r_pz_live = extract_window_577_checked(
         store, store.sym_to_idx["PAIR_ZERO_DATA-USDT-SWAP"], end_b, decision_time=dt_ep
     )
-    assert w_pz is not None and r_pz == "ok" and w_pz.has_spot is False
+    assert w_pz_live is None and r_pz_live == "incomplete:spot"
+
+    w_pz_ref, r_pz_ref = extract_window_577_checked(
+        store,
+        store.sym_to_idx["PAIR_ZERO_DATA-USDT-SWAP"],
+        end_b,
+        decision_time=dt_ep,
+        allow_zero_spot_fallback=True,
+    )
+    assert w_pz_ref is not None and r_pz_ref == "ok" and w_pz_ref.has_spot is False
 
     w_sb, r_sb = extract_window_577_checked(
         store, store.sym_to_idx["SPOT_BAD-USDT-SWAP"], end_b, decision_time=dt_ep

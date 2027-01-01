@@ -416,14 +416,15 @@ def test_post_buy_pruning_varied_bars_and_fallback_sell_thresh(tmp_path: Path) -
     assert all(m.dist > 0.01 for m in matches)
 
     q_post = base_win.features[:12]
-    r_post = snap_hold.ref_raw[0, :24]
+    r_idx = next(i for i in range(len(snap_hold.items)) if snap_hold.ref_has_spot[i])
+    r_post = snap_hold.ref_raw[r_idx, :24]
     d_unp, l_unp = best_post_continuation_numba(
         q_post,
         preweight_g7(q_post),
         base_win.valid_mask[:12],
         r_post,
         preweight_g7(r_post),
-        snap_hold.ref_mask[0, :24],
+        snap_hold.ref_mask[r_idx, :24],
         7,
         np.float32(1e30),
     )
@@ -433,11 +434,11 @@ def test_post_buy_pruning_varied_bars_and_fallback_sell_thresh(tmp_path: Path) -
         base_win.valid_mask[:12],
         r_post,
         preweight_g7(r_post),
-        snap_hold.ref_mask[0, :24],
+        snap_hold.ref_mask[r_idx, :24],
         7,
         np.float32(float(d_unp) + 0.01),
     )
-    assert l_unp == l_prn and d_unp == pytest.approx(d_prn, abs=1e-5)
+    assert l_unp > 0 and l_unp == l_prn and d_unp == pytest.approx(d_prn, abs=1e-5)
 
     entries_fb = [
         (CLS_CONTINUE_RISE, c, entry_bar, None, None, None) for c in range(1, 11)
@@ -666,3 +667,95 @@ def test_candles_only_reference_excluded_from_library_and_does_not_block_buy(
         store, snap_poisoned, 0, bar_idx, decision_time=dt_ep, use_pruning=False
     )
     assert ev_poisoned is None and st_poisoned == "no_buy"
+
+
+def test_post_buy_completeness_r_post_q_post_and_unpublished_ratios_at_h123(
+    tmp_path: Path,
+) -> None:
+    """Post-buy rules: incomplete r_post skipped; q_post outage holds; H=1..3 judged."""
+    # Coin 0 = held coin; coins 1..5 = complete failed_pump refs;
+    # coin 6 = failed_pump ref with incomplete r_post (NaN OI after ref bar).
+    store = _make_synthetic_store(tmp_path, n_coins=7, n_bars=660)
+    entry_bar = 600
+    entry_ep = store.idx_to_time(entry_bar)
+    post_end_ep = store.idx_to_time(650)
+
+    # Give coins 1..6 matching 48h & post segments, then corrupt coin 6's post OI
+    for c in range(1, 7):
+        _copy_coin_curve(store, 0, c, 655, scale=1.0 + 0.002 * c)
+    store.set_coin_slice("oi", 6, entry_bar + 1, np.nan, 655)
+
+    items = [
+        ReferenceItem(
+            ref_id=c,
+            cls=CLS_FAILED_PUMP,
+            symbol=store.symbols[c],
+            coin_idx=c,
+            bar_idx=entry_bar,
+            epoch=entry_ep,
+            known_at=entry_ep,
+            tag="failed",
+            post_end_epoch=post_end_ep,
+        )
+        for c in range(1, 7)
+    ]
+
+    class _Cat:
+        def as_of(self, version_epoch: int) -> list[ReferenceItem]:
+            return list(items)
+
+    v_ep = store.idx_to_time(655) + DECISION_DELAY_SEC
+    tcache = TransformCache(store)
+    snap = LibrarySnapshot.build("2026-12-30", v_ep, _Cat(), tcache)
+    assert len(snap.items) == 6  # coin 6 passed 48h pre-window!
+
+    base_win, r_base = extract_window_577_checked(
+        store, 0, entry_bar, decision_time=entry_ep + DECISION_DELAY_SEC
+    )
+    assert base_win is not None and r_base == "ok"
+    pos = ActivePosition(
+        pick_id=1,
+        coin_idx=0,
+        symbol=store.symbols[0],
+        decision_bar=entry_bar - 1,
+        entry_fill_bar=entry_bar,
+        entry_price=store.get_close(0, entry_bar),
+        entry_version=snap.version_bj,
+        base_48h=base_win,
+        base_w7=preweight_g7(base_win.features),
+    )
+
+    # 1) At H = 1, 2, 3 with ALL 3 ratios unpublished on held coin's post bars,
+    #    held coin is STILL judged immediately (exits wrong_buy), and coin 6
+    #    (incomplete r_post OI) is excluded from matches!
+    for h in (1, 2, 3):
+        chk_b = entry_bar + h
+        chk_dt = store.idx_to_time(chk_b) + DECISION_DELAY_SEC
+        for lag_col in ("account_ls_lag", "top_account_ls_lag", "top_position_ls_lag"):
+            store.set_coin_slice(lag_col, 0, entry_bar + 1, 99999, chk_b + 1)
+        ex, act, matches = evaluate_open_position(
+            store, snap, tcache, pos, chk_b, chk_dt
+        )
+        assert ex is not None and ex.reason == "wrong_buy" and act == "wrong_buy"
+        assert len(matches) == 5
+        assert all(m.symbol != store.symbols[6] for m in matches)
+    # Restore lags
+    for lag_col in ("account_ls_lag", "top_account_ls_lag", "top_position_ls_lag"):
+        store.set_coin_slice(lag_col, 0, entry_bar + 1, 300, entry_bar + 20)
+
+    # 2) At H = 10: 1 missing OI bar (10%, not > 1 bar) is still judged;
+    #    2 missing OI bars (20% > 10% AND > 1 bar) => hold + incomplete_post:oi!
+    chk_10 = entry_bar + 10
+    chk_10_dt = store.idx_to_time(chk_10) + DECISION_DELAY_SEC
+    saved_oi = store.get_coin_series("oi", 0, entry_bar + 1, chk_10 + 1).copy()
+
+    store.set_coin_slice("oi", 0, entry_bar + 1, np.nan, entry_bar + 2)  # 1 missing
+    ex_1, act_1, _ = evaluate_open_position(store, snap, tcache, pos, chk_10, chk_10_dt)
+    assert ex_1 is not None and act_1 == "wrong_buy"
+
+    store.set_coin_slice("oi", 0, entry_bar + 1, np.nan, entry_bar + 3)  # 2 missing
+    ex_2, act_2, m_2 = evaluate_open_position(
+        store, snap, tcache, pos, chk_10, chk_10_dt
+    )
+    assert ex_2 is None and act_2 == "incomplete_post:oi" and m_2 == []
+    store.set_coin_slice("oi", 0, entry_bar + 1, saved_oi)

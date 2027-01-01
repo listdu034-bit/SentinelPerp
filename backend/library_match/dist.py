@@ -1372,7 +1372,42 @@ def best_post_continuation_numba(
     best_len = -1
     cur_cap = cap_post_norm
 
+    # Precompute prefix valid counts for reference post-buy completeness (>= 90%
+    # per core kind on r_post[:seg_len]): price(3), oi(4), trades(5), funding(10),
+    # basis(13|14), acc(17), tacc(18), tpos(19), and spot(22) when n_groups == 7.
+    n_chk = 9 if n_groups == 7 else 8
+    pref = np.zeros((hi + 1, n_chk), dtype=np.int32)
+    m_price = np.uint32(1 << 3)
+    m_oi = np.uint32(1 << 4)
+    m_trd = np.uint32(1 << 5)
+    m_fnd = np.uint32(1 << 10)
+    m_bas = np.uint32((1 << 13) | (1 << 14))
+    m_acc = np.uint32(1 << 17)
+    m_tacc = np.uint32(1 << 18)
+    m_tpos = np.uint32(1 << 19)
+    m_spot = np.uint32(1 << 22)
+    for k in range(hi):
+        rm = r_post_mask[k]
+        pref[k + 1, 0] = pref[k, 0] + (1 if (rm & m_price) != 0 else 0)
+        pref[k + 1, 1] = pref[k, 1] + (1 if (rm & m_oi) != 0 else 0)
+        pref[k + 1, 2] = pref[k, 2] + (1 if (rm & m_trd) != 0 else 0)
+        pref[k + 1, 3] = pref[k, 3] + (1 if (rm & m_fnd) != 0 else 0)
+        pref[k + 1, 4] = pref[k, 4] + (1 if (rm & m_bas) != 0 else 0)
+        pref[k + 1, 5] = pref[k, 5] + (1 if (rm & m_acc) != 0 else 0)
+        pref[k + 1, 6] = pref[k, 6] + (1 if (rm & m_tacc) != 0 else 0)
+        pref[k + 1, 7] = pref[k, 7] + (1 if (rm & m_tpos) != 0 else 0)
+        if n_chk == 9:
+            pref[k + 1, 8] = pref[k, 8] + (1 if (rm & m_spot) != 0 else 0)
+
     for seg_len in range(lo, hi + 1):
+        req_valid_10 = 9 * seg_len
+        seg_ok = True
+        for g in range(n_chk):
+            if pref[seg_len, g] * 10 < req_valid_10:
+                seg_ok = False
+                break
+        if not seg_ok:
+            continue
         if np.isfinite(cur_cap) and cur_cap < np.float32(1e29):
             c_raw = cur_cap * sqrt_h
             c_sq = c_raw * c_raw

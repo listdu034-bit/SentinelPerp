@@ -988,3 +988,34 @@ def test_bar_becoming_ready_during_scan_is_scanned_immediately_next() -> None:
     now_two_bars_later = float(bar_1700 + DECISION_DELAY_SEC + 5)
     next_bar3, sleep_s3 = compute_next_scan_action(now_two_bars_later, bar_1650)
     assert next_bar3 == bar_1700 and sleep_s3 == 0.0
+
+
+async def test_catchup_scan_uses_bar_decision_time_not_now(tmp_path: Path) -> None:
+    """Ruling #6: a catch-up scan uses its own bar's decision_time, never wall `now`."""
+    store, snap = _plant_buy_fixture(tmp_path, n_bars=630, ref_bar=600)
+    sym0 = store.symbols[0]
+    bar_idx = 600
+    bar_ep = store.idx_to_time(bar_idx)
+    # Ratio on bar 600 arrived 15s AFTER bar 600's decision_time (bar_ep + 595),
+    # yet 45s BEFORE wall-clock `now` during a catch-up scan!
+    store.set_coin_slice(
+        "account_ls_lag", 0, bar_idx, DECISION_DELAY_SEC + 15, bar_idx + 1
+    )
+
+    db = _InMemoryPicksDB(active_symbols=[sym0, *store.symbols[8:16]])
+    svc = LivePicksService(
+        store=store,
+        library_root=tmp_path / "lib",
+        heartbeat_path=tmp_path / "hb.json",
+        snapshot=snap,
+        n_procs=1,
+    )
+    catchup_now = datetime.fromtimestamp(bar_ep + DECISION_DELAY_SEC + 60, tz=UTC)
+    res = await svc.run_scan(
+        db, bar_ep, now=catchup_now, skip_wait=True, refresh_store=False
+    )
+    assert res.status == "ok"
+    assert sym0 in res.buy_symbols
+    pid = next(iter(db.picks.keys()))
+    # Ratio must have been masked at bar_ep + 595 (NOT visible at catchup_now)!
+    assert "account_ls:1bars" in db.picks[pid]["missing"]

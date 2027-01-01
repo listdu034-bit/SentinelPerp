@@ -162,7 +162,11 @@ class TransformCache:
         if key not in self._win:
             ep = self.store.idx_to_time(bar_idx)
             w, _ = extract_window_577_checked(
-                self.store, coin_idx, bar_idx, decision_time=ep + DECISION_DELAY_SEC
+                self.store,
+                coin_idx,
+                bar_idx,
+                decision_time=ep + DECISION_DELAY_SEC,
+                allow_zero_spot_fallback=True,
             )
             self._win[key] = None if w is None else (w, preweight_g7(w.features))
         return self._win[key]
@@ -446,6 +450,7 @@ class LibrarySnapshot:
                 item.coin_idx,
                 item.bar_idx,
                 decision_time=ep + DECISION_DELAY_SEC,
+                allow_zero_spot_fallback=True,
             )
             if w is None:
                 continue
