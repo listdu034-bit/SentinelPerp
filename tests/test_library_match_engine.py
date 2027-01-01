@@ -4,6 +4,7 @@ Covers:
   - Parity between pruned search and brute-force unpruned search (buys included).
   - Same-coin multi-class at rank 2..9 & direct eval_exact_top9_full_numba Fix B.
   - Post-buy pruning with varied non-constant bars + fallback_sell via top_d[4]>thresh.
+  - Missing-ratio trailing bar counts in pick `missing` (Review 1 #7).
   - Year rollover (Dec 31 -> Jan 01) in BJ timestamp parsing and daily versions.
   - Hard boundary: zero imports from backend.trading, backend.exchange, or SDKs.
 """
@@ -36,6 +37,7 @@ from backend.library_match.dist import (
 )
 from backend.library_match.engine import (
     ActivePosition,
+    _missing_groups_for_window,
     evaluate_coin_buy,
     evaluate_open_position,
 )
@@ -67,51 +69,98 @@ def _make_synthetic_store(
     store = MarketStore.empty(
         tmp_path / "m5", t0_epoch=t0_epoch, n_bars=n_bars, symbols=symbols
     )
-    a = store.arrays
     t_grid = np.linspace(0.0, 4.0 * np.pi, n_bars, dtype=np.float32)
 
     for c in range(n_coins):
-        # Distinct smooth price/volume curves per coin
         drift = 0.0005 * ((c % 5) - 2)
         wave = 0.08 * np.sin(t_grid + 0.35 * c) + 0.03 * np.cos(2.0 * t_grid + c)
-        close = (10.0 + c) * np.exp(drift * np.arange(n_bars, dtype=np.float32) + wave)
-        close = close.astype(np.float32)
-        a["open"][c] = close * np.float32(0.998)
-        a["high"][c] = close * np.float32(1.006)
-        a["low"][c] = close * np.float32(0.994)
-        a["close"][c] = close
-        a["bar_present"][c] = 1
-        a["oi"][c] = (1000.0 + 50.0 * c) * np.exp(0.05 * np.sin(t_grid + c))
-        a["volume_usd"][c] = (50_000.0 + 2_000.0 * c) * (
-            1.0 + 0.4 * np.abs(np.sin(t_grid + 0.2 * c))
+        close = (
+            (10.0 + c) * np.exp(drift * np.arange(n_bars, dtype=np.float32) + wave)
+        ).astype(np.float32)
+        vol = (
+            (50_000.0 + 2_000.0 * c) * (1.0 + 0.4 * np.abs(np.sin(t_grid + 0.2 * c)))
+        ).astype(np.float32)
+        tc = (200.0 + 20.0 * rng.random(n_bars)).astype(np.float32)
+        delta = (vol * (0.2 * np.sin(t_grid + c))).astype(np.float32)
+        b_avg = (5.0 * np.sin(t_grid + c)).astype(np.float32)
+
+        store.set_coin_slice("open", c, 0, close * np.float32(0.998))
+        store.set_coin_slice("high", c, 0, close * np.float32(1.006))
+        store.set_coin_slice("low", c, 0, close * np.float32(0.994))
+        store.set_coin_slice("close", c, 0, close)
+        store.set_coin_slice("bar_present", c, 0, 1, n_bars)
+        store.set_coin_slice(
+            "oi", c, 0, ((1000.0 + 50.0 * c) * np.exp(0.05 * np.sin(t_grid + c)))
         )
-        a["trade_count"][c] = 200.0 + 20.0 * rng.random(n_bars)
-        a["avg_trade_size_usd"][c] = a["volume_usd"][c] / np.maximum(
-            a["trade_count"][c], 1.0
+        store.set_coin_slice("volume_usd", c, 0, vol)
+        store.set_coin_slice("trade_count", c, 0, tc)
+        store.set_coin_slice("avg_trade_size_usd", c, 0, vol / np.maximum(tc, 1.0))
+        store.set_coin_slice("delta_usd", c, 0, delta)
+        store.set_coin_slice("funding_rate", c, 0, 0.0001 * np.cos(t_grid + c))
+        store.set_coin_slice("funding_interval_hours", c, 0, 8.0, n_bars)
+        store.set_coin_slice("basis_avg", c, 0, b_avg)
+        store.set_coin_slice("basis_last", c, 0, b_avg + 0.5)
+        store.set_coin_slice("basis_min", c, 0, b_avg - 1.0)
+        store.set_coin_slice("basis_max", c, 0, b_avg + 1.0)
+        store.set_coin_slice("account_ls_ratio", c, 0, 1.2 + 0.1 * np.sin(t_grid + c))
+        store.set_coin_slice(
+            "top_account_ls_ratio", c, 0, 1.3 + 0.1 * np.cos(t_grid + c)
         )
-        a["delta_usd"][c] = a["volume_usd"][c] * (0.2 * np.sin(t_grid + c))
-        a["funding_rate"][c] = 0.0001 * np.cos(t_grid + c)
-        a["funding_interval_hours"][c] = 8.0
-        a["basis_avg"][c] = 5.0 * np.sin(t_grid + c)
-        a["basis_last"][c] = 5.0 * np.sin(t_grid + c) + 0.5
-        a["basis_min"][c] = a["basis_avg"][c] - 1.0
-        a["basis_max"][c] = a["basis_avg"][c] + 1.0
-        a["account_ls_ratio"][c] = 1.2 + 0.1 * np.sin(t_grid + c)
-        a["top_account_ls_ratio"][c] = 1.3 + 0.1 * np.cos(t_grid + c)
-        a["top_position_ls_ratio"][c] = 1.4 + 0.1 * np.sin(t_grid + 0.5 * c)
-        a["account_ls_lag"][c] = 300
-        a["top_account_ls_lag"][c] = 300
-        a["top_position_ls_lag"][c] = 300
+        store.set_coin_slice(
+            "top_position_ls_ratio", c, 0, 1.4 + 0.1 * np.sin(t_grid + 0.5 * c)
+        )
+        store.set_coin_slice("account_ls_lag", c, 0, 300, n_bars)
+        store.set_coin_slice("top_account_ls_lag", c, 0, 300, n_bars)
+        store.set_coin_slice("top_position_ls_lag", c, 0, 300, n_bars)
         if c % 2 == 0:
-            a["spot_valid"][c] = 1
-            a["spot_volume_usd"][c] = a["volume_usd"][c] * np.float32(0.4)
-            a["spot_trades"][c] = a["trade_count"][c] * np.float32(0.5)
-            a["spot_delta_usd"][c] = a["delta_usd"][c] * np.float32(0.3)
-            a["spot_share"][c] = 0.30 + 0.02 * np.sin(t_grid)
-            a["spot_premium"][c] = 0.002 * np.sin(t_grid + c)
+            store.set_coin_slice("spot_valid", c, 0, 1, n_bars)
+            store.set_coin_slice("spot_volume_usd", c, 0, vol * np.float32(0.4))
+            store.set_coin_slice("spot_trades", c, 0, tc * np.float32(0.5))
+            store.set_coin_slice("spot_delta_usd", c, 0, delta * np.float32(0.3))
+            store.set_coin_slice("spot_share", c, 0, 0.30 + 0.02 * np.sin(t_grid))
+            store.set_coin_slice("spot_premium", c, 0, 0.002 * np.sin(t_grid + c))
         else:
-            a["spot_valid"][c] = 0
+            store.set_coin_slice("spot_valid", c, 0, 0, n_bars)
     return store
+
+
+def _copy_coin_curve(
+    store: MarketStore, src_c: int, dst_c: int, end_excl: int, scale: float
+) -> None:
+    scaled_fields = (
+        "open",
+        "high",
+        "low",
+        "close",
+        "oi",
+        "volume_usd",
+        "trade_count",
+        "avg_trade_size_usd",
+        "delta_usd",
+        "spot_volume_usd",
+        "spot_trades",
+        "spot_delta_usd",
+    )
+    direct_fields = (
+        "funding_rate",
+        "funding_interval_hours",
+        "basis_avg",
+        "basis_last",
+        "basis_min",
+        "basis_max",
+        "account_ls_ratio",
+        "top_account_ls_ratio",
+        "top_position_ls_ratio",
+        "spot_share",
+        "spot_premium",
+    )
+    for field in scaled_fields:
+        vals = store.get_coin_series(field, src_c, 0, end_excl)
+        store.set_coin_slice(field, dst_c, 0, vals * np.float32(scale))
+    for field in direct_fields:
+        vals = store.get_coin_series(field, src_c, 0, end_excl)
+        store.set_coin_slice(field, dst_c, 0, vals)
+    store.set_coin_slice("spot_valid", dst_c, 0, 1, end_excl)
 
 
 def _build_snapshot_from_windows(
@@ -189,41 +238,8 @@ def test_parity_pruned_vs_unpruned_buys_and_non_buys(tmp_path: Path) -> None:
     """Service pruned search matches brute-force unpruned search on buys & non-buys."""
     store = _make_synthetic_store(tmp_path, n_coins=16, n_bars=640)
     bar_idx = 620
-    # Plant coin 0's exact curve (with tiny distinct perturbations) onto coins 1..7
-    # so coin 0 triggers a genuine BUY (>=6/9 rise, rank-1 rise, median <= thresh).
-    a = store.arrays
     for c in range(1, 8):
-        scale = np.float32(1.0 + 0.002 * c)
-        for field in (
-            "open",
-            "high",
-            "low",
-            "close",
-            "oi",
-            "volume_usd",
-            "trade_count",
-            "avg_trade_size_usd",
-            "delta_usd",
-            "spot_volume_usd",
-            "spot_trades",
-            "spot_delta_usd",
-        ):
-            a[field][c, : bar_idx + 1] = a[field][0, : bar_idx + 1] * scale
-        for field in (
-            "funding_rate",
-            "funding_interval_hours",
-            "basis_avg",
-            "basis_last",
-            "basis_min",
-            "basis_max",
-            "account_ls_ratio",
-            "top_account_ls_ratio",
-            "top_position_ls_ratio",
-            "spot_share",
-            "spot_premium",
-        ):
-            a[field][c, : bar_idx + 1] = a[field][0, : bar_idx + 1]
-        a["spot_valid"][c, : bar_idx + 1] = 1
+        _copy_coin_curve(store, 0, c, bar_idx + 1, 1.0 + 0.002 * c)
 
     entries: list[tuple[int, int, int, int | None, int | None, int | None]] = []
     for c in range(1, 8):
@@ -255,25 +271,11 @@ def test_parity_pruned_vs_unpruned_buys_and_non_buys(tmp_path: Path) -> None:
 
 def test_same_coin_rank_2_to_9_and_exact_top9_eps_prune() -> None:
     """REAUDIT §3 #1: same-coin multi-class at rank 2..9 & direct eval_exact_top9."""
-    # Construct synthetic transformed windows directly so exact distances are known:
-    # Query = all zeros (full mask, no spot, G=6).
-    # For constant feature vector v in channels 0..21:
-    #   d_early/sqrt(481) = |v|, d_late/sqrt(96) = |v|, pair_distance_48h = |v|.
     full_mask = np.uint32((1 << 22) - 1)
     q_raw = np.zeros((WINDOW_BARS, N_FEATURES_ALL), dtype=np.float32)
     q_w7 = preweight_g7(q_raw)
     q_mask = np.full(WINDOW_BARS, full_mask, dtype=np.uint32)
 
-    # 11 refs:
-    # - Coin 1: rise at d=0.10 (rank 1)
-    # - Coins 2..5: rise at d=0.20, 0.30, 0.40, 0.50 (ranks 2..5)
-    # - Coin 6 (SAME COIN MULTI-CLASS at rank 6!):
-    #     rise at d=1.00008 AND falling at d=1.00000 (diff=8e-5 < EPS_PRUNE=1e-4!)
-    # - Coin 7: rise at d=1.10 (rank 7)
-    # - Coins 8..10: non-rise at d=1.20, 1.30, 1.40 (ranks 8..10)
-    # With coin 6 resolving to falling (1.00000 < 1.00008), top-9 has ONLY 5 rise
-    # coins (coins 1,2,3,4,5 + coin 7? wait: coins 1..5 = 5 rise + coin 7 = 6 rise!
-    # Put coin 7 as non-rise so coin 6 is the tiebreaker between 6 rise and 5 rise!)
     specs = [
         (1, CLS_CONTINUE_RISE, 0.10),
         (2, CLS_CONTINUE_RISE, 0.20),
@@ -301,8 +303,7 @@ def test_same_coin_rank_2_to_9_and_exact_top9_eps_prune() -> None:
     rise_idx = np.flatnonzero(ref_cls == CLS_CONTINUE_RISE).astype(np.int32)
     non_idx = np.flatnonzero(ref_cls != CLS_CONTINUE_RISE).astype(np.int32)
 
-    # 1) Direct eval_exact_top9_full_numba picks coin 6's falling ref (idx 6)
-    tr_ex, td_ex, tc_ex, tcn_ex, _ = eval_exact_top9_full_numba(
+    tr_ex, td_ex, tc_ex, _, _ = eval_exact_top9_full_numba(
         q_raw,
         q_w7,
         q_mask,
@@ -335,8 +336,6 @@ def test_same_coin_rank_2_to_9_and_exact_top9_eps_prune() -> None:
     assert int(tr_ex[5]) == 6 and int(tc_ex[5]) == CLS_FALLING
     assert np.allclose(td_ex, td_un, atol=1e-5)
 
-    # 2) eval_pruned_buy_full_numba must reject buy because rank-6 coin 6 is FALLING ->
-    # only 5/9 rise (an inverted Fix B would skip idx 6 and wrongly buy).
     qual, _, _, _, _, _ = eval_pruned_buy_full_numba(
         q_raw,
         q_w7,
@@ -361,7 +360,7 @@ def test_post_buy_pruning_varied_bars_and_fallback_sell_thresh(tmp_path: Path) -
     """REAUDIT §3 #3: varied post-buy bars & fallback_sell via top_d[4] > thresh."""
     store = _make_synthetic_store(tmp_path, n_coins=14, n_bars=680, seed=99)
     entry_bar = 600
-    check_bar = 612  # H = 12 post-buy bars (varied non-constant sine/cosine curves!)
+    check_bar = 612
     entry_ep = store.idx_to_time(entry_bar)
     check_ep = store.idx_to_time(check_bar)
 
@@ -370,9 +369,6 @@ def test_post_buy_pruning_varied_bars_and_fallback_sell_thresh(tmp_path: Path) -
     )
     assert base_win is not None and reason == "ok"
 
-    # Build 10 varied post-buy references (coins 1..10):
-    # - 6 continue_rise with top_zone_start far ahead -> still_rising (hold)
-    # - 4 failed_pump
     entries_hold = []
     for c in range(1, 7):
         ep = store.idx_to_time(entry_bar)
@@ -406,13 +402,12 @@ def test_post_buy_pruning_varied_bars_and_fallback_sell_thresh(tmp_path: Path) -
         symbol=store.symbols[0],
         decision_bar=entry_bar - 1,
         entry_fill_bar=entry_bar,
-        entry_price=float(store.arrays["close"][0, entry_bar]),
+        entry_price=store.get_close(0, entry_bar),
         entry_version=snap_hold.version_bj,
         base_48h=base_win,
         base_w7=preweight_g7(base_win.features),
     )
 
-    # Confirm distances are genuinely non-zero (varied bars, not constant zeros!)
     ex_ev, action, matches = evaluate_open_position(
         store, snap_hold, tcache, pos, check_bar, check_ep + DECISION_DELAY_SEC
     )
@@ -420,7 +415,6 @@ def test_post_buy_pruning_varied_bars_and_fallback_sell_thresh(tmp_path: Path) -
     assert len(matches) == 9
     assert all(m.dist > 0.01 for m in matches)
 
-    # Verify best_post_continuation_numba pruning matches unpruned cap_post_norm=inf
     q_post = base_win.features[:12]
     r_post = snap_hold.ref_raw[0, :24]
     d_unp, l_unp = best_post_continuation_numba(
@@ -445,9 +439,6 @@ def test_post_buy_pruning_varied_bars_and_fallback_sell_thresh(tmp_path: Path) -
     )
     assert l_unp == l_prn and d_unp == pytest.approx(d_prn, abs=1e-5)
 
-    # Now test Section 6 < 5 fallback_sell specifically via top_d[4] > thresh
-    # (9 continue_rise refs with NO post_end_epoch -> K=0 < 5 -> fallback path,
-    # n_rise=9 >= 5, but thresh=0.001 < top_d[4] -> MUST return fallback_sell!)
     entries_fb = [
         (CLS_CONTINUE_RISE, c, entry_bar, None, None, None) for c in range(1, 11)
     ]
@@ -469,7 +460,6 @@ def test_post_buy_pruning_varied_bars_and_fallback_sell_thresh(tmp_path: Path) -
     assert sum(1 for m in fb_matches if m.cls == CLS_CONTINUE_RISE) == 9
     assert fb_matches[4].dist > 0.001
 
-    # Raise thresh above top_d[4] -> same fixture now returns fallback_hold!
     snap_fb_hold = _build_snapshot_from_windows(
         store,
         entries_fb,
@@ -483,9 +473,30 @@ def test_post_buy_pruning_varied_bars_and_fallback_sell_thresh(tmp_path: Path) -
     assert ex_fb2 is None and act_fb2 == "fallback_hold"
 
 
+def test_missing_ratio_newest_bar_counts_in_pick(tmp_path: Path) -> None:
+    """Review 1 #7: pick `missing` reports how many newest bars lacked each ratio."""
+    store = _make_synthetic_store(tmp_path, n_coins=2, n_bars=610)
+    bar_idx = 600
+    # Delay ratios on newest 2 bars for account_ls, 3 bars for top_account_ls,
+    # and 1 bar for top_position_ls beyond decision cutoff.
+    store.set_coin_slice("account_ls_lag", 0, bar_idx - 1, 99999, bar_idx + 1)
+    store.set_coin_slice("top_account_ls_lag", 0, bar_idx - 2, 99999, bar_idx + 1)
+    store.set_coin_slice("top_position_ls_lag", 0, bar_idx, 99999, bar_idx + 1)
+    win, reason = extract_window_577_checked(
+        store,
+        0,
+        bar_idx,
+        decision_time=store.idx_to_time(bar_idx) + DECISION_DELAY_SEC,
+    )
+    assert win is not None and reason == "ok"
+    miss = _missing_groups_for_window(win)
+    assert "account_ls:2bars" in miss
+    assert "top_account_ls:3bars" in miss
+    assert "top_position_ls:1bars" in miss
+
+
 def test_year_rollover_dec31_to_jan01() -> None:
     """Year change across 2026-12-31 / 2027-01-01 without hardcoded years."""
-    # Cycle spans 2026-12-30 16:00 UTC (12-31 00:00 BJ) to 2027-01-02 04:00 UTC
     ref_start = int(datetime(2026, 12, 30, 16, 0, tzinfo=UTC).timestamp())
     ref_end = int(datetime(2027, 1, 2, 4, 0, tzinfo=UTC).timestamp())
 
@@ -499,9 +510,6 @@ def test_year_rollover_dec31_to_jan01() -> None:
         2026, 12, 31, 16, 5, tzinfo=UTC
     )
 
-    # Daily BJ 00:05 version rollover across year change:
-    # 2027-01-01 00:04 BJ == 2026-12-31 16:04 UTC -> still 2026-12-31
-    # 2027-01-01 00:05 BJ == 2026-12-31 16:05 UTC -> switches to 2027-01-01
     v_before, _ = version_for_decision_time(
         int(datetime(2026, 12, 31, 16, 4, tzinfo=UTC).timestamp())
     )

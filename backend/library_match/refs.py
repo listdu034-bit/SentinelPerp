@@ -31,6 +31,7 @@ from backend.library_match.constants import (
     DECISION_DELAY_SEC,
     UTC,
 )
+from backend.library_match.db import db_transaction
 from backend.library_match.store import DEFAULT_STATEMENT_TIMEOUT_SQL, MarketStore
 from backend.library_match.transform import MAX_MISSING_BARS, WINDOW_BARS
 
@@ -329,9 +330,9 @@ class HourlyDetectorTimeline:
     @classmethod
     async def from_db(cls, db: Any, *, version_epoch: int) -> HourlyDetectorTimeline:
         last_complete_hour = ((int(version_epoch) // 3600) - 1) * 3600
-        async with db.transaction(readonly=True):
-            await db.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
-            rows = await db.fetch(
+        async with db_transaction(db, readonly=True) as conn:
+            await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
+            rows = await conn.fetch(
                 FETCH_HOURLY_SQL, datetime.fromtimestamp(last_complete_hour, tz=UTC)
             )
         return cls.from_rows(rows, max_hour_epoch=last_complete_hour)
@@ -550,33 +551,29 @@ def check_continue_rise_ignition(
 
 
 @numba.njit(cache=True)
-def _scan_failed_pump_candidates_numba(
-    vol: np.ndarray,
-    oi: np.ndarray,
-    bar_present: np.ndarray,
+def _scan_failed_pump_one_coin_numba(
+    vol_coin: np.ndarray,
+    oi_coin: np.ndarray,
+    bp_coin: np.ndarray,
     max_bar_excl: int,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Scan all coins for startup triggers with >= 24h (288 bars) per-coin cooldown."""
-    n_coins = vol.shape[0]
-    max_ev = n_coins * ((max_bar_excl // FAILED_COOLDOWN_BARS) + 2)
-    out_c = np.empty(max_ev, dtype=np.int32)
+) -> np.ndarray:
+    """Scan one coin for startup triggers with >= 24h (288 bars) cooldown."""
+    max_ev = (max_bar_excl // FAILED_COOLDOWN_BARS) + 2
     out_b = np.empty(max_ev, dtype=np.int32)
     cnt = 0
-    for c in range(n_coins):
-        last_b = -10000
-        for b in range(WINDOW_BARS - 1, max_bar_excl):
-            if b - last_b < FAILED_COOLDOWN_BARS:
-                continue
-            if not _window_passes_gap_check(bar_present[c], b):
-                continue
-            if not check_oi_non_decreasing(oi[c], b):
-                continue
-            if check_5x_turnover_at_bar(vol[c], b):
-                out_c[cnt] = c
-                out_b[cnt] = b
-                cnt += 1
-                last_b = b
-    return out_c[:cnt], out_b[:cnt]
+    last_b = -10000
+    for b in range(WINDOW_BARS - 1, max_bar_excl):
+        if b - last_b < FAILED_COOLDOWN_BARS:
+            continue
+        if not _window_passes_gap_check(bp_coin, b):
+            continue
+        if not check_oi_non_decreasing(oi_coin, b):
+            continue
+        if check_5x_turnover_at_bar(vol_coin, b):
+            out_b[cnt] = b
+            cnt += 1
+            last_b = b
+    return out_b[:cnt]
 
 
 def _space_candidates(
@@ -685,12 +682,9 @@ def _extract_cycle_references(
     reports: Sequence[Mapping[str, Any]],
     known_by_cycle_id: Mapping[str, Mapping[str, Any]],
 ) -> tuple[list[ReferenceItem], list[dict[str, Any]]]:
-    """Extract classes 0, 1, 2 from usable cycle reports."""
+    """Extract classes 0, 1, 2 from usable cycle reports (1 coin at a time)."""
     items: list[ReferenceItem] = []
     no_ref_cycles: list[dict[str, Any]] = []
-    vol = store.arrays["volume_usd"]
-    oi = store.arrays["oi"]
-    bar_present = store.arrays["bar_present"]
     n_bars = store.n_bars
 
     for rep in reports:
@@ -722,6 +716,10 @@ def _extract_cycle_references(
                 {"cycle_id": cid, "symbol": sym, "reason": "no_legs_in_report"}
             )
             continue
+
+        vol_c = store.get_coin_series("volume_usd", cidx)
+        oi_c = store.get_coin_series("oi", cidx)
+        bp_c = store.get_coin_series("bar_present", cidx)
 
         win_parts = str(rep["window_bj"]).split("–")
         cycle_end_bar_ep = (
@@ -778,12 +776,10 @@ def _extract_cycle_references(
             if (
                 bidx < WINDOW_BARS - 1
                 or bidx >= n_bars
-                or not _window_passes_gap_check(bar_present[cidx], bidx)
+                or not _window_passes_gap_check(bp_c, bidx)
             ):
                 continue
-            if not check_continue_rise_ignition(
-                vol[cidx], oi[cidx], cycle_start_bar, bidx
-            ):
+            if not check_continue_rise_ignition(vol_c, oi_c, cycle_start_bar, bidx):
                 continue
             c0_filtered.append((ep, tag))
         c0_kept = _space_candidates(c0_filtered, MIN_SPACING_SEC)
@@ -798,7 +794,7 @@ def _extract_cycle_references(
             (ep, tag)
             for ep, tag in c1_raw
             if WINDOW_BARS - 1 <= store.time_to_idx(ep) < n_bars
-            and _window_passes_gap_check(bar_present[cidx], store.time_to_idx(ep))
+            and _window_passes_gap_check(bp_c, store.time_to_idx(ep))
         ]
         c1_kept: list[tuple[int, str]] = []
         for ep, tag in sorted(
@@ -831,7 +827,7 @@ def _extract_cycle_references(
             (ep, tag)
             for ep, tag in c2_raw
             if WINDOW_BARS - 1 <= store.time_to_idx(ep) < n_bars
-            and _window_passes_gap_check(bar_present[cidx], store.time_to_idx(ep))
+            and _window_passes_gap_check(bp_c, store.time_to_idx(ep))
         ]
         c2_kept = _space_candidates(c2_valid, MIN_SPACING_SEC)
 
@@ -890,23 +886,28 @@ def _extract_cycle_references(
     return items, no_ref_cycles
 
 
+def _window_gap_ok_store(store: MarketStore, coin_idx: int, bar_idx: int) -> bool:
+    if bar_idx < WINDOW_BARS - 1 or bar_idx >= store.n_bars:
+        return False
+    if store.get_bar_present(coin_idx, bar_idx) == 0:
+        return False
+    s = bar_idx - (WINDOW_BARS - 1)
+    bp = store.get_coin_series("bar_present", coin_idx, s, bar_idx + 1)
+    return bool(_window_passes_gap_check(bp, WINDOW_BARS - 1))
+
+
 def _sample_normal_candidates(
     store: MarketStore,
     *,
     daily_quota: int = NORMAL_DAILY_QUOTA,
     normal_log_path: Path | None = None,
 ) -> list[tuple[int, int]]:
-    """Causally sample normal (coin_idx, bar_idx) day-by-day, persisted per UTC day.
-
-    Persisting per-day ``(symbol, epoch)`` samples in ``normal_log_path`` ensures
-    historical days never shift when new symbols list in the future.
-    """
+    """Causally sample normal (coin_idx, bar_idx) day-by-day, persisted per UTC day."""
     n_coins = store.n_coins
     n_bars = store.n_bars
     if n_coins == 0 or n_bars < WINDOW_BARS:
         return []
 
-    bar_present = store.arrays["bar_present"]
     last_bar = np.full(n_coins, -100000, dtype=np.int32)
     persisted: dict[str, list[list[Any]]] = {}
     if normal_log_path is not None and normal_log_path.exists():
@@ -932,9 +933,7 @@ def _sample_normal_candidates(
                 if c is None:
                     continue
                 b = store.time_to_idx(int(ep))
-                if WINDOW_BARS - 1 <= b < n_bars and _window_passes_gap_check(
-                    bar_present[c], b
-                ):
+                if _window_gap_ok_store(store, c, b):
                     last_bar[c] = max(int(last_bar[c]), b)
                     out.append((c, b))
             continue
@@ -951,7 +950,7 @@ def _sample_normal_candidates(
             b = int(rng.integers(b0, b1))
             if b - int(last_bar[c]) < NORMAL_COOLDOWN_BARS:
                 continue
-            if not _window_passes_gap_check(bar_present[c], b):
+            if not _window_gap_ok_store(store, c, b):
                 continue
             last_bar[c] = b
             out.append((c, b))
@@ -998,30 +997,32 @@ class ReferenceCatalog:
             store, reports, known_by_cycle_id
         )
 
-        fp_c, fp_b = _scan_failed_pump_candidates_numba(
-            np.asarray(store.arrays["volume_usd"], dtype=np.float32),
-            np.asarray(store.arrays["oi"], dtype=np.float32),
-            np.asarray(store.arrays["bar_present"], dtype=np.uint8),
-            store.n_bars,
-        )
+        # Coin-by-coin failed_pump scan (low peak memory)
         fp_items: list[ReferenceItem] = []
-        for c, b in zip(fp_c.tolist(), fp_b.tolist()):
-            ep = store.idx_to_time(b)
-            ka = ep + NON_CYCLE_DELAY_SEC
-            fp_items.append(
-                ReferenceItem(
-                    ref_id=-1,
-                    cls=CLS_FAILED_PUMP,
-                    symbol=store.symbols[c],
-                    coin_idx=c,
-                    bar_idx=b,
-                    epoch=ep,
-                    known_at=ka,
-                    cycle_id=None,
-                    tag="failed_pump",
-                    post_end_epoch=_cap_post_end(ka, ka),
+        n_bars = store.n_bars
+        for c in range(store.n_coins):
+            vol_c = store.get_coin_series("volume_usd", c)
+            oi_c = store.get_coin_series("oi", c)
+            bp_c = store.get_coin_series("bar_present", c)
+            bars_c = _scan_failed_pump_one_coin_numba(vol_c, oi_c, bp_c, n_bars)
+            sym = store.symbols[c]
+            for b in bars_c.tolist():
+                ep = store.idx_to_time(b)
+                ka = ep + NON_CYCLE_DELAY_SEC
+                fp_items.append(
+                    ReferenceItem(
+                        ref_id=-1,
+                        cls=CLS_FAILED_PUMP,
+                        symbol=sym,
+                        coin_idx=c,
+                        bar_idx=b,
+                        epoch=ep,
+                        known_at=ka,
+                        cycle_id=None,
+                        tag="failed_pump",
+                        post_end_epoch=_cap_post_end(ka, ka),
+                    )
                 )
-            )
 
         norm_pairs = _sample_normal_candidates(
             store, daily_quota=daily_quota, normal_log_path=normal_log_path
@@ -1067,9 +1068,9 @@ class ReferenceCatalog:
     ) -> ReferenceCatalog:
         """Build causal catalog strictly from PostgreSQL tables at version_epoch."""
         timeline = await HourlyDetectorTimeline.from_db(db, version_epoch=version_epoch)
-        async with db.transaction(readonly=True):
-            await db.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
-            report_rows = await db.fetch(FETCH_CYCLE_REPORTS_SQL)
+        async with db_transaction(db, readonly=True) as conn:
+            await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
+            report_rows = await conn.fetch(FETCH_CYCLE_REPORTS_SQL)
         reports, known_by_cycle_id = derive_known_from_db_rows(timeline, report_rows)
         return cls.build_from_inputs(
             store,

@@ -1,4 +1,4 @@
-"""Live picks service: 5-minute scan loop, DB persistence, buy-back & healthbeat.
+"""Live picks service: 5-minute scan loop, DB persistence, buy-back & heartbeat.
 
 Picks only, never orders: zero exchange keys, zero exchange clients, and zero
 imports from ``backend.trading`` or ``backend.exchange``.
@@ -16,11 +16,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import asyncpg
 import structlog
 
 from backend.library_match.constants import (
     BAR_SEC,
-    BN_PICKS_LOCK,
     BUYBACK_MIN_BARS,
     DECISION_DELAY_SEC,
     EXCLUDED_SYMBOLS,
@@ -30,6 +30,18 @@ from backend.library_match.constants import (
     PENDING_EXIT_MAX_MISSED_BARS,
     RATIOS_MAX_EXTRA_WAIT_SEC,
     UTC,
+)
+from backend.library_match.db import (
+    acquire_service_lock as acquire_service_lock,
+)
+from backend.library_match.db import (
+    db_transaction,
+)
+from backend.library_match.db import (
+    release_service_lock as release_service_lock,
+)
+from backend.library_match.db import (
+    verify_service_lock as verify_service_lock,
 )
 from backend.library_match.dist import preweight_g7
 from backend.library_match.engine import (
@@ -48,6 +60,8 @@ from backend.library_match.library import (
     LibrarySnapshot,
     TransformCache,
     build_daily_library_version,
+    mark_version_in_use,
+    prune_old_library_versions,
     read_current_version_dir,
     spawn_low_priority_library_build,
 )
@@ -61,6 +75,9 @@ from backend.library_match.transform import extract_window_577_checked
 from backend.storage.collection_modes import mode_at
 
 log = structlog.get_logger(__name__)
+
+DAILY_BUILD_MAX_ATTEMPTS = 3
+DAILY_BUILD_RETRY_DELAY_SEC = 30 * 60  # 30 minutes between retries
 
 # --- SQL statements ---
 
@@ -76,10 +93,8 @@ FROM public.collection_modes
 WHERE valid_to IS NULL OR valid_to > $1::timestamptz
 """
 
-FETCH_BAR_COVERAGE_SQL = """
-SELECT
-    count(*) FILTER (WHERE close IS NOT NULL AND close > 0) AS n_present,
-    count(*) FILTER (WHERE ratios_complete IS TRUE) AS n_ratios_complete
+FETCH_BAR_PRICE_COVERAGE_SQL = """
+SELECT count(*) FILTER (WHERE close IS NOT NULL AND close > 0) AS n_present
 FROM bn.market_features_5m
 WHERE time = $1::timestamptz
   AND symbol = ANY($2::text[])
@@ -287,7 +302,7 @@ def floor_5m_epoch(epoch: int) -> int:
 
 
 def current_rss_mb() -> float:
-    """Measure process + forked workers PSS (or VmRSS fallback) in MB."""
+    """Measure process PSS (or VmRSS fallback) in MB."""
     try:
         for line in Path("/proc/self/smaps_rollup").read_text("utf-8").splitlines():
             if line.startswith("Pss:"):
@@ -345,20 +360,25 @@ def check_heartbeat_file(
     return True, f"ok_{age}s"
 
 
-async def acquire_service_lock(conn: Any, lock_id: int = BN_PICKS_LOCK) -> bool:
-    """Try session-level PostgreSQL advisory lock so only one bn-picks runs."""
-    return bool(await conn.fetchval("SELECT pg_try_advisory_lock($1)", int(lock_id)))
-
-
-async def release_service_lock(conn: Any, lock_id: int = BN_PICKS_LOCK) -> None:
-    try:
-        await conn.fetchval("SELECT pg_advisory_unlock($1)", int(lock_id))
-    except Exception:
-        pass
-
-
 def _json_dumps(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False, allow_nan=False)
+
+
+def _find_first_bar_in_window(
+    store: MarketStore,
+    coin_idx: int,
+    after_bar: int,
+    max_bar: int,
+    max_wait_bars: int,
+) -> tuple[int | None, float | None]:
+    """Return ``(fill_bar_idx, close_px)`` for first existing bar in ``(after, +3]``."""
+    hi = min(int(max_bar), int(after_bar) + int(max_wait_bars))
+    for k in range(int(after_bar) + 1, hi + 1):
+        if store.get_bar_present(coin_idx, k) == 1:
+            px = store.get_close(coin_idx, k)
+            if px == px and px > 0:
+                return k, px
+    return None, None
 
 
 class LivePicksService:
@@ -373,18 +393,23 @@ class LivePicksService:
         snapshot: LibrarySnapshot | None = None,
         code_commit: str | None = None,
         n_procs: int = 4,
+        database_url: str | None = None,
     ):
         self.store = store
         self.library_root = Path(library_root)
         self.heartbeat_path = Path(heartbeat_path)
         self.snapshot = snapshot
-        self.code_commit = code_commit or os.getenv("GIT_COMMIT") or None
+        env_commit = (os.getenv("GIT_COMMIT") or "").strip() or None
+        self.code_commit = code_commit if code_commit is not None else env_commit
+        self.database_url = database_url
         self.tcache = TransformCache(store)
         self.pool = ForkedScanPool(n_procs=n_procs)
-        # In-memory cache of rebuilt frozen bases keyed by pick_id (rebuilt on restart)
         self._active_positions: dict[int, ActivePosition] = {}
         self._bg_build_proc: asyncio.subprocess.Process | None = None
         self._bg_build_version: str | None = None
+        # Review 1 #10: at most 3 attempts per daily version, 30 min apart
+        self._build_attempts: dict[str, int] = {}
+        self._build_next_retry_at: dict[str, float] = {}
 
     def close(self) -> None:
         self.pool.close()
@@ -404,9 +429,12 @@ class LivePicksService:
         new_snap = LibrarySnapshot.load_mmap(
             v_dir, self.store.sym_to_idx, self.store.t0_epoch
         )
-        # Re-fork workers between scans (Ruling #8)
         self.pool.close()
         self.snapshot = new_snap
+        mark_version_in_use(self.library_root, v_dir)
+        prune_old_library_versions(
+            self.library_root, keep_newest=2, in_use_dirs=(v_dir.name,)
+        )
         log.info(
             "library_match_version_loaded",
             library_version=new_snap.version_bj,
@@ -416,6 +444,29 @@ class LivePicksService:
         )
         return True
 
+    def _record_build_failure(
+        self, target_bj: str, now_ep: float, detail: str
+    ) -> None:
+        attempts = self._build_attempts.get(target_bj, 0) + 1
+        self._build_attempts[target_bj] = attempts
+        if attempts < DAILY_BUILD_MAX_ATTEMPTS:
+            self._build_next_retry_at[target_bj] = now_ep + DAILY_BUILD_RETRY_DELAY_SEC
+            next_msg = f"retry_in_{DAILY_BUILD_RETRY_DELAY_SEC}s"
+        else:
+            self._build_next_retry_at[target_bj] = float("inf")
+            next_msg = "waiting_next_day"
+        log.error(
+            "library_match_daily_build_failed",
+            target_version=target_bj,
+            attempt=attempts,
+            max_attempts=DAILY_BUILD_MAX_ATTEMPTS,
+            next_action=next_msg,
+            error=detail,
+            active_version=(
+                self.snapshot.version_bj if self.snapshot is not None else None
+            ),
+        )
+
     async def maybe_trigger_or_collect_daily_build(
         self,
         *,
@@ -423,8 +474,13 @@ class LivePicksService:
         database_url: str,
         use_subprocess: bool = True,
         db: Any = None,
-    ) -> None:
-        """Check BJ 00:05 daily library schedule; build in background & swap cleanly."""
+        now_epoch: float | None = None,
+    ) -> bool:
+        """Daily BJ 00:05 library build with 3-try / 30-minute backoff (Review 1 #10).
+
+        Returns True if a new build was triggered or collected successfully.
+        """
+        now_ep = time.time() if now_epoch is None else float(now_epoch)
         target_bj, target_ep = version_for_decision_time(decision_epoch)
 
         # 1. Collect finished background build if any
@@ -433,34 +489,37 @@ class LivePicksService:
             and self._bg_build_proc.returncode is not None
         ):
             rc = self._bg_build_proc.returncode
-            built_v = self._bg_build_version
+            built_v = self._bg_build_version or target_bj
             self._bg_build_proc = None
             self._bg_build_version = None
             if rc == 0:
+                self._build_attempts.pop(built_v, None)
+                self._build_next_retry_at.pop(built_v, None)
                 self.load_latest_snapshot_from_disk()
-            else:
-                log.error(
-                    "library_match_daily_build_failed",
-                    target_version=built_v,
-                    returncode=rc,
-                    active_version=(
-                        self.snapshot.version_bj if self.snapshot is not None else None
-                    ),
-                )
+                return True
+            self._record_build_failure(built_v, now_ep, f"returncode={rc}")
 
-        # 2. Already on target version or build already running
+        # 2. Already on target version or build currently running
         if self.snapshot is not None and self.snapshot.version_bj == target_bj:
-            return
+            return False
         if self._bg_build_proc is not None:
-            return
+            return False
 
-        # 3. Check if already built on disk
+        # 3. Already built on disk?
         found = read_current_version_dir(self.library_root)
         if found is not None and found[0] == target_bj:
             self.load_latest_snapshot_from_disk()
-            return
+            return True
 
-        # 4. Trigger build (subprocess in production, in-process fallback if requested)
+        # 4. Enforce max 3 tries, 30 minutes apart, then wait for next day
+        attempts = self._build_attempts.get(target_bj, 0)
+        if attempts >= DAILY_BUILD_MAX_ATTEMPTS:
+            return False
+        next_retry = self._build_next_retry_at.get(target_bj, 0.0)
+        if now_ep < next_retry:
+            return False
+
+        # 5. Trigger build
         if use_subprocess:
             self._bg_build_version = target_bj
             self._bg_build_proc = await spawn_low_priority_library_build(
@@ -472,9 +531,11 @@ class LivePicksService:
             log.info(
                 "library_match_daily_build_started",
                 target_version=target_bj,
+                attempt=attempts + 1,
                 pid=self._bg_build_proc.pid,
             )
-        elif db is not None:
+            return True
+        if db is not None:
             try:
                 await build_daily_library_version(
                     db,
@@ -483,51 +544,46 @@ class LivePicksService:
                     version_bj=target_bj,
                     version_epoch=target_ep,
                 )
+                self._build_attempts.pop(target_bj, None)
+                self._build_next_retry_at.pop(target_bj, None)
                 self.load_latest_snapshot_from_disk()
+                return True
             except Exception as exc:
-                log.error(
-                    "library_match_daily_build_failed",
-                    target_version=target_bj,
-                    error=f"{type(exc).__name__}: {exc}",
-                    active_version=(
-                        self.snapshot.version_bj if self.snapshot is not None else None
-                    ),
+                self._record_build_failure(
+                    target_bj, now_ep, f"{type(exc).__name__}: {exc}"
                 )
+        return False
 
     async def wait_for_bar_ready(
         self,
         db: Any,
         bar_epoch: int,
-        active_symbols: Sequence[str],
+        eligible_symbols: Sequence[str],
         *,
         max_wait_sec: float = RATIOS_MAX_EXTRA_WAIT_SEC,
         poll_interval_sec: float = 3.0,
-    ) -> tuple[float, int, int]:
-        """Wait from close+295s up to +max_wait_sec for 5m ratios pass coverage."""
-        if not active_symbols:
-            return 0.0, 0, 0
+    ) -> tuple[float, int]:
+        """Wait ONLY for price coverage >= 90% (Review 1 #7; never wait on ratios)."""
+        if not eligible_symbols:
+            return 0.0, 0
         bar_dt = datetime.fromtimestamp(bar_epoch, tz=UTC)
         deadline = time.monotonic() + max(0.0, float(max_wait_sec))
-        n_active = len(active_symbols)
+        n_active = len(eligible_symbols)
         cov = 0.0
         n_present = 0
-        n_ratios = 0
         while True:
-            async with db.transaction(readonly=True):
-                await db.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
-                row = await db.fetchrow(
-                    FETCH_BAR_COVERAGE_SQL, bar_dt, list(active_symbols)
+            async with db_transaction(db, readonly=True) as conn:
+                await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
+                row = await conn.fetchrow(
+                    FETCH_BAR_PRICE_COVERAGE_SQL, bar_dt, list(eligible_symbols)
                 )
             n_present = int(row["n_present"] or 0) if row is not None else 0
-            n_ratios = int(row["n_ratios_complete"] or 0) if row is not None else 0
             cov = n_present / float(n_active)
-            if cov >= MIN_BAR_COVERAGE_RATIO and n_ratios >= int(
-                MIN_BAR_COVERAGE_RATIO * n_active
-            ):
-                return cov, n_present, n_ratios
+            if cov >= MIN_BAR_COVERAGE_RATIO:
+                return cov, n_present
             rem = deadline - time.monotonic()
             if rem <= 0:
-                return cov, n_present, n_ratios
+                return cov, n_present
             await asyncio.sleep(min(poll_interval_sec, rem))
 
     def _rebuild_frozen_position(
@@ -577,6 +633,60 @@ class LivePicksService:
         self._active_positions[pid] = pos
         return pos
 
+    async def _record_failed_scan(
+        self,
+        db: Any,
+        *,
+        bar_dt: datetime,
+        decided_at: datetime,
+        lib_ver: str | None,
+        dur_ms: int,
+        err_msg: str,
+    ) -> None:
+        """Persist status='failed' row even if main scan failed (Review 1 #9)."""
+        short_err = err_msg[:240]
+        try:
+            async with db_transaction(db) as conn:
+                await conn.execute(
+                    UPSERT_SCAN_SQL,
+                    bar_dt,
+                    decided_at,
+                    lib_ver,
+                    self.code_commit,
+                    0,
+                    "[]",
+                    0,
+                    "[]",
+                    dur_ms,
+                    "failed",
+                    short_err,
+                )
+            return
+        except Exception:
+            pass
+        if self.database_url:
+            try:
+                conn = await asyncpg.connect(self.database_url)
+                try:
+                    await conn.execute(
+                        UPSERT_SCAN_SQL,
+                        bar_dt,
+                        decided_at,
+                        lib_ver,
+                        self.code_commit,
+                        0,
+                        "[]",
+                        0,
+                        "[]",
+                        dur_ms,
+                        "failed",
+                        short_err,
+                    )
+                finally:
+                    await conn.close()
+            except Exception:
+                log.exception("library_match_record_failed_scan_error")
+
     async def run_scan(
         self,
         db: Any,
@@ -588,48 +698,108 @@ class LivePicksService:
         active_symbols_override: Sequence[str] | None = None,
         collection_modes_override: Sequence[Mapping[str, Any]] | None = None,
     ) -> ScanSummary:
-        """Execute ONE exact live 5-minute scan and persist atomically."""
+        """Execute ONE exact live 5-minute scan; record 'failed' on any error."""
         t0 = time.perf_counter()
         bar_epoch = floor_5m_epoch(bar_epoch)
         bar_dt = datetime.fromtimestamp(bar_epoch, tz=UTC)
-        decision_time = bar_epoch + DECISION_DELAY_SEC
         decided_at = (now or datetime.now(tz=UTC)).astimezone(UTC)
+        lib_ver = self.snapshot.version_bj if self.snapshot is not None else None
+        try:
+            return await self._run_scan_inner(
+                db,
+                bar_epoch=bar_epoch,
+                bar_dt=bar_dt,
+                decided_at=decided_at,
+                t0=t0,
+                skip_wait=skip_wait,
+                refresh_store=refresh_store,
+                active_symbols_override=active_symbols_override,
+                collection_modes_override=collection_modes_override,
+            )
+        except Exception as exc:
+            dur_ms = int((time.perf_counter() - t0) * 1000)
+            err_msg = f"{type(exc).__name__}: {str(exc)[:200]}"
+            log.exception(
+                "library_match_scan_failed",
+                bar_time=bar_dt.isoformat(),
+                error=err_msg,
+            )
+            await self._record_failed_scan(
+                db,
+                bar_dt=bar_dt,
+                decided_at=decided_at,
+                lib_ver=lib_ver,
+                dur_ms=dur_ms,
+                err_msg=err_msg,
+            )
+            return ScanSummary(
+                bar_epoch=bar_epoch,
+                status="failed",
+                coins_scanned=0,
+                qualified=0,
+                skipped_count=0,
+                duration_ms=dur_ms,
+                rss_mb=current_rss_mb(),
+                library_version=lib_ver,
+                error=err_msg,
+            )
+
+    async def _run_scan_inner(
+        self,
+        db: Any,
+        *,
+        bar_epoch: int,
+        bar_dt: datetime,
+        decided_at: datetime,
+        t0: float,
+        skip_wait: bool,
+        refresh_store: bool,
+        active_symbols_override: Sequence[str] | None,
+        collection_modes_override: Sequence[Mapping[str, Any]] | None,
+    ) -> ScanSummary:
+        decision_time = bar_epoch + DECISION_DELAY_SEC
         lib_ver = self.snapshot.version_bj if self.snapshot is not None else None
 
         # 1. Determine active symbols & collection modes from DB
         if active_symbols_override is not None:
             active_symbols = sorted(str(s) for s in active_symbols_override)
         else:
-            async with db.transaction(readonly=True):
-                await db.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
-                rows = await db.fetch(FETCH_ACTIVE_SYMBOLS_SQL)
+            async with db_transaction(db, readonly=True) as conn:
+                await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
+                rows = await conn.fetch(FETCH_ACTIVE_SYMBOLS_SQL)
             active_symbols = [str(r["symbol"]) for r in rows]
 
         if collection_modes_override is not None:
             cm_rows = list(collection_modes_override)
         else:
-            async with db.transaction(readonly=True):
-                await db.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
-                cm_rows = list(await db.fetch(FETCH_COLLECTION_MODES_SQL, bar_dt))
+            async with db_transaction(db, readonly=True) as conn:
+                await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
+                cm_rows = list(await conn.fetch(FETCH_COLLECTION_MODES_SQL, bar_dt))
 
-        # Exclude BTC/ETH and collection_modes from coverage denominator & scan
+        # Review 1 #13: exclude BTC/ETH & candles_only/reference (e.g. HYPE, ZEC,
+        # BTC, ETH) BEFORE coverage denominator so they are skipped, not missing.
         skipped: list[dict[str, str]] = []
         eligible_symbols: list[str] = []
         for sym in active_symbols:
-            if sym in EXCLUDED_SYMBOLS:
-                skipped.append({"symbol": sym, "reason": "excluded_major"})
-                continue
             cm = mode_at(cm_rows, sym, bar_dt)
             if cm in ("candles_only", "reference"):
-                skipped.append({"symbol": sym, "reason": f"collection_mode_{cm}"})
+                reason = (
+                    f"excluded_major,collection_mode_{cm}"
+                    if sym in EXCLUDED_SYMBOLS
+                    else f"collection_mode_{cm}"
+                )
+                skipped.append({"symbol": sym, "reason": reason})
+                continue
+            if sym in EXCLUDED_SYMBOLS:
+                skipped.append({"symbol": sym, "reason": "excluded_major"})
                 continue
             eligible_symbols.append(sym)
 
         # 2. Detect downtime missed bars
         missed_bars: list[int] = []
-        async with db.transaction(readonly=True):
-            await db.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
-            last_bar_dt = await db.fetchval(FETCH_LATEST_SCAN_BAR_SQL)
+        async with db_transaction(db, readonly=True) as conn:
+            await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
+            last_bar_dt = await conn.fetchval(FETCH_LATEST_SCAN_BAR_SQL)
         last_bar_ep = _to_epoch(last_bar_dt)
         if last_bar_ep is not None and bar_epoch - last_bar_ep > BAR_SEC:
             cur = last_bar_ep + BAR_SEC
@@ -637,38 +807,26 @@ class LivePicksService:
                 missed_bars.append(cur)
                 cur += BAR_SEC
 
-        # 3. Wait for 5m ratios pass & check >= 90% coverage
+        # 3. Wait ONLY for price coverage >= 90% (Review 1 #7)
         if not skip_wait and eligible_symbols:
-            cov, n_present, _ = await self.wait_for_bar_ready(
+            cov, n_present = await self.wait_for_bar_ready(
                 db, bar_epoch, eligible_symbols
             )
         else:
-            # Refresh store first and compute coverage from store/DB
             cov = 1.0
             n_present = len(eligible_symbols)
 
-        # 4. Refresh store (append newest + re-read last 2h + invalidate revised old)
+        # 4. Refresh ONLY the last 2 hours in day-file store (Review 1 #2 & #3)
         if refresh_store:
             upd = await self.store.refresh_before_scan(db, bar_epoch)
-            if upd.revised_old_bars:
-                dropped = self.tcache.invalidate_bars(upd.revised_old_bars)
-                log.info(
-                    "library_match_invalidated_revised_cache",
-                    revised_bars=len(upd.revised_old_bars),
-                    cache_entries_dropped=dropped,
-                )
-            if upd.new_symbols or upd.dirty_disk:
-                self.store.save()
-                self.store.reload_mmap()
-                # Remap snapshot coin indices if new symbols were added
-                if upd.new_symbols and self.snapshot is not None:
-                    self.pool.close()
-                    if self.snapshot.snapshot_dir is not None:
-                        self.snapshot = LibrarySnapshot.load_mmap(
-                            self.snapshot.snapshot_dir,
-                            self.store.sym_to_idx,
-                            self.store.t0_epoch,
-                        )
+            if upd.new_symbols and self.snapshot is not None:
+                self.pool.close()
+                if self.snapshot.snapshot_dir is not None:
+                    self.snapshot = LibrarySnapshot.load_mmap(
+                        self.snapshot.snapshot_dir,
+                        self.store.sym_to_idx,
+                        self.store.t0_epoch,
+                    )
 
         bar_idx = self.store.time_to_idx(bar_epoch)
         if skip_wait and eligible_symbols:
@@ -676,22 +834,20 @@ class LivePicksService:
                 1
                 for s in eligible_symbols
                 if s in self.store.sym_to_idx
-                and 0 <= bar_idx < self.store.n_bars
-                and self.store.arrays["bar_present"][self.store.sym_to_idx[s], bar_idx]
-                == 1
+                and self.store.get_bar_present(self.store.sym_to_idx[s], bar_idx) == 1
             )
             cov = n_present / float(len(eligible_symbols))
 
-        # 5. Late scan gate (< 90% present): record 'late', no picks, no buy-back flip
+        # 5. Late scan gate (< 90% price coverage): status 'late', no picks, no flip
         if eligible_symbols and cov < MIN_BAR_COVERAGE_RATIO:
             err_msg = (
-                f"5m coverage {n_present}/{len(eligible_symbols)} "
+                f"5m price coverage {n_present}/{len(eligible_symbols)} "
                 f"({cov * 100:.1f}%) < 90%"
             )
             dur_ms = int((time.perf_counter() - t0) * 1000)
-            async with db.transaction():
+            async with db_transaction(db) as conn:
                 for mb in missed_bars:
-                    await db.execute(
+                    await conn.execute(
                         INSERT_MISSED_SCAN_SQL,
                         datetime.fromtimestamp(mb, tz=UTC),
                         decided_at,
@@ -699,7 +855,7 @@ class LivePicksService:
                         self.code_commit,
                         "downtime_missed_bar",
                     )
-                await db.execute(
+                await conn.execute(
                     UPSERT_SCAN_SQL,
                     bar_dt,
                     decided_at,
@@ -746,49 +902,13 @@ class LivePicksService:
             )
 
         if self.snapshot is None:
-            err_msg = "no_library_snapshot_available"
-            dur_ms = int((time.perf_counter() - t0) * 1000)
-            async with db.transaction():
-                await db.execute(
-                    UPSERT_SCAN_SQL,
-                    bar_dt,
-                    decided_at,
-                    None,
-                    self.code_commit,
-                    0,
-                    _json_dumps(skipped),
-                    0,
-                    "[]",
-                    dur_ms,
-                    "failed",
-                    err_msg,
-                )
-            rss = current_rss_mb()
-            write_heartbeat(
-                self.heartbeat_path,
-                bar_epoch=bar_epoch,
-                decided_at=decided_at,
-                status="failed",
-                library_version=None,
-            )
-            return ScanSummary(
-                bar_epoch=bar_epoch,
-                status="failed",
-                coins_scanned=0,
-                qualified=0,
-                skipped_count=len(skipped),
-                duration_ms=dur_ms,
-                rss_mb=rss,
-                library_version=None,
-                missed_bars_recorded=len(missed_bars),
-                error=err_msg,
-            )
+            raise RuntimeError("no_library_snapshot_available")
 
         # 6. Load open picks & persisted buy-back state from DB
-        async with db.transaction(readonly=True):
-            await db.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
-            open_rows = list(await db.fetch(FETCH_OPEN_PICKS_SQL))
-            sym_state_rows = list(await db.fetch(FETCH_SYMBOL_STATE_SQL))
+        async with db_transaction(db, readonly=True) as conn:
+            await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
+            open_rows = list(await conn.fetch(FETCH_OPEN_PICKS_SQL))
+            sym_state_rows = list(await conn.fetch(FETCH_SYMBOL_STATE_SQL))
 
         buyback_state: dict[str, SymbolBuybackState] = {}
         for r in sym_state_rows:
@@ -798,11 +918,10 @@ class LivePicksService:
             )
         dirty_buyback_syms: set[str] = set()
 
-        # Prepare DB mutations to commit in ONE transaction
-        entry_fills: list[tuple[int, float]] = []
+        entry_fills: list[tuple[int, datetime, float]] = []
         pending_missed_updates: list[tuple[int, int]] = []
-        dropped_pending: list[tuple[int, int, str]] = []
-        exit_fills: list[tuple[int, float | None, str]] = []
+        dropped_pending: list[tuple[int, int, datetime, str]] = []
+        exit_fills: list[tuple[int, datetime, float | None, str]] = []
         hold_checks: list[dict[str, Any]] = []
         exit_signals: list[dict[str, Any]] = []
 
@@ -814,61 +933,96 @@ class LivePicksService:
             sym = str(r["symbol"])
             st = str(r["state"])
             cidx = self.store.sym_to_idx.get(sym)
-            has_bar = (
-                cidx is not None
-                and 0 <= bar_idx < self.store.n_bars
-                and self.store.arrays["bar_present"][cidx, bar_idx] == 1
-            )
-            close_px = (
-                float(self.store.arrays["close"][cidx, bar_idx]) if has_bar else None
-            )
 
-            # A) Pending exit fill (state='left', exit_signal_bar set, exit_bar NULL)
+            # A) Pending exit fill (Review 1 #8: first existing bar in (sig, sig+3])
             if st == "left":
                 sig_ep = _to_epoch(r["exit_signal_bar"])
                 if sig_ep is not None and bar_epoch > sig_ep:
-                    bars_waited = (bar_epoch - sig_ep) // BAR_SEC
-                    if has_bar and close_px is not None:
-                        exit_fills.append((pid, close_px, sym))
+                    sig_bar = self.store.time_to_idx(sig_ep)
+                    fill_b, fill_px = (
+                        _find_first_bar_in_window(
+                            self.store,
+                            cidx,
+                            sig_bar,
+                            bar_idx,
+                            PENDING_EXIT_MAX_MISSED_BARS,
+                        )
+                        if cidx is not None
+                        else (None, None)
+                    )
+                    if fill_b is not None and fill_px is not None:
+                        fill_ep = self.store.idx_to_time(fill_b)
+                        exit_fills.append(
+                            (pid, datetime.fromtimestamp(fill_ep, tz=UTC), fill_px, sym)
+                        )
                         s_st = buyback_state.setdefault(sym, SymbolBuybackState())
-                        s_st.record_exit(bar_epoch)
+                        s_st.record_exit(fill_ep)
                         dirty_buyback_syms.add(sym)
                         self._active_positions.pop(pid, None)
-                    elif bars_waited >= PENDING_EXIT_MAX_MISSED_BARS:
-                        exit_fills.append((pid, None, sym))
+                    elif bar_idx >= sig_bar + PENDING_EXIT_MAX_MISSED_BARS:
+                        drop_ep = sig_ep + PENDING_EXIT_MAX_MISSED_BARS * BAR_SEC
+                        exit_fills.append(
+                            (pid, datetime.fromtimestamp(drop_ep, tz=UTC), None, sym)
+                        )
                         s_st = buyback_state.setdefault(sym, SymbolBuybackState())
-                        s_st.record_exit(bar_epoch)
+                        s_st.record_exit(drop_ep)
                         dirty_buyback_syms.add(sym)
                         self._active_positions.pop(pid, None)
                 continue
 
-            # B) Pending entry fill (Ruling #3 & #5)
+            # B) Pending entry fill (Review 1 #8: first existing bar in (dec, dec+3],
+            #    read from store even across downtime; if filled earlier than bar_idx,
+            #    judge held pick on newest bar_idx ONLY!)
             if st == "pending":
                 dec_ep = _to_epoch(r["decision_bar"])
                 if dec_ep is not None and bar_epoch > dec_ep:
-                    if has_bar and close_px is not None:
-                        entry_fills.append((pid, close_px))
+                    dec_bar = self.store.time_to_idx(dec_ep)
+                    fill_b, fill_px = (
+                        _find_first_bar_in_window(
+                            self.store,
+                            cidx,
+                            dec_bar,
+                            bar_idx,
+                            PENDING_ENTRY_MAX_MISSED_BARS,
+                        )
+                        if cidx is not None
+                        else (None, None)
+                    )
+                    if fill_b is not None and fill_px is not None:
+                        fill_ep = self.store.idx_to_time(fill_b)
+                        fill_dt = datetime.fromtimestamp(fill_ep, tz=UTC)
+                        entry_fills.append((pid, fill_dt, fill_px))
                         active_syms_now.add(sym)
-                        # Frozen base anchored at ENTRY bar (t+1); checks start after!
-                        self._rebuild_frozen_position(
-                            {
-                                **dict(r),
-                                "entry_bar": bar_dt,
-                                "entry_price": close_px,
-                            }
+                        filled_row = {
+                            **dict(r),
+                            "entry_bar": fill_dt,
+                            "entry_price": fill_px,
+                        }
+                        self._rebuild_frozen_position(filled_row)
+                        # If downtime passed after fill_b, judge on newest bar_idx only!
+                        if bar_idx > fill_b:
+                            holding_to_check.append(filled_row)
+                    elif bar_idx >= dec_bar + PENDING_ENTRY_MAX_MISSED_BARS:
+                        drop_ep = dec_ep + PENDING_ENTRY_MAX_MISSED_BARS * BAR_SEC
+                        dropped_pending.append(
+                            (
+                                pid,
+                                PENDING_ENTRY_MAX_MISSED_BARS,
+                                datetime.fromtimestamp(drop_ep, tz=UTC),
+                                sym,
+                            )
                         )
                     else:
-                        missed_n = int(r["pending_missed_bars"] or 0) + 1
-                        if missed_n >= PENDING_ENTRY_MAX_MISSED_BARS:
-                            dropped_pending.append((pid, missed_n, sym))
-                        else:
-                            pending_missed_updates.append((pid, missed_n))
-                            active_syms_now.add(sym)
+                        missed_n = min(
+                            PENDING_ENTRY_MAX_MISSED_BARS, max(1, bar_idx - dec_bar)
+                        )
+                        pending_missed_updates.append((pid, missed_n))
+                        active_syms_now.add(sym)
                 else:
                     active_syms_now.add(sym)
                 continue
 
-            # C) Holding position: check on every bar AFTER entry_bar (Ruling #3)
+            # C) Holding position: judge on newest bar_idx ONLY (after entry_bar)
             if st == "holding":
                 entry_ep = _to_epoch(r["entry_bar"])
                 active_syms_now.add(sym)
@@ -883,13 +1037,8 @@ class LivePicksService:
             if pos is None:
                 continue
             cidx = pos.coin_idx
-            has_bar = (
-                0 <= bar_idx < self.store.n_bars
-                and self.store.arrays["bar_present"][cidx, bar_idx] == 1
-            )
-            cur_px = (
-                float(self.store.arrays["close"][cidx, bar_idx]) if has_bar else None
-            )
+            has_bar = self.store.get_bar_present(cidx, bar_idx) == 1
+            cur_px = self.store.get_close(cidx, bar_idx) if has_bar else None
             exit_ev, action, matches = evaluate_open_position(
                 self.store,
                 self.snapshot,
@@ -925,7 +1074,6 @@ class LivePicksService:
                     }
                 )
                 active_syms_now.discard(sym)
-                # Record exit signal in buy-back state immediately (filled at t+1)
                 s_st = buyback_state.setdefault(sym, SymbolBuybackState())
                 s_st.record_exit(bar_epoch + BAR_SEC)
                 dirty_buyback_syms.add(sym)
@@ -962,7 +1110,6 @@ class LivePicksService:
             decision_time,
         )
 
-        # Record skipped reasons & update buy-back state (Ruling #4)
         for cidx, st in statuses.items():
             sym = self.store.symbols[cidx]
             if st in ("missing_bar", "no_history", "heavy_gaps", "unclear_no_thresh"):
@@ -971,7 +1118,6 @@ class LivePicksService:
             if s_st is not None and s_st.observe_status(st):
                 dirty_buyback_syms.add(sym)
 
-        # Filter buys by buy-back cooldown & seen_not_buy_since_exit
         qualified_buys: list[BuySignalEvent] = []
         for ev in raw_buys:
             s_st = buyback_state.get(ev.symbol)
@@ -980,7 +1126,6 @@ class LivePicksService:
                 continue
             qualified_buys.append(ev)
 
-        # Near misses (up to 5) when no buys or for UI display
         near_misses: list[NearMissRecord] = []
         if not qualified_buys and near_cands:
             near_misses = compute_near_misses(
@@ -1007,9 +1152,9 @@ class LivePicksService:
         dur_ms = int((time.perf_counter() - t0) * 1000)
 
         # 9. Commit scan, picks, checks, near misses, and buy-back in ONE transaction
-        async with db.transaction():
+        async with db_transaction(db) as conn:
             for mb in missed_bars:
-                await db.execute(
+                await conn.execute(
                     INSERT_MISSED_SCAN_SQL,
                     datetime.fromtimestamp(mb, tz=UTC),
                     decided_at,
@@ -1017,22 +1162,24 @@ class LivePicksService:
                     self.code_commit,
                     "downtime_missed_bar",
                 )
-            for pid, px in entry_fills:
-                await db.execute(
-                    UPDATE_PICK_ENTRY_FILL_SQL, pid, bar_dt, px, decided_at
+            for pid, fill_dt, px in entry_fills:
+                await conn.execute(
+                    UPDATE_PICK_ENTRY_FILL_SQL, pid, fill_dt, px, decided_at
                 )
             for pid, missed_n in pending_missed_updates:
-                await db.execute(
+                await conn.execute(
                     UPDATE_PICK_PENDING_MISSED_SQL, pid, missed_n, decided_at
                 )
-            for pid, missed_n, _ in dropped_pending:
-                await db.execute(
-                    UPDATE_PICK_DROPPED_ENTRY_SQL, pid, missed_n, bar_dt, decided_at
+            for pid, missed_n, drop_dt, _ in dropped_pending:
+                await conn.execute(
+                    UPDATE_PICK_DROPPED_ENTRY_SQL, pid, missed_n, drop_dt, decided_at
                 )
-            for pid, px, _ in exit_fills:
-                await db.execute(UPDATE_PICK_EXIT_FILL_SQL, pid, bar_dt, px, decided_at)
+            for pid, fill_dt, px, _ in exit_fills:
+                await conn.execute(
+                    UPDATE_PICK_EXIT_FILL_SQL, pid, fill_dt, px, decided_at
+                )
             for hc in hold_checks:
-                await db.execute(
+                await conn.execute(
                     UPDATE_PICK_HOLD_CHECK_SQL,
                     hc["pick_id"],
                     bar_dt,
@@ -1041,7 +1188,7 @@ class LivePicksService:
                     _json_dumps(hc["path"]) if hc["path"] is not None else None,
                     decided_at,
                 )
-                await db.execute(
+                await conn.execute(
                     UPSERT_CHECK_SQL,
                     hc["pick_id"],
                     bar_dt,
@@ -1051,7 +1198,7 @@ class LivePicksService:
                     _json_dumps(hc["neighbours"]),
                 )
             for ex in exit_signals:
-                await db.execute(
+                await conn.execute(
                     UPDATE_PICK_EXIT_SIGNAL_SQL,
                     ex["pick_id"],
                     bar_dt,
@@ -1061,7 +1208,7 @@ class LivePicksService:
                     ex["exit_reason"],
                     decided_at,
                 )
-                await db.execute(
+                await conn.execute(
                     UPSERT_CHECK_SQL,
                     ex["pick_id"],
                     bar_dt,
@@ -1082,7 +1229,7 @@ class LivePicksService:
                     bar_idx,
                     ev.matches[0] if ev.matches else None,
                 )
-                await db.execute(
+                await conn.execute(
                     INSERT_PICK_SQL,
                     ev.symbol,
                     bar_dt,
@@ -1105,14 +1252,14 @@ class LivePicksService:
                     if s_st.last_exit_bar_epoch is not None
                     else None
                 )
-                await db.execute(
+                await conn.execute(
                     UPSERT_SYMBOL_STATE_SQL,
                     sym,
                     exit_dt,
                     s_st.seen_not_buy_since_exit,
                     decided_at,
                 )
-            await db.execute(
+            await conn.execute(
                 UPSERT_SCAN_SQL,
                 bar_dt,
                 decided_at,
@@ -1157,5 +1304,5 @@ class LivePicksService:
             missed_bars_recorded=len(missed_bars),
             buy_symbols=[e.symbol for e in qualified_buys],
             exit_symbols=[e["symbol"] for e in exit_signals],
-            dropped_pending=[sym for _, _, sym in dropped_pending],
+            dropped_pending=[sym for _, _, _, sym in dropped_pending],
         )

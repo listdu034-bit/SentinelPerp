@@ -1,20 +1,22 @@
-"""Appendable, volume-cached 5-minute market feature store backed by PostgreSQL.
+"""Day-partitioned, appendable, mmap-friendly 5m market feature store.
 
-Design invariants (audited engine + live-service rulings):
-  - No fixed end date; dynamically appends new bars and newly listed symbols.
-    Delisted symbols stay in the store for historical references (their new bars
-    have ``bar_present == 0``).
-  - Day-by-day initial load from ``bn.market_features_5m`` with explicit time
-    bounds, ``statement_timeout``, one day per query, and brief pauses.
-  - Historical OI timestamp shift applied ONLY in the derived store on
-    ``[1794787200, 1797811200)`` (``2026-11-16 00:00`` to ``2026-12-21 00:00``
-    UTC), with boundary bar ``2026-12-20 23:55 UTC`` set to ``NaN`` (zero
-    look-ahead).
-  - Before each scan, refreshes the last 2 hours (rows are revised by pass 2 /
-    late klines / archive ratios) and detects any revised older rows so callers
-    can invalidate derived caches.
-  - Disk cache uses atomic writes and ``mmap_mode='r'`` loading so forked scan
-    workers share pages with minimal RSS.
+Design invariants (audited engine + Review 1 fixes #2, #3, #4):
+  - Data is stored on disk as UTC day directories ``days/<YYYY-MM-DD>/`` with
+    3 compact arrays: ``f32.npy`` ``(day_coins, 288, 23)``, ``lag.npy``
+    ``(day_coins, 288, 3)``, and ``flg.npy`` ``(day_coins, 288, 2)`` (~15.6 MB
+    per day at 512 coins).
+  - Live 5-minute scans ONLY query the last 2 hours from ``bn.market_features_5m``
+    (never scanning historical compressed chunks) and ONLY write day files where
+    at least one cell actually changed (0 full-store copies, <= 1–2 day files
+    written per scan).
+  - Older revisions are checked once a day before the daily library build,
+    one day per query with pauses, inside the low-priority build process.
+  - Concurrent builder consistency: past day files are immutable during live
+    scans; updated day files are written atomically via temp + ``os.replace``;
+    ``meta.json`` carries a monotonic ``generation`` verified before and after
+    loading by the build process.
+  - Historical OI shift applies strictly on ``[1794787200, 1797811200)`` with
+    boundary ``2026-12-20 23:55 UTC`` set to ``NaN``.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -39,6 +42,7 @@ from backend.library_match.constants import (
     OI_SHIFT_START,
     UTC,
 )
+from backend.library_match.db import db_transaction
 
 log = structlog.get_logger(__name__)
 
@@ -70,17 +74,23 @@ FLOAT_FIELDS: tuple[str, ...] = (
     "spot_share",
     "spot_premium",
 )
+FLOAT_INDEX: dict[str, int] = {name: i for i, name in enumerate(FLOAT_FIELDS)}
+N_FLOAT_FIELDS = len(FLOAT_FIELDS)
 
 LAG_FIELDS: tuple[str, ...] = (
     "account_ls_lag",
     "top_position_ls_lag",
     "top_account_ls_lag",
 )
+LAG_INDEX: dict[str, int] = {name: i for i, name in enumerate(LAG_FIELDS)}
+N_LAG_FIELDS = len(LAG_FIELDS)
 
 FLAG_FIELDS: tuple[str, ...] = (
     "bar_present",  # 1 if close is finite > 0, else 0
     "spot_valid",  # 1 if spot_status in ('VALID','ZERO'), 0 if NO_SPOT_PAIR, 2 other
 )
+FLAG_INDEX: dict[str, int] = {name: i for i, name in enumerate(FLAG_FIELDS)}
+N_FLAG_FIELDS = len(FLAG_FIELDS)
 
 ALL_FIELDS: tuple[str, ...] = (*FLOAT_FIELDS, *LAG_FIELDS, *FLAG_FIELDS)
 
@@ -129,18 +139,7 @@ WHERE time >= $1::timestamptz
 ORDER BY time ASC, symbol ASC
 """
 
-FETCH_5M_REVISED_OLD_SQL = f"""
-SELECT {_SELECT_COLUMNS}
-FROM bn.market_features_5m
-WHERE time >= $1::timestamptz
-  AND time < $2::timestamptz
-  AND updated_at > $3::timestamptz
-ORDER BY time ASC, symbol ASC
-"""
-
-FETCH_MIN_5M_TIME_SQL = """
-SELECT min(time) FROM bn.market_features_5m
-"""
+FETCH_MIN_5M_TIME_SQL = "SELECT min(time) FROM bn.market_features_5m"
 
 
 def _to_epoch(val: Any) -> int | None:
@@ -169,40 +168,104 @@ def _to_float(val: Any) -> float:
     return f if np.isfinite(f) else float("nan")
 
 
-def _atomic_save_npy(path: Path, arr: np.ndarray) -> None:
+def _same_f32(a: float, b: float) -> bool:
+    if np.isnan(a) and np.isnan(b):
+        return True
+    if np.isnan(a) or np.isnan(b):
+        return False
+    return abs(a - b) <= 1e-6 * max(1.0, abs(a), abs(b))
+
+
+def _atomic_save_npy(path: Path, arr: np.ndarray) -> int:
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.parent / f".{path.name}.tmp.{os.getpid()}"
     with open(tmp, "wb") as f:
         np.save(f, arr)
+    size = tmp.stat().st_size
     os.replace(tmp, path)
+    return int(size)
 
 
 def _atomic_write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.parent / f".{path.name}.tmp.{os.getpid()}"
     tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     os.replace(tmp, path)
 
 
 @dataclass
+class DayBlock:
+    day_idx: int
+    day_key: str
+    f32: np.ndarray  # (day_coins, 288, 23) float32
+    lag: np.ndarray  # (day_coins, 288, 3) int32
+    flg: np.ndarray  # (day_coins, 288, 2) uint8
+    oi_raw: np.ndarray | None = None  # (day_coins, 288) float32 when in shift range
+    dirty: bool = False
+
+    def ensure_writable(self, min_coins: int) -> None:
+        cur_c = int(self.f32.shape[0])
+        target_c = max(cur_c, int(min_coins))
+        if target_c > cur_c:
+            nf = np.full(
+                (target_c, BARS_PER_DAY, N_FLOAT_FIELDS), np.nan, dtype=np.float32
+            )
+            nl = np.full(
+                (target_c, BARS_PER_DAY, N_LAG_FIELDS), MISSING_LAG, dtype=np.int32
+            )
+            ng = np.zeros((target_c, BARS_PER_DAY, N_FLAG_FIELDS), dtype=np.uint8)
+            if cur_c > 0:
+                nf[:cur_c] = self.f32
+                nl[:cur_c] = self.lag
+                ng[:cur_c] = self.flg
+            self.f32, self.lag, self.flg = nf, nl, ng
+            if self.oi_raw is not None:
+                no = np.full((target_c, BARS_PER_DAY), np.nan, dtype=np.float32)
+                if cur_c > 0:
+                    no[:cur_c] = self.oi_raw
+                self.oi_raw = no
+        else:
+            if not self.f32.flags.writeable:
+                self.f32 = np.array(self.f32, copy=True)
+            if not self.lag.flags.writeable:
+                self.lag = np.array(self.lag, copy=True)
+            if not self.flg.flags.writeable:
+                self.flg = np.array(self.flg, copy=True)
+            if self.oi_raw is not None and not self.oi_raw.flags.writeable:
+                self.oi_raw = np.array(self.oi_raw, copy=True)
+
+
+@dataclass
 class StoreUpdateResult:
     rows_applied: int = 0
+    cells_changed: int = 0
+    days_written: list[str] = field(default_factory=list)
+    bytes_written: int = 0
     new_symbols: list[str] = field(default_factory=list)
     revised_old_bars: list[tuple[str, int]] = field(default_factory=list)
     max_updated_at_epoch: int | None = None
     dirty_disk: bool = False
 
 
-@dataclass
 class MarketStore:
-    """Appendable 5m feature store with mmap-friendly disk cache."""
+    """Appendable day-partitioned 5m feature store with mmap-backed day files."""
 
-    cache_dir: Path
-    symbols: list[str]
-    sym_to_idx: dict[str, int]
-    meta: dict[str, Any]
-    arrays: dict[str, np.ndarray]
-    oi_raw_shift_window: np.ndarray | None = None  # (n_coins, n_shift_bars) float32
-    cutoff_bar: int | None = None
-    generation: int = 0
+    def __init__(
+        self,
+        cache_dir: Path,
+        symbols: list[str],
+        meta: dict[str, Any],
+        days: dict[int, DayBlock] | None = None,
+        *,
+        cutoff_bar: int | None = None,
+    ):
+        self.cache_dir = Path(cache_dir)
+        self.symbols = list(symbols)
+        self.sym_to_idx: dict[str, int] = {s: i for i, s in enumerate(self.symbols)}
+        self.meta = dict(meta)
+        self._days: dict[int, DayBlock] = dict(days or {})
+        self.cutoff_bar = cutoff_bar
+        self.generation: int = int(self.meta.get("generation") or 0)
 
     @property
     def n_coins(self) -> int:
@@ -210,7 +273,9 @@ class MarketStore:
 
     @property
     def n_bars(self) -> int:
-        return int(self.arrays["close"].shape[1])
+        if self.cutoff_bar is not None:
+            return self.cutoff_bar + 1
+        return int(self.meta.get("n_bars") or 0)
 
     @property
     def t0_epoch(self) -> int:
@@ -222,6 +287,18 @@ class MarketStore:
     def idx_to_time(self, idx: int) -> int:
         return self.t0_epoch + int(idx) * BAR_SEC
 
+    def day_idx_to_key(self, day_idx: int) -> str:
+        ep = self.t0_epoch + int(day_idx) * BARS_PER_DAY * BAR_SEC
+        return datetime.fromtimestamp(ep, tz=UTC).strftime("%Y-%m-%d")
+
+    def _day_dir(self, day_key: str) -> Path:
+        return self.cache_dir / "days" / day_key
+
+    def _day_overlaps_oi_shift(self, day_idx: int) -> bool:
+        d_lo = self.t0_epoch + day_idx * BARS_PER_DAY * BAR_SEC
+        d_hi = d_lo + BARS_PER_DAY * BAR_SEC
+        return d_lo < OI_SHIFT_END and d_hi > OI_SHIFT_START
+
     @classmethod
     def empty(
         cls,
@@ -231,35 +308,27 @@ class MarketStore:
         n_bars: int = 0,
         symbols: Sequence[str] = (),
     ) -> MarketStore:
-        """Create an empty writable in-memory store."""
         cache_dir = Path(cache_dir)
         syms = list(symbols)
-        sym_to_idx = {s: i for i, s in enumerate(syms)}
-        n_coins = len(syms)
-        arrays: dict[str, np.ndarray] = {}
-        for f in FLOAT_FIELDS:
-            arrays[f] = np.full((n_coins, n_bars), np.nan, dtype=np.float32)
-        for f in LAG_FIELDS:
-            arrays[f] = np.full((n_coins, n_bars), MISSING_LAG, dtype=np.int32)
-        arrays["bar_present"] = np.zeros((n_coins, n_bars), dtype=np.uint8)
-        arrays["spot_valid"] = np.zeros((n_coins, n_bars), dtype=np.uint8)
         meta: dict[str, Any] = {
-            "n_coins": n_coins,
-            "n_bars": n_bars,
+            "format": "day_files_v1",
+            "n_coins": len(syms),
+            "n_bars": int(n_bars),
             "t0_epoch": int(t0_epoch),
             "bar_sec": BAR_SEC,
+            "generation": 0,
             "oi_shift_start": OI_SHIFT_START,
             "oi_shift_end": OI_SHIFT_END,
             "last_synced_epoch": None,
             "last_updated_at_epoch": None,
+            "day_keys": [],
         }
-        return cls(
-            cache_dir=cache_dir,
-            symbols=syms,
-            sym_to_idx=sym_to_idx,
-            meta=meta,
-            arrays=arrays,
-        )
+        store = cls(cache_dir=cache_dir, symbols=syms, meta=meta)
+        if n_bars > 0 and len(syms) > 0:
+            n_days = (int(n_bars) + BARS_PER_DAY - 1) // BARS_PER_DAY
+            for d in range(n_days):
+                store._get_or_create_day(d, writable=True)
+        return store
 
     @classmethod
     def load(
@@ -269,172 +338,331 @@ class MarketStore:
         mmap: bool = True,
         cutoff_epoch: int | None = None,
     ) -> MarketStore:
-        """Load persisted store from disk (mmap_mode='r' by default)."""
+        """Load day-partitioned store from disk (lazy mmap_mode='r' per day)."""
         cache_dir = Path(cache_dir)
         symbols = json.loads((cache_dir / "symbols.json").read_text(encoding="utf-8"))
         meta = json.loads((cache_dir / "meta.json").read_text(encoding="utf-8"))
-        sym_to_idx = {s: i for i, s in enumerate(symbols)}
-        mode = "r" if mmap else None
-        arrays: dict[str, np.ndarray] = {}
-        for k in ALL_FIELDS:
-            arrays[k] = np.load(cache_dir / f"{k}.npy", mmap_mode=mode)
-
-        oi_raw_path = cache_dir / "oi_raw_shift_window.npy"
-        oi_raw_shift = (
-            np.load(oi_raw_path, mmap_mode=mode) if oi_raw_path.exists() else None
-        )
 
         cutoff_bar = None
         if cutoff_epoch is not None:
             cutoff_bar = (int(cutoff_epoch) - int(meta["t0_epoch"])) // BAR_SEC
             cutoff_bar = max(-1, min(int(meta["n_bars"]) - 1, cutoff_bar))
-            arrays = {k: v[:, : cutoff_bar + 1] for k, v in arrays.items()}
-        return cls(
+
+        store = cls(
             cache_dir=cache_dir,
             symbols=symbols,
-            sym_to_idx=sym_to_idx,
             meta=meta,
-            arrays=arrays,
-            oi_raw_shift_window=oi_raw_shift,
             cutoff_bar=cutoff_bar,
         )
+        store._mmap_default = mmap
+        return store
 
-    def _ensure_writable(self) -> None:
-        """Copy read-only mmap arrays into writable buffers before mutation."""
-        for k in ALL_FIELDS:
-            if not self.arrays[k].flags.writeable:
-                self.arrays[k] = np.array(self.arrays[k], copy=True)
-        if (
-            self.oi_raw_shift_window is not None
-            and not self.oi_raw_shift_window.flags.writeable
-        ):
-            self.oi_raw_shift_window = np.array(self.oi_raw_shift_window, copy=True)
+    @classmethod
+    def load_consistent(
+        cls,
+        cache_dir: Path,
+        *,
+        mmap: bool = True,
+        cutoff_epoch: int | None = None,
+        max_retries: int = 5,
+        retry_sleep_sec: float = 0.05,
+    ) -> MarketStore:
+        """Load a consistent store snapshot verified via generation check (Item 4).
 
-    def _shift_bar_bounds(self) -> tuple[int, int]:
-        i_start = max(0, (OI_SHIFT_START - self.t0_epoch) // BAR_SEC)
-        i_end = max(i_start, (OI_SHIFT_END - self.t0_epoch) // BAR_SEC)
-        return i_start, i_end
+        Reads ``meta.json`` generation before and after opening all active day
+        mmaps; retries if the scanner bumped generation mid-load. Once opened,
+        atomic ``os.replace`` on disk keeps already-mapped day inodes frozen.
+        """
+        cache_dir = Path(cache_dir)
+        last_err: Exception | None = None
+        for attempt in range(max_retries):
+            try:
+                meta_before = json.loads(
+                    (cache_dir / "meta.json").read_text(encoding="utf-8")
+                )
+                gen_before = int(meta_before.get("generation") or 0)
+                store = cls.load(cache_dir, mmap=mmap, cutoff_epoch=cutoff_epoch)
+                # Eagerly open existing day mmaps so their inodes are pinned
+                n_days = (store.n_bars + BARS_PER_DAY - 1) // BARS_PER_DAY
+                for d in range(n_days):
+                    store._load_day_if_exists(d, mmap=mmap)
+                meta_after = json.loads(
+                    (cache_dir / "meta.json").read_text(encoding="utf-8")
+                )
+                gen_after = int(meta_after.get("generation") or 0)
+                if gen_before == gen_after:
+                    return store
+                log.info(
+                    "library_match_store_generation_retry",
+                    attempt=attempt + 1,
+                    gen_before=gen_before,
+                    gen_after=gen_after,
+                )
+            except (OSError, ValueError) as exc:
+                last_err = exc
+            time.sleep(retry_sleep_sec)
+        if last_err is not None:
+            raise last_err
+        return cls.load(cache_dir, mmap=mmap, cutoff_epoch=cutoff_epoch)
 
-    def _ensure_shift_buffer(self) -> None:
-        i_start, i_end = self._shift_bar_bounds()
-        width = max(0, i_end - i_start)
-        if width == 0:
-            self.oi_raw_shift_window = None
-            return
-        if self.oi_raw_shift_window is None:
-            self.oi_raw_shift_window = np.full(
-                (self.n_coins, width), np.nan, dtype=np.float32
+    def _load_day_if_exists(
+        self, day_idx: int, *, mmap: bool | None = None
+    ) -> DayBlock | None:
+        blk = self._days.get(day_idx)
+        if blk is not None:
+            return blk
+        day_key = self.day_idx_to_key(day_idx)
+        ddir = self._day_dir(day_key)
+        f32_p = ddir / "f32.npy"
+        if not f32_p.exists():
+            return None
+        use_mmap = getattr(self, "_mmap_default", True) if mmap is None else mmap
+        mode = "r" if use_mmap else None
+        oi_p = ddir / "oi_raw.npy"
+        blk = DayBlock(
+            day_idx=day_idx,
+            day_key=day_key,
+            f32=np.load(f32_p, mmap_mode=mode),
+            lag=np.load(ddir / "lag.npy", mmap_mode=mode),
+            flg=np.load(ddir / "flg.npy", mmap_mode=mode),
+            oi_raw=np.load(oi_p, mmap_mode=mode) if oi_p.exists() else None,
+            dirty=False,
+        )
+        self._days[day_idx] = blk
+        return blk
+
+    def _get_or_create_day(self, day_idx: int, *, writable: bool = False) -> DayBlock:
+        blk = self._load_day_if_exists(day_idx)
+        if blk is None:
+            day_key = self.day_idx_to_key(day_idx)
+            c = self.n_coins
+            oi_raw = (
+                np.full((c, BARS_PER_DAY), np.nan, dtype=np.float32)
+                if self._day_overlaps_oi_shift(day_idx)
+                else None
             )
-            # Backfill from current oi if bars were already populated before buffer
-            hi = min(self.n_bars, i_end)
-            if hi > i_start and self.n_coins > 0:
-                self.oi_raw_shift_window[:, : hi - i_start] = self.arrays["oi"][
-                    :, i_start:hi
-                ]
-        elif self.oi_raw_shift_window.shape != (self.n_coins, width):
-            new_buf = np.full((self.n_coins, width), np.nan, dtype=np.float32)
-            old_c, old_w = self.oi_raw_shift_window.shape
-            new_buf[: min(old_c, self.n_coins), : min(old_w, width)] = (
-                self.oi_raw_shift_window[
-                    : min(old_c, self.n_coins), : min(old_w, width)
-                ]
+            blk = DayBlock(
+                day_idx=day_idx,
+                day_key=day_key,
+                f32=np.full(
+                    (c, BARS_PER_DAY, N_FLOAT_FIELDS), np.nan, dtype=np.float32
+                ),
+                lag=np.full(
+                    (c, BARS_PER_DAY, N_LAG_FIELDS), MISSING_LAG, dtype=np.int32
+                ),
+                flg=np.zeros((c, BARS_PER_DAY, N_FLAG_FIELDS), dtype=np.uint8),
+                oi_raw=oi_raw,
+                dirty=writable,
             )
-            self.oi_raw_shift_window = new_buf
+            self._days[day_idx] = blk
+        if writable:
+            blk.ensure_writable(self.n_coins)
+            if self._day_overlaps_oi_shift(day_idx) and blk.oi_raw is None:
+                blk.oi_raw = np.array(
+                    blk.f32[:, :, FLOAT_INDEX["oi"]], dtype=np.float32, copy=True
+                )
+        return blk
 
-    def ensure_capacity(
+    # --- Fast point & window accessors (used by transform, refs, engine, service) ---
+
+    def get_bar_present(self, coin_idx: int, bar_idx: int) -> int:
+        if bar_idx < 0 or bar_idx >= self.n_bars or coin_idx < 0:
+            return 0
+        blk = self._load_day_if_exists(bar_idx // BARS_PER_DAY)
+        if blk is None or coin_idx >= blk.flg.shape[0]:
+            return 0
+        return int(blk.flg[coin_idx, bar_idx % BARS_PER_DAY, 0])
+
+    def get_spot_valid(self, coin_idx: int, bar_idx: int) -> int:
+        if bar_idx < 0 or bar_idx >= self.n_bars or coin_idx < 0:
+            return 0
+        blk = self._load_day_if_exists(bar_idx // BARS_PER_DAY)
+        if blk is None or coin_idx >= blk.flg.shape[0]:
+            return 0
+        return int(blk.flg[coin_idx, bar_idx % BARS_PER_DAY, 1])
+
+    def get_float(self, field_name: str, coin_idx: int, bar_idx: int) -> float:
+        if bar_idx < 0 or bar_idx >= self.n_bars or coin_idx < 0:
+            return float("nan")
+        blk = self._load_day_if_exists(bar_idx // BARS_PER_DAY)
+        if blk is None or coin_idx >= blk.f32.shape[0]:
+            return float("nan")
+        return float(blk.f32[coin_idx, bar_idx % BARS_PER_DAY, FLOAT_INDEX[field_name]])
+
+    def get_close(self, coin_idx: int, bar_idx: int) -> float:
+        return self.get_float("close", coin_idx, bar_idx)
+
+    def get_coin_series(
         self,
-        new_symbols: Sequence[str],
-        min_n_bars: int,
-    ) -> list[str]:
-        """Grow coin and/or bar dimensions in place without losing existing data."""
-        added: list[str] = []
-        for s in new_symbols:
-            if s not in self.sym_to_idx:
-                self.sym_to_idx[s] = len(self.symbols)
-                self.symbols.append(s)
-                added.append(s)
+        field_name: str,
+        coin_idx: int,
+        start_bar: int = 0,
+        end_bar: int | None = None,
+    ) -> np.ndarray:
+        """Extract 1D contiguous slice ``[start_bar, end_bar)`` for one coin & field."""
+        s = max(0, int(start_bar))
+        e = self.n_bars if end_bar is None else min(self.n_bars, int(end_bar))
+        length = max(0, e - s)
+        if field_name in FLOAT_INDEX:
+            fi = FLOAT_INDEX[field_name]
+            out = np.full(length, np.nan, dtype=np.float32)
+            pos = s
+            while pos < e:
+                d = pos // BARS_PER_DAY
+                off = pos % BARS_PER_DAY
+                take = min(BARS_PER_DAY - off, e - pos)
+                blk = self._load_day_if_exists(d)
+                if blk is not None and coin_idx < blk.f32.shape[0]:
+                    out[pos - s : pos - s + take] = blk.f32[
+                        coin_idx, off : off + take, fi
+                    ]
+                pos += take
+            return out
+        if field_name in LAG_INDEX:
+            li = LAG_INDEX[field_name]
+            out = np.full(length, MISSING_LAG, dtype=np.int32)
+            pos = s
+            while pos < e:
+                d = pos // BARS_PER_DAY
+                off = pos % BARS_PER_DAY
+                take = min(BARS_PER_DAY - off, e - pos)
+                blk = self._load_day_if_exists(d)
+                if blk is not None and coin_idx < blk.lag.shape[0]:
+                    out[pos - s : pos - s + take] = blk.lag[
+                        coin_idx, off : off + take, li
+                    ]
+                pos += take
+            return out
+        gi = FLAG_INDEX[field_name]
+        out = np.zeros(length, dtype=np.uint8)
+        pos = s
+        while pos < e:
+            d = pos // BARS_PER_DAY
+            off = pos % BARS_PER_DAY
+            take = min(BARS_PER_DAY - off, e - pos)
+            blk = self._load_day_if_exists(d)
+            if blk is not None and coin_idx < blk.flg.shape[0]:
+                out[pos - s : pos - s + take] = blk.flg[
+                    coin_idx, off : off + take, gi
+                ]
+            pos += take
+        return out
 
-        target_coins = len(self.symbols)
-        target_bars = max(self.n_bars, int(min_n_bars))
-        cur_coins = int(self.arrays["close"].shape[0])
-        cur_bars = int(self.arrays["close"].shape[1])
+    def extract_coin_window_buffers(
+        self, coin_idx: int, s: int, e: int
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Extract contiguous ``(f32[L,23], lag[L,3], flg[L,2])`` for ``[s, e)``."""
+        length = e - s
+        f32 = np.full((length, N_FLOAT_FIELDS), np.nan, dtype=np.float32)
+        lag = np.full((length, N_LAG_FIELDS), MISSING_LAG, dtype=np.int32)
+        flg = np.zeros((length, N_FLAG_FIELDS), dtype=np.uint8)
+        pos = s
+        while pos < e:
+            d = pos // BARS_PER_DAY
+            off = pos % BARS_PER_DAY
+            take = min(BARS_PER_DAY - off, e - pos)
+            blk = self._load_day_if_exists(d)
+            if blk is not None and coin_idx < blk.f32.shape[0]:
+                f32[pos - s : pos - s + take] = blk.f32[coin_idx, off : off + take]
+                lag[pos - s : pos - s + take] = blk.lag[coin_idx, off : off + take]
+                flg[pos - s : pos - s + take] = blk.flg[coin_idx, off : off + take]
+            pos += take
+        return f32, lag, flg
 
-        if target_coins == cur_coins and target_bars == cur_bars:
-            return added
+    def set_coin_slice(
+        self,
+        field_name: str,
+        coin_idx: int,
+        start_bar: int,
+        values: np.ndarray | float | int,
+        end_bar: int | None = None,
+    ) -> None:
+        """Mutate a single coin's slice (helper for synthetic tests & fixtures)."""
+        s = int(start_bar)
+        if np.ndim(values) == 0:
+            e = s + 1 if end_bar is None else int(end_bar)
+            arr = np.full(e - s, values)
+        else:
+            arr = np.asarray(values)
+            e = s + len(arr) if end_bar is None else int(end_bar)
+        if e > int(self.meta.get("n_bars") or 0):
+            self.meta["n_bars"] = e
+        pos = s
+        while pos < e:
+            d = pos // BARS_PER_DAY
+            off = pos % BARS_PER_DAY
+            take = min(BARS_PER_DAY - off, e - pos)
+            blk = self._get_or_create_day(d, writable=True)
+            chunk = arr[pos - s : pos - s + take]
+            if field_name in FLOAT_INDEX:
+                blk.f32[coin_idx, off : off + take, FLOAT_INDEX[field_name]] = (
+                    chunk.astype(np.float32)
+                )
+            elif field_name in LAG_INDEX:
+                blk.lag[coin_idx, off : off + take, LAG_INDEX[field_name]] = (
+                    chunk.astype(np.int32)
+                )
+            else:
+                blk.flg[coin_idx, off : off + take, FLAG_INDEX[field_name]] = (
+                    chunk.astype(np.uint8)
+                )
+            blk.dirty = True
+            pos += take
+        self.generation += 1
 
-        self._ensure_writable()
-        for f in FLOAT_FIELDS:
-            old = self.arrays[f]
-            grown = np.full((target_coins, target_bars), np.nan, dtype=np.float32)
-            if cur_coins > 0 and cur_bars > 0:
-                grown[:cur_coins, :cur_bars] = old
-            self.arrays[f] = grown
-        for f in LAG_FIELDS:
-            old = self.arrays[f]
-            grown = np.full((target_coins, target_bars), MISSING_LAG, dtype=np.int32)
-            if cur_coins > 0 and cur_bars > 0:
-                grown[:cur_coins, :cur_bars] = old
-            self.arrays[f] = grown
-        for f in FLAG_FIELDS:
-            old = self.arrays[f]
-            grown = np.zeros((target_coins, target_bars), dtype=np.uint8)
-            if cur_coins > 0 and cur_bars > 0:
-                grown[:cur_coins, :cur_bars] = old
-            self.arrays[f] = grown
+    # --- Incremental row application & OI shift ---
 
-        if self.oi_raw_shift_window is not None:
-            self._ensure_shift_buffer()
-
-        self.meta["n_coins"] = target_coins
-        self.meta["n_bars"] = target_bars
-        return added
-
-    def _recompute_oi_shift(self, coin_indices: set[int] | None = None) -> None:
+    def _recompute_oi_shift_for_days(
+        self, touched_days: set[int], touched_coins: set[int]
+    ) -> None:
         """Apply exact OI shift strictly on [OI_SHIFT_START, OI_SHIFT_END).
 
-        Bar ``OI_SHIFT_END - BAR_SEC`` (2026-12-20 23:55 UTC) is ALWAYS set to
-        NaN so it never borrows from unshifted 2026-12-21 00:00 UTC.
+        Bar ``OI_SHIFT_END - BAR_SEC`` (2026-12-20 23:55 UTC) is ALWAYS NaN.
+        Only mutates days intersecting ``touched_days`` (plus ``d - 1`` if bar 0
+        of day ``d`` changed inside the shift range).
         """
-        i_start, i_end = self._shift_bar_bounds()
-        if i_end <= i_start or self.n_bars <= i_start or self.n_coins == 0:
+        i_start = (OI_SHIFT_START - self.t0_epoch) // BAR_SEC
+        i_end = (OI_SHIFT_END - self.t0_epoch) // BAR_SEC
+        if i_end <= i_start or not touched_days or not touched_coins:
             return
-        self._ensure_shift_buffer()
-        assert self.oi_raw_shift_window is not None
-        width = i_end - i_start
-        hi_bar = min(self.n_bars, i_end)
-        n_copy = max(0, hi_bar - i_start - 1)
-        if coin_indices is None:
-            if n_copy > 0:
-                self.arrays["oi"][:, i_start : i_start + n_copy] = (
-                    self.oi_raw_shift_window[:, 1 : 1 + n_copy]
-                )
-            if hi_bar >= i_end:
-                self.arrays["oi"][:, i_end - 1] = np.nan
-            elif hi_bar > i_start:
-                # Latest bar inside shift window has no t+300 yet -> NaN
-                last_rel = hi_bar - 1 - i_start
-                if last_rel + 1 < width:
-                    self.arrays["oi"][:, hi_bar - 1] = self.oi_raw_shift_window[
-                        :, last_rel + 1
-                    ]
-                else:
-                    self.arrays["oi"][:, hi_bar - 1] = np.nan
-        else:
-            for c in coin_indices:
-                if n_copy > 0:
-                    self.arrays["oi"][c, i_start : i_start + n_copy] = (
-                        self.oi_raw_shift_window[c, 1 : 1 + n_copy]
-                    )
-                if hi_bar >= i_end:
-                    self.arrays["oi"][c, i_end - 1] = np.nan
-                elif hi_bar > i_start:
-                    last_rel = hi_bar - 1 - i_start
-                    if last_rel + 1 < width:
-                        self.arrays["oi"][c, hi_bar - 1] = self.oi_raw_shift_window[
-                            c, last_rel + 1
-                        ]
+        oi_col = FLOAT_INDEX["oi"]
+        affected_days: set[int] = set()
+        for d in touched_days:
+            if self._day_overlaps_oi_shift(d):
+                affected_days.add(d)
+            if d > 0 and self._day_overlaps_oi_shift(d - 1):
+                affected_days.add(d - 1)
+
+        for d in sorted(affected_days):
+            d_lo_bar = d * BARS_PER_DAY
+            d_hi_bar = d_lo_bar + BARS_PER_DAY
+            if d_hi_bar <= i_start or d_lo_bar >= i_end:
+                continue
+            blk = self._get_or_create_day(d, writable=True)
+            assert blk.oi_raw is not None
+            nxt_blk = self._load_day_if_exists(d + 1)
+            for c in touched_coins:
+                if c >= blk.f32.shape[0]:
+                    continue
+                for off in range(BARS_PER_DAY):
+                    b = d_lo_bar + off
+                    if b < i_start or b >= i_end:
+                        continue
+                    if b == i_end - 1:
+                        new_val = np.float32(np.nan)
+                    elif off + 1 < BARS_PER_DAY:
+                        new_val = blk.oi_raw[c, off + 1]
+                    elif (
+                        nxt_blk is not None
+                        and nxt_blk.oi_raw is not None
+                        and c < nxt_blk.oi_raw.shape[0]
+                    ):
+                        new_val = nxt_blk.oi_raw[c, 0]
                     else:
-                        self.arrays["oi"][c, hi_bar - 1] = np.nan
+                        new_val = np.float32(np.nan)
+                    if not _same_f32(float(blk.f32[c, off, oi_col]), float(new_val)):
+                        blk.f32[c, off, oi_col] = new_val
+                        blk.dirty = True
 
     def apply_rows(
         self,
@@ -442,16 +670,12 @@ class MarketStore:
         *,
         track_revised_before_epoch: int | None = None,
     ) -> StoreUpdateResult:
-        """Apply raw rows from ``bn.market_features_5m`` into the derived arrays.
-
-        Enforces the exact audited cleaning rules (spot ZERO -> 0, trade ZERO -> 0,
-        ratio ``known_at`` lag, and OI shift strictly on ``[1794787200, 1797811200)``).
-        """
+        """Apply raw rows into ONLY the touched day blocks; mark dirty iff changed."""
         result = StoreUpdateResult()
         if not rows:
             return result
 
-        parsed: list[tuple[str, int, Mapping[str, Any], int | None]] = []
+        parsed: list[tuple[str, int, Mapping[str, Any]]] = []
         max_bar_idx = self.n_bars - 1
         seen_syms: set[str] = set()
         for row in rows:
@@ -470,228 +694,315 @@ class MarketStore:
                 result.max_updated_at_epoch is None or upd > result.max_updated_at_epoch
             ):
                 result.max_updated_at_epoch = upd
-            parsed.append((sym, bidx, row, upd))
+            parsed.append((sym, bidx, row))
 
         if not parsed:
             return result
 
         new_syms = sorted(s for s in seen_syms if s not in self.sym_to_idx)
-        result.new_symbols = self.ensure_capacity(new_syms, max_bar_idx + 1)
-        self._ensure_writable()
+        for s in new_syms:
+            self.sym_to_idx[s] = len(self.symbols)
+            self.symbols.append(s)
+        result.new_symbols = new_syms
+        if max_bar_idx + 1 > int(self.meta.get("n_bars") or 0):
+            self.meta["n_bars"] = max_bar_idx + 1
+        self.meta["n_coins"] = self.n_coins
 
-        i_start, i_end = self._shift_bar_bounds()
-        touched_shift_coins: set[int] = set()
-        a = self.arrays
+        i_start = (OI_SHIFT_START - self.t0_epoch) // BAR_SEC
+        i_end = (OI_SHIFT_END - self.t0_epoch) // BAR_SEC
+        shift_days_touched: set[int] = set()
+        shift_coins_touched: set[int] = set()
 
-        for sym, bidx, row, _ in parsed:
-            c = self.sym_to_idx[sym]
-            bar_t = self.idx_to_time(bidx)
-            old_close = float(a["close"][c, bidx])
-            old_oi = float(a["oi"][c, bidx])
-            old_vol = float(a["volume_usd"][c, bidx])
-            old_acc = float(a["account_ls_ratio"][c, bidx])
-            old_sp = float(a["spot_volume_usd"][c, bidx])
+        # Group by day so we only touch affected day blocks
+        by_day: dict[int, list[tuple[str, int, Mapping[str, Any]]]] = {}
+        for item in parsed:
+            by_day.setdefault(item[1] // BARS_PER_DAY, []).append(item)
 
-            # Prices
-            for col in ("open", "high", "low", "close"):
-                v = _to_float(row[col])
-                a[col][c, bidx] = (
-                    np.float32(v) if (np.isfinite(v) and v > 0) else np.nan
-                )
-            close_v = a["close"][c, bidx]
-            a["bar_present"][c, bidx] = np.uint8(1 if np.isfinite(close_v) else 0)
+        new_f = np.empty(N_FLOAT_FIELDS, dtype=np.float32)
+        new_l = np.empty(N_LAG_FIELDS, dtype=np.int32)
+        new_g = np.empty(N_FLAG_FIELDS, dtype=np.uint8)
 
-            # OI (raw; shifted range stored in oi_raw_shift_window and re-shifted)
-            oi_ok = str(row["oi_status"] or "") == "VALID"
-            oi_v = _to_float(row["oi"])
-            oi_clean = (
-                np.float32(oi_v)
-                if (oi_ok and np.isfinite(oi_v) and oi_v > 0)
-                else np.nan
-            )
-            if i_start <= bidx < i_end:
-                self._ensure_shift_buffer()
-                assert self.oi_raw_shift_window is not None
-                self.oi_raw_shift_window[c, bidx - i_start] = oi_clean
-                touched_shift_coins.add(c)
-            else:
-                a["oi"][c, bidx] = oi_clean
+        for d_idx, day_rows in by_day.items():
+            blk = self._load_day_if_exists(d_idx)
+            # Check if we need a fresh block or writable copy only on first change
+            for sym, bidx, row in day_rows:
+                c = self.sym_to_idx[sym]
+                off = bidx % BARS_PER_DAY
+                bar_t = self.idx_to_time(bidx)
 
-            # Perp trades
-            tstat = str(row["trade_status"] or "")
-            t_valid = tstat in ("VALID", "ZERO")
-            t_zero = tstat == "ZERO"
+                # Build clean row vectors in local stack buffers
+                for col_i, col in enumerate(("open", "high", "low", "close")):
+                    v = _to_float(row[col])
+                    new_f[col_i] = (
+                        np.float32(v) if (np.isfinite(v) and v > 0) else np.nan
+                    )
+                new_g[0] = np.uint8(1 if np.isfinite(new_f[3]) else 0)
 
-            vol_v = _to_float(row["volume_usd"])
-            a["volume_usd"][c, bidx] = (
-                np.float32(0.0)
-                if t_zero
-                else (
-                    np.float32(vol_v)
-                    if (t_valid and np.isfinite(vol_v) and vol_v >= 0)
+                oi_ok = str(row["oi_status"] or "") == "VALID"
+                oi_v = _to_float(row["oi"])
+                oi_clean = (
+                    np.float32(oi_v)
+                    if (oi_ok and np.isfinite(oi_v) and oi_v > 0)
                     else np.nan
                 )
-            )
-            tc_v = _to_float(row["trade_count"])
-            a["trade_count"][c, bidx] = (
-                np.float32(0.0)
-                if t_zero
-                else (
-                    np.float32(tc_v)
-                    if (t_valid and np.isfinite(tc_v) and tc_v >= 0)
+                in_oi_shift = i_start <= bidx < i_end
+                new_f[4] = (
+                    np.float32(np.nan)
+                    if in_oi_shift
+                    else oi_clean
+                )
+
+                tstat = str(row["trade_status"] or "")
+                t_valid = tstat in ("VALID", "ZERO")
+                t_zero = tstat == "ZERO"
+
+                vol_v = _to_float(row["volume_usd"])
+                new_f[5] = (
+                    np.float32(0.0)
+                    if t_zero
+                    else (
+                        np.float32(vol_v)
+                        if (t_valid and np.isfinite(vol_v) and vol_v >= 0)
+                        else np.nan
+                    )
+                )
+                tc_v = _to_float(row["trade_count"])
+                new_f[6] = (
+                    np.float32(0.0)
+                    if t_zero
+                    else (
+                        np.float32(tc_v)
+                        if (t_valid and np.isfinite(tc_v) and tc_v >= 0)
+                        else np.nan
+                    )
+                )
+                ats_v = _to_float(row["avg_trade_size_usd"])
+                new_f[7] = (
+                    np.float32(ats_v)
+                    if (tstat == "VALID" and np.isfinite(ats_v) and ats_v >= 0)
                     else np.nan
                 )
-            )
-            ats_v = _to_float(row["avg_trade_size_usd"])
-            a["avg_trade_size_usd"][c, bidx] = (
-                np.float32(ats_v)
-                if (tstat == "VALID" and np.isfinite(ats_v) and ats_v >= 0)
-                else np.nan
-            )
-            del_v = _to_float(row["delta_usd"])
-            a["delta_usd"][c, bidx] = (
-                np.float32(0.0)
-                if t_zero
-                else (np.float32(del_v) if (t_valid and np.isfinite(del_v)) else np.nan)
-            )
-
-            # Funding
-            f_ok = str(row["funding_status"] or "") == "VALID"
-            fr_v = _to_float(row["funding_rate"])
-            a["funding_rate"][c, bidx] = (
-                np.float32(fr_v) if (f_ok and np.isfinite(fr_v)) else np.nan
-            )
-            fi_v = _to_float(row["funding_interval_hours"])
-            a["funding_interval_hours"][c, bidx] = (
-                np.float32(fi_v)
-                if (f_ok and np.isfinite(fi_v) and fi_v > 0)
-                else np.nan
-            )
-
-            # Basis
-            b_ok = str(row["basis_status"] or "") == "VALID"
-            for dst, src in (
-                ("basis_avg", "basis_mark_index_bps_avg"),
-                ("basis_last", "basis_mark_index_bps_last"),
-                ("basis_min", "basis_mark_index_bps_min"),
-                ("basis_max", "basis_mark_index_bps_max"),
-            ):
-                bv = _to_float(row[src])
-                a[dst][c, bidx] = (
-                    np.float32(bv) if (b_ok and np.isfinite(bv)) else np.nan
+                del_v = _to_float(row["delta_usd"])
+                new_f[8] = (
+                    np.float32(0.0)
+                    if t_zero
+                    else (
+                        np.float32(del_v)
+                        if (t_valid and np.isfinite(del_v))
+                        else np.nan
+                    )
                 )
 
-            # Ratios + known_at lags
-            for val_col, ka_col, lag_dst in (
-                ("account_ls_ratio", "account_ls_known_at", "account_ls_lag"),
-                (
-                    "top_position_ls_ratio",
-                    "top_position_ls_known_at",
-                    "top_position_ls_lag",
-                ),
-                (
-                    "top_account_ls_ratio",
-                    "top_account_ls_known_at",
-                    "top_account_ls_lag",
-                ),
-            ):
-                rv = _to_float(row[val_col])
-                ka = _to_epoch(row[ka_col])
-                if np.isfinite(rv) and rv > 0 and ka is not None:
-                    a[val_col][c, bidx] = np.float32(rv)
-                    lag = max(-1_000_000, min(1_999_999_999, int(ka - bar_t)))
-                    a[lag_dst][c, bidx] = np.int32(lag)
+                f_ok = str(row["funding_status"] or "") == "VALID"
+                fr_v = _to_float(row["funding_rate"])
+                new_f[9] = np.float32(fr_v) if (f_ok and np.isfinite(fr_v)) else np.nan
+                fi_v = _to_float(row["funding_interval_hours"])
+                new_f[10] = (
+                    np.float32(fi_v)
+                    if (f_ok and np.isfinite(fi_v) and fi_v > 0)
+                    else np.nan
+                )
+
+                b_ok = str(row["basis_status"] or "") == "VALID"
+                for bi, src in enumerate(
+                    (
+                        "basis_mark_index_bps_avg",
+                        "basis_mark_index_bps_last",
+                        "basis_mark_index_bps_min",
+                        "basis_mark_index_bps_max",
+                    ),
+                    start=11,
+                ):
+                    bv = _to_float(row[src])
+                    new_f[bi] = (
+                        np.float32(bv) if (b_ok and np.isfinite(bv)) else np.nan
+                    )
+
+                for li, (val_col, ka_col) in enumerate(
+                    (
+                        ("account_ls_ratio", "account_ls_known_at"),
+                        ("top_position_ls_ratio", "top_position_ls_known_at"),
+                        ("top_account_ls_ratio", "top_account_ls_known_at"),
+                    )
+                ):
+                    rv = _to_float(row[val_col])
+                    ka = _to_epoch(row[ka_col])
+                    if np.isfinite(rv) and rv > 0 and ka is not None:
+                        new_f[15 + li] = np.float32(rv)
+                        new_l[li] = np.int32(
+                            max(-1_000_000, min(1_999_999_999, int(ka - bar_t)))
+                        )
+                    else:
+                        new_f[15 + li] = np.nan
+                        new_l[li] = MISSING_LAG
+
+                sstat = str(row["spot_status"] or "")
+                s_valid = sstat in ("VALID", "ZERO")
+                s_zero = sstat == "ZERO"
+                new_g[1] = np.uint8(
+                    1 if s_valid else (0 if sstat == "NO_SPOT_PAIR" else 2)
+                )
+                svol = _to_float(row["spot_volume_usd"])
+                new_f[18] = (
+                    np.float32(0.0)
+                    if s_zero
+                    else (
+                        np.float32(svol)
+                        if (s_valid and np.isfinite(svol) and svol >= 0)
+                        else np.nan
+                    )
+                )
+                stc = _to_float(row["spot_trades"])
+                new_f[19] = (
+                    np.float32(0.0)
+                    if s_zero
+                    else (
+                        np.float32(stc)
+                        if (s_valid and np.isfinite(stc) and stc >= 0)
+                        else np.nan
+                    )
+                )
+                sdel = _to_float(row["spot_delta_usd"])
+                new_f[20] = (
+                    np.float32(0.0)
+                    if s_zero
+                    else (
+                        np.float32(sdel)
+                        if (s_valid and np.isfinite(sdel))
+                        else np.nan
+                    )
+                )
+                for si, col in enumerate(("spot_share", "spot_premium"), start=21):
+                    sv = _to_float(row[col])
+                    new_f[si] = (
+                        np.float32(sv) if (s_valid and np.isfinite(sv)) else np.nan
+                    )
+
+                # Compare against existing cell; skip write if identical!
+                row_changed = False
+                if blk is None or c >= blk.f32.shape[0]:
+                    row_changed = True
                 else:
-                    a[val_col][c, bidx] = np.nan
-                    a[lag_dst][c, bidx] = MISSING_LAG
+                    old_f = blk.f32[c, off]
+                    old_l = blk.lag[c, off]
+                    old_g = blk.flg[c, off]
+                    for fi in range(N_FLOAT_FIELDS):
+                        if in_oi_shift and fi == 4:
+                            continue
+                        if not _same_f32(float(old_f[fi]), float(new_f[fi])):
+                            row_changed = True
+                            break
+                    if not row_changed and (
+                        not np.array_equal(old_l, new_l)
+                        or not np.array_equal(old_g, new_g)
+                    ):
+                        row_changed = True
+                    if in_oi_shift and not row_changed:
+                        old_raw = (
+                            float(blk.oi_raw[c, off])
+                            if blk.oi_raw is not None
+                            else float("nan")
+                        )
+                        if not _same_f32(old_raw, float(oi_clean)):
+                            row_changed = True
 
-            # Spot: ZERO trades is 0 (not missing); NO_SPOT_PAIR=0, VALID/ZERO=1, else 2
-            sstat = str(row["spot_status"] or "")
-            s_valid = sstat in ("VALID", "ZERO")
-            s_zero = sstat == "ZERO"
-            a["spot_valid"][c, bidx] = np.uint8(
-                1 if s_valid else (0 if sstat == "NO_SPOT_PAIR" else 2)
-            )
-            svol = _to_float(row["spot_volume_usd"])
-            a["spot_volume_usd"][c, bidx] = (
-                np.float32(0.0)
-                if s_zero
-                else (
-                    np.float32(svol)
-                    if (s_valid and np.isfinite(svol) and svol >= 0)
-                    else np.nan
-                )
-            )
-            stc = _to_float(row["spot_trades"])
-            a["spot_trades"][c, bidx] = (
-                np.float32(0.0)
-                if s_zero
-                else (
-                    np.float32(stc)
-                    if (s_valid and np.isfinite(stc) and stc >= 0)
-                    else np.nan
-                )
-            )
-            sdel = _to_float(row["spot_delta_usd"])
-            a["spot_delta_usd"][c, bidx] = (
-                np.float32(0.0)
-                if s_zero
-                else (np.float32(sdel) if (s_valid and np.isfinite(sdel)) else np.nan)
-            )
-            for col in ("spot_share", "spot_premium"):
-                sv = _to_float(row[col])
-                a[col][c, bidx] = (
-                    np.float32(sv) if (s_valid and np.isfinite(sv)) else np.nan
-                )
+                if not row_changed:
+                    continue
 
-            if (
-                track_revised_before_epoch is not None
-                and bar_t < track_revised_before_epoch
-            ):
-                changed = (
-                    not _same_f32(old_close, float(a["close"][c, bidx]))
-                    or not _same_f32(old_oi, float(a["oi"][c, bidx]))
-                    or not _same_f32(old_vol, float(a["volume_usd"][c, bidx]))
-                    or not _same_f32(old_acc, float(a["account_ls_ratio"][c, bidx]))
-                    or not _same_f32(old_sp, float(a["spot_volume_usd"][c, bidx]))
-                )
-                if changed:
+                if blk is None:
+                    blk = self._get_or_create_day(d_idx, writable=True)
+                else:
+                    blk.ensure_writable(self.n_coins)
+                    if self._day_overlaps_oi_shift(d_idx) and blk.oi_raw is None:
+                        blk.oi_raw = np.array(
+                            blk.f32[:, :, 4], dtype=np.float32, copy=True
+                        )
+
+                if in_oi_shift:
+                    assert blk.oi_raw is not None
+                    blk.oi_raw[c, off] = oi_clean
+                    shift_days_touched.add(d_idx)
+                    shift_coins_touched.add(c)
+                    # Keep existing shifted f32[4] until _recompute_oi_shift_for_days
+                    old_oi_shifted = blk.f32[c, off, 4]
+                    blk.f32[c, off] = new_f
+                    blk.f32[c, off, 4] = old_oi_shifted
+                else:
+                    blk.f32[c, off] = new_f
+                blk.lag[c, off] = new_l
+                blk.flg[c, off] = new_g
+                blk.dirty = True
+                result.cells_changed += 1
+                if (
+                    track_revised_before_epoch is not None
+                    and bar_t < track_revised_before_epoch
+                ):
                     result.revised_old_bars.append((sym, bar_t))
 
-        if touched_shift_coins:
-            self._recompute_oi_shift(touched_shift_coins)
+        if shift_days_touched:
+            self._recompute_oi_shift_for_days(shift_days_touched, shift_coins_touched)
 
         result.rows_applied = len(parsed)
-        result.dirty_disk = True
-        self.generation += 1
+        result.dirty_disk = any(b.dirty for b in self._days.values()) or bool(new_syms)
         if result.max_updated_at_epoch is not None:
             prev_u = self.meta.get("last_updated_at_epoch")
             if prev_u is None or result.max_updated_at_epoch > int(prev_u):
                 self.meta["last_updated_at_epoch"] = int(result.max_updated_at_epoch)
         return result
 
-    def save(self) -> None:
-        """Atomically persist store arrays and metadata to ``cache_dir``."""
+    def save_dirty(self, *, reload_mmap: bool = True) -> tuple[list[str], int]:
+        """Atomically persist ONLY dirty day blocks + metadata (zero full copy)."""
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        for k in ALL_FIELDS:
-            _atomic_save_npy(self.cache_dir / f"{k}.npy", self.arrays[k])
-        if self.oi_raw_shift_window is not None:
-            _atomic_save_npy(
-                self.cache_dir / "oi_raw_shift_window.npy", self.oi_raw_shift_window
-            )
-        self.meta["n_coins"] = self.n_coins
-        self.meta["n_bars"] = self.n_bars
-        _atomic_write_json(self.cache_dir / "symbols.json", self.symbols)
-        _atomic_write_json(self.cache_dir / "meta.json", self.meta)
+        written_days: list[str] = []
+        bytes_written = 0
+
+        for d_idx, blk in sorted(self._days.items()):
+            if not blk.dirty:
+                continue
+            ddir = self._day_dir(blk.day_key)
+            bytes_written += _atomic_save_npy(ddir / "f32.npy", blk.f32)
+            bytes_written += _atomic_save_npy(ddir / "lag.npy", blk.lag)
+            bytes_written += _atomic_save_npy(ddir / "flg.npy", blk.flg)
+            if blk.oi_raw is not None:
+                bytes_written += _atomic_save_npy(ddir / "oi_raw.npy", blk.oi_raw)
+            blk.dirty = False
+            written_days.append(blk.day_key)
+            if reload_mmap:
+                blk.f32 = np.load(ddir / "f32.npy", mmap_mode="r")
+                blk.lag = np.load(ddir / "lag.npy", mmap_mode="r")
+                blk.flg = np.load(ddir / "flg.npy", mmap_mode="r")
+                if blk.oi_raw is not None:
+                    blk.oi_raw = np.load(ddir / "oi_raw.npy", mmap_mode="r")
+
+        if written_days or not (self.cache_dir / "meta.json").exists():
+            self.generation += 1
+            existing_keys = set(self.meta.get("day_keys") or [])
+            existing_keys.update(written_days)
+            self.meta["day_keys"] = sorted(existing_keys)
+            self.meta["n_coins"] = self.n_coins
+            self.meta["n_bars"] = self.n_bars
+            self.meta["generation"] = self.generation
+            _atomic_write_json(self.cache_dir / "symbols.json", self.symbols)
+            _atomic_write_json(self.cache_dir / "meta.json", self.meta)
+        return written_days, bytes_written
+
+    def save(self) -> None:
+        """Persist dirty days (and metadata on first save)."""
+        self.save_dirty(reload_mmap=False)
 
     def reload_mmap(self) -> None:
-        """Re-open persisted arrays read-only via mmap (lowers RSS before fork)."""
-        for k in ALL_FIELDS:
-            self.arrays[k] = np.load(self.cache_dir / f"{k}.npy", mmap_mode="r")
-        oi_raw_path = self.cache_dir / "oi_raw_shift_window.npy"
-        if oi_raw_path.exists():
-            self.oi_raw_shift_window = np.load(oi_raw_path, mmap_mode="r")
+        """Re-open loaded day blocks read-only via mmap (lowers RSS before fork)."""
+        for blk in self._days.values():
+            ddir = self._day_dir(blk.day_key)
+            if (ddir / "f32.npy").exists():
+                blk.f32 = np.load(ddir / "f32.npy", mmap_mode="r")
+                blk.lag = np.load(ddir / "lag.npy", mmap_mode="r")
+                blk.flg = np.load(ddir / "flg.npy", mmap_mode="r")
+                oi_p = ddir / "oi_raw.npy"
+                blk.oi_raw = np.load(oi_p, mmap_mode="r") if oi_p.exists() else None
         self.generation += 1
+
+    # --- DB sync methods (using real pool-safe db_transaction!) ---
 
     async def sync_initial_day_by_day(
         self,
@@ -705,12 +1016,11 @@ class MarketStore:
         if start_epoch is None:
             last_sync = self.meta.get("last_synced_epoch")
             if last_sync is not None:
-                # Re-read 2h overlap from last synced epoch
                 start_epoch = max(self.t0_epoch, int(last_sync) - 2 * 3600)
             else:
-                async with db.transaction(readonly=True):
-                    await db.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
-                    min_t = await db.fetchval(FETCH_MIN_5M_TIME_SQL)
+                async with db_transaction(db, readonly=True) as conn:
+                    await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
+                    min_t = await conn.fetchval(FETCH_MIN_5M_TIME_SQL)
                 if min_t is None:
                     return StoreUpdateResult()
                 min_ep = _to_epoch(min_t)
@@ -730,30 +1040,31 @@ class MarketStore:
             nxt = min(cur + 86400, end_excl)
             t_lo = datetime.fromtimestamp(cur, tz=UTC)
             t_hi = datetime.fromtimestamp(nxt, tz=UTC)
-            async with db.transaction(readonly=True):
-                await db.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
-                rows = await db.fetch(FETCH_5M_RANGE_SQL, t_lo, t_hi)
+            async with db_transaction(db, readonly=True) as conn:
+                await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
+                rows = await conn.fetch(FETCH_5M_RANGE_SQL, t_lo, t_hi)
             upd = self.apply_rows(rows)
             total.rows_applied += upd.rows_applied
+            total.cells_changed += upd.cells_changed
             total.new_symbols.extend(upd.new_symbols)
-            total.dirty_disk = total.dirty_disk or upd.dirty_disk
-            if upd.max_updated_at_epoch is not None and (
-                total.max_updated_at_epoch is None
-                or upd.max_updated_at_epoch > total.max_updated_at_epoch
-            ):
-                total.max_updated_at_epoch = upd.max_updated_at_epoch
+            if upd.dirty_disk:
+                w_days, w_bytes = self.save_dirty(reload_mmap=True)
+                total.days_written.extend(w_days)
+                total.bytes_written += w_bytes
+                total.dirty_disk = True
             days_fetched += 1
             cur = nxt
             if cur < end_excl and pause_seconds > 0:
                 await asyncio.sleep(pause_seconds)
 
         self.meta["last_synced_epoch"] = int(end_epoch)
-        if total.dirty_disk or not (self.cache_dir / "meta.json").exists():
-            self.save()
+        self.save_dirty(reload_mmap=True)
         log.info(
             "library_match_store_synced",
             days_fetched=days_fetched,
             rows=total.rows_applied,
+            days_written=len(total.days_written),
+            bytes_written=total.bytes_written,
             n_coins=self.n_coins,
             n_bars=self.n_bars,
             new_symbols=len(total.new_symbols),
@@ -767,61 +1078,73 @@ class MarketStore:
         *,
         lookback_hours: int = 2,
     ) -> StoreUpdateResult:
-        """Append newest bars, refresh last 2 hours, and catch older revised rows."""
+        """Refresh ONLY the last 2 hours before each 5m scan (Review 1 #2 & #3).
+
+        Never scans older compressed chunks; only writes day file(s) where at
+        least one cell actually changed.
+        """
         recent_lo = max(self.t0_epoch, int(bar_epoch) - lookback_hours * 3600)
         recent_hi = int(bar_epoch) + BAR_SEC
         t_lo = datetime.fromtimestamp(recent_lo, tz=UTC)
         t_hi = datetime.fromtimestamp(recent_hi, tz=UTC)
 
-        last_upd_ep = self.meta.get("last_updated_at_epoch")
-        old_rows: list[Mapping[str, Any]] = []
-        async with db.transaction(readonly=True):
-            await db.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
-            recent_rows = await db.fetch(FETCH_5M_RANGE_SQL, t_lo, t_hi)
-            if last_upd_ep is not None and recent_lo > self.t0_epoch:
-                old_rows = await db.fetch(
-                    FETCH_5M_REVISED_OLD_SQL,
-                    datetime.fromtimestamp(self.t0_epoch, tz=UTC),
-                    t_lo,
-                    datetime.fromtimestamp(int(last_upd_ep), tz=UTC),
-                )
+        async with db_transaction(db, readonly=True) as conn:
+            await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
+            recent_rows = await conn.fetch(FETCH_5M_RANGE_SQL, t_lo, t_hi)
 
-        res = StoreUpdateResult()
-        if old_rows:
-            upd_old = self.apply_rows(old_rows, track_revised_before_epoch=recent_lo)
-            res.rows_applied += upd_old.rows_applied
-            res.new_symbols.extend(upd_old.new_symbols)
-            res.revised_old_bars.extend(upd_old.revised_old_bars)
-            res.dirty_disk = res.dirty_disk or upd_old.dirty_disk
-            res.max_updated_at_epoch = upd_old.max_updated_at_epoch
-        if recent_rows:
-            upd_rec = self.apply_rows(recent_rows)
-            res.rows_applied += upd_rec.rows_applied
-            res.new_symbols.extend(upd_rec.new_symbols)
-            res.dirty_disk = res.dirty_disk or upd_rec.dirty_disk
-            if upd_rec.max_updated_at_epoch is not None and (
-                res.max_updated_at_epoch is None
-                or upd_rec.max_updated_at_epoch > res.max_updated_at_epoch
-            ):
-                res.max_updated_at_epoch = upd_rec.max_updated_at_epoch
-
+        res = self.apply_rows(recent_rows)
         self.meta["last_synced_epoch"] = max(
             int(self.meta.get("last_synced_epoch") or 0), int(bar_epoch)
         )
+        if res.dirty_disk:
+            w_days, w_bytes = self.save_dirty(reload_mmap=True)
+            res.days_written = w_days
+            res.bytes_written = w_bytes
         return res
 
+    async def sync_revisions_day_by_day(
+        self,
+        db: Any,
+        *,
+        before_epoch: int,
+        pause_seconds: float = 0.25,
+    ) -> StoreUpdateResult:
+        """Daily low-priority sweep of past days, one day per query with pauses.
 
-def _same_f32(a: float, b: float) -> bool:
-    if np.isnan(a) and np.isnan(b):
-        return True
-    if np.isnan(a) or np.isnan(b):
-        return False
-    return abs(a - b) <= 1e-6 * max(1.0, abs(a), abs(b))
+        Replaces per-scan full-history ``updated_at`` queries (Review 1 #2).
+        Writes only days where historical values actually changed.
+        """
+        total = StoreUpdateResult()
+        if self.n_bars == 0:
+            return total
+        end_day_ep = (int(before_epoch) // 86400) * 86400
+        cur = (self.t0_epoch // 86400) * 86400
+        while cur < end_day_ep:
+            nxt = min(cur + 86400, end_day_ep)
+            t_lo = datetime.fromtimestamp(cur, tz=UTC)
+            t_hi = datetime.fromtimestamp(nxt, tz=UTC)
+            async with db_transaction(db, readonly=True) as conn:
+                await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
+                rows = await conn.fetch(FETCH_5M_RANGE_SQL, t_lo, t_hi)
+            upd = self.apply_rows(rows, track_revised_before_epoch=end_day_ep)
+            total.rows_applied += upd.rows_applied
+            total.cells_changed += upd.cells_changed
+            total.revised_old_bars.extend(upd.revised_old_bars)
+            total.new_symbols.extend(upd.new_symbols)
+            if upd.dirty_disk:
+                w_days, w_bytes = self.save_dirty(reload_mmap=True)
+                total.days_written.extend(w_days)
+                total.bytes_written += w_bytes
+                total.dirty_disk = True
+            cur = nxt
+            if cur < end_day_ep and pause_seconds > 0:
+                await asyncio.sleep(pause_seconds)
+        return total
 
 
 def estimate_store_daily_growth_bytes(n_coins: int) -> int:
-    """Exact disk/memory footprint added to the 5m store per day."""
+    """Exact disk/mmap footprint added to the 5m store per day."""
     bytes_per_bar_per_coin = (
-        len(FLOAT_FIELDS) * 4 + len(LAG_FIELDS) * 4 + len(FLAG_FIELDS) * 1
+        N_FLOAT_FIELDS * 4 + N_LAG_FIELDS * 4 + N_FLAG_FIELDS * 1
     )
     return int(n_coins) * BARS_PER_DAY * bytes_per_bar_per_coin

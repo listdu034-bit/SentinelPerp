@@ -129,14 +129,36 @@ class ActivePosition:
     dist_48h_cache: dict[tuple[int, str, int], float] = field(default_factory=dict)
 
 
+def _trailing_missing_count(valid_mask: np.ndarray, bit: int) -> int:
+    """Count how many newest consecutive bars at the end of the window lack ``bit``."""
+    cnt = 0
+    bit_mask = np.uint32(1 << bit)
+    for k in range(valid_mask.shape[0] - 1, -1, -1):
+        if (valid_mask[k] & bit_mask) == 0:
+            cnt += 1
+        else:
+            break
+    return cnt
+
+
 def _missing_groups_for_window(win: TransformedWindow) -> list[str]:
+    """Summarize missing data at decision time (Review 1 #7).
+
+    Reports missing spot, missing basis on latest bar, and for each of the
+    three ratios how many of the newest bars lacked it at decision cutoff.
+    """
     missing: list[str] = []
     if not win.has_spot:
         missing.append("spot")
-    # Report ratio or basis if completely missing on latest bar
+    for name, bit in (
+        ("account_ls", 17),
+        ("top_account_ls", 18),
+        ("top_position_ls", 19),
+    ):
+        n_miss = _trailing_missing_count(win.valid_mask, bit)
+        if n_miss > 0:
+            missing.append(f"{name}:{n_miss}bars")
     last_m = int(win.valid_mask[-1])
-    if (last_m & (((1 << 5) - 1) << 17)) == 0:
-        missing.append("ratios")
     if (last_m & (((1 << 4) - 1) << 13)) == 0:
         missing.append("basis")
     return missing
@@ -172,8 +194,7 @@ def _ref_later_summary(
     item = snapshot.items[ref_idx]
     if item.coin_idx < 0 or item.bar_idx < 0 or item.bar_idx >= store.n_bars:
         return None
-    close_arr = store.arrays["close"]
-    p0 = float(close_arr[item.coin_idx, item.bar_idx])
+    p0 = store.get_close(item.coin_idx, item.bar_idx)
     if not (math.isfinite(p0) and p0 > 0):
         return None
     target_ep = item.peak_epoch or item.post_end_epoch
@@ -182,7 +203,7 @@ def _ref_later_summary(
     t_idx = min(store.time_to_idx(target_ep), store.n_bars - 1)
     if t_idx <= item.bar_idx:
         return None
-    p1 = float(close_arr[item.coin_idx, t_idx])
+    p1 = store.get_close(item.coin_idx, t_idx)
     if not (math.isfinite(p1) and p1 > 0):
         return None
     pct = round(((p1 - p0) / p0) * 100.0, 2)
@@ -252,22 +273,22 @@ def build_path_payload(
     end_bar = min(bar_idx, store.n_bars - 1)
     if end_bar < start_bar:
         return None
-    close_arr = store.arrays["close"]
-    anchor_px = float(close_arr[coin_idx, anchor_bar])
+    anchor_px = store.get_close(coin_idx, anchor_bar)
     if not (math.isfinite(anchor_px) and anchor_px > 0):
         return None
 
+    live_series = store.get_coin_series("close", coin_idx, start_bar, end_bar + 1)
     live_pts: list[float | None] = []
     now_index = 0
     for b in range(start_bar, end_bar + 1, stride):
-        v = float(close_arr[coin_idx, b])
+        v = float(live_series[b - start_bar])
         live_pts.append(
             round(v / anchor_px, 4) if (math.isfinite(v) and v > 0) else None
         )
         if b <= anchor_bar:
             now_index = len(live_pts) - 1
     if (end_bar - start_bar) % stride != 0:
-        v = float(close_arr[coin_idx, end_bar])
+        v = float(live_series[-1])
         live_pts.append(
             round(v / anchor_px, 4) if (math.isfinite(v) and v > 0) else None
         )
@@ -289,13 +310,16 @@ def build_path_payload(
             and ref_item.coin_idx >= 0
             and 0 <= ref_item.bar_idx < store.n_bars
         ):
-            r_anchor_px = float(close_arr[ref_item.coin_idx, ref_item.bar_idx])
+            r_anchor_px = store.get_close(ref_item.coin_idx, ref_item.bar_idx)
             if math.isfinite(r_anchor_px) and r_anchor_px > 0:
                 r_start = max(0, ref_item.bar_idx - (WINDOW_BARS - 1))
                 r_post_bars = max(72, end_bar - anchor_bar)
                 r_end = min(store.n_bars - 1, ref_item.bar_idx + r_post_bars)
+                ref_series = store.get_coin_series(
+                    "close", ref_item.coin_idx, r_start, r_end + 1
+                )
                 for b in range(r_start, r_end + 1, stride):
-                    v = float(close_arr[ref_item.coin_idx, b])
+                    v = float(ref_series[b - r_start])
                     best_pts.append(
                         round(v / r_anchor_px, 4)
                         if (math.isfinite(v) and v > 0)
@@ -316,20 +340,20 @@ def evaluate_coin_buy(
     """Evaluate Section 5 buy rules over the FULL reference library."""
     if bar_idx < 0 or bar_idx >= store.n_bars:
         return None, "missing_bar", 0
-    if store.arrays["bar_present"][coin_idx, bar_idx] == 0:
+    if store.get_bar_present(coin_idx, bar_idx) == 0:
         return None, "missing_bar", 0
     if bar_idx < WINDOW_BARS - 1:
         return None, "no_history", 0
 
     if snapshot.thresh_spot is None and snapshot.thresh_nospot is None:
         return None, "unclear_no_thresh", 0
-    sv = int(store.arrays["spot_valid"][coin_idx, bar_idx])
+    sv = store.get_spot_valid(coin_idx, bar_idx)
     if sv == 0 and snapshot.thresh_nospot is None:
         return None, "unclear_no_thresh", 0
     if (
         sv == 1
         and snapshot.thresh_spot is None
-        and np.isfinite(store.arrays["spot_volume_usd"][coin_idx, bar_idx])
+        and math.isfinite(store.get_float("spot_volume_usd", coin_idx, bar_idx))
     ):
         return None, "unclear_no_thresh", 0
 
@@ -447,7 +471,7 @@ def describe_near_miss(
 def compute_near_misses(
     store: MarketStore,
     snapshot: LibrarySnapshot,
-    candidate_coins: Sequence[tuple[int, int]],  # (dtw_cnt, coin_idx)
+    candidate_coins: Sequence[tuple[int, int]],
     bar_idx: int,
     decision_time: int,
     *,
@@ -521,13 +545,10 @@ def evaluate_open_position(
     bar_idx: int,
     decision_time: int,
 ) -> tuple[ExitSignalEvent | None, str, list[MatchRecord]]:
-    """Evaluate Section 6 hold/exit logic for an open position (full library).
-
-    Returns ``(ExitSignalEvent | None, action_str, matches_used)``.
-    """
+    """Evaluate Section 6 hold/exit logic for an open position (full library)."""
     if bar_idx < 0 or bar_idx >= store.n_bars:
         return None, "missing_bar_alert", []
-    if store.arrays["bar_present"][pos.coin_idx, bar_idx] == 0:
+    if store.get_bar_present(pos.coin_idx, bar_idx) == 0:
         return None, "missing_bar_alert", []
 
     hold_bars = bar_idx - pos.entry_fill_bar
@@ -784,11 +805,7 @@ def _worker_scan_chunk(
 
 
 class ForkedScanPool:
-    """Manages 4 forked workers sharing mmap-backed store + library read-only.
-
-    Closes and re-forks cleanly between scans whenever the store shape or
-    daily library version changes (Ruling #7 & #8).
-    """
+    """Manages 4 forked workers sharing mmap-backed store + library read-only."""
 
     def __init__(self, n_procs: int = 4):
         self.n_procs = max(1, min(int(n_procs), 4))
@@ -809,10 +826,8 @@ class ForkedScanPool:
         if self._pool is not None and self._fork_tag == tag:
             return
         self.close()
-        # Clear window cache before fork (Ruling #7)
         tcache.clear_windows()
         gc.collect()
-        # Warm up readonly-mmap Numba dispatch once in parent before fork
         if store.n_coins > 0 and store.n_bars >= WINDOW_BARS:
             evaluate_coin_buy(store, snapshot, 0, store.n_bars - 1, use_pruning=True)
         global _FORK_STORE, _FORK_SNAP

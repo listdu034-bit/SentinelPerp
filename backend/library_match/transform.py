@@ -518,81 +518,81 @@ def extract_window_577_checked(
     """
     if end_bar < WINDOW_BARS - 1 or end_bar >= store.n_bars:
         return None, "no_history"
-    a = store.arrays
-    if a["bar_present"][coin_idx, end_bar] == 0:
+    if store.get_bar_present(coin_idx, end_bar) == 0:
         return None, "missing_bar"
     s = end_bar - (WINDOW_BARS - 1)
     e = end_bar + 1
-    bp_win = a["bar_present"][coin_idx, s:e]
+    f32, lag, flg = store.extract_coin_window_buffers(coin_idx, s, e)
+    bp_win = flg[:, 0]
     if not np.any(bp_win[:12]):
         return None, "no_history"
     missing_bars = int(WINDOW_BARS - int(np.count_nonzero(bp_win)))
     if missing_bars > MAX_MISSING_BARS:
         return None, "heavy_gaps"
 
-    t0_epoch = int(store.meta["t0_epoch"])
+    t0_slice_epoch = store.idx_to_time(s)
     if decision_time is None:
-        decision_time = t0_epoch + end_bar * BAR_SEC + DECISION_DELAY_SEC
+        decision_time = store.idx_to_time(end_bar) + DECISION_DELAY_SEC
 
     base_arr = _compute_base_params_numba(
-        s,
-        e,
-        t0_epoch,
+        0,
+        WINDOW_BARS,
+        t0_slice_epoch,
         decision_time,
-        a["open"][coin_idx],
-        a["oi"][coin_idx],
-        a["volume_usd"][coin_idx],
-        a["trade_count"][coin_idx],
-        a["avg_trade_size_usd"][coin_idx],
-        a["account_ls_ratio"][coin_idx],
-        a["account_ls_lag"][coin_idx],
-        a["top_account_ls_ratio"][coin_idx],
-        a["top_account_ls_lag"][coin_idx],
-        a["top_position_ls_ratio"][coin_idx],
-        a["top_position_ls_lag"][coin_idx],
-        a["spot_valid"][coin_idx],
-        a["spot_volume_usd"][coin_idx],
-        a["spot_trades"][coin_idx],
-        a["spot_share"][coin_idx],
-        a["spot_premium"][coin_idx],
+        f32[:, 0],
+        f32[:, 4],
+        f32[:, 5],
+        f32[:, 6],
+        f32[:, 7],
+        f32[:, 15],
+        lag[:, 0],
+        f32[:, 17],
+        lag[:, 2],
+        f32[:, 16],
+        lag[:, 1],
+        flg[:, 1],
+        f32[:, 18],
+        f32[:, 19],
+        f32[:, 21],
+        f32[:, 22],
     )
     if not np.isfinite(base_arr[0]):
         return None, "no_history"
 
     feat, mask, end_cdel, end_csdel = _transform_slice_numba(
-        s,
-        e,
-        t0_epoch,
+        0,
+        WINDOW_BARS,
+        t0_slice_epoch,
         decision_time,
         base_arr,
         0.0,
         0.0,
-        a["open"][coin_idx],
-        a["high"][coin_idx],
-        a["low"][coin_idx],
-        a["close"][coin_idx],
-        a["oi"][coin_idx],
-        a["volume_usd"][coin_idx],
-        a["trade_count"][coin_idx],
-        a["avg_trade_size_usd"][coin_idx],
-        a["delta_usd"][coin_idx],
-        a["funding_rate"][coin_idx],
-        a["funding_interval_hours"][coin_idx],
-        a["basis_avg"][coin_idx],
-        a["basis_last"][coin_idx],
-        a["basis_min"][coin_idx],
-        a["basis_max"][coin_idx],
-        a["account_ls_ratio"][coin_idx],
-        a["account_ls_lag"][coin_idx],
-        a["top_account_ls_ratio"][coin_idx],
-        a["top_account_ls_lag"][coin_idx],
-        a["top_position_ls_ratio"][coin_idx],
-        a["top_position_ls_lag"][coin_idx],
-        a["spot_volume_usd"][coin_idx],
-        a["spot_trades"][coin_idx],
-        a["spot_delta_usd"][coin_idx],
-        a["spot_share"][coin_idx],
-        a["spot_premium"][coin_idx],
+        f32[:, 0],
+        f32[:, 1],
+        f32[:, 2],
+        f32[:, 3],
+        f32[:, 4],
+        f32[:, 5],
+        f32[:, 6],
+        f32[:, 7],
+        f32[:, 8],
+        f32[:, 9],
+        f32[:, 10],
+        f32[:, 11],
+        f32[:, 12],
+        f32[:, 13],
+        f32[:, 14],
+        f32[:, 15],
+        lag[:, 0],
+        f32[:, 17],
+        lag[:, 2],
+        f32[:, 16],
+        lag[:, 1],
+        f32[:, 18],
+        f32[:, 19],
+        f32[:, 20],
+        f32[:, 21],
+        f32[:, 22],
     )
     base_arr[12] = end_cdel
     base_arr[13] = end_csdel
@@ -629,44 +629,44 @@ def extract_post_segment(
     decision_time: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Transform bars [start_bar .. end_bar] inclusive using frozen BaseParams."""
-    a = store.arrays
-    t0_epoch = int(store.meta["t0_epoch"])
+    t0_slice_epoch = store.idx_to_time(start_bar)
     if decision_time is None:
-        decision_time = t0_epoch + end_bar * BAR_SEC + DECISION_DELAY_SEC
+        decision_time = store.idx_to_time(end_bar) + DECISION_DELAY_SEC
+    f32, lag, _ = store.extract_coin_window_buffers(coin_idx, start_bar, end_bar + 1)
     base_arr = base.to_array()
     feat, mask, _, _ = _transform_slice_numba(
-        start_bar,
-        end_bar + 1,
-        t0_epoch,
+        0,
+        end_bar - start_bar + 1,
+        t0_slice_epoch,
         decision_time,
         base_arr,
         base.end_cum_delta,
         base.end_cum_sdelta,
-        a["open"][coin_idx],
-        a["high"][coin_idx],
-        a["low"][coin_idx],
-        a["close"][coin_idx],
-        a["oi"][coin_idx],
-        a["volume_usd"][coin_idx],
-        a["trade_count"][coin_idx],
-        a["avg_trade_size_usd"][coin_idx],
-        a["delta_usd"][coin_idx],
-        a["funding_rate"][coin_idx],
-        a["funding_interval_hours"][coin_idx],
-        a["basis_avg"][coin_idx],
-        a["basis_last"][coin_idx],
-        a["basis_min"][coin_idx],
-        a["basis_max"][coin_idx],
-        a["account_ls_ratio"][coin_idx],
-        a["account_ls_lag"][coin_idx],
-        a["top_account_ls_ratio"][coin_idx],
-        a["top_account_ls_lag"][coin_idx],
-        a["top_position_ls_ratio"][coin_idx],
-        a["top_position_ls_lag"][coin_idx],
-        a["spot_volume_usd"][coin_idx],
-        a["spot_trades"][coin_idx],
-        a["spot_delta_usd"][coin_idx],
-        a["spot_share"][coin_idx],
-        a["spot_premium"][coin_idx],
+        f32[:, 0],
+        f32[:, 1],
+        f32[:, 2],
+        f32[:, 3],
+        f32[:, 4],
+        f32[:, 5],
+        f32[:, 6],
+        f32[:, 7],
+        f32[:, 8],
+        f32[:, 9],
+        f32[:, 10],
+        f32[:, 11],
+        f32[:, 12],
+        f32[:, 13],
+        f32[:, 14],
+        f32[:, 15],
+        lag[:, 0],
+        f32[:, 17],
+        lag[:, 2],
+        f32[:, 16],
+        lag[:, 1],
+        f32[:, 18],
+        f32[:, 19],
+        f32[:, 20],
+        f32[:, 21],
+        f32[:, 22],
     )
     return feat, mask

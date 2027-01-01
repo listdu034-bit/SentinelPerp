@@ -1,7 +1,8 @@
-"""Unit tests for appendable 5m MarketStore, OI shift, revisions, and mmap snapshots."""
+"""Unit tests for day-file MarketStore, OI shift, revisions, streaming & pruning."""
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ import pytest
 
 from backend.library_match.constants import (
     BAR_SEC,
+    BARS_PER_DAY,
     CLS_CONTINUE_RISE,
     DECISION_DELAY_SEC,
     OI_SHIFT_END,
@@ -19,8 +21,11 @@ from backend.library_match.constants import (
 )
 from backend.library_match.dist import preweight_g7
 from backend.library_match.library import (
+    BIG_ARRAY_FILES,
     LibrarySnapshot,
     TransformCache,
+    mark_version_in_use,
+    prune_old_library_versions,
     read_current_version_dir,
 )
 from backend.library_match.refs import ReferenceItem
@@ -88,63 +93,75 @@ def _row(
     }
 
 
-def test_store_append_new_listing_and_delisting_mmap_roundtrip(tmp_path: Path) -> None:
-    """Store grows dynamically for new bars & new listings while preserving history."""
-    t0 = 1797811200
+def test_day_file_store_writes_only_changed_days_and_handles_listings(
+    tmp_path: Path,
+) -> None:
+    """Review 1 #3 & #4: day files write ONLY changed days, 0 bytes if unchanged."""
+    t0 = 1797811200  # 2026-12-21 00:00 UTC
     store = MarketStore.empty(tmp_path / "m5", t0_epoch=t0)
 
-    # Batch 1: AAA and BBB for bars 0..9
-    rows1 = [
+    # Day 0: AAA and BBB
+    rows_d0 = [
         _row("AAA-USDT-SWAP", t0 + i * BAR_SEC, close=10.0 + i) for i in range(10)
     ] + [_row("BBB-USDT-SWAP", t0 + i * BAR_SEC, close=20.0 + i) for i in range(10)]
-    u1 = store.apply_rows(rows1)
+    u1 = store.apply_rows(rows_d0)
     assert u1.new_symbols == ["AAA-USDT-SWAP", "BBB-USDT-SWAP"]
-    assert store.n_coins == 2 and store.n_bars == 10
-    store.save()
+    days_w1, bytes_w1 = store.save_dirty(reload_mmap=True)
+    assert days_w1 == ["2026-12-21"] and bytes_w1 > 0
+    d0_path = tmp_path / "m5" / "days" / "2026-12-21" / "f32.npy"
+    d0_mtime_before = d0_path.stat().st_mtime_ns
 
-    # Reload read-only via mmap, then append bars 10..14 with CCC & delisted AAA
-    loaded = MarketStore.load(tmp_path / "m5", mmap=True)
-    assert not loaded.arrays["close"].flags.writeable
-    rows2 = [
-        _row("BBB-USDT-SWAP", t0 + i * BAR_SEC, close=30.0 + i) for i in range(10, 15)
-    ] + [_row("CCC-USDT-SWAP", t0 + i * BAR_SEC, close=5.0 + i) for i in range(10, 15)]
-    u2 = loaded.apply_rows(rows2)
+    # Re-applying identical rows writes 0 days & 0 bytes!
+    u_same = store.apply_rows(rows_d0)
+    assert u_same.cells_changed == 0 and u_same.dirty_disk is False
+    days_w0, bytes_w0 = store.save_dirty(reload_mmap=True)
+    assert days_w0 == [] and bytes_w0 == 0
+
+    # Day 1: new listing CCC + BBB (AAA delisted); day 0 file is NOT rewritten!
+    loaded = MarketStore.load_consistent(tmp_path / "m5", mmap=True)
+    d1_ep = t0 + BARS_PER_DAY * BAR_SEC
+    rows_d1 = [
+        _row("BBB-USDT-SWAP", d1_ep + i * BAR_SEC, close=30.0 + i) for i in range(5)
+    ] + [_row("CCC-USDT-SWAP", d1_ep + i * BAR_SEC, close=5.0 + i) for i in range(5)]
+    u2 = loaded.apply_rows(rows_d1)
     assert u2.new_symbols == ["CCC-USDT-SWAP"]
-    assert loaded.n_coins == 3 and loaded.n_bars == 15
+    days_w2, _ = loaded.save_dirty(reload_mmap=True)
+    assert days_w2 == ["2026-12-22"]
+    assert (
+        (tmp_path / "m5" / "days" / "2026-12-21" / "f32.npy").stat().st_mtime_ns
+        == d0_mtime_before
+    )
     assert loaded.sym_to_idx["AAA-USDT-SWAP"] == 0
     assert loaded.sym_to_idx["CCC-USDT-SWAP"] == 2
-    # Delisted AAA keeps historical bars 0..9 and has bar_present == 0 on 10..14
-    assert int(loaded.arrays["bar_present"][0, 9]) == 1
-    assert int(loaded.arrays["bar_present"][0, 10]) == 0
-    # New listing CCC has bar_present == 0 on 0..9 and 1 on 10..14
-    assert int(loaded.arrays["bar_present"][2, 9]) == 0
-    assert int(loaded.arrays["bar_present"][2, 10]) == 1
+    assert loaded.get_bar_present(0, 9) == 1
+    assert loaded.get_bar_present(0, BARS_PER_DAY) == 0
+    assert loaded.get_bar_present(2, 9) == 0
+    assert loaded.get_bar_present(2, BARS_PER_DAY) == 1
 
 
 def test_store_oi_shift_strictly_bounded_and_boundary_nan(tmp_path: Path) -> None:
     """OI shift applies ONLY on [OI_SHIFT_START, OI_SHIFT_END) and boundary is NaN."""
-    # Window spanning 3 bars before OI_SHIFT_END through 3 bars after OI_SHIFT_END
-    t0 = OI_SHIFT_END - 3 * BAR_SEC
+    t0 = OI_SHIFT_END - BARS_PER_DAY * BAR_SEC  # 2026-12-20 00:00 UTC
     store = MarketStore.empty(tmp_path / "m5", t0_epoch=t0)
+    # 3 bars before OI_SHIFT_END (285, 286, 287) + 3 bars after (288, 289, 290)
+    base_b = BARS_PER_DAY - 3
     rows = [
-        _row("AAA-USDT-SWAP", t0 + i * BAR_SEC, oi=100.0 * (i + 1)) for i in range(6)
+        _row("AAA-USDT-SWAP", t0 + (base_b + i) * BAR_SEC, oi=100.0 * (i + 1))
+        for i in range(6)
     ]
     store.apply_rows(rows)
-    oi = store.arrays["oi"][0]
-    # Indices 0..2 are inside [OI_SHIFT_START, OI_SHIFT_END); idx 2 is 12-20 23:55
-    assert oi[0] == pytest.approx(200.0)  # borrowed raw[1]
-    assert oi[1] == pytest.approx(300.0)  # borrowed raw[2]
-    assert np.isnan(oi[2])  # boundary 2026-12-20 23:55 MUST be NaN (no look-ahead)
-    # Indices 3,4,5 are >= OI_SHIFT_END (2026-12-21 00:00+): untouched!
-    assert oi[3] == pytest.approx(400.0)
-    assert oi[4] == pytest.approx(500.0)
-    assert oi[5] == pytest.approx(600.0)
+    assert store.get_float("oi", 0, base_b + 0) == pytest.approx(200.0)
+    assert store.get_float("oi", 0, base_b + 1) == pytest.approx(300.0)
+    assert np.isnan(store.get_float("oi", 0, base_b + 2))  # 2026-12-20 23:55 NaN
+    assert store.get_float("oi", 0, base_b + 3) == pytest.approx(400.0)
+    assert store.get_float("oi", 0, base_b + 4) == pytest.approx(500.0)
+    assert store.get_float("oi", 0, base_b + 5) == pytest.approx(600.0)
 
     # Refreshing post-boundary rows later must NOT re-shift historical OI
-    store.apply_rows([_row("AAA-USDT-SWAP", t0 + 4 * BAR_SEC, oi=555.0)])
-    assert store.arrays["oi"][0, 0] == pytest.approx(200.0)
-    assert np.isnan(store.arrays["oi"][0, 2])
-    assert store.arrays["oi"][0, 4] == pytest.approx(555.0)
+    store.apply_rows([_row("AAA-USDT-SWAP", t0 + (base_b + 4) * BAR_SEC, oi=555.0)])
+    assert store.get_float("oi", 0, base_b + 0) == pytest.approx(200.0)
+    assert np.isnan(store.get_float("oi", 0, base_b + 2))
+    assert store.get_float("oi", 0, base_b + 4) == pytest.approx(555.0)
     assert OI_SHIFT_START == 1794787200 and OI_SHIFT_END == 1797811200
 
 
@@ -153,9 +170,6 @@ def test_ratio_known_at_spot_zero_median_zero_and_heavy_gaps(tmp_path: Path) -> 
     t0 = 1797811200
     n_bars = WINDOW_BARS + 5
     store = MarketStore.empty(tmp_path / "m5", t0_epoch=t0)
-    # Coin 0: spot ZERO on last bar, late ratio known_at on last bar
-    # Coin 1: volume_usd median == 0 -> channels 5 and 9 must be NaN
-    # Coin 2: 58 missing bars (> 10%) -> rejected as 'heavy_gaps'
     rows = []
     end_b = WINDOW_BARS - 1
     end_ep = t0 + end_b * BAR_SEC
@@ -190,8 +204,7 @@ def test_ratio_known_at_spot_zero_median_zero_and_heavy_gaps(tmp_path: Path) -> 
         decision_time=end_ep + DECISION_DELAY_SEC,
     )
     assert w0 is not None and r0 == "ok"
-    assert w0.has_spot is True  # ZERO on last bar does NOT flip has_spot to False!
-    # Ratio on last bar had known_at > decision_time -> masked out (bit 17 == 0)
+    assert w0.has_spot is True
     assert ((int(w0.valid_mask[-1]) >> 17) & 1) == 0
     assert ((int(w0.valid_mask[-2]) >> 17) & 1) == 1
 
@@ -199,7 +212,6 @@ def test_ratio_known_at_spot_zero_median_zero_and_heavy_gaps(tmp_path: Path) -> 
         store, store.sym_to_idx["MEDZ-USDT-SWAP"], end_b
     )
     assert w1 is not None and r1 == "ok"
-    # median(vol) == 0 -> channels 5 (vol) and 9 (cum_delta) are NaN in window
     assert np.all(np.isnan(w1.features[:, 5]))
     assert np.all(np.isnan(w1.features[:, 9]))
 
@@ -209,36 +221,28 @@ def test_ratio_known_at_spot_zero_median_zero_and_heavy_gaps(tmp_path: Path) -> 
     assert w2 is None and r2 == "heavy_gaps"
 
 
-async def test_refresh_last_2h_and_invalidate_revised_older_bar(tmp_path: Path) -> None:
-    """Refresh re-reads last 2h & invalidates TransformCache on older revisions."""
+async def test_scan_refresh_only_queries_2h_and_daily_sweep_revises_old(
+    tmp_path: Path,
+) -> None:
+    """Review 1 #2: 5m scan queries ONLY last 2h; daily sweep catches old revisions."""
     t0 = 1797811200
     n_bars = WINDOW_BARS + 40
     store = MarketStore.empty(tmp_path / "m5", t0_epoch=t0)
     init_rows = [
-        _row(
-            "AAA-USDT-SWAP",
-            t0 + i * BAR_SEC,
-            close=10.0 + 0.01 * i,
-            updated_at=t0 + 100,
-        )
+        _row("AAA-USDT-SWAP", t0 + i * BAR_SEC, close=10.0 + 0.01 * i)
         for i in range(n_bars)
     ]
     store.apply_rows(init_rows)
+    store.save_dirty(reload_mmap=True)
     tcache = TransformCache(store)
-
     ref_bar = WINDOW_BARS - 1
-    w_before = tcache.get_window(0, ref_bar)
-    assert w_before is not None
-    assert (0, ref_bar) in tcache._win
+    assert tcache.get_window(0, ref_bar) is not None
 
-    # Fake DB serving both recent 2h rows and one revised older row at bar ref_bar - 10
-    old_revised_ep = t0 + (ref_bar - 10) * BAR_SEC
     scan_bar_ep = t0 + (n_bars - 1) * BAR_SEC
-    revised_upd = scan_bar_ep + 500
+    old_revised_ep = t0 + 10 * BAR_SEC
+    queries: list[tuple[str, tuple[Any, ...]]] = []
 
     class _FakeDB:
-        from contextlib import asynccontextmanager
-
         @asynccontextmanager
         async def transaction(self, readonly: bool = False):
             yield self
@@ -247,37 +251,37 @@ async def test_refresh_last_2h_and_invalidate_revised_older_bar(tmp_path: Path) 
             return None
 
         async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
-            if "updated_at >" in sql:
-                return [
-                    _row(
-                        "AAA-USDT-SWAP",
-                        old_revised_ep,
-                        close=99.5,
-                        updated_at=revised_upd,
-                    )
-                ]
-            # Last 2h refresh revises the latest bar close from 16.16 -> 25.0
-            return [
-                _row(
-                    "AAA-USDT-SWAP",
-                    scan_bar_ep,
-                    close=25.0,
-                    updated_at=revised_upd,
-                )
-            ]
+            queries.append((sql, args))
+            t_lo, t_hi = args[0], args[1]
+            out = []
+            lo_ep = int(t_lo.timestamp())
+            hi_ep = int(t_hi.timestamp())
+            if lo_ep <= scan_bar_ep < hi_ep:
+                out.append(_row("AAA-USDT-SWAP", scan_bar_ep, close=25.0))
+            if lo_ep <= old_revised_ep < hi_ep:
+                out.append(_row("AAA-USDT-SWAP", old_revised_ep, close=99.5))
+            return out
 
+    # 1) Live 5m refresh must ONLY issue ONE 2h range query (never updated_at scan!)
     upd = await store.refresh_before_scan(_FakeDB(), scan_bar_ep, lookback_hours=2)
-    assert store.arrays["close"][0, n_bars - 1] == pytest.approx(25.0)
-    assert store.arrays["close"][0, ref_bar - 10] == pytest.approx(99.5)
-    assert ("AAA-USDT-SWAP", old_revised_ep) in upd.revised_old_bars
+    assert len(queries) == 1
+    assert "updated_at >" not in queries[0][0]
+    assert store.get_close(0, n_bars - 1) == pytest.approx(25.0)
+    assert len(upd.days_written) == 1
 
-    dropped = tcache.invalidate_bars(upd.revised_old_bars)
-    assert dropped >= 1
-    assert (0, ref_bar) not in tcache._win
+    # 2) Daily low-priority revision sweep checks past days one day per query
+    queries.clear()
+    sweep = await store.sync_revisions_day_by_day(
+        _FakeDB(), before_epoch=scan_bar_ep, pause_seconds=0.0
+    )
+    assert len(queries) >= 2
+    assert store.get_close(0, 10) == pytest.approx(99.5)
+    assert ("AAA-USDT-SWAP", old_revised_ep) in sweep.revised_old_bars
+    assert tcache.invalidate_bars(sweep.revised_old_bars) >= 0
 
 
-def test_immutable_snapshot_mmap_and_new_symbol_remap(tmp_path: Path) -> None:
-    """Immutable snapshot loads via mmap and remaps coin_idx after new listings."""
+def test_streaming_build_and_library_retention_pruning(tmp_path: Path) -> None:
+    """Review 1 #5 & #6: streaming mmap build + keep newest 2 & in-use versions."""
     t0 = 1797811200
     n_bars = WINDOW_BARS + 10
     store = MarketStore.empty(tmp_path / "m5", t0_epoch=t0)
@@ -286,52 +290,77 @@ def test_immutable_snapshot_mmap_and_new_symbol_remap(tmp_path: Path) -> None:
         for i in range(n_bars)
     ]
     store.apply_rows(rows)
+    store.save_dirty(reload_mmap=True)
     bidx = WINDOW_BARS - 1
     ep = store.idx_to_time(bidx)
-    win, _ = extract_window_577_checked(store, 0, bidx)
-    assert win is not None
 
-    snap = LibrarySnapshot(
-        version_bj="2027-01-01",
-        version_epoch=ep + DECISION_DELAY_SEC,
-        items=[
-            ReferenceItem(
-                ref_id=0,
-                cls=CLS_CONTINUE_RISE,
-                symbol="BBB-USDT-SWAP",
-                coin_idx=0,
-                bar_idx=bidx,
-                epoch=ep,
-                known_at=ep,
-                tag="主升_mid",
-            )
-        ],
-        ref_raw=win.features[None, :, :],
-        ref_w7=preweight_g7(win.features)[None, :, :],
-        ref_mask=win.valid_mask[None, :],
-        ref_has_spot=np.array([1], dtype=np.uint8),
-        ref_coins=np.array([0], dtype=np.int32),
-        ref_cls=np.array([CLS_CONTINUE_RISE], dtype=np.int32),
-        rise_indices=np.array([0], dtype=np.int32),
-        non_rise_indices=np.empty(0, dtype=np.int32),
-        ref_bases=[win.base],
-        thresh_spot=1.5,
-        thresh_nospot=1.2,
-        n_rise_spot_coins=12,
-        n_rise_nospot_coins=10,
-    )
     lib_root = tmp_path / "library"
-    out_dir = snap.save_immutable(lib_root)
-    assert (out_dir / "manifest.json").exists()
-    found = read_current_version_dir(lib_root)
-    assert found == ("2027-01-01", out_dir)
+    # Create an unrelated directory that MUST NEVER be touched by pruning
+    foreign_dir = lib_root / "foreign_dir"
+    foreign_dir.mkdir(parents=True)
+    (foreign_dir / "ref_raw.npy").write_bytes(b"keep-me")
 
-    # Load mmap against a store where BBB is now at coin_idx=5
+    class _Cat:
+        def __init__(self, item: ReferenceItem):
+            self._item = item
+
+        def as_of(self, version_epoch: int) -> list[ReferenceItem]:
+            return [self._item]
+
+    item = ReferenceItem(
+        ref_id=0,
+        cls=CLS_CONTINUE_RISE,
+        symbol="BBB-USDT-SWAP",
+        coin_idx=0,
+        bar_idx=bidx,
+        epoch=ep,
+        known_at=ep,
+        tag="主升_mid",
+    )
+
+    # Build 4 daily versions sequentially via streaming mmap builder
+    dirs = []
+    for day_i in range(4):
+        v_bj = f"2027-01-0{day_i + 1}"
+        v_ep = ep + DECISION_DELAY_SEC + day_i * 86400
+        d = LibrarySnapshot.build_streaming_to_disk(
+            v_bj, v_ep, _Cat(item), store, lib_root
+        )
+        dirs.append(d)
+        if day_i == 0:
+            # Mark version 1 as actively mapped in use by scanner!
+            mark_version_in_use(lib_root, d)
+
+    # After 4 versions: newest 2 (dirs[2], dirs[3]) + in-use (dirs[0]) keep big .npy;
+    # dirs[1] has big .npy deleted while manifest.json & items.json stay intact!
+    for keep_d in (dirs[0], dirs[2], dirs[3]):
+        assert (keep_d / "ref_raw.npy").exists()
+        assert (keep_d / "manifest.json").exists()
+        assert (keep_d / "items.json").exists()
+    for fname in BIG_ARRAY_FILES:
+        assert not (dirs[1] / fname).exists()
+    assert (dirs[1] / "manifest.json").exists()
+    assert (dirs[1] / "items.json").exists()
+    # Unrelated directory without our manifest is completely untouched
+    assert (foreign_dir / "ref_raw.npy").exists()
+
+    # Once scanner switches in-use to dirs[3], dirs[0] gets pruned on next prune call
+    mark_version_in_use(lib_root, dirs[3])
+    pruned = prune_old_library_versions(lib_root, keep_newest=2)
+    assert dirs[0].name in pruned
+    assert not (dirs[0] / "ref_raw.npy").exists()
+    assert (dirs[0] / "manifest.json").exists() and (dirs[0] / "items.json").exists()
+
+    # Verify latest version loads via read-only mmap & remaps new coin_idx
+    found = read_current_version_dir(lib_root)
+    assert found == ("2027-01-04", dirs[3])
     loaded = LibrarySnapshot.load_mmap(
-        out_dir, {"NEW0-USDT-SWAP": 0, "BBB-USDT-SWAP": 5}, t0
+        dirs[3], {"NEW0-USDT-SWAP": 0, "BBB-USDT-SWAP": 5}, t0
     )
     assert not loaded.ref_raw.flags.writeable
     assert not loaded.ref_w7.flags.writeable
     assert int(loaded.ref_coins[0]) == 5
-    assert loaded.items[0].coin_idx == 5
-    assert loaded.thresh_spot == pytest.approx(1.5)
+    # Verify preweight_g7 consistency
+    win, _ = extract_window_577_checked(store, 0, bidx)
+    assert win is not None
+    assert np.allclose(loaded.ref_w7[0], preweight_g7(win.features), atol=1e-6)

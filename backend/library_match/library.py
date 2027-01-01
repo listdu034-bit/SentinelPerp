@@ -1,17 +1,13 @@
-"""Immutable daily library snapshots, mmap loading, and low-priority builds.
+"""Immutable daily library snapshots, streaming mmap builder, and version pruning.
 
-Rulings implemented:
-  - Daily version at Beijing 00:05 stored in an immutable directory with
-    ``manifest.json`` and atomic ``current.json`` pointer.
-  - Library arrays (``ref_raw``, ``ref_w7``, ``ref_mask``) are memory-mapped
-    (``mmap_mode='r'``) by the scanner so total RSS stays under 4 GB at 10,446+
-    references and forked workers share pages cleanly.
-  - ``TransformCache`` only caches immutable historical reference windows /
-    post-segments (never live windows), supports invalidation when older rows
-    are revised, and clears window caches before fork.
-  - Daily version builds run in a separate low-priority subprocess
-    (``nice -n 19``) while live scans continue on the previous version; any
-    build failure keeps the previous version and logs an error.
+Review 1 fixes implemented:
+  - Item 5 (Retention): keep big ``.npy`` arrays ONLY for the newest 2 versions
+    plus any version currently in use (``current.json`` / ``in_use.json``);
+    preserve ``manifest.json`` and ``items.json`` for ALL versions forever;
+    only ever touch directories created by this service (``created_by == 'bn-picks'``).
+  - Item 6 (Memory during build): write reference arrays straight into disk-backed
+    mmap files via ``open_memmap`` ONE reference at a time so scanner + builder
+    combined stay well under the 6 GB container memory limit.
 """
 
 from __future__ import annotations
@@ -22,7 +18,7 @@ import json
 import os
 import shutil
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -54,6 +50,16 @@ from backend.library_match.transform import (
 )
 
 log = structlog.get_logger(__name__)
+
+MANIFEST_CREATOR = "bn-picks"
+BIG_ARRAY_FILES: tuple[str, ...] = (
+    "ref_raw.npy",
+    "ref_w7.npy",
+    "ref_mask.npy",
+    "ref_has_spot.npy",
+    "ref_cls.npy",
+    "ref_bases.npy",
+)
 
 
 def _atomic_save_npy(path: Path, arr: np.ndarray) -> None:
@@ -96,7 +102,6 @@ class TransformCache:
         for sym, ep in rev_list:
             rev_by_sym.setdefault(sym, []).append(int(ep))
 
-        # 1. Drop windows whose [end_ep - 576*300, end_ep] overlaps any revised bar
         for key in list(self._win.keys()):
             cidx, bidx = key
             sym = self.store.symbols[cidx]
@@ -109,7 +114,6 @@ class TransformCache:
                 del self._win[key]
                 dropped += 1
 
-        # 2. Drop post-segments whose [ref_bar - 576 .. e_bar] overlaps any revised bar
         for key in list(self._post.keys()):
             cidx, ref_bidx, e_bar, _ = key
             sym = self.store.symbols[cidx]
@@ -122,7 +126,6 @@ class TransformCache:
                 del self._post[key]
                 dropped += 1
 
-        # 3. Drop pair distances touching any revised reference window
         for key in list(self._pair_d.keys()):
             sym_a, ep_a, sym_b, ep_b, _ = key
             hit_a = any(
@@ -189,7 +192,7 @@ def _compute_group_threshold(
     ref_coins: np.ndarray,
     sub_idx: np.ndarray,
     n_groups: int,
-    tcache: TransformCache,
+    pair_cache: dict[tuple[str, int, str, int, int], float] | None = None,
 ) -> tuple[float | None, int]:
     if len(sub_idx) == 0:
         return None, 0
@@ -200,7 +203,6 @@ def _compute_group_threshold(
 
     m_cnt = len(sub_idx)
     mat = np.full((m_cnt, m_cnt), np.float32(np.inf), dtype=np.float32)
-    pair_cache = tcache._pair_d
     for a in range(m_cnt):
         ia = int(sub_idx[a])
         it_a = items[ia]
@@ -211,14 +213,17 @@ def _compute_group_threshold(
                 continue
             ib = int(sub_idx[b])
             it_b = items[ib]
-            ka = (it_a.symbol, it_a.epoch)
-            kb = (it_b.symbol, it_b.epoch)
-            k = (
-                (ka[0], ka[1], kb[0], kb[1], n_groups)
-                if ka < kb
-                else (kb[0], kb[1], ka[0], ka[1], n_groups)
-            )
-            d = pair_cache.get(k)
+            d: float | None = None
+            key: tuple[str, int, str, int, int] | None = None
+            if pair_cache is not None:
+                ka = (it_a.symbol, it_a.epoch)
+                kb = (it_b.symbol, it_b.epoch)
+                key = (
+                    (ka[0], ka[1], kb[0], kb[1], n_groups)
+                    if ka < kb
+                    else (kb[0], kb[1], ka[0], ka[1], n_groups)
+                )
+                d = pair_cache.get(key)
             if d is None:
                 d = float(
                     pair_distance_48h_numba(
@@ -231,11 +236,28 @@ def _compute_group_threshold(
                         n_groups,
                     )
                 )
-                pair_cache[k] = d
+                if pair_cache is not None and key is not None:
+                    pair_cache[key] = d
             mat[a, b] = np.float32(d)
             mat[b, a] = np.float32(d)
 
     return compute_similarity_threshold(mat, sub_coins), n_unique
+
+
+def _shrink_memmap_file(path: Path, n_valid: int, chunk: int = 256) -> None:
+    """Stream-copy first ``n_valid`` rows into a trimmed .npy file (low RAM)."""
+    src = np.load(path, mmap_mode="r")
+    if src.shape[0] == n_valid:
+        return
+    tmp = path.parent / f".{path.name}.trim.{os.getpid()}"
+    out_shape = (n_valid, *src.shape[1:])
+    dst = np.lib.format.open_memmap(tmp, mode="w+", dtype=src.dtype, shape=out_shape)
+    for start in range(0, n_valid, chunk):
+        end = min(start + chunk, n_valid)
+        dst[start:end] = src[start:end]
+    dst.flush()
+    del dst, src
+    os.replace(tmp, path)
 
 
 @dataclass
@@ -266,7 +288,7 @@ class LibrarySnapshot:
         catalog: ReferenceCatalog,
         tcache: TransformCache,
     ) -> LibrarySnapshot:
-        """Build an in-memory snapshot for ``version_bj`` at ``version_epoch``."""
+        """Build an in-memory snapshot (used by small tests/fixtures)."""
         raw_items = catalog.as_of(version_epoch)
         valid_items: list[ReferenceItem] = []
         wins: list[tuple[TransformedWindow, np.ndarray]] = []
@@ -306,7 +328,7 @@ class LibrarySnapshot:
             ref_coins,
             np.flatnonzero((ref_cls == CLS_CONTINUE_RISE) & (ref_has_spot == 1)),
             7,
-            tcache,
+            tcache._pair_d,
         )
         thresh_nospot, n_nospot_coins = _compute_group_threshold(
             valid_items,
@@ -316,12 +338,10 @@ class LibrarySnapshot:
             ref_coins,
             np.flatnonzero((ref_cls == CLS_CONTINUE_RISE) & (ref_has_spot == 0)),
             6,
-            tcache,
+            tcache._pair_d,
         )
 
-        # Free window cache immediately so RAM stays compact
         tcache.clear_windows()
-
         return cls(
             version_bj=version_bj,
             version_epoch=version_epoch,
@@ -340,6 +360,167 @@ class LibrarySnapshot:
             n_rise_spot_coins=n_spot_coins,
             n_rise_nospot_coins=n_nospot_coins,
         )
+
+    @classmethod
+    def build_streaming_to_disk(
+        cls,
+        version_bj: str,
+        version_epoch: int,
+        catalog: ReferenceCatalog,
+        store: MarketStore,
+        library_root: Path,
+    ) -> Path:
+        """Stream references ONE AT A TIME straight into mmap files (Review 1 #6).
+
+        Never holds the full library arrays or a window cache in RAM during the
+        daily build, keeping scanner + builder combined peak memory well < 6 GB.
+        """
+        library_root = Path(library_root)
+        library_root.mkdir(parents=True, exist_ok=True)
+        stage_dir = library_root / f".staging_{version_bj}_{os.getpid()}"
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir)
+        stage_dir.mkdir(parents=True, exist_ok=True)
+
+        raw_items = catalog.as_of(version_epoch)
+        max_n = len(raw_items)
+
+        mm_raw = np.lib.format.open_memmap(
+            stage_dir / "ref_raw.npy",
+            mode="w+",
+            dtype=np.float32,
+            shape=(max_n, WINDOW_BARS, N_FEATURES_ALL),
+        )
+        mm_w7 = np.lib.format.open_memmap(
+            stage_dir / "ref_w7.npy",
+            mode="w+",
+            dtype=np.float32,
+            shape=(max_n, WINDOW_BARS, N_FEATURES_ALL),
+        )
+        mm_mask = np.lib.format.open_memmap(
+            stage_dir / "ref_mask.npy",
+            mode="w+",
+            dtype=np.uint32,
+            shape=(max_n, WINDOW_BARS),
+        )
+        mm_hspot = np.lib.format.open_memmap(
+            stage_dir / "ref_has_spot.npy",
+            mode="w+",
+            dtype=np.uint8,
+            shape=(max_n,),
+        )
+        mm_cls = np.lib.format.open_memmap(
+            stage_dir / "ref_cls.npy",
+            mode="w+",
+            dtype=np.int32,
+            shape=(max_n,),
+        )
+        mm_bases = np.lib.format.open_memmap(
+            stage_dir / "ref_bases.npy",
+            mode="w+",
+            dtype=np.float64,
+            shape=(max_n, 14),
+        )
+
+        valid_items: list[ReferenceItem] = []
+        ref_coins_list: list[int] = []
+        written = 0
+        for item in raw_items:
+            ep = store.idx_to_time(item.bar_idx)
+            w, _ = extract_window_577_checked(
+                store,
+                item.coin_idx,
+                item.bar_idx,
+                decision_time=ep + DECISION_DELAY_SEC,
+            )
+            if w is None:
+                continue
+            w7 = preweight_g7(w.features)
+            mm_raw[written] = w.features
+            mm_w7[written] = w7
+            mm_mask[written] = w.valid_mask
+            mm_hspot[written] = np.uint8(1 if w.has_spot else 0)
+            mm_cls[written] = np.int32(item.cls)
+            mm_bases[written] = w.base.to_array()
+            valid_items.append(item)
+            ref_coins_list.append(item.coin_idx)
+            written += 1
+
+        for mm in (mm_raw, mm_w7, mm_mask, mm_hspot, mm_cls, mm_bases):
+            mm.flush()
+        del mm_raw, mm_w7, mm_mask, mm_hspot, mm_cls, mm_bases
+
+        if written < max_n:
+            for fname in BIG_ARRAY_FILES:
+                _shrink_memmap_file(stage_dir / fname, written)
+
+        # Re-open read-only via mmap to compute thresholds without private RAM
+        ro_raw = np.load(stage_dir / "ref_raw.npy", mmap_mode="r")
+        ro_w7 = np.load(stage_dir / "ref_w7.npy", mmap_mode="r")
+        ro_mask = np.load(stage_dir / "ref_mask.npy", mmap_mode="r")
+        ro_hspot = np.load(stage_dir / "ref_has_spot.npy", mmap_mode="r")
+        ro_cls = np.load(stage_dir / "ref_cls.npy", mmap_mode="r")
+        ref_coins = np.array(ref_coins_list, dtype=np.int32)
+
+        rise_indices = np.flatnonzero(ro_cls == CLS_CONTINUE_RISE).astype(np.int32)
+        non_rise_indices = np.flatnonzero(ro_cls != CLS_CONTINUE_RISE).astype(np.int32)
+
+        thresh_spot, n_spot_coins = _compute_group_threshold(
+            valid_items,
+            ro_raw,
+            ro_w7,
+            ro_mask,
+            ref_coins,
+            np.flatnonzero((ro_cls == CLS_CONTINUE_RISE) & (ro_hspot == 1)),
+            7,
+        )
+        thresh_nospot, n_nospot_coins = _compute_group_threshold(
+            valid_items,
+            ro_raw,
+            ro_w7,
+            ro_mask,
+            ref_coins,
+            np.flatnonzero((ro_cls == CLS_CONTINUE_RISE) & (ro_hspot == 0)),
+            6,
+        )
+        del ro_raw, ro_w7, ro_mask, ro_hspot, ro_cls
+
+        _atomic_write_json(
+            stage_dir / "items.json", [item.to_dict() for item in valid_items]
+        )
+        manifest = {
+            "created_by": MANIFEST_CREATOR,
+            "version_bj": version_bj,
+            "version_epoch": int(version_epoch),
+            "n_refs": written,
+            "n_rise": int(len(rise_indices)),
+            "n_non_rise": int(len(non_rise_indices)),
+            "thresh_spot": thresh_spot,
+            "thresh_nospot": thresh_nospot,
+            "n_rise_spot_coins": int(n_spot_coins),
+            "n_rise_nospot_coins": int(n_nospot_coins),
+            "built_at": datetime.now(tz=UTC).isoformat(),
+            "files": [*BIG_ARRAY_FILES, "items.json", "manifest.json"],
+        }
+        _atomic_write_json(stage_dir / "manifest.json", manifest)
+
+        final_dir = library_root / version_bj
+        if final_dir.exists():
+            suffix = int(datetime.now(tz=UTC).timestamp())
+            final_dir = library_root / f"{version_bj}_{suffix}"
+        os.replace(stage_dir, final_dir)
+
+        _atomic_write_json(
+            library_root / "current.json",
+            {
+                "version_bj": version_bj,
+                "version_epoch": int(version_epoch),
+                "dir": final_dir.name,
+            },
+        )
+        prune_old_library_versions(library_root, keep_newest=2)
+        gc.collect()
+        return final_dir
 
     def save_immutable(self, library_root: Path) -> Path:
         """Write an immutable daily version directory + manifest, then flip pointer."""
@@ -366,6 +547,7 @@ class LibrarySnapshot:
             stage_dir / "items.json", [item.to_dict() for item in self.items]
         )
         manifest = {
+            "created_by": MANIFEST_CREATOR,
             "version_bj": self.version_bj,
             "version_epoch": int(self.version_epoch),
             "n_refs": len(self.items),
@@ -376,20 +558,10 @@ class LibrarySnapshot:
             "n_rise_spot_coins": int(self.n_rise_spot_coins),
             "n_rise_nospot_coins": int(self.n_rise_nospot_coins),
             "built_at": datetime.now(tz=UTC).isoformat(),
-            "files": [
-                "ref_raw.npy",
-                "ref_w7.npy",
-                "ref_mask.npy",
-                "ref_has_spot.npy",
-                "ref_cls.npy",
-                "ref_bases.npy",
-                "items.json",
-                "manifest.json",
-            ],
+            "files": [*BIG_ARRAY_FILES, "items.json", "manifest.json"],
         }
         _atomic_write_json(stage_dir / "manifest.json", manifest)
 
-        # Immutable destination: never overwrite an existing version directory
         final_dir = library_root / self.version_bj
         if final_dir.exists():
             suffix = int(datetime.now(tz=UTC).timestamp())
@@ -405,6 +577,7 @@ class LibrarySnapshot:
             },
         )
         self.snapshot_dir = final_dir
+        prune_old_library_versions(library_root, keep_newest=2)
         return final_dir
 
     @classmethod
@@ -420,7 +593,6 @@ class LibrarySnapshot:
         raw_items = json.loads((version_dir / "items.json").read_text("utf-8"))
         items = [ReferenceItem.from_dict(d) for d in raw_items]
 
-        # Remap coin_idx & bar_idx cleanly against current MarketStore coordinates
         ref_coins = np.empty(len(items), dtype=np.int32)
         for i, item in enumerate(items):
             cidx = store_sym_to_idx.get(item.symbol, -1)
@@ -460,6 +632,104 @@ class LibrarySnapshot:
         )
 
 
+def mark_version_in_use(library_root: Path, version_dir: Path | None) -> None:
+    """Record the directory currently mapped by the scanner so pruning keeps it."""
+    if version_dir is None:
+        return
+    library_root = Path(library_root)
+    library_root.mkdir(parents=True, exist_ok=True)
+    _atomic_write_json(
+        library_root / "in_use.json",
+        {
+            "dir": version_dir.name,
+            "pid": os.getpid(),
+            "updated_at": datetime.now(tz=UTC).isoformat(),
+        },
+    )
+
+
+def _read_protected_dir_names(
+    library_root: Path, extra_in_use: Sequence[str] = ()
+) -> set[str]:
+    protected: set[str] = set(extra_in_use)
+    for ptr_name in ("current.json", "in_use.json"):
+        ptr = library_root / ptr_name
+        if not ptr.exists():
+            continue
+        try:
+            data = json.loads(ptr.read_text(encoding="utf-8"))
+            if isinstance(data, Mapping) and data.get("dir"):
+                protected.add(str(data["dir"]))
+        except (OSError, ValueError):
+            pass
+    return protected
+
+
+def prune_old_library_versions(
+    library_root: Path,
+    *,
+    keep_newest: int = 2,
+    in_use_dirs: Sequence[str] = (),
+) -> list[str]:
+    """Delete big ``.npy`` arrays of old versions, keeping manifest & items forever.
+
+    Review 1 #5:
+      - Keeps big arrays for the newest ``keep_newest`` (2) versions PLUS any
+        version in use (``current.json``, ``in_use.json``, ``in_use_dirs``).
+      - Always preserves ``manifest.json`` and ``items.json`` for every version.
+      - NEVER touches directories that lack our ``manifest.json`` with
+        ``created_by == 'bn-picks'``.
+    """
+    library_root = Path(library_root)
+    if not library_root.exists():
+        return []
+
+    protected = _read_protected_dir_names(library_root, extra_in_use=in_use_dirs)
+    owned: list[tuple[int, str, str, Path]] = []
+    for child in library_root.iterdir():
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        man_path = child / "manifest.json"
+        if not man_path.exists():
+            continue
+        try:
+            man = json.loads(man_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(man, Mapping) or man.get("created_by") != MANIFEST_CREATOR:
+            continue
+        v_ep = int(man.get("version_epoch") or 0)
+        built_at = str(man.get("built_at") or "")
+        owned.append((v_ep, built_at, child.name, child))
+
+    owned.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+    for _, _, name, _ in owned[: max(1, int(keep_newest))]:
+        protected.add(name)
+
+    pruned_dirs: list[str] = []
+    for _, _, name, dpath in owned:
+        if name in protected:
+            continue
+        removed_any = False
+        for fname in BIG_ARRAY_FILES:
+            fpath = dpath / fname
+            if fpath.exists():
+                try:
+                    fpath.unlink()
+                    removed_any = True
+                except OSError:
+                    pass
+        if removed_any:
+            pruned_dirs.append(name)
+    if pruned_dirs:
+        log.info(
+            "library_match_pruned_old_arrays",
+            pruned_versions=pruned_dirs,
+            kept_versions=sorted(protected),
+        )
+    return pruned_dirs
+
+
 def read_current_version_dir(library_root: Path) -> tuple[str, Path] | None:
     """Return ``(version_bj, version_dir)`` from ``current.json`` if valid."""
     ptr = Path(library_root) / "current.json"
@@ -468,7 +738,7 @@ def read_current_version_dir(library_root: Path) -> tuple[str, Path] | None:
     try:
         data = json.loads(ptr.read_text(encoding="utf-8"))
         v_dir = Path(library_root) / str(data["dir"])
-        if (v_dir / "manifest.json").exists():
+        if (v_dir / "manifest.json").exists() and (v_dir / "ref_raw.npy").exists():
             return str(data["version_bj"]), v_dir
     except (ValueError, KeyError, OSError):
         return None
@@ -483,18 +753,21 @@ async def build_daily_library_version(
     version_bj: str,
     version_epoch: int,
     normal_log_path: Path | None = None,
+    sweep_older_revisions: bool = False,
 ) -> Path:
-    """Build and atomically persist a daily immutable library version."""
+    """Build and atomically persist a daily immutable library version via streaming."""
+    if sweep_older_revisions:
+        await store.sync_revisions_day_by_day(db, before_epoch=version_epoch)
     catalog = await ReferenceCatalog.build_from_db(
         db,
         store,
         version_epoch=version_epoch,
         normal_log_path=normal_log_path or (library_root / "normal_log.json"),
     )
-    tcache = TransformCache(store)
-    snap = LibrarySnapshot.build(version_bj, version_epoch, catalog, tcache)
-    out_dir = snap.save_immutable(library_root)
-    del snap, tcache, catalog
+    out_dir = LibrarySnapshot.build_streaming_to_disk(
+        version_bj, version_epoch, catalog, store, library_root
+    )
+    del catalog
     gc.collect()
     return out_dir
 
@@ -537,5 +810,4 @@ async def spawn_low_priority_library_build(
 
 def estimate_snapshot_bytes_per_ref() -> int:
     """Exact disk/mmap footprint per reference item in an immutable snapshot."""
-    # ref_raw (577*28*4) + ref_w7 (577*28*4) + ref_mask (577*4) + misc (~200B)
     return WINDOW_BARS * N_FEATURES_ALL * 4 * 2 + WINDOW_BARS * 4 + 200

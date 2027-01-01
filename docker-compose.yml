@@ -159,9 +159,12 @@ services:
     build:
       context: .
       dockerfile: docker/picks.Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-}
     command: ["nice", "-n", "10", "python", "-m", "backend.library_match.main"]
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      GIT_COMMIT: ${GIT_COMMIT:-}
       PICKS_CACHE_DIR: /app/cache/library_match
       PICKS_HEARTBEAT_FILE: /app/cache/library_match/heartbeat.json
       PICKS_WORKERS: "4"
@@ -178,7 +181,7 @@ services:
       interval: 60s
       timeout: 5s
       retries: 3
-      start_period: 120s
+      start_period: 480s
     stop_grace_period: 60s
     restart: unless-stopped
   trades-0: &trade-shard
