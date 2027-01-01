@@ -1,0 +1,65 @@
+unformatted: File would be reformatted
+   --> backend/library_match/service.py:447:31
+    |
+446 |
+    -     def _record_build_failure(
+    -         self, target_bj: str, now_ep: float, detail: str
+    -     ) -> None:
+447 +     def _record_build_failure(self, target_bj: str, now_ep: float, detail: str) -> None:
+448 |         attempts = self._build_attempts.get(target_bj, 0) + 1
+    |
+
+unformatted: File would be reformatted
+    --> backend/library_match/store.py:545:57
+     |
+544  |             if blk is not None and coin_idx < blk.flg.shape[0]:
+     -                 out[pos - s : pos - s + take] = blk.flg[
+     -                     coin_idx, off : off + take, gi
+     -                 ]
+545  +                 out[pos - s : pos - s + take] = blk.flg[coin_idx, off : off + take, gi]
+546  |             pos += take
+--------------------------------------------------------------------------------
+746  |                 in_oi_shift = i_start <= bidx < i_end
+     -                 new_f[4] = (
+     -                     np.float32(np.nan)
+     -                     if in_oi_shift
+     -                     else oi_clean
+     -                 )
+747  +                 new_f[4] = np.float32(np.nan) if in_oi_shift else oi_clean
+748  |
+--------------------------------------------------------------------------------
+810  |                     bv = _to_float(row[src])
+     -                     new_f[bi] = (
+     -                         np.float32(bv) if (b_ok and np.isfinite(bv)) else np.nan
+     -                     )
+811  +                     new_f[bi] = np.float32(bv) if (b_ok and np.isfinite(bv)) else np.nan
+812  |
+--------------------------------------------------------------------------------
+861  |                     else (
+     -                         np.float32(sdel)
+     -                         if (s_valid and np.isfinite(sdel))
+     -                         else np.nan
+862  +                         np.float32(sdel) if (s_valid and np.isfinite(sdel)) else np.nan
+863  |                     )
+--------------------------------------------------------------------------------
+1136 |     """Exact disk/mmap footprint added to the 5m store per day."""
+     -     bytes_per_bar_per_coin = (
+     -         N_FLOAT_FIELDS * 4 + N_LAG_FIELDS * 4 + N_FLAG_FIELDS * 1
+     -     )
+1137 +     bytes_per_bar_per_coin = N_FLOAT_FIELDS * 4 + N_LAG_FIELDS * 4 + N_FLAG_FIELDS * 1
+1138 |     return int(n_coins) * BARS_PER_DAY * bytes_per_bar_per_coin
+     |
+
+unformatted: File would be reformatted
+   --> tests/test_library_match_store.py:131:9
+    |
+130 |     assert (
+    -         (tmp_path / "m5" / "days" / "2026-12-21" / "f32.npy").stat().st_mtime_ns
+    -         == d0_mtime_before
+    -     )
+131 +         tmp_path / "m5" / "days" / "2026-12-21" / "f32.npy"
+132 +     ).stat().st_mtime_ns == d0_mtime_before
+133 |     assert loaded.sym_to_idx["AAA-USDT-SWAP"] == 0
+    |
+
+3 files would be reformatted, 375 files already formatted
