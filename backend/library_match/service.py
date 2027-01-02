@@ -109,6 +109,7 @@ SELECT id, symbol, decision_bar, entry_bar, entry_price, has_spot,
        matched_cycle_id, matched_symbol, matched_point_at, matched_stage,
        matched_point_idx, matched_report_group, matched_ref_meta,
        switch_count, switch_history, latest_b_raw, latest_w_raw,
+       latest_lag_value, latest_lag_behind_count,
        latest_eval_bar, funding_rate_sum
 FROM bn.live_picks
 WHERE state IN ('pending', 'holding')
@@ -280,7 +281,12 @@ SET last_checked_bar = $2,
         THEN $24::jsonb ELSE story_facts END,
     path = coalesce($25::jsonb, path),
     funding_rate_sum = coalesce($26, funding_rate_sum),
-    updated_at = $27
+    latest_lag_value = $27,
+    latest_lag_tau = $28,
+    latest_lag_behind_count = $29,
+    latest_lag_behind_kinds = $30::jsonb,
+    latest_lag_e_k = $31::jsonb,
+    updated_at = $32
 WHERE id = $1
 """
 
@@ -317,7 +323,12 @@ SET state = 'left',
     path = coalesce($25::jsonb, path),
     exit_signal_bar = $2,
     exit_reason = $26,
-    updated_at = $27
+    latest_lag_value = $27,
+    latest_lag_tau = $28,
+    latest_lag_behind_count = $29,
+    latest_lag_behind_kinds = $30::jsonb,
+    latest_lag_e_k = $31::jsonb,
+    updated_at = $32
 WHERE id = $1
 """
 
@@ -349,13 +360,15 @@ INSERT INTO bn.live_pick_checks (
     hold_minutes, current_cycle_id, current_symbol, current_report_group,
     matched_phase, d_whole, t75_h, w_eff, c_whole, worst_whole_kind,
     b_value, b_raw, c_line, b_breach_kind,
-    post_kind_dists, kind_comparisons, post_breach_kinds, story_facts
+    post_kind_dists, kind_comparisons, post_breach_kinds,
+    lag_value, lag_tau, lag_e_k, lag_behind_kinds, story_facts
 ) VALUES (
     $1, $2, '{}'::jsonb, $3, $4, '[]'::jsonb,
     $5, $6, $7, $8,
     $9, $10, $11, $12, $13, $14,
     $15, $16, $17, $18,
-    $19::jsonb, $20::jsonb, $21::jsonb, $22::jsonb
+    $19::jsonb, $20::jsonb, $21::jsonb,
+    $22, $23, $24::jsonb, $25::jsonb, $26::jsonb
 )
 ON CONFLICT (pick_id, bar_time) DO UPDATE SET
     action = EXCLUDED.action,
@@ -377,6 +390,10 @@ ON CONFLICT (pick_id, bar_time) DO UPDATE SET
     post_kind_dists = EXCLUDED.post_kind_dists,
     kind_comparisons = EXCLUDED.kind_comparisons,
     post_breach_kinds = EXCLUDED.post_breach_kinds,
+    lag_value = EXCLUDED.lag_value,
+    lag_tau = EXCLUDED.lag_tau,
+    lag_e_k = EXCLUDED.lag_e_k,
+    lag_behind_kinds = EXCLUDED.lag_behind_kinds,
     story_facts = EXCLUDED.story_facts
 """
 
@@ -849,6 +866,12 @@ class LivePicksService:
                 if r.get("latest_w_raw") is not None
                 else None
             ),
+            prev_lag_value=(
+                float(r["latest_lag_value"])
+                if r.get("latest_lag_value") is not None
+                else None
+            ),
+            prev_lag_behind_count=int(r.get("latest_lag_behind_count") or 0),
             prev_eval_bar_epoch=_to_epoch(r.get("latest_eval_bar")),
         )
 
@@ -1507,6 +1530,10 @@ class LivePicksService:
                     "{}",
                     "[]",
                     "[]",
+                    None,
+                    None,
+                    "{}",
+                    "[]",
                     "{}",
                 )
             for pid, fill_dt, px, fb in entry_fills:
@@ -1580,6 +1607,11 @@ class LivePicksService:
                     sf_json,
                     _json_dumps(chk.path) if chk.path is not None else None,
                     hc["funding_rate_sum"],
+                    chk.lag_value,
+                    chk.lag_tau,
+                    len(chk.lag_behind_kinds),
+                    _json_dumps(chk.lag_behind_kinds),
+                    _json_dumps(chk.lag_e_k),
                     decided_at,
                 )
                 await conn.execute(
@@ -1605,6 +1637,10 @@ class LivePicksService:
                     _json_dumps(chk.post_kind_dists),
                     kc_json,
                     _json_dumps(chk.post_breach_kinds),
+                    chk.lag_value,
+                    chk.lag_tau,
+                    _json_dumps(chk.lag_e_k),
+                    _json_dumps(chk.lag_behind_kinds),
                     sf_json,
                 )
             for ex in exit_signals:
@@ -1649,6 +1685,11 @@ class LivePicksService:
                     sf_json,
                     _json_dumps(chk.path) if chk.path is not None else None,
                     chk.exit_reason,
+                    chk.lag_value,
+                    chk.lag_tau,
+                    len(chk.lag_behind_kinds),
+                    _json_dumps(chk.lag_behind_kinds),
+                    _json_dumps(chk.lag_e_k),
                     decided_at,
                 )
                 await conn.execute(
@@ -1674,6 +1715,10 @@ class LivePicksService:
                     _json_dumps(chk.post_kind_dists),
                     kc_json,
                     _json_dumps(chk.post_breach_kinds),
+                    chk.lag_value,
+                    chk.lag_tau,
+                    _json_dumps(chk.lag_e_k),
+                    _json_dumps(chk.lag_behind_kinds),
                     sf_json,
                 )
             for rank_i, ev in enumerate(qualified_buys, 1):

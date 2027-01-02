@@ -142,6 +142,11 @@ class _InMemoryPicksDB:
                 "latest_b_raw": None,
                 "latest_w_eff": None,
                 "latest_w_raw": None,
+                "latest_lag_value": None,
+                "latest_lag_tau": None,
+                "latest_lag_behind_count": 0,
+                "latest_lag_behind_kinds": [],
+                "latest_lag_e_k": {},
                 "latest_eval_bar": None,
                 "exit_signal_bar": None,
                 "exit_bar": None,
@@ -222,6 +227,11 @@ class _InMemoryPicksDB:
                 p["story_facts"] = sf_upd
             p["exit_signal_bar"] = args[1]
             p["exit_reason"] = args[25]
+            p["latest_lag_value"] = args[26]
+            p["latest_lag_tau"] = args[27]
+            p["latest_lag_behind_count"] = args[28]
+            p["latest_lag_behind_kinds"] = json.loads(args[29])
+            p["latest_lag_e_k"] = json.loads(args[30])
             return "UPDATE 1"
         if "SET last_checked_bar = $2" in s:
             p = self.picks[int(args[0])]
@@ -255,6 +265,11 @@ class _InMemoryPicksDB:
                 p["story_facts"] = sf_upd
             if args[25] is not None:
                 p["funding_rate_sum"] = args[25]
+            p["latest_lag_value"] = args[26]
+            p["latest_lag_tau"] = args[27]
+            p["latest_lag_behind_count"] = args[28]
+            p["latest_lag_behind_kinds"] = json.loads(args[29])
+            p["latest_lag_e_k"] = json.loads(args[30])
             return "UPDATE 1"
         if "INSERT INTO bn.live_pick_checks" in s:
             self.checks.append(
@@ -266,6 +281,10 @@ class _InMemoryPicksDB:
                     "hold_minutes": args[4],
                     "b_value": args[14],
                     "c_line": args[16],
+                    "lag_value": args[21],
+                    "lag_tau": args[22],
+                    "lag_e_k": json.loads(args[23]),
+                    "lag_behind_kinds": json.loads(args[24]),
                 }
             )
             return "INSERT 0 1"
@@ -355,9 +374,10 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
     """Full lifecycle across a service restart + costs + post-exit 1h backfill."""
     syms = ["LIVE-USDT-SWAP", "R1-USDT-SWAP", "R2-USDT-SWAP", "R3-USDT-SWAP"]
     store = _build_synthetic_store(tmp_path, syms, n_bars=680)
-    # Coin 0 dumps -25% starting at bar 582 (H=1..3 after 581) so it exits at 583!
+    # Coin 0 dumps in BOTH price (-25%) & OI (-20%) at 582..586 -> R12 exits at 583!
     for fn in ("open", "high", "low", "close"):
         _scale_field(store, fn, 0, 582, 587, 0.75)
+    _scale_field(store, "oi", 0, 582, 587, 0.80)
 
     snap = _make_snapshot_from_store(
         store,
@@ -371,6 +391,7 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
         t50_spot=0.60,
         t75_h_val=0.05,
         m_k_val=0.20,
+        lag_tau=0.10,
     )
     db = _InMemoryPicksDB()
     svc1 = LivePicksService(
@@ -413,22 +434,33 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
         heartbeat_path=tmp_path / "hb.json",
         snapshot=snap,
     )
-    # Bar 582 (H=1): holds, saves latest_eval_bar
+    # Bar 582 (H=1): holds on 1st behind bar, persists latest_lag_value & count!
     await svc2.run_scan(
         db, store.idx_to_time(582), skip_wait=True, refresh_store=False,
         active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
     )
     assert p["state"] == "holding"
     assert p["latest_eval_bar"] is not None
+    assert p["latest_lag_value"] is not None and p["latest_lag_value"] > 0.10
+    assert p["latest_lag_behind_count"] >= 2
 
-    # Bar 583 (H=2): exits on B_raw > c!
-    await svc2.run_scan(
+    # SIMULATE SECOND RESTART between bar 582 (H=1) and bar 583 (H=2)!
+    # Must NOT forget bar 582's Lag & behind_count -> exits cleanly on bar 583!
+    svc3 = LivePicksService(
+        store=store,
+        library_root=tmp_path / "lib",
+        heartbeat_path=tmp_path / "hb.json",
+        snapshot=snap,
+    )
+    await svc3.run_scan(
         db, store.idx_to_time(583), skip_wait=True, refresh_store=False,
         active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
     )
     assert p["state"] == "left"
     assert p["exit_reason"] == "exit_unlike_all"
     assert p["exit_bar"] is None  # fills on next bar 584!
+    assert p["latest_lag_tau"] == 0.1
+    assert {"price", "oi"}.issubset(set(p["latest_lag_behind_kinds"]))
     # Review 5 #3: write-once buy-time columns MUST survive hold & exit updates!
     assert p["entry_report_group"] == buy_entry_rg
     assert p["entry_story_facts"] == buy_entry_sf
@@ -438,7 +470,7 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
     assert "since_entry" not in p["entry_story_facts"]
 
     # Bar 584: exit fills -> gross_return_pct, funding_rate_sum, net_return_pct!
-    await svc2.run_scan(
+    await svc3.run_scan(
         db, store.idx_to_time(584), skip_wait=True, refresh_store=False,
         active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
     )
@@ -448,7 +480,7 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
     assert p["net_return_pct"] < p["gross_return_pct"]  # includes 0.30% fee
 
     # Bar 596 (exit_bar + 12 = +1h): backfills post_exit_price_1h!
-    await svc2.run_scan(
+    await svc3.run_scan(
         db, store.idx_to_time(596), skip_wait=True, refresh_store=False,
         active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
     )
@@ -477,9 +509,10 @@ def test_v6_funding_settlement_and_buyback_and_migration_sql(tmp_path: Path):
     assert not bb.can_buy(1095 * BAR_SEC)
     assert bb.can_buy(1096 * BAR_SEC)
 
-    # Verify migration and rollback SQL guarantees (Review 3 #1, #2, #3, #4)
+    # Verify migration and rollback SQL guarantees (Review 3 & Review 6)
     mig = (ROOT / "scripts/migrate_live_picks_v6.sql").read_text(encoding="utf-8")
     rb = (ROOT / "scripts/rollback_live_picks_v6.sql").read_text(encoding="utf-8")
+    rb_base = (ROOT / "scripts/rollback_live_picks.sql").read_text(encoding="utf-8")
     # Review 3 #1: old rows stamped DEFAULT 3, then SET DEFAULT 6, info_schema guard
     assert "ADD COLUMN rule_version INTEGER NOT NULL DEFAULT 3" in mig
     assert "ALTER COLUMN rule_version SET DEFAULT 6" in mig
@@ -494,24 +527,36 @@ def test_v6_funding_settlement_and_buyback_and_migration_sql(tmp_path: Path):
         "entry_report_group",
         "entry_kind_comparisons",
         "entry_story_facts",
+        "latest_lag_value",
+        "latest_lag_tau",
+        "latest_lag_behind_count",
+        "latest_lag_behind_kinds",
+        "latest_lag_e_k",
+        "lag_value",
+        "lag_tau",
+        "lag_e_k",
+        "lag_behind_kinds",
         "post_exit_price_24h",
         "rule_changed",
     ):
         assert tok in mig
-    # Review 3 #4: rollback copies picks & checks into *_v6_backup before drop
-    assert "CREATE TABLE bn.live_picks_v6_backup AS TABLE bn.live_picks" in rb
-    assert (
-        "CREATE TABLE bn.live_pick_checks_v6_backup AS TABLE bn.live_pick_checks"
-        in rb
-    )
+    # Review 6 CI fix: backup ONLY when rule_version = 6 rows exist; preserve prior
+    assert "WHERE rule_version = 6" in rb
+    assert "live_picks_v6_backup" in rb
+    assert "live_pick_checks_v6_backup" in rb
+    assert "RENAME TO" in rb
     assert rb.index("live_picks_v6_backup") < rb.index("DROP COLUMN")
-    assert rb.index("live_pick_checks_v6_backup") < rb.index("DROP COLUMN")
     for tok in (
         "entry_report_group",
         "entry_kind_comparisons",
         "entry_story_facts",
+        "latest_lag_value",
+        "lag_behind_kinds",
     ):
         assert tok in rb
+    # Review 6 CI fix: base rollback drops empty backup tables, refuses non-empty
+    assert "live_picks_v6_backup%" in rb_base
+    assert "RAISE EXCEPTION" in rb_base
     # Review 3 #3: rollback keeps exit_reason CHECK wide so v6 rows survive rollback
     assert "DROP CONSTRAINT IF EXISTS bn_live_picks_exit_reason_check" not in rb
     assert "DROP TABLE IF EXISTS bn.cycle_report_groups" in rb
