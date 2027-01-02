@@ -178,8 +178,8 @@ async def test_layer2_executor_refuses_every_order_path_even_when_db_armed(
     # 1. tick_jev returns cleanly without touching DB or OKX.
     await trader.tick_jev(ExplodingPool(), decision_id=42)
 
-    # 2. tradable_symbols returns None without touching OKX.
-    assert await trader.tradable_symbols(None, "live") is None
+    # 2. tradable_symbols fails closed (empty set) without touching OKX.
+    assert await trader.tradable_symbols(None, "live") == set()
 
     # 3. _tick_jev_locked raises before any DB/OKX call.
     db = ArmedDB()

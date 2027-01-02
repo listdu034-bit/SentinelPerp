@@ -428,6 +428,9 @@ const v8SampleOpenTrades = [
     shadow_rebound_high: 9.35,
     reason_text: '三天涨了 120%，反弹没过前高，持仓比昨天少 8%，又在净卖',
     story_words: ['大涨后回落', '反弹未过前高', '持仓回落', '净卖出'],
+    okx_status: 'ok',
+    okx_symbol: symbol('VANA'),
+    okx_price_mult: 1,
     entry_features: {
       rise_pct: 119.87,
       off_high_pct: -10.15,
@@ -511,6 +514,9 @@ const v8SampleOpenTrades = [
     shadow_rebound_high: 0.251,
     reason_text: '三天涨了 114%，反弹没过前高，持仓比昨天少 6%，又在净卖',
     story_words: ['大涨后回落', '反弹未过前高', '持仓回落', '净卖出'],
+    okx_status: 'not_on_okx',
+    okx_symbol: null,
+    okx_price_mult: null,
     entry_features: {
       rise_pct: 114.4,
       off_high_pct: -13.43,
@@ -592,6 +598,9 @@ const v8SampleClosedTrades = [
     shadow_rebound_high: 0.0568,
     reason_text: '三天涨了 118%，反弹没过前高，持仓比昨天少 11%，又在净卖',
     story_words: ['大涨后回落', '反弹未过前高', '持仓回落', '净卖出'],
+    okx_status: 'unknown',
+    okx_symbol: null,
+    okx_price_mult: null,
     entry_features: {
       rise_pct: 117.86,
       off_high_pct: -14.75,
@@ -668,6 +677,9 @@ const v8SampleNearMisses = [
     failed_conditions: ['oi_not_below_24h'],
     primary_reason: 'oi_not_below_24h',
     missing_text: '差：持仓还没低于昨天',
+    okx_status: 'ok',
+    okx_symbol: symbol('DATA'),
+    okx_price_mult: 1,
   },
   {
     symbol: symbol('RIVER'),
@@ -681,6 +693,9 @@ const v8SampleNearMisses = [
     failed_conditions: ['no_rebound_buying'],
     primary_reason: 'no_rebound_buying',
     missing_text: '差：转弱后还没出现反弹买盘',
+    okx_status: 'not_on_okx',
+    okx_symbol: null,
+    okx_price_mult: null,
   },
 ];
 
@@ -703,6 +718,13 @@ const v8SampleScorecard = {
     { target: 50, status: 'pending', label: '14/50', sample_count: 14, reasons: [] },
     { target: 100, status: 'pending', label: '14/100', sample_count: 14, reasons: [] },
   ],
+  okx_only: {
+    trades: 8,
+    win_rate_pct: 75.0,
+    mean_net_pct: 5.2,
+    mean_without_best3_pct: 2.1,
+    worst_pct: -8.4,
+  },
 };
 
 export const deskPicksFixture = {

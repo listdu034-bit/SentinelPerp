@@ -102,6 +102,18 @@ async def test_live_catalog_caches_1h_and_uses_live_sizing(tmp_path: Path, monke
             return None
 
         async def fetchrow(self, sql, *args):
+            if "bn_symbols" in sql:
+                sym = args[0]
+                return {
+                    "symbol": sym,
+                    "binance_symbol": sym.replace("-USDT-SWAP", "USDT"),
+                    "status": "active",
+                    "okx_symbol": sym,
+                    "okx_price_mult": 1,
+                    "okx_checked_at": T0,
+                }
+            if "bn_kline_1m" in sql:
+                return {"close": Decimal("10"), "time": T0}
             return None
 
         async def fetch(self, sql, *args):
@@ -143,22 +155,22 @@ async def test_live_catalog_caches_1h_and_uses_live_sizing(tmp_path: Path, monke
     assert live_orders[1][3] == Decimal("20")
 
 
-async def test_tradable_symbols_caches_1h_filters_state_and_fails_open(
+async def test_tradable_symbols_caches_1h_filters_state_and_fails_closed(
     tmp_path: Path, monkeypatch, caplog
 ):
     trader = executor.AutoTrader(_settings_obj(tmp_path))
 
-    # 1) Non-live env returns None immediately without warning or exchange call.
-    assert await trader.tradable_symbols(None, "demo") is None
+    # 1) Non-live env fails closed (empty set) without warning or exchange call.
+    assert await trader.tradable_symbols(None, "demo") == set()
 
-    # 2) No saved live key -> fails open (None) and warns only once per hour.
+    # 2) No saved live key -> fails closed (empty set) and warns only once per hour.
     with caplog.at_level("WARNING", logger=executor.log.name):
-        assert await trader.tradable_symbols(None, "live") is None
-        assert await trader.tradable_symbols(None, "live") is None
+        assert await trader.tradable_symbols(None, "live") == set()
+        assert await trader.tradable_symbols(None, "live") == set()
     missing_warns = [r for r in caplog.records if "tradable_symbols(live)" in r.message]
     assert len(missing_warns) == 1
 
-    # 3) Saved key + failing client -> fails open (None) and warns only once per hour.
+    # 3) Saved key + failing client -> fails closed (empty set) and warns once/hour.
     _save_okx_key(tmp_path, uid="999")
     trader._tradable_warn_until = 0.0
     err_calls = 0
@@ -172,8 +184,8 @@ async def test_tradable_symbols_caches_1h_filters_state_and_fails_open(
     monkeypatch.setattr(trader, "_client_for", lambda saved: FailingClient())
     caplog.clear()
     with caplog.at_level("WARNING", logger=executor.log.name):
-        assert await trader.tradable_symbols(None, "live") is None
-        assert await trader.tradable_symbols(None, "live") is None
+        assert await trader.tradable_symbols(None, "live") == set()
+        assert await trader.tradable_symbols(None, "live") == set()
     assert err_calls == 2
     live_warns = [r for r in caplog.records if "tradable_symbols(live)" in r.message]
     assert len(live_warns) == 1

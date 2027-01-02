@@ -220,6 +220,21 @@ async def test_executor_book_gate_thin_skip_pass_columns_fail_open_and_retry_reu
         async def execute(self, sql, *args):
             return None
 
+        async def fetchrow(self, sql, *args):
+            if "bn_symbols" in sql:
+                sym = args[0]
+                return {
+                    "symbol": sym,
+                    "binance_symbol": sym.replace("-USDT-SWAP", "USDT"),
+                    "status": "active",
+                    "okx_symbol": sym,
+                    "okx_price_mult": 1,
+                    "okx_checked_at": T0,
+                }
+            if "bn_kline_1m" in sql:
+                return {"close": Decimal("10"), "time": T0}
+            return None
+
         async def fetchval(self, sql, *args):
             nonlocal errors_recorded
             if "consecutive_errors + 1" in sql:

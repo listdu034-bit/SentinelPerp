@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
@@ -17,10 +18,18 @@ from backend.exchange.okx_client import (
     OkxUnavailable,
 )
 from backend.exchange.okx_keys import OkxKeys
+from backend.trading.okx_symbol_gate import (
+    fetch_bn_okx_mapping,
+    fetch_fresh_binance_1m_close,
+    map_tradable_binance_symbols,
+    resolve_okx_order_symbol,
+)
 from backend.trading.sizing import (
     contract_size_notional,
     e1a_short_stop_price,
     floor_size_to_lot,
+    round_stop_price,
+    round_target_price,
     x2_long_stop_price,
 )
 
@@ -64,9 +73,34 @@ JEV_COOLDOWN_HOURS = 24
 JEV_COOLDOWN_CHECK_ENV = """
     SELECT 1 FROM trade_bot_trades
     WHERE exchange = 'okx' AND env = $4 AND source IN ('jev', 'rule_top2')
-      AND symbol = $1 AND side = $2
+      AND symbol = $1
+      AND side = $2
       AND status IN ('pending', 'open', 'closed')
       AND created_at > $3
+    LIMIT 1
+"""
+JEV_COOLDOWN_CHECK_PAIR_ENV = """
+    SELECT 1 FROM trade_bot_trades
+    WHERE exchange = 'okx' AND env = $4 AND source IN ('jev', 'rule_top2')
+      AND ($6::bigint IS NULL OR id <> $6)
+      AND (
+          symbol = $1
+          OR (binance_symbol IS NOT NULL AND binance_symbol = $5)
+      )
+      AND side = $2
+      AND status IN ('pending', 'open', 'closed')
+      AND created_at > $3
+    LIMIT 1
+"""
+ACTIVE_SYMBOL_CONFLICT_ENV = """
+    SELECT 1 FROM trade_bot_trades
+    WHERE exchange = 'okx' AND env = $4
+      AND id <> $1
+      AND status IN ('pending', 'open')
+      AND (
+          symbol = $2
+          OR (binance_symbol IS NOT NULL AND binance_symbol = $3)
+      )
     LIMIT 1
 """
 UNCHECKED_ENV = """
@@ -298,6 +332,72 @@ async def _update(db, trade_id, **fields):
     )
 
 
+class ConflictCheckFailed(RuntimeError):
+    """Raised when DB duplicate or cooldown checks cannot be executed (fail closed)."""
+
+
+def _is_unique_violation(exc: Exception) -> bool:
+    if getattr(exc, "sqlstate", None) == "23505":
+        return True
+    return type(exc).__name__ == "UniqueViolationError"
+
+
+async def has_symbol_cooldown(
+    db,
+    okx_symbol: str,
+    binance_symbol: str,
+    side: str,
+    since: datetime,
+    *,
+    env: str = "live",
+    exclude_trade_id: int | None = None,
+) -> bool:
+    """Check cooldown in one namespace (OKX vs OKX, Binance vs Binance; fail closed)."""
+    fetchval = getattr(db, "fetchval", None)
+    if not callable(fetchval):
+        raise ConflictCheckFailed("db_unreadable")
+    try:
+        return bool(
+            await fetchval(
+                JEV_COOLDOWN_CHECK_PAIR_ENV,
+                okx_symbol,
+                side,
+                since,
+                env,
+                binance_symbol,
+                exclude_trade_id,
+            )
+        )
+    except Exception as exc:
+        raise ConflictCheckFailed(type(exc).__name__) from exc
+
+
+async def has_active_symbol_conflict(
+    db,
+    trade_id: int,
+    okx_symbol: str,
+    binance_symbol: str,
+    *,
+    env: str = "live",
+) -> bool:
+    """Check for any other pending/open trade on the same OKX or Binance coin."""
+    fetchval = getattr(db, "fetchval", None)
+    if not callable(fetchval):
+        raise ConflictCheckFailed("db_unreadable")
+    try:
+        return bool(
+            await fetchval(
+                ACTIVE_SYMBOL_CONFLICT_ENV,
+                trade_id,
+                okx_symbol,
+                binance_symbol,
+                env,
+            )
+        )
+    except Exception as exc:
+        raise ConflictCheckFailed(type(exc).__name__) from exc
+
+
 def _pos_side(mode, side):
     if mode == "long_short_mode":
         return side
@@ -478,12 +578,12 @@ class AutoTrader:
             self.catalog_until = now_mono + CATALOG_TTL_SECONDS
         return self.catalog
 
-    async def tradable_symbols(self, db, env: str = "live") -> set[str] | None:
-        """Return state=='live' instIds for live OKX via 1h cache (fail-open)."""
+    async def tradable_symbols(self, db, env: str = "live") -> set[str]:
+        """Return state=='live' OKX instIds via 1h cache (fail closed -> empty set)."""
         if self._is_binance_venue():
-            return None
+            return set()
         if env != "live":
-            return None
+            return set()
         now_mono = monotonic()
         if now_mono < self.catalog_until:
             return {k for k, v in self.catalog.items() if v.get("state") == "live"}
@@ -491,18 +591,33 @@ class AutoTrader:
             saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", "live")
             if not saved:
                 self._warn_tradable_once_per_hour(
-                    "tradable_symbols(live): no saved OKX key; skipping pool filter",
+                    "tradable_symbols(live): no saved OKX key; failing closed",
                 )
-                return None
+                return set()
             client = self._client_for(saved)
             catalog = await self._ensure_catalog(client)
             return {k for k, v in catalog.items() if v.get("state") == "live"}
         except Exception as exc:
             self._warn_tradable_once_per_hour(
-                "tradable_symbols(live) failed (%s); failing open without pool filter",
+                "tradable_symbols(live) failed (%s); failing closed with empty set",
                 type(exc).__name__,
             )
-            return None
+            return set()
+
+    async def tradable_binance_symbols(
+        self,
+        db,
+        *,
+        now: datetime | None = None,
+        env: str = "live",
+    ) -> dict[str, str]:
+        """Map active Binance symbols to live OKX symbols (fail closed -> empty)."""
+        okx_live = await self.tradable_symbols(db, env=env)
+        if not okx_live:
+            return {}
+        return await map_tradable_binance_symbols(
+            db, okx_live, now=now or datetime.now(UTC)
+        )
 
     async def _record_live_error(self, db) -> bool:
         count = await db.fetchval(
@@ -689,19 +804,90 @@ class AutoTrader:
         now,
         *,
         ref_high: Decimal | None = None,
+        tp_px: Decimal | None = None,
+        sl_px: Decimal | None = None,
         error_state: dict | None = None,
         retry_cl_ord_id: str | None = None,
     ):
         self._assert_trading_allowed()
         try:
-            catalog = await self._ensure_catalog(client)
-            inst = catalog.get(symbol)
-            if not inst or inst.get("state") != "live":
+            try:
+                catalog = await self._ensure_catalog(client)
+            except Exception:
+                catalog = None
+            mapping_row, _ = await fetch_bn_okx_mapping(db, symbol)
+            candidate_okx: str | None = None
+            if mapping_row is not None and mapping_row.get("status") == "active":
+                raw_okx = mapping_row.get("okx_symbol")
+                if isinstance(raw_okx, str) and raw_okx.strip():
+                    candidate_okx = raw_okx.strip()
+            okx_last: Decimal | None = None
+            if (
+                candidate_okx is not None
+                and isinstance(catalog, Mapping)
+                and isinstance(catalog.get(candidate_okx), Mapping)
+                and catalog[candidate_okx].get("state") == "live"
+            ):
+                try:
+                    okx_last = _decimal((await client.ticker(candidate_okx))["last"])
+                except Exception:
+                    okx_last = None
+            bn_last, bn_time = await fetch_fresh_binance_1m_close(db, symbol, now=now)
+            gate = await resolve_okx_order_symbol(
+                db,
+                symbol,
+                catalog=catalog,
+                okx_last=okx_last,
+                binance_last=bn_last,
+                now=now,
+                binance_price_time=bn_time,
+            )
+            if not gate.ok or gate.okx_symbol is None or gate.price_mult is None:
                 await _update(
-                    db, trade_id, status="skipped", skip_reason="no_instrument"
+                    db,
+                    trade_id,
+                    status="skipped",
+                    skip_reason=gate.reason or "okx_gate_refused",
                 )
                 return False
-            price = _decimal((await client.ticker(symbol))["last"])
+            exec_symbol = gate.okx_symbol
+            price_mult = int(gate.price_mult)
+            mult_dec = Decimal(price_mult)
+            inst = catalog[exec_symbol]
+            price = okx_last
+            cooldown_since = now - timedelta(hours=_parse_live_cooldown_hours(settings))
+            try:
+                conflict = await has_active_symbol_conflict(
+                    db, trade_id, exec_symbol, symbol
+                )
+                in_cooldown = (
+                    False
+                    if conflict
+                    else await has_symbol_cooldown(
+                        db,
+                        exec_symbol,
+                        symbol,
+                        side,
+                        cooldown_since,
+                        exclude_trade_id=trade_id,
+                    )
+                )
+            except ConflictCheckFailed:
+                await _update(
+                    db,
+                    trade_id,
+                    status="skipped",
+                    skip_reason="conflict_check_failed",
+                )
+                return False
+            if conflict:
+                await _update(
+                    db, trade_id, status="skipped", skip_reason="already_open"
+                )
+                return False
+            if in_cooldown:
+                await _update(db, trade_id, status="skipped", skip_reason="cooldown")
+                return False
             ct, lot, minimum, tick = (
                 _decimal(inst[key]) for key in ("ctVal", "lotSz", "minSz", "tickSz")
             )
@@ -753,13 +939,23 @@ class AutoTrader:
                 await _update(db, trade_id, status="skipped", skip_reason="min_size")
                 return False
             tp = None
-            if side == "short":
-                if ref_high is None or ref_high <= 0:
+            if tp_px is not None:
+                tp = round_target_price(tp_px / mult_dec, price, tick, side)
+                if tp is None:
+                    await _update(
+                        db, trade_id, status="skipped", skip_reason="invalid_tp"
+                    )
+                    return False
+            scaled_ref_high = (ref_high / mult_dec) if ref_high is not None else None
+            if sl_px is not None:
+                sl = round_stop_price(sl_px / mult_dec, price, tick, side)
+            elif side == "short":
+                if scaled_ref_high is None or scaled_ref_high <= 0:
                     await _update(
                         db, trade_id, status="skipped", skip_reason="missing_sl"
                     )
                     return False
-                if price >= ref_high:
+                if price >= scaled_ref_high:
                     await _update(
                         db,
                         trade_id,
@@ -768,18 +964,35 @@ class AutoTrader:
                         ref_px=price,
                     )
                     return False
-                sl = e1a_short_stop_price(price, tick, ref_high)
+                sl = e1a_short_stop_price(price, tick, scaled_ref_high)
             else:
                 sl = x2_long_stop_price(price, tick)
             if sl is None or sl <= 0:
                 await _update(db, trade_id, status="skipped", skip_reason="invalid_sl")
                 return False
-            await _update(
-                db, trade_id, size=size, ct_val=ct, ref_px=price, tp_px=tp, sl_px=sl
-            )
             positions = _open_positions(await client.positions())
             self._remember_open_positions(positions)
-            if any(position["inst_id"] == symbol for position in positions):
+            if any(position["inst_id"] == exec_symbol for position in positions):
+                await _update(
+                    db, trade_id, status="skipped", skip_reason="already_open"
+                )
+                return False
+            try:
+                await _update(
+                    db,
+                    trade_id,
+                    symbol=exec_symbol,
+                    binance_symbol=symbol,
+                    okx_price_mult=price_mult,
+                    size=size,
+                    ct_val=ct,
+                    ref_px=price,
+                    tp_px=tp,
+                    sl_px=sl,
+                )
+            except Exception as exc:
+                if not _is_unique_violation(exc):
+                    raise
                 await _update(
                     db, trade_id, status="skipped", skip_reason="already_open"
                 )
@@ -799,13 +1012,13 @@ class AutoTrader:
             books_fn = getattr(client, "books", None)
             if callable(books_fn):
                 try:
-                    book_data = await books_fn(symbol, sz=LIVE_BOOK_LEVELS)
+                    book_data = await books_fn(exec_symbol, sz=LIVE_BOOK_LEVELS)
                 except (OkxError, OkxUnavailable, TimeoutError) as exc:
                     log.warning(
                         "live_trade_bot book fetch failed (fail-open) "
                         "id=%s symbol=%s err=%s",
                         trade_id,
-                        symbol,
+                        exec_symbol,
                         exc,
                     )
                     book_note = "book_unavailable"
@@ -816,7 +1029,7 @@ class AutoTrader:
                             "live_trade_bot empty/invalid book (fail-open) "
                             "id=%s symbol=%s",
                             trade_id,
-                            symbol,
+                            exec_symbol,
                         )
                         book_note = "book_unavailable"
                     elif book_res.thin:
@@ -840,14 +1053,14 @@ class AutoTrader:
                     entry_spread_bps=entry_spread_bps,
                     entry_impact_bps=entry_impact_bps,
                 )
-            await client.set_leverage(symbol, pos_side, lever=effective_lever)
+            await client.set_leverage(exec_symbol, pos_side, lever=effective_lever)
             order_side = "buy" if side == "long" else "sell"
             final_cl_ord_id = cl_ord_id
             final_size = size
             retry_note: str | None = None
             try:
                 await client.place_order(
-                    symbol,
+                    exec_symbol,
                     order_side,
                     pos_side,
                     size,
@@ -858,13 +1071,13 @@ class AutoTrader:
             except OkxError as first_exc:
                 if not _is_insufficient_balance_error(first_exc):
                     raise
-                existing_order = await client.order(symbol, cl_ord_id)
+                existing_order = await client.order(exec_symbol, cl_ord_id)
                 if existing_order is not None:
                     log.warning(
                         "live_trade_bot skipping retry; first clOrdId exists "
                         "id=%s symbol=%s cl_ord_id=%s state=%s",
                         trade_id,
-                        symbol,
+                        exec_symbol,
                         cl_ord_id,
                         existing_order.get("state"),
                     )
@@ -877,7 +1090,7 @@ class AutoTrader:
                 else:
                     cur_positions = _open_positions(await client.positions())
                     self._remember_open_positions(cur_positions)
-                    if any(pos["inst_id"] == symbol for pos in cur_positions):
+                    if any(pos["inst_id"] == exec_symbol for pos in cur_positions):
                         await _update(
                             db,
                             trade_id,
@@ -914,7 +1127,7 @@ class AutoTrader:
                         pre_retry_fields["entry_impact_bps"] = entry_impact_bps
                     await _update(db, trade_id, **pre_retry_fields)
                     await client.place_order(
-                        symbol,
+                        exec_symbol,
                         order_side,
                         pos_side,
                         retry_size,
@@ -947,7 +1160,7 @@ class AutoTrader:
             client,
             {
                 "id": trade_id,
-                "symbol": symbol,
+                "symbol": exec_symbol,
                 "cl_ord_id": final_cl_ord_id,
                 "status": "open",
             },

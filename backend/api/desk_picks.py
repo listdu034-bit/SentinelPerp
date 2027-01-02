@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 import asyncpg
 from fastapi import HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.config.settings import venue_cache_key
 from backend.library_match.constants import V8_FEE_ROUND_TRIP_PCT, V8_RULE_VERSION
@@ -92,7 +92,8 @@ LIMIT {RECENT_CLOSED_LIMIT}
 
 SCORECARD_V8_TRADES_SQL = """
 SELECT id, symbol, rule_version, state, exit_bar,
-       funding_resolved, net_return_pct, excess_return_pct
+       funding_resolved, net_return_pct, excess_return_pct,
+       entry_features
 FROM bn.v8_trades
 WHERE rule_version = 8
   AND state = 'closed'
@@ -120,6 +121,7 @@ DeskPicksStatus = Literal["ok", "empty", "late", "failed", "stale", "never_ran"]
 TradeState = Literal["pending_entry", "open", "pending_exit", "closed", "cancelled"]
 ExitReasonV8 = Literal["take_profit", "rebound_broken"]
 CheckpointStatus = Literal["pending", "passed", "failed"]
+OkxStatus = Literal["ok", "not_on_okx", "unknown"]
 
 NEAR_MISS_REASON_LABELS: dict[str, str] = {
     "history_gap": "72 小时历史有缺口",
@@ -174,6 +176,9 @@ class V8NearMissItem(BaseModel):
     failed_conditions: list[str] = []
     primary_reason: str | None = None
     missing_text: str
+    okx_status: OkxStatus = "unknown"
+    okx_symbol: str | None = None
+    okx_price_mult: int | None = None
 
 
 class V8FundingSettlementItem(BaseModel):
@@ -207,6 +212,9 @@ class V8TradeSummary(BaseModel):
     shadow_rebound_high: float
     reason_text: str
     story_words: list[str] = []
+    okx_status: OkxStatus = "unknown"
+    okx_symbol: str | None = None
+    okx_price_mult: int | None = None
     entry_features: dict[str, Any] = {}
     last_checked_bar: datetime | None = None
     last_price: float | None = None
@@ -264,6 +272,14 @@ class V8CheckpointItem(BaseModel):
     reasons: list[str] = []
 
 
+class V8OkxOnlyScorecard(BaseModel):
+    trades: int = 0
+    win_rate_pct: float | None = None
+    mean_net_pct: float | None = None
+    mean_without_best3_pct: float | None = None
+    worst_pct: float | None = None
+
+
 class V8Scorecard(BaseModel):
     rule_version: int = V8_RULE_VERSION
     trades: int = 0
@@ -279,6 +295,7 @@ class V8Scorecard(BaseModel):
     checkpoint_failed: bool = False
     verdict_label: str = "样本积累中"
     checkpoints: list[V8CheckpointItem] = []
+    okx_only: V8OkxOnlyScorecard = Field(default_factory=V8OkxOnlyScorecard)
 
 
 class DeskPicksResponse(BaseModel):
@@ -328,6 +345,37 @@ def _row_get(row: Mapping[str, Any], key: str, default: Any = None) -> Any:
     return default if val is None else val
 
 
+def _parse_okx_status(raw: Any) -> OkxStatus:
+    if raw in ("ok", "not_on_okx", "unknown"):
+        return raw  # type: ignore[return-value]
+    return "unknown"
+
+
+def _parse_okx_symbol(raw: Any) -> str | None:
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return None
+
+
+def _parse_okx_mult(raw: Any) -> int | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if raw > 0 else None
+    try:
+        iv = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return iv if iv > 0 and float(raw) == float(iv) else None
+
+
+def _row_okx_status(row: Mapping[str, Any]) -> OkxStatus:
+    feats_raw = _decode_json(_row_get(row, "entry_features", {}), {})
+    if isinstance(feats_raw, dict) and "okx_status" in feats_raw:
+        return _parse_okx_status(feats_raw.get("okx_status"))
+    return _parse_okx_status(_row_get(row, "okx_status"))
+
+
 def format_near_miss_reasons(failed_conditions: Sequence[str]) -> str:
     """Translate V8 failed condition codes into short plain-Chinese text."""
     labels: list[str] = []
@@ -368,6 +416,9 @@ def _parse_near_misses(raw: Any) -> list[V8NearMissItem]:
                 failed_conditions=failed,
                 primary_reason=str(primary) if primary else None,
                 missing_text=format_near_miss_reasons(failed),
+                okx_status=_parse_okx_status(entry.get("okx_status")),
+                okx_symbol=_parse_okx_symbol(entry.get("okx_symbol")),
+                okx_price_mult=_parse_okx_mult(entry.get("okx_price_mult")),
             )
         )
     return out
@@ -465,6 +516,8 @@ def compute_v8_scorecard(rows: Sequence[Mapping[str, Any]]) -> V8Scorecard:
     unresolved = len(closed_v8) - len(resolved)
 
     overall = _compute_subset_metrics(resolved)
+    okx_resolved = [r for r in resolved if _row_okx_status(r) == "ok"]
+    okx_metrics = _compute_subset_metrics(okx_resolved)
     n_closed = len(closed_v8)
     n_res = overall["n"]
 
@@ -639,6 +692,13 @@ def compute_v8_scorecard(rows: Sequence[Mapping[str, Any]]) -> V8Scorecard:
         checkpoint_failed=any_failed,
         verdict_label=verdict,
         checkpoints=checkpoints,
+        okx_only=V8OkxOnlyScorecard(
+            trades=okx_metrics["n"],
+            win_rate_pct=okx_metrics["win_rate_pct"],
+            mean_net_pct=okx_metrics["mean_net_pct"],
+            mean_without_best3_pct=okx_metrics["mean_without_best3_pct"],
+            worst_pct=okx_metrics["worst_pct"],
+        ),
     )
 
 
@@ -751,6 +811,9 @@ def _build_trade_summary(
         shadow_rebound_high=float(row["shadow_rebound_high"]),
         reason_text=reason_text,
         story_words=story_words,
+        okx_status=_parse_okx_status(feats.get("okx_status")),
+        okx_symbol=_parse_okx_symbol(feats.get("okx_symbol")),
+        okx_price_mult=_parse_okx_mult(feats.get("okx_price_mult")),
         entry_features=feats,
         last_checked_bar=_row_get(row, "last_checked_bar"),
         last_price=_finite(_row_get(row, "last_price")),

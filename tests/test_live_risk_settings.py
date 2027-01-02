@@ -223,6 +223,24 @@ async def test_executor_side_leverage_inst_clamp_and_equal_split_by_setting(
         async def execute(self, sql, *args):
             return None
 
+        async def fetchval(self, sql, *args):
+            return None
+
+        async def fetchrow(self, sql, *args):
+            if "bn_symbols" in sql:
+                sym = args[0]
+                return {
+                    "symbol": sym,
+                    "binance_symbol": sym.replace("-USDT-SWAP", "USDT"),
+                    "status": "active",
+                    "okx_symbol": sym,
+                    "okx_price_mult": 1,
+                    "okx_checked_at": T0,
+                }
+            if "bn_kline_1m" in sql:
+                return {"close": Decimal("10"), "time": T0}
+            return None
+
     # jev_max_positions=3 -> margin = 300/3 = 100 (NOT 300/5=60); long=7x, short=4x
     settings = {
         "long_leverage": 7,

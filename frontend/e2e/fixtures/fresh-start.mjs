@@ -126,6 +126,13 @@ export const freshDeskPicksFixture = {
       { target: 50, status: 'pending', label: '0/50', sample_count: 0, reasons: [] },
       { target: 100, status: 'pending', label: '0/100', sample_count: 0, reasons: [] },
     ],
+    okx_only: {
+      trades: 0,
+      win_rate_pct: null,
+      mean_net_pct: null,
+      mean_without_best3_pct: null,
+      worst_pct: null,
+    },
   },
 };
 

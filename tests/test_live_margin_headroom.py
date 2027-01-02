@@ -98,6 +98,24 @@ async def test_headroom_caps_fifth_slot_and_preserves_equal_split_when_ample(
         async def execute(self, sql, *args):
             return None
 
+        async def fetchval(self, sql, *args):
+            return None
+
+        async def fetchrow(self, sql, *args):
+            if "bn_symbols" in sql:
+                sym = args[0]
+                return {
+                    "symbol": sym,
+                    "binance_symbol": sym.replace("-USDT-SWAP", "USDT"),
+                    "status": "active",
+                    "okx_symbol": sym,
+                    "okx_price_mult": 1,
+                    "okx_checked_at": T0,
+                }
+            if "bn_kline_1m" in sql:
+                return {"close": Decimal("1"), "time": T0}
+            return None
+
     class HeadroomClient:
         def __init__(self, total_eq: float, avail: float):
             self.total_eq = total_eq
@@ -226,6 +244,21 @@ async def test_retry_once_at_95pct_on_insufficient_balance_and_sl_uses_filled_si
             }
 
     class FakeDB:
+        async def fetchrow(self, sql, *args):
+            if "bn_symbols" in sql:
+                sym = args[0]
+                return {
+                    "symbol": sym,
+                    "binance_symbol": sym.replace("-USDT-SWAP", "USDT"),
+                    "status": "active",
+                    "okx_symbol": sym,
+                    "okx_price_mult": 1,
+                    "okx_checked_at": T0,
+                }
+            if "bn_kline_1m" in sql:
+                return {"close": Decimal("10"), "time": T0}
+            return None
+
         async def fetchval(self, sql, *args):
             nonlocal error_increments
             if "consecutive_errors + 1" in sql:
@@ -297,6 +330,21 @@ async def test_no_retry_on_other_codes_or_second_51008_or_exit_close(
     monkeypatch.setattr(executor, "_update", fake_update)
 
     class FakeDB:
+        async def fetchrow(self, sql, *args):
+            if "bn_symbols" in sql:
+                sym = args[0]
+                return {
+                    "symbol": sym,
+                    "binance_symbol": sym.replace("-USDT-SWAP", "USDT"),
+                    "status": "active",
+                    "okx_symbol": sym,
+                    "okx_price_mult": 1,
+                    "okx_checked_at": T0,
+                }
+            if "bn_kline_1m" in sql:
+                return {"close": Decimal("10"), "time": T0}
+            return None
+
         async def fetchval(self, sql, *args):
             nonlocal errors
             if "consecutive_errors + 1" in sql:
@@ -430,6 +478,21 @@ async def test_no_retry_when_first_cl_ord_id_filled_or_retry_below_min_size(
     monkeypatch.setattr(executor, "_update", fake_update)
 
     class FakeDB:
+        async def fetchrow(self, sql, *args):
+            if "bn_symbols" in sql:
+                sym = args[0]
+                return {
+                    "symbol": sym,
+                    "binance_symbol": sym.replace("-USDT-SWAP", "USDT"),
+                    "status": "active",
+                    "okx_symbol": sym,
+                    "okx_price_mult": 1,
+                    "okx_checked_at": T0,
+                }
+            if "bn_kline_1m" in sql:
+                return {"close": Decimal("10"), "time": T0}
+            return None
+
         async def fetchval(self, sql, *args):
             nonlocal errors
             if "consecutive_errors + 1" in sql:

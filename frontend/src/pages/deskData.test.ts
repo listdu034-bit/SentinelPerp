@@ -12,7 +12,7 @@ import {
   parseCoinTag, parseCoinTags,
   price, resolveCoin, retTone, searchDeskStars,
   signedPercent, v8CyclePhaseLabel, v8CycleStatusLabel,
-  v8ExitReasonLabel, v8ShadowStateLabel, v8StateDisplay,
+  v8ExitReasonLabel, v8OkxStatusDisplay, v8ShadowStateLabel, v8StateDisplay,
   type DeskData, type DeskPicksResponse, type LiveCoinData, type StarCoin,
 } from './deskData';
 import { elapsedMinutesSince, formatHeldMinutes, formatUsdtSigned } from './orderProgress';
@@ -313,6 +313,10 @@ describe('desk neon data helpers', () => {
     expect(v8StateDisplay({ state: 'closed', exit_reason: 'take_profit' })).toEqual({ label: '已止盈', tone: 'green' });
     expect(v8StateDisplay({ state: 'closed', exit_reason: 'rebound_broken' })).toEqual({ label: '破认错线', tone: 'red' });
     expect(v8StateDisplay({ state: 'closed', exit_reason: null })).toEqual({ label: '已平仓', tone: 'muted' });
+    expect(v8OkxStatusDisplay('ok')).toEqual({ label: 'OKX 能做', tone: 'green' });
+    expect(v8OkxStatusDisplay('not_on_okx')).toEqual({ label: 'OKX 没有', tone: 'muted' });
+    expect(v8OkxStatusDisplay('unknown')).toEqual({ label: 'OKX 未知', tone: 'warn' });
+    expect(v8OkxStatusDisplay(undefined)).toEqual({ label: 'OKX 未知', tone: 'warn' });
 
     expect(v8ExitReasonLabel('take_profit')).toBe('止盈（出现买盘创 3 小时新高）');
     expect(v8ExitReasonLabel('rebound_broken')).toBe('破认错线');

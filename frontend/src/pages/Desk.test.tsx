@@ -232,6 +232,9 @@ const makeV8Trade = (overrides: Partial<V8TradeSummary> = {}): V8TradeSummary =>
   shadow_rebound_high: 0.1088,
   reason_text: '三天涨了 121%，反弹没过前高，持仓比昨天少 8%，又在净卖',
   story_words: ['大涨后回落', '反弹未过前高', '持仓回落', '净卖出'],
+  okx_status: 'ok',
+  okx_symbol: 'EDEN-USDT-SWAP',
+  okx_price_mult: 1,
   entry_features: {
     rise_pct: 121.15,
     off_high_pct: -11.3,
@@ -296,6 +299,9 @@ const makeDeskPicksFixture = (
     id: 102,
     symbol: 'MEME-USDT-SWAP',
     state: 'pending_exit',
+    okx_status: 'not_on_okx',
+    okx_symbol: null,
+    okx_price_mult: null,
     entry_price: 0.0004,
     latest_close: 0.00037,
     rebound_high: 0.00043,
@@ -309,6 +315,9 @@ const makeDeskPicksFixture = (
     id: 103,
     symbol: 'FALL-USDT-SWAP',
     state: 'closed',
+    okx_status: 'unknown',
+    okx_symbol: null,
+    okx_price_mult: null,
     entry_price: 0.072,
     exit_price: 0.0661,
     latest_close: 0.0661,
@@ -364,6 +373,9 @@ const makeDeskPicksFixture = (
         failed_conditions: ['oi_not_below_24h'],
         primary_reason: 'oi_not_below_24h',
         missing_text: '差：持仓还没低于昨天',
+        okx_status: 'ok',
+        okx_symbol: 'OTHER-USDT-SWAP',
+        okx_price_mult: 1,
       },
     ],
     scorecard: {
@@ -385,6 +397,13 @@ const makeDeskPicksFixture = (
         { target: 50, status: 'pending', label: '12/50', sample_count: 12, reasons: [] },
         { target: 100, status: 'pending', label: '12/100', sample_count: 12, reasons: [] },
       ],
+      okx_only: {
+        trades: 7,
+        win_rate_pct: 71.4,
+        mean_net_pct: 5.05,
+        mean_without_best3_pct: 2.25,
+        worst_pct: -7.5,
+      },
     },
     ...overrides,
   };
@@ -639,9 +658,15 @@ it('renders 实时选币 V8 panel with open shorts first, recent closed, near mi
       within(picks).getAllByText('三天涨了 121%，反弹没过前高，持仓比昨天少 8%，又在净卖').length,
     ).toBeGreaterThanOrEqual(1);
 
-    // Near misses
+    // Open/closed rows show OKX availability chips
+    expect(within(picks).getAllByText('OKX 能做').length).toBeGreaterThanOrEqual(2);
+    expect(within(picks).getByText('OKX 没有')).toBeTruthy();
+    expect(within(picks).getByText('OKX 未知')).toBeTruthy();
+
+    // Near misses also show OKX chip
     const nmRegion = within(picks).getByRole('region', { name: '就差哪一条' });
     expect(within(nmRegion).getByText('OTHER')).toBeTruthy();
+    expect(within(nmRegion).getByText('OKX 能做')).toBeTruthy();
     expect(within(nmRegion).getByText('差：持仓还没低于昨天')).toBeTruthy();
 
     // No V7 watch or match parts
@@ -658,6 +683,13 @@ it('renders 实时选币 V8 panel with open shorts first, recent closed, near mi
     expect(within(scorecard).getByText('25 笔：12/25')).toBeTruthy();
     expect(within(scorecard).getByText('50 笔：12/50')).toBeTruthy();
     expect(within(scorecard).getByText('100 笔：12/100')).toBeTruthy();
+    const okxLine = within(scorecard).getByRole('group', { name: '只算 OKX 能做的' });
+    expect(within(okxLine).getByText('只算 OKX 能做的')).toBeTruthy();
+    expect(within(okxLine).getByText('7 笔')).toBeTruthy();
+    expect(within(okxLine).getByText('胜率 71.4%')).toBeTruthy();
+    expect(within(okxLine).getByText('平均 +5.05%')).toBeTruthy();
+    expect(within(okxLine).getByText('去前 3 +2.25%')).toBeTruthy();
+    expect(within(okxLine).getByText('最差 −7.5%')).toBeTruthy();
 
     // Open full-width V8 detail drawer
     const edenPickBtn = picks.querySelector('[data-pick-id="101"]') as HTMLButtonElement;
