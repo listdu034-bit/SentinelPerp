@@ -1,0 +1,153 @@
+F841 Local variable `band_w` is assigned to but never used
+   --> backend/library_match/v4_dist.py:466:5
+    |
+464 |     max_elo = (hi_eff - hold if hi_eff > hold else 0) + shift
+465 |     max_ehi = (hold - lo_eff if hold > lo_eff else 0) + shift
+466 |     band_w = max_elo + max_ehi + 1
+    |     ^^^^^^
+467 |
+468 |     n_feat = N_FEATURES_ALL if n_groups == 7 else N_FEATURES_NO_SPOT
+    |
+help: Remove assignment to unused variable `band_w`
+    |
+465 |     max_ehi = (hold - lo_eff if hold > lo_eff else 0) + shift
+    -     band_w = max_elo + max_ehi + 1
+466 +     max_elo + max_ehi + 1
+467 |
+    |
+note: This is an unsafe fix and may change runtime behavior
+
+F821 Undefined name `r_raw_all`
+   --> backend/library_match/v4_library.py:486:29
+    |
+484 | …                     ab[0],
+485 | …                     ab[1],
+486 | …                     r_raw_all,
+    |                       ^^^^^^^^^
+487 | …                     r_mask_all,
+488 | …                     r_lens,
+    |
+
+F821 Undefined name `r_mask_all`
+   --> backend/library_match/v4_library.py:487:29
+    |
+485 | …                     ab[1],
+486 | …                     r_raw_all,
+487 | …                     r_mask_all,
+    |                       ^^^^^^^^^^
+488 | …                     r_lens,
+489 | …                     age_b,
+    |
+
+F821 Undefined name `u_r_all`
+   --> backend/library_match/v4_library.py:493:29
+    |
+491 | …                     b_hi,
+492 | …                     n_feat,
+493 | …                     u_r_all,
+    |                       ^^^^^^^
+494 | …                     l_r_all,
+495 | …                     ev_r_all,
+    |
+
+F821 Undefined name `l_r_all`
+   --> backend/library_match/v4_library.py:494:29
+    |
+492 |                             n_feat,
+493 |                             u_r_all,
+494 |                             l_r_all,
+    |                             ^^^^^^^
+495 |                             ev_r_all,
+496 |                         ),
+    |
+
+F821 Undefined name `ev_r_all`
+   --> backend/library_match/v4_library.py:495:29
+    |
+493 |                             u_r_all,
+494 |                             l_r_all,
+495 |                             ev_r_all,
+    |                             ^^^^^^^^
+496 |                         ),
+497 |                         p_ranges,
+    |
+
+F821 Undefined name `q_raw_all`
+   --> backend/library_match/v4_library.py:528:29
+    |
+526 |                         lambda q_ch: compute_v4_age_min_dists_chunk_numba(
+527 |                             q_ch,
+528 |                             q_raw_all,
+    |                             ^^^^^^^^^
+529 |                             q_mask_all,
+530 |                             r_raw_all,
+    |
+
+F821 Undefined name `q_mask_all`
+   --> backend/library_match/v4_library.py:529:29
+    |
+527 | …                     q_ch,
+528 | …                     q_raw_all,
+529 | …                     q_mask_all,
+    |                       ^^^^^^^^^^
+530 | …                     r_raw_all,
+531 | …                     r_mask_all,
+    |
+
+F821 Undefined name `r_raw_all`
+   --> backend/library_match/v4_library.py:530:29
+    |
+528 | …                     q_raw_all,
+529 | …                     q_mask_all,
+530 | …                     r_raw_all,
+    |                       ^^^^^^^^^
+531 | …                     r_mask_all,
+532 | …                     r_lens,
+    |
+
+F821 Undefined name `r_mask_all`
+   --> backend/library_match/v4_library.py:531:29
+    |
+529 | …                     q_mask_all,
+530 | …                     r_raw_all,
+531 | …                     r_mask_all,
+    |                       ^^^^^^^^^^
+532 | …                     r_lens,
+533 | …                     elig_coins,
+    |
+
+F821 Undefined name `u_r_all`
+   --> backend/library_match/v4_library.py:536:29
+    |
+534 | …                     b_lo,
+535 | …                     b_hi,
+536 | …                     u_r_all,
+    |                       ^^^^^^^
+537 | …                     l_r_all,
+538 | …                     ev_r_all,
+    |
+
+F821 Undefined name `l_r_all`
+   --> backend/library_match/v4_library.py:537:29
+    |
+535 | …                     b_hi,
+536 | …                     u_r_all,
+537 | …                     l_r_all,
+    |                       ^^^^^^^
+538 | …                     ev_r_all,
+539 | …                     n_groups,
+    |
+
+F821 Undefined name `ev_r_all`
+   --> backend/library_match/v4_library.py:538:29
+    |
+536 | …                     u_r_all,
+537 | …                     l_r_all,
+538 | …                     ev_r_all,
+    |                       ^^^^^^^^
+539 | …                     n_groups,
+540 | …                     out_dists,
+    |
+
+Found 13 errors.
+1 unsafe fix available with `--fix --unsafe-fixes`.
