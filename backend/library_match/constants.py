@@ -64,4 +64,54 @@ HEARTBEAT_STALE_SECONDS = 12 * 60
 
 # Library build rule version stored in manifest.json; mismatch forces rebuild at start.
 # v2: per-kind >= 90% validity gate inside extract_window_577_checked.
-LIBRARY_RULE_VERSION = 2
+# v3: Matching v4 (289-bar window, whole-ledger references, age-dependent T75/T50).
+LIBRARY_RULE_VERSION = 3
+
+# --- Matching v4 constants (24h pre-window + whole-ledger references) ---
+V4_CLS_GOOD = 0
+V4_CLS_FAILED = 1
+V4_CLS_NEVER_MOVED = 2
+
+V4_CLASS_NAMES: dict[int, str] = {
+    V4_CLS_GOOD: "good",
+    V4_CLS_FAILED: "failed",
+    V4_CLS_NEVER_MOVED: "never_moved",
+}
+
+V4_PHASE_RISING = 0  # before top_zone_start (还在涨)
+V4_PHASE_TOP = 1  # top_zone_start .. peak_epoch (到顶)
+V4_PHASE_FALLING = 2  # after peak_epoch (下跌)
+V4_PHASE_BAD = 3  # bad ledger (failed / never_moved)
+
+V4_PHASE_NAMES: dict[int, str] = {
+    V4_PHASE_RISING: "rising",
+    V4_PHASE_TOP: "top",
+    V4_PHASE_FALLING: "falling",
+    V4_PHASE_BAD: "bad",
+}
+
+# Comparison-point kinds (Sec 2 & Sec 4)
+V4_PT_GOOD_RISING = 0  # good cycle, before top_zone_start (supports buying)
+V4_PT_GOOD_TOP = 1  # good cycle, top_zone_start / pre_top_30m / peak (opposes buying)
+V4_PT_GOOD_FALLING = 2  # good cycle, after peak (opposes buying)
+V4_PT_FAILED = 3  # failed pump (opposes buying)
+V4_PT_NEVER_MOVED = 4  # never moved (opposes buying)
+
+V4_POINT_KIND_NAMES: dict[int, str] = {
+    V4_PT_GOOD_RISING: "good_rising",
+    V4_PT_GOOD_TOP: "good_top",
+    V4_PT_GOOD_FALLING: "good_falling",
+    V4_PT_FAILED: "failed",
+    V4_PT_NEVER_MOVED: "never_moved",
+}
+
+# Section 4 & 5 unified bar weights: bars 0..239 weight 1, bars 240..288+H weight 4
+V4_LOW_WEIGHT_BARS = 240  # first 20 hours (weight 1)
+V4_HIGH_WEIGHT_PRE_BARS = 49  # last 4 hours + latest bar (weight 4)
+V4_BASE_DENOM = V4_LOW_WEIGHT_BARS + 4 * V4_HIGH_WEIGHT_PRE_BARS  # 436
+
+# Age grid in hours (and 5m bars) for T75 / T50 thresholds (Sec 5)
+V4_AGE_HOURS: tuple[int, ...] = (0, 1, 2, 4, 8, 16, 24, 48, 72, 96, 120)
+V4_AGE_BARS: tuple[int, ...] = tuple(h * 12 for h in V4_AGE_HOURS)
+V4_MIN_COINS_H0 = 10
+V4_MIN_COINS_AGE = 20
