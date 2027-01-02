@@ -82,6 +82,7 @@ JEV_COOLDOWN_CHECK_ENV = """
 JEV_COOLDOWN_CHECK_PAIR_ENV = """
     SELECT 1 FROM trade_bot_trades
     WHERE exchange = 'okx' AND env = $4 AND source IN ('jev', 'rule_top2')
+      AND ($6::bigint IS NULL OR id <> $6)
       AND (
           symbol = $1
           OR (binance_symbol IS NOT NULL AND binance_symbol = $5)
@@ -349,6 +350,7 @@ async def has_symbol_cooldown(
     since: datetime,
     *,
     env: str = "live",
+    exclude_trade_id: int | None = None,
 ) -> bool:
     """Check cooldown in one namespace (OKX vs OKX, Binance vs Binance; fail closed)."""
     fetchval = getattr(db, "fetchval", None)
@@ -363,6 +365,7 @@ async def has_symbol_cooldown(
                 since,
                 env,
                 binance_symbol,
+                exclude_trade_id,
             )
         )
     except Exception as exc:
@@ -852,9 +855,22 @@ class AutoTrader:
             mult_dec = Decimal(price_mult)
             inst = catalog[exec_symbol]
             price = okx_last
+            cooldown_since = now - timedelta(hours=_parse_live_cooldown_hours(settings))
             try:
                 conflict = await has_active_symbol_conflict(
                     db, trade_id, exec_symbol, symbol
+                )
+                in_cooldown = (
+                    False
+                    if conflict
+                    else await has_symbol_cooldown(
+                        db,
+                        exec_symbol,
+                        symbol,
+                        side,
+                        cooldown_since,
+                        exclude_trade_id=trade_id,
+                    )
                 )
             except ConflictCheckFailed:
                 await _update(
@@ -868,6 +884,9 @@ class AutoTrader:
                 await _update(
                     db, trade_id, status="skipped", skip_reason="already_open"
                 )
+                return False
+            if in_cooldown:
+                await _update(db, trade_id, status="skipped", skip_reason="cooldown")
                 return False
             ct, lot, minimum, tick = (
                 _decimal(inst[key]) for key in ("ctVal", "lotSz", "minSz", "tickSz")
