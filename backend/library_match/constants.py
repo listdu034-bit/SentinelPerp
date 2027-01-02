@@ -68,7 +68,54 @@ HEARTBEAT_STALE_SECONDS = 12 * 60
 # v4: Matching v4-fix (causal 24h rise test + symmetric RMS relative distance d_rel).
 # v5: Matching v4-gap (3-of-3 good_rising + T50(0), rising ends climax-2h & top every
 #     30m from climax-2h..peak, 4h mean > 24h median turnover, no pre-24h ign in nm).
-LIBRARY_RULE_VERSION = 5
+# v6: Structure-first matcher (10 kinds incl. whale/crowd split, Scale A buy/whole,
+#     frozen 24h M_k, S_k post-buy B_eff/c & W_eff/c_whole from every 5m bar,
+#     1 switch max, story facts & report group stored as facts).
+LIBRARY_RULE_VERSION = 6
+
+# --- Matching v6 constants ---
+V6_KIND_NAMES: tuple[str, ...] = (
+    "price",
+    "oi",
+    "turnover",
+    "funding",
+    "basis",
+    "account_ls",
+    "top_account_ls",
+    "top_position_ls",
+    "split",
+    "spot",
+)
+V6_N_KINDS_ALL = 10
+V6_N_KINDS_NO_SPOT = 9
+V6_SPOT_KIND_IDX = 9
+V6_MAX_SWITCHES = 1
+V6_MAX_AGE_BARS = 48 * 12  # 576 x 5m bars = 48 hours for c / c_whole running max
+# R10 #1: 14-point age grid (5m .. 120h)
+V6_AGE_BARS: tuple[int, ...] = (
+    1,
+    2,
+    3,
+    6,
+    12,
+    24,
+    48,
+    96,
+    144,
+    288,
+    576,
+    864,
+    1152,
+    1440,
+)
+V6_MK_FLOOR = 0.05  # R10 #2: B_raw = max_k (d_post_k / max(m_k, 0.05))
+V6_ROUND_TRIP_FEE_PCT = 0.30  # 0.30% per round trip (R5)
+V6_NEUTRAL_FUNDING_MAX_SCALED = 0.1001  # 0 .. 0.01% raw == 0 .. 0.10 scaled (R9 #1)
+V6_POST_EXIT_OFFSETS_BARS: tuple[tuple[str, int], ...] = (
+    ("1h", 12),
+    ("4h", 48),
+    ("24h", 288),
+)
 
 # --- Matching v4 constants (24h pre-window + whole-ledger references) ---
 V4_CLS_GOOD = 0
