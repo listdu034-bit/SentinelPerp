@@ -29,6 +29,12 @@ WRITE_ENDPOINTS = frozenset(
         "/api/v5/trade/close-position",
     }
 )
+V8_WRITE_ENDPOINTS = WRITE_ENDPOINTS | frozenset(
+    {
+        "/api/v5/trade/cancel-order",
+        "/api/v5/trade/cancel-algos",
+    }
+)
 
 
 class _SignedRequestFilter(logging.Filter):
@@ -298,6 +304,38 @@ class OkxClient:
             raise OkxUnavailable("OKX 未返回最新价格")
         return rows[0]
 
+    async def mark_price(self, inst_id: str) -> dict:
+        rows = await self._get(
+            "/api/v5/public/mark-price?"
+            + urlencode({"instType": "SWAP", "instId": inst_id})
+        )
+        if not rows:
+            raise OkxUnavailable("OKX 未返回标记价格")
+        return rows[0]
+
+    async def position_tiers(
+        self, inst_id: str, *, td_mode: str = "isolated"
+    ) -> list[dict]:
+        inst_family = inst_id.removesuffix("-SWAP")
+        return await self._get(
+            "/api/v5/public/position-tiers?"
+            + urlencode(
+                {
+                    "instType": "SWAP",
+                    "tdMode": td_mode,
+                    "instFamily": inst_family,
+                }
+            )
+        )
+
+    async def pending_algo_orders(
+        self, inst_id: str | None = None, *, ord_type: str = "conditional"
+    ) -> list[dict]:
+        params = {"instType": "SWAP", "ordType": ord_type}
+        if inst_id is not None:
+            params["instId"] = inst_id
+        return await self._get("/api/v5/trade/orders-algo-pending?" + urlencode(params))
+
     async def books(self, inst_id: str, sz: int = 50) -> dict:
         """Fetch public L2 order book (read-only, no auth, 2s timeout)."""
         rows = await self._get_public(
@@ -353,11 +391,25 @@ class OkxClient:
             body["posSide"] = pos_side
         return await self._post("/api/v5/account/set-leverage", body)
 
-    async def place_order(self, inst_id, side, pos_side, size, cl_ord_id, tp, sl):
+    async def place_order(
+        self,
+        inst_id,
+        side,
+        pos_side,
+        size,
+        cl_ord_id,
+        tp,
+        sl,
+        *,
+        sl_trigger_px_type: str = "last",
+        attach_algo_cl_ord_id: str | None = None,
+    ):
         self._assert_writes_allowed()
         if sl is None:
             raise ValueError("SL trigger price is required")
         algo: dict[str, str] = {}
+        if attach_algo_cl_ord_id is not None:
+            algo["attachAlgoClOrdId"] = attach_algo_cl_ord_id
         if tp is not None:
             algo["tpTriggerPx"] = _order_number(tp)
             algo["tpOrdPx"] = "-1"
@@ -365,7 +417,7 @@ class OkxClient:
         algo["slOrdPx"] = "-1"
         if tp is not None:
             algo["tpTriggerPxType"] = "last"
-        algo["slTriggerPxType"] = "last"
+        algo["slTriggerPxType"] = sl_trigger_px_type
         body = {
             "instId": inst_id,
             "tdMode": "isolated",
@@ -381,6 +433,58 @@ class OkxClient:
         if not rows:
             raise OkxUnavailable("OKX 未返回订单确认")
         return rows[0]
+
+    async def place_market_close(
+        self,
+        inst_id: str,
+        side: str,
+        pos_side: str | None,
+        size: Decimal,
+        cl_ord_id: str,
+        *,
+        reduce_only: bool = False,
+    ) -> dict:
+        self._assert_writes_allowed()
+        body: dict[str, object] = {
+            "instId": inst_id,
+            "tdMode": "isolated",
+            "side": side,
+            "ordType": "market",
+            "sz": _order_number(size),
+            "clOrdId": cl_ord_id,
+        }
+        if pos_side is not None:
+            body["posSide"] = pos_side
+        if reduce_only:
+            body["reduceOnly"] = True
+        rows = await self._post("/api/v5/trade/order", body)
+        if not rows:
+            raise OkxUnavailable("OKX 未返回平仓订单确认")
+        return rows[0]
+
+    async def cancel_order(
+        self,
+        inst_id: str,
+        *,
+        cl_ord_id: str | None = None,
+        ord_id: str | None = None,
+    ) -> dict | None:
+        self._assert_writes_allowed()
+        body: dict[str, str] = {"instId": inst_id}
+        if ord_id is not None:
+            body["ordId"] = ord_id
+        elif cl_ord_id is not None:
+            body["clOrdId"] = cl_ord_id
+        else:
+            raise ValueError("ord_id or cl_ord_id is required")
+        rows = await self._post("/api/v5/trade/cancel-order", body)
+        return rows[0] if rows else None
+
+    async def cancel_algos(self, algos: list[dict[str, str]]) -> list[dict]:
+        self._assert_writes_allowed()
+        if not algos:
+            return []
+        return await self._post("/api/v5/trade/cancel-algos", algos)
 
     async def close_position(self, inst_id, pos_side=None):
         self._assert_writes_allowed()

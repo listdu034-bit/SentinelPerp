@@ -852,3 +852,41 @@ async def test_net_position_reports_operable_direction(size, side):
     (position,) = await client.positions()
     assert position["side"] == side
     assert position["size"] == 2
+
+
+async def test_position_tiers_sends_inst_family_without_swap_suffix():
+    seen_urls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        assert request.url.path == "/api/v5/public/position-tiers"
+        assert request.url.params["instType"] == "SWAP"
+        assert request.url.params["tdMode"] == "isolated"
+        assert request.url.params["instFamily"] == "BTC-USDT"
+        assert "instId" not in request.url.params
+        return httpx.Response(
+            200,
+            json={
+                "code": "0",
+                "data": [
+                    {
+                        "tier": "1",
+                        "minSz": "0",
+                        "maxSz": "15000",
+                        "mmr": "0.02",
+                        "maxLever": "10",
+                    }
+                ],
+            },
+        )
+
+    client = OkxAdapter(
+        "https://okx.invalid",
+        OkxKeys(**KEYS),
+        "live",
+        transport=httpx.MockTransport(respond),
+    )
+    rows = await client.position_tiers("BTC-USDT-SWAP")
+    assert len(seen_urls) == 1
+    assert rows[0]["mmr"] == "0.02"
+    assert rows[0]["maxLever"] == "10"

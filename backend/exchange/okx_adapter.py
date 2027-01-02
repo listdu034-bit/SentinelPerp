@@ -4,7 +4,7 @@ import math
 
 from backend.exchange.contracts import AccountBalance, AccountConfig
 from backend.exchange.key_store import Credentials
-from backend.exchange.okx_client import OkxClient
+from backend.exchange.okx_client import V8_WRITE_ENDPOINTS, OkxClient
 from backend.exchange.okx_keys import OkxKeys
 
 
@@ -131,6 +131,9 @@ class OkxAdapter(OkxClient):
     async def pending_orders(self) -> list[dict]:
         return [_order(row) for row in await super().pending_orders()]
 
+    async def raw_pending_orders(self) -> list[dict]:
+        return await super().pending_orders()
+
     async def fills(self, days: int = 7) -> list[dict]:
         return [_fill(row) for row in await super().fills(days)]
 
@@ -139,3 +142,17 @@ def create_okx_client(settings, keys: Credentials, env: str = "live") -> OkxAdap
     if env != "live":
         raise ValueError("Invalid OKX environment")
     return OkxAdapter(settings.okx_rest_url, OkxKeys(**keys), env)
+
+
+def create_v8_okx_client(settings, keys: Credentials, *, transport=None) -> OkxAdapter:
+    """Build a live-write OkxAdapter exclusively for the V8 order service."""
+    client = OkxAdapter(
+        settings.okx_rest_url,
+        OkxKeys(**keys),
+        "live",
+        transport=transport,
+        allow_live_writes=True,
+        venue="okx",
+    )
+    client._write_endpoints = V8_WRITE_ENDPOINTS
+    return client
