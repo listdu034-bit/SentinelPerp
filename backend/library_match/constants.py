@@ -65,7 +65,8 @@ HEARTBEAT_STALE_SECONDS = 12 * 60
 # Library build rule version stored in manifest.json; mismatch forces rebuild at start.
 # v2: per-kind >= 90% validity gate inside extract_window_577_checked.
 # v3: Matching v4 (289-bar window, whole-ledger references, age-dependent T75/T50).
-LIBRARY_RULE_VERSION = 3
+# v4: Matching v4-fix (causal 24h rise test + symmetric RMS relative distance d_rel).
+LIBRARY_RULE_VERSION = 4
 
 # --- Matching v4 constants (24h pre-window + whole-ledger references) ---
 V4_CLS_GOOD = 0
@@ -109,6 +110,8 @@ V4_POINT_KIND_NAMES: dict[int, str] = {
 V4_LOW_WEIGHT_BARS = 240  # first 20 hours (weight 1)
 V4_HIGH_WEIGHT_PRE_BARS = 49  # last 4 hours + latest bar (weight 4)
 V4_BASE_DENOM = V4_LOW_WEIGHT_BARS + 4 * V4_HIGH_WEIGHT_PRE_BARS  # 436
+V4_REL_NORM_FLOOR = 0.25  # RMS movement normalization floor (V4FIX Sec 3)
+V4_HISTORY_BARS = 577  # 48h + 1 bar needed for causal 24h-before-u ignition test
 
 # Age grid in hours (and 5m bars) for T75 / T50 thresholds (Sec 5)
 V4_AGE_HOURS: tuple[int, ...] = (0, 1, 2, 4, 8, 16, 24, 48, 72, 96, 120)

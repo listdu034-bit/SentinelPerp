@@ -64,8 +64,13 @@ from backend.library_match.v4_dist import (
     build_peer_rev_full_envs_chunk_numba,
     compute_h0_peer_top2_chunk_numba,
     compute_v4_age_min_dists_chunk_numba,
+    window_movement_norm_v4_numba,
 )
-from backend.library_match.v4_refs import V4LedgerCatalog, V4PointItem
+from backend.library_match.v4_refs import (
+    V4LedgerCatalog,
+    V4PointItem,
+    check_v4_rise_test,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -76,6 +81,9 @@ V4_BIG_ARRAY_FILES: tuple[str, ...] = (
     "pt_cls.npy",
     "pt_kinds.npy",
     "pt_bases.npy",
+    "pt_norm6.npy",
+    "pt_norm7.npy",
+    "pt_in_buy_pool.npy",
 )
 
 
@@ -618,9 +626,13 @@ class V4LibrarySnapshot:
     pt_cycle_ids: np.ndarray  # (N,) int64 (ledger_group_id)
     pt_avail_post: np.ndarray  # (N,) int32 (post_end_bar - point_bar)
     pt_bases: list[BaseParams]
-    good_rising_indices: np.ndarray  # (N_gr,) int32
-    other_indices: np.ndarray  # (N_oth,) int32 (top, falling, failed, never_moved)
-    bad_indices: np.ndarray  # (N_bad,) int32 (failed, never_moved)
+    pt_norm6: np.ndarray  # (N,) float32 M_6(R; 0)
+    pt_norm7: np.ndarray  # (N,) float32 M_7(R; 0)
+    pt_in_buy_pool: np.ndarray  # (N,) uint8 (1 iff passes causal 24h rise test & != nm)
+    good_rising_indices: np.ndarray  # (N_gr_buy,) int32 (good_rising in buy pool)
+    other_indices: np.ndarray  # (N_oth_buy,) int32 (top/falling/failed in buy pool)
+    buy_indices: np.ndarray  # (N_buy,) int32 (all points in buy pool)
+    bad_indices: np.ndarray  # (N_bad,) int32 (ALL failed + never_moved for Sec 5)
     thresholds: V4ThresholdCurve
     build_drops: dict[str, dict[str, int]]
     snapshot_dir: Path | None = None
@@ -634,6 +646,7 @@ class V4LibrarySnapshot:
         store: MarketStore,
         *,
         compute_thresholds: bool = True,
+        apply_rise_test: bool = True,
     ) -> V4LibrarySnapshot:
         """Build an in-memory v4 snapshot (used by tests & self-checks)."""
         cat_drops: dict[str, Counter[str]] = {
@@ -652,6 +665,9 @@ class V4LibrarySnapshot:
         mask_list: list[np.ndarray] = []
         hspot_list: list[int] = []
         bases_list: list[BaseParams] = []
+        norm6_list: list[float] = []
+        norm7_list: list[float] = []
+        buy_flag_list: list[int] = []
 
         for pt in raw_pts:
             w, reason = extract_window_289_checked(
@@ -669,6 +685,21 @@ class V4LibrarySnapshot:
             mask_list.append(w.valid_mask)
             hspot_list.append(1 if w.has_spot else 0)
             bases_list.append(w.base)
+            norm6_list.append(
+                float(window_movement_norm_v4_numba(w.features, w.valid_mask, 6))
+            )
+            norm7_list.append(
+                float(window_movement_norm_v4_numba(w.features, w.valid_mask, 7))
+                if w.has_spot
+                else norm6_list[-1]
+            )
+            if pt.point_kind == V4_PT_NEVER_MOVED:
+                buy_flag_list.append(0)
+            elif not apply_rise_test:
+                buy_flag_list.append(1)
+            else:
+                ok_rise, _ = check_v4_rise_test(store, pt.coin_idx, pt.point_bar)
+                buy_flag_list.append(1 if ok_rise else 0)
 
         n_pts = len(valid_pts)
         for i, pt in enumerate(valid_pts):
@@ -688,9 +719,17 @@ class V4LibrarySnapshot:
         pt_avail_post = np.array(
             [max(0, p.post_end_bar - p.point_bar) for p in valid_pts], dtype=np.int32
         )
+        pt_norm6 = np.array(norm6_list, dtype=np.float32)
+        pt_norm7 = np.array(norm7_list, dtype=np.float32)
+        pt_in_buy_pool = np.array(buy_flag_list, dtype=np.uint8)
 
-        good_rising_idx = np.flatnonzero(pt_kinds == V4_PT_GOOD_RISING).astype(np.int32)
-        other_idx = np.flatnonzero(pt_kinds != V4_PT_GOOD_RISING).astype(np.int32)
+        good_rising_idx = np.flatnonzero(
+            (pt_kinds == V4_PT_GOOD_RISING) & (pt_in_buy_pool == 1)
+        ).astype(np.int32)
+        other_idx = np.flatnonzero(
+            (pt_kinds != V4_PT_GOOD_RISING) & (pt_in_buy_pool == 1)
+        ).astype(np.int32)
+        buy_idx = np.flatnonzero(pt_in_buy_pool == 1).astype(np.int32)
         bad_idx = np.flatnonzero(
             (pt_kinds == V4_PT_FAILED) | (pt_kinds == V4_PT_NEVER_MOVED)
         ).astype(np.int32)
@@ -753,8 +792,12 @@ class V4LibrarySnapshot:
             pt_cycle_ids=pt_cycle_ids,
             pt_avail_post=pt_avail_post,
             pt_bases=bases_list,
+            pt_norm6=pt_norm6,
+            pt_norm7=pt_norm7,
+            pt_in_buy_pool=pt_in_buy_pool,
             good_rising_indices=good_rising_idx,
             other_indices=other_idx,
+            buy_indices=buy_idx,
             bad_indices=bad_idx,
             thresholds=thresholds,
             build_drops=merged_drops,
@@ -809,6 +852,15 @@ class V4LibrarySnapshot:
         mm_bases = np.lib.format.open_memmap(
             stage_dir / "pt_bases.npy", mode="w+", dtype=np.float64, shape=(max_n, 14)
         )
+        mm_norm6 = np.lib.format.open_memmap(
+            stage_dir / "pt_norm6.npy", mode="w+", dtype=np.float32, shape=(max_n,)
+        )
+        mm_norm7 = np.lib.format.open_memmap(
+            stage_dir / "pt_norm7.npy", mode="w+", dtype=np.float32, shape=(max_n,)
+        )
+        mm_buy = np.lib.format.open_memmap(
+            stage_dir / "pt_in_buy_pool.npy", mode="w+", dtype=np.uint8, shape=(max_n,)
+        )
 
         valid_pts: list[V4PointItem] = []
         bases_list: list[BaseParams] = []
@@ -830,13 +882,45 @@ class V4LibrarySnapshot:
             mm_cls[written] = np.int32(pt.cls)
             mm_kinds[written] = np.int32(pt.point_kind)
             mm_bases[written] = w.base.to_array()
+            n6 = window_movement_norm_v4_numba(w.features, w.valid_mask, 6)
+            mm_norm6[written] = n6
+            mm_norm7[written] = (
+                window_movement_norm_v4_numba(w.features, w.valid_mask, 7)
+                if w.has_spot
+                else n6
+            )
+            if pt.point_kind == V4_PT_NEVER_MOVED:
+                mm_buy[written] = np.uint8(0)
+            else:
+                ok_rise, _ = check_v4_rise_test(store, pt.coin_idx, pt.point_bar)
+                mm_buy[written] = np.uint8(1 if ok_rise else 0)
             valid_pts.append(pt)
             bases_list.append(w.base)
             written += 1
 
-        for mm in (mm_raw, mm_mask, mm_hspot, mm_cls, mm_kinds, mm_bases):
+        for mm in (
+            mm_raw,
+            mm_mask,
+            mm_hspot,
+            mm_cls,
+            mm_kinds,
+            mm_bases,
+            mm_norm6,
+            mm_norm7,
+            mm_buy,
+        ):
             mm.flush()
-        del mm_raw, mm_mask, mm_hspot, mm_cls, mm_kinds, mm_bases
+        del (
+            mm_raw,
+            mm_mask,
+            mm_hspot,
+            mm_cls,
+            mm_kinds,
+            mm_bases,
+            mm_norm6,
+            mm_norm7,
+            mm_buy,
+        )
 
         if written < max_n:
             for fname in V4_BIG_ARRAY_FILES:
@@ -846,11 +930,14 @@ class V4LibrarySnapshot:
         ro_mask = np.load(stage_dir / "pt_mask.npy", mmap_mode="r")
         ro_hspot = np.load(stage_dir / "pt_has_spot.npy", mmap_mode="r")
         ro_kinds = np.load(stage_dir / "pt_kinds.npy", mmap_mode="r")
+        ro_buy = np.load(stage_dir / "pt_in_buy_pool.npy", mmap_mode="r")
         pt_coins = np.array([p.coin_idx for p in valid_pts], dtype=np.int32)
         pt_avail_post = np.array(
             [max(0, p.post_end_bar - p.point_bar) for p in valid_pts], dtype=np.int32
         )
-        good_rising_idx = np.flatnonzero(ro_kinds == V4_PT_GOOD_RISING).astype(np.int32)
+        good_rising_idx = np.flatnonzero(
+            (ro_kinds == V4_PT_GOOD_RISING) & (ro_buy == 1)
+        ).astype(np.int32)
         spot_gr = good_rising_idx[ro_hspot[good_rising_idx] == 1]
         nospot_gr = good_rising_idx[ro_hspot[good_rising_idx] == 0]
 
@@ -935,6 +1022,9 @@ class V4LibrarySnapshot:
             else np.empty((0, 14), dtype=np.float64)
         )
         _atomic_save_npy(stage_dir / "pt_bases.npy", bases_arr)
+        _atomic_save_npy(stage_dir / "pt_norm6.npy", self.pt_norm6)
+        _atomic_save_npy(stage_dir / "pt_norm7.npy", self.pt_norm7)
+        _atomic_save_npy(stage_dir / "pt_in_buy_pool.npy", self.pt_in_buy_pool)
 
         _atomic_write_json(
             stage_dir / "items.json", [pt.to_dict() for pt in self.items]
@@ -1004,9 +1094,17 @@ class V4LibrarySnapshot:
         pt_kinds = np.load(version_dir / "pt_kinds.npy", mmap_mode="r")
         bases_arr = np.load(version_dir / "pt_bases.npy")
         pt_bases = [BaseParams.from_array(bases_arr[i]) for i in range(len(items))]
+        pt_norm6 = np.load(version_dir / "pt_norm6.npy", mmap_mode="r")
+        pt_norm7 = np.load(version_dir / "pt_norm7.npy", mmap_mode="r")
+        pt_in_buy_pool = np.load(version_dir / "pt_in_buy_pool.npy", mmap_mode="r")
 
-        good_rising_idx = np.flatnonzero(pt_kinds == V4_PT_GOOD_RISING).astype(np.int32)
-        other_idx = np.flatnonzero(pt_kinds != V4_PT_GOOD_RISING).astype(np.int32)
+        good_rising_idx = np.flatnonzero(
+            (pt_kinds == V4_PT_GOOD_RISING) & (pt_in_buy_pool == 1)
+        ).astype(np.int32)
+        other_idx = np.flatnonzero(
+            (pt_kinds != V4_PT_GOOD_RISING) & (pt_in_buy_pool == 1)
+        ).astype(np.int32)
+        buy_idx = np.flatnonzero(pt_in_buy_pool == 1).astype(np.int32)
         bad_idx = np.flatnonzero(
             (pt_kinds == V4_PT_FAILED) | (pt_kinds == V4_PT_NEVER_MOVED)
         ).astype(np.int32)
@@ -1024,8 +1122,12 @@ class V4LibrarySnapshot:
             pt_cycle_ids=pt_cycle_ids,
             pt_avail_post=pt_avail_post,
             pt_bases=pt_bases,
+            pt_norm6=pt_norm6,
+            pt_norm7=pt_norm7,
+            pt_in_buy_pool=pt_in_buy_pool,
             good_rising_indices=good_rising_idx,
             other_indices=other_idx,
+            buy_indices=buy_idx,
             bad_indices=bad_idx,
             thresholds=V4ThresholdCurve.from_dict(manifest["thresholds"]),
             build_drops={},

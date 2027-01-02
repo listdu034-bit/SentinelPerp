@@ -45,6 +45,7 @@ from backend.library_match.constants import (
     V4_CLS_FAILED,
     V4_CLS_GOOD,
     V4_CLS_NEVER_MOVED,
+    V4_HISTORY_BARS,
     V4_PHASE_BAD,
     V4_PHASE_FALLING,
     V4_PHASE_RISING,
@@ -65,7 +66,6 @@ from backend.library_match.refs import (
     HourlyDetectorTimeline,
     _cap_post_end,
     _dt_to_epoch,
-    check_oi_non_decreasing,
     derive_known_from_db_rows,
     parse_bj_mmdd_hhmm,
 )
@@ -280,7 +280,23 @@ def _window_passes_gap_check_289(bar_present_coin: np.ndarray, bar_idx: int) -> 
     return True
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, nogil=True)
+def check_oi_non_decreasing_24h(oi_coin: np.ndarray, bar_idx: int) -> bool:
+    """Check oi[bar_idx] >= first valid positive oi in [bar_idx - 288 .. bar_idx]."""
+    if bar_idx < V4_WINDOW_BARS - 1 or bar_idx >= oi_coin.shape[0]:
+        return False
+    oi_cur = oi_coin[bar_idx]
+    if not np.isfinite(oi_cur) or oi_cur <= 0.0:
+        return False
+    s = bar_idx - (V4_WINDOW_BARS - 1)
+    for k in range(s, bar_idx + 1):
+        v = oi_coin[k]
+        if np.isfinite(v) and v > 0.0:
+            return float(oi_cur) >= float(v)
+    return False
+
+
+@numba.njit(cache=True, nogil=True)
 def check_5x_turnover_24h_at_bar(vol_coin: np.ndarray, u: int) -> bool:
     """Test whether 1h turnover ending at u >= 5 * (12 * median_24h(5m vol at u))."""
     if u < V4_WINDOW_BARS - 1 or u >= vol_coin.shape[0]:
@@ -316,7 +332,7 @@ def check_5x_turnover_24h_at_bar(vol_coin: np.ndarray, u: int) -> bool:
     return s_1h >= 5.0 * 12.0 * med
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, nogil=True)
 def compute_5x_trigger_mask_24h_numba(
     vol_coin: np.ndarray,
     oi_coin: np.ndarray,
@@ -328,11 +344,111 @@ def compute_5x_trigger_mask_24h_numba(
     for b in range(V4_WINDOW_BARS - 1, n_bars):
         if bp_coin[b] == 0:
             continue
-        if not check_oi_non_decreasing(oi_coin, b):
+        if not check_oi_non_decreasing_24h(oi_coin, b):
             continue
         if check_5x_turnover_24h_at_bar(vol_coin, b):
             mask[b] = 1
     return mask
+
+
+# Rise-test status codes (Sec 2 & V4FIX Sec 2)
+V4_RISE_OK = 0
+V4_RISE_INCOMPLETE_48H = 1
+V4_RISE_FAIL_PRICE = 2
+V4_RISE_FAIL_OI = 3
+V4_RISE_FAIL_IGNITION = 4
+
+_V4_RISE_REASONS: dict[int, str] = {
+    V4_RISE_OK: "ok",
+    V4_RISE_INCOMPLETE_48H: "incomplete:no_48h_history",
+    V4_RISE_FAIL_PRICE: "not_rising:price",
+    V4_RISE_FAIL_OI: "not_rising:oi",
+    V4_RISE_FAIL_IGNITION: "not_rising:no_ignition",
+}
+
+
+@numba.njit(cache=True, nogil=True)
+def check_v4_rise_test_buffers_numba(
+    open_b: np.ndarray,
+    close_b: np.ndarray,
+    oi_b: np.ndarray,
+    vol_b: np.ndarray,
+    bp_b: np.ndarray,
+) -> int:
+    """Causal 24h rise test on a 577-bar buffer ``[t - 48h .. t]``.
+
+    Checks:
+      0) Prior 24h ``[0..288]`` has >= 1 bar in first hour and <= 28 missing bars
+         so the earliest bar ``u = 288`` has a valid 24h baseline (else incomplete).
+      1) ``close[576] > open_0`` (first valid open in ``[288..576]``).
+      2) ``oi[576] >= oi_0`` (first valid positive OI in ``[288..576]``).
+      3) At least one bar ``u in [288..576]`` passes the 24h ignition check
+         (``bp[u] != 0``, ``oi[u] >= oi_0(u)``, ``1h vol >= 5x 24h median``).
+    """
+    if open_b.shape[0] < V4_HISTORY_BARS:
+        return V4_RISE_INCOMPLETE_48H
+
+    # 0) 48h history completeness on prior 24h [0..288]
+    first_h_ok = False
+    for k in range(0, 12):
+        if bp_b[k] != 0:
+            first_h_ok = True
+            break
+    if not first_h_ok:
+        return V4_RISE_INCOMPLETE_48H
+    miss_pre = 0
+    for k in range(0, V4_WINDOW_BARS):
+        if bp_b[k] == 0:
+            miss_pre += 1
+            if miss_pre > V4_MAX_MISSING_BARS:
+                return V4_RISE_INCOMPLETE_48H
+
+    end_i = V4_HISTORY_BARS - 1  # 576
+    win_s = V4_WINDOW_BARS - 1  # 288
+
+    # 1) close[t] > open_0
+    c_end = close_b[end_i]
+    if not np.isfinite(c_end) or c_end <= 0.0:
+        return V4_RISE_FAIL_PRICE
+    open_0 = np.float32(-1.0)
+    for k in range(win_s, end_i + 1):
+        ov = open_b[k]
+        if np.isfinite(ov) and ov > 0.0:
+            open_0 = ov
+            break
+    if open_0 <= 0.0 or float(c_end) <= float(open_0):
+        return V4_RISE_FAIL_PRICE
+
+    # 2) oi[t] >= oi_0
+    if not check_oi_non_decreasing_24h(oi_b, end_i):
+        return V4_RISE_FAIL_OI
+
+    # 3) At least one bar u in [288..576] passes 24h ignition (scan newest first)
+    for u in range(end_i, win_s - 1, -1):
+        if bp_b[u] == 0:
+            continue
+        if not check_oi_non_decreasing_24h(oi_b, u):
+            continue
+        if check_5x_turnover_24h_at_bar(vol_b, u):
+            return V4_RISE_OK
+    return V4_RISE_FAIL_IGNITION
+
+
+def check_v4_rise_test(
+    store: MarketStore, coin_idx: int, bar_idx: int
+) -> tuple[bool, str]:
+    """Causal Section 2 rise test for a live coin or buy-pool comparison point."""
+    if bar_idx < V4_HISTORY_BARS - 1 or bar_idx >= store.n_bars:
+        return False, "incomplete:no_48h_history"
+    s = bar_idx - (V4_HISTORY_BARS - 1)
+    e = bar_idx + 1
+    open_b = store.get_coin_series("open", coin_idx, s, e)
+    close_b = store.get_coin_series("close", coin_idx, s, e)
+    oi_b = store.get_coin_series("oi", coin_idx, s, e)
+    vol_b = store.get_coin_series("volume_usd", coin_idx, s, e)
+    bp_b = store.get_coin_series("bar_present", coin_idx, s, e)
+    code = int(check_v4_rise_test_buffers_numba(open_b, close_b, oi_b, vol_b, bp_b))
+    return code == V4_RISE_OK, _V4_RISE_REASONS[code]
 
 
 @numba.njit(cache=True)

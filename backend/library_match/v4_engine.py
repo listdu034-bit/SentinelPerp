@@ -60,7 +60,7 @@ from backend.library_match.v4_dist import (
     screen_pre_lb_v4_numba,
 )
 from backend.library_match.v4_library import V4LibrarySnapshot, V4PostCache
-from backend.library_match.v4_refs import V4PointItem
+from backend.library_match.v4_refs import V4PointItem, check_v4_rise_test
 
 log = structlog.get_logger(__name__)
 
@@ -163,14 +163,20 @@ def evaluate_v4_buy(
     *,
     use_fast: bool = True,
     full_top3: bool = False,
+    skip_rise_test: bool = False,
 ) -> tuple[V4BuySignal | None, str, list[V4TopMatch], int]:
-    """Evaluate Section 4 buy rules on one coin at ``bar_idx``."""
+    """Evaluate Section 4 buy rules (with causal 24h rise test & d_rel)."""
     if bar_idx < 0 or bar_idx >= store.n_bars:
         return None, "missing_bar", [], 0
     if store.get_bar_present(coin_idx, bar_idx) == 0:
         return None, "missing_bar", [], 0
     if bar_idx < V4_WINDOW_BARS - 1:
         return None, "no_history", [], 0
+
+    if not skip_rise_test:
+        ok_rise, rise_reason = check_v4_rise_test(store, coin_idx, bar_idx)
+        if not ok_rise:
+            return None, rise_reason, [], 0
 
     if decision_time is None:
         decision_time = store.idx_to_time(bar_idx) + 595
@@ -233,6 +239,8 @@ def evaluate_v4_buy_window(
             snapshot.pt_has_spot,
             snapshot.pt_coins,
             snapshot.pt_kinds,
+            snapshot.pt_norm6,
+            snapshot.pt_norm7,
             snapshot.good_rising_indices,
             snapshot.other_indices,
             np.float32(thresh),
@@ -250,6 +258,9 @@ def evaluate_v4_buy_window(
             snapshot.pt_has_spot,
             snapshot.pt_coins,
             snapshot.pt_kinds,
+            snapshot.pt_norm6,
+            snapshot.pt_norm7,
+            snapshot.buy_indices,
             n_coins,
         )
         qual = (
