@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Popconfirm } from 'antd';
+import * as Dialog from '@radix-ui/react-dialog';
 import { useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '../api';
 import { authHttp } from '../auth';
 import {
   EXCHANGES_QUERY, envLabel, exchangeAccountQuery, exchangeContractsQuery, exchangePath, useExchanges,
-  type ExchangeConnection, type ExchangeKeyStatus, type ExchangeOrderSettings,
+  type ExchangeAutoOrderStatus, type ExchangeConnection, type ExchangeKeyStatus, type ExchangeOrderSettings,
 } from '../signal/exchanges';
 import '../signal/signal.css';
 import '../signal/exchangeSettings.css';
@@ -13,6 +14,56 @@ import '../signal/exchangeSettings.css';
 const emptyStatus: ExchangeKeyStatus = {
   configured: false, masked_api_key: null, perm: null, ip_bound: null, label: null, saved_at: null,
 };
+
+const AUTO_DISABLED_REASON_LABELS: Record<string, string> = {
+  key_changed: '密钥已变更，已自动关闭',
+  stop_missing: '止损缺失，已自动关闭',
+  exchange_errors: '连续下单失败，已自动关闭',
+  user_stop: '已手动关闭',
+};
+
+const AUTO_ORDER_STATUS_LABELS: Record<string, string> = {
+  submitting: '提交中',
+  pending: '挂单中',
+  open: '持仓中',
+};
+
+function shortCoinName(symbol: string): string {
+  return symbol.replace(/-USDT-SWAP$/, '');
+}
+
+function formatPriceBrief(value: number | null): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return value.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 6 });
+}
+
+function formatShortTime(iso: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+function defaultAutoOrder(exchange: ExchangeConnection): ExchangeAutoOrderStatus {
+  return {
+    enabled: false,
+    available: false,
+    unavailable_reason: exchange.supported ? `${exchange.name}下单还没接上` : '暂未支持',
+    enabled_at: null,
+    disabled_reason: null,
+    service_ok: false,
+    last_seen: null,
+    activity_ok: true,
+    open_orders: [],
+    recent_skips: [],
+  };
+}
 
 interface ParsedField {
   value: number | null;
@@ -64,16 +115,49 @@ function OrderSettingsSlot({ exchange, env }: { exchange: ExchangeConnection; en
     ? `${saved.max_orders}|${saved.order_usdt}|${saved.leverage}|${saved.updated_at}`
     : '';
   const syncedRef = useRef(savedSignature);
+  const syncedDraftRef = useRef(orderDraftFromSaved(saved));
   const [draft, setDraft] = useState(() => orderDraftFromSaved(saved));
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
+  const [switchBusy, setSwitchBusy] = useState(false);
+  const [switchError, setSwitchError] = useState('');
+  const [confirmSnapshot, setConfirmSnapshot] = useState<ExchangeOrderSettings | null>(null);
 
   useEffect(() => {
     if (savedSignature !== syncedRef.current) {
+      const prevSynced = syncedDraftRef.current;
+      const userHasEdits =
+        draft.maxOrders.trim() !== prevSynced.maxOrders
+        || draft.orderUsdt.trim() !== prevSynced.orderUsdt
+        || draft.leverage.trim() !== prevSynced.leverage;
       syncedRef.current = savedSignature;
-      setDraft(orderDraftFromSaved(saved));
+      syncedDraftRef.current = orderDraftFromSaved(saved);
+      if (!userHasEdits) {
+        setDraft(syncedDraftRef.current);
+      }
     }
-  }, [savedSignature, saved]);
+  }, [savedSignature, saved, draft]);
+
+  const savedDraft = orderDraftFromSaved(saved);
+  const hasUnsavedChanges =
+    draft.maxOrders.trim() !== savedDraft.maxOrders
+    || draft.orderUsdt.trim() !== savedDraft.orderUsdt
+    || draft.leverage.trim() !== savedDraft.leverage;
+
+  const autoOrder = exchange.auto_order?.[env] ?? defaultAutoOrder(exchange);
+  const autoEnabled = autoOrder.enabled;
+  const switchOnBlockedReason = !autoEnabled
+    ? (
+        !autoOrder.available
+          ? (autoOrder.unavailable_reason ?? `${exchange.name}下单还没接上`)
+          : hasUnsavedChanges
+            ? '先保存设置'
+            : !saved
+              ? '请先保存下单设置'
+              : null
+      )
+    : null;
+  const switchDisabled = switchBusy || (!autoEnabled && switchOnBlockedReason !== null);
 
   const maxOrders = parseIntField(draft.maxOrders, 1, 100);
   const orderUsdt = parseOrderUsdt(draft.orderUsdt);
@@ -110,8 +194,57 @@ function OrderSettingsSlot({ exchange, env }: { exchange: ExchangeConnection; en
   const orderUsdtId = `${idPrefix}-order-usdt`;
   const orderUsdtHintId = `${idPrefix}-order-usdt-hint`;
   const leverageId = `${idPrefix}-leverage`;
+  const switchLabelId = `${idPrefix}-auto-label`;
+  const switchDescId = `${idPrefix}-auto-desc`;
 
   const endpoint = `${exchangePath(exchange.id)}/order-settings/${encodeURIComponent(env)}`;
+  const autoOrderEndpoint = `${exchangePath(exchange.id)}/auto-order/${encodeURIComponent(env)}`;
+
+  async function submitAutoOrder(nextEnabled: boolean, expected?: ExchangeOrderSettings) {
+    setSwitchBusy(true);
+    setSwitchError('');
+    try {
+      const body = nextEnabled && expected
+        ? {
+            enabled: true,
+            confirm: true,
+            expected: {
+              max_orders: expected.max_orders,
+              order_usdt: expected.order_usdt,
+              leverage: expected.leverage,
+            },
+          }
+        : { enabled: false, confirm: false };
+      const updated = (await authHttp.put<ExchangeAutoOrderStatus>(autoOrderEndpoint, body)).data;
+      setConfirmSnapshot(null);
+      await client.cancelQueries({ queryKey: EXCHANGES_QUERY });
+      client.setQueryData<ExchangeConnection[]>(EXCHANGES_QUERY, previous => previous?.map(connection =>
+        connection.id === exchange.id
+          ? {
+              ...connection,
+              auto_order: { ...connection.auto_order, [env]: updated },
+            }
+          : connection
+      ));
+    } catch (error) {
+      setConfirmSnapshot(null);
+      setSwitchError(errorMessage(error));
+      void client.invalidateQueries({ queryKey: EXCHANGES_QUERY });
+    } finally {
+      setSwitchBusy(false);
+    }
+  }
+
+  function handleSwitchClick() {
+    if (switchDisabled) return;
+    setSwitchError('');
+    if (autoEnabled) {
+      void submitAutoOrder(false);
+      return;
+    }
+    if (!saved) return;
+    setConfirmSnapshot(saved);
+  }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -125,7 +258,8 @@ function OrderSettingsSlot({ exchange, env }: { exchange: ExchangeConnection; en
         leverage: leverage.value,
       })).data;
       syncedRef.current = `${savedRow.max_orders}|${savedRow.order_usdt}|${savedRow.leverage}|${savedRow.updated_at}`;
-      setDraft(orderDraftFromSaved(savedRow));
+      syncedDraftRef.current = orderDraftFromSaved(savedRow);
+      setDraft(syncedDraftRef.current);
       await client.cancelQueries({ queryKey: EXCHANGES_QUERY });
       client.setQueryData<ExchangeConnection[]>(EXCHANGES_QUERY, previous => previous?.map(connection =>
         connection.id === exchange.id
@@ -247,8 +381,152 @@ function OrderSettingsSlot({ exchange, env }: { exchange: ExchangeConnection; en
           </span>
         )}
       </div>
-      <p className="sg-muted exchange-order-note">目前只保存，自动下单接上后才会使用。</p>
     </form>
+    <div className="exchange-auto-order">
+      <div className="exchange-auto-row">
+        <div className="exchange-auto-label-col">
+          <span id={switchLabelId} className="exchange-auto-label">自动下单</span>
+          <span className={autoEnabled ? 'exchange-auto-state is-on' : 'exchange-auto-state'}>
+            {autoEnabled ? '已开启' : '已关闭'}
+          </span>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={autoEnabled}
+          aria-labelledby={switchLabelId}
+          aria-describedby={switchDescId}
+          className={autoEnabled ? 'exchange-switch is-on' : 'exchange-switch'}
+          disabled={switchDisabled}
+          onClick={handleSwitchClick}
+        >
+          <span className="exchange-switch-thumb" aria-hidden="true" />
+        </button>
+      </div>
+      {switchError && <div className="sg-inline-error exchange-auto-alert" role="alert">{switchError}</div>}
+      {autoEnabled && !autoOrder.service_ok && (
+        <p className="exchange-auto-warning" role="status">已开启，但下单程序没在运行</p>
+      )}
+      {!autoEnabled && switchOnBlockedReason && (
+        <p id={switchDescId} className="sg-muted exchange-auto-reason">{switchOnBlockedReason}</p>
+      )}
+      {!autoEnabled && autoOrder.available && autoOrder.disabled_reason && autoOrder.disabled_reason !== 'user_stop' && (
+        <p className="sg-muted exchange-auto-reason">
+          {AUTO_DISABLED_REASON_LABELS[autoOrder.disabled_reason] ?? autoOrder.disabled_reason}
+        </p>
+      )}
+      {autoOrder.available && (
+        <p id={!switchOnBlockedReason ? switchDescId : undefined} className="sg-muted exchange-auto-note">
+          关闭后不开新单，已经开的单继续按规则平掉
+        </p>
+      )}
+      {autoOrder.available && autoOrder.activity_ok === false && (
+        <div className="sg-inline-error exchange-auto-alert" role="alert">
+          暂时读不到自动单，请到 OKX 查看
+        </div>
+      )}
+      {autoOrder.available && autoOrder.activity_ok !== false && (autoOrder.open_orders?.length ?? 0) > 0 && (
+        <div className="exchange-auto-activity" aria-label="自动下单实盘持仓">
+          <p className="exchange-auto-activity-title">
+            当前自动单（{autoOrder.open_orders?.length}）
+          </p>
+          <ul className="exchange-auto-list">
+            {autoOrder.open_orders?.map(order => {
+              const lowered =
+                order.used_leverage != null
+                && order.requested_leverage != null
+                && order.used_leverage < order.requested_leverage;
+              return (
+                <li key={order.id} className="exchange-auto-item">
+                  <div className="exchange-auto-item-top">
+                    <strong className="sg-number">{shortCoinName(order.symbol)}</strong>
+                    <span className="sg-tag">
+                      {AUTO_ORDER_STATUS_LABELS[order.status] ?? order.status}
+                    </span>
+                    {order.margin_usdt != null && (
+                      <span className="sg-muted sg-number">
+                        {formatUsdt(order.margin_usdt)} USDT
+                      </span>
+                    )}
+                    {order.used_leverage != null && (
+                      <span className="sg-muted sg-number">{order.used_leverage} 倍</span>
+                    )}
+                  </div>
+                  <div className="exchange-auto-item-sub sg-muted">
+                    <span className="sg-number">
+                      开仓 {formatPriceBrief(order.entry_px)} · 止损 {formatPriceBrief(order.sl_px)}
+                    </span>
+                    {lowered && (
+                      <span className="exchange-auto-lev-note">
+                        原设 {order.requested_leverage} 倍 → 实开 {order.used_leverage} 倍
+                        {order.leverage_reason_text ? `（${order.leverage_reason_text}）` : ''}
+                      </span>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {autoOrder.available && autoOrder.activity_ok !== false && (autoOrder.recent_skips?.length ?? 0) > 0 && (
+        <div className="exchange-auto-activity" aria-label="最近跳过与失败记录">
+          <p className="exchange-auto-activity-title">最近跳过 / 失败记录</p>
+          <ul className="exchange-auto-list">
+            {autoOrder.recent_skips?.map(skip => {
+              const isFailed = skip.status === 'failed';
+              return (
+                <li key={skip.id} className="exchange-auto-skip-item">
+                  <span className="sg-number exchange-auto-skip-coin">
+                    {shortCoinName(skip.binance_symbol || skip.symbol)}
+                  </span>
+                  {isFailed && <span className="sg-tag sg-tag-warning">失败</span>}
+                  <span className={isFailed ? 'exchange-auto-skip-reason is-failed' : 'exchange-auto-skip-reason'}>
+                    {skip.skip_reason_text}
+                  </span>
+                  <time className="sg-muted sg-number exchange-auto-skip-time" dateTime={skip.created_at ?? undefined}>
+                    {formatShortTime(skip.created_at)}
+                  </time>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </div>
+    <Dialog.Root
+      open={confirmSnapshot !== null}
+      onOpenChange={open => {
+        if (!open && !switchBusy) setConfirmSnapshot(null);
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="exchange-auto-dialog-overlay" />
+        <Dialog.Content className="sg sg-panel exchange-auto-dialog">
+          <Dialog.Title className="exchange-auto-dialog-title">确认开启自动下单</Dialog.Title>
+          <Dialog.Description className="exchange-auto-dialog-body">
+            {confirmSnapshot
+              ? `开启后会用真钱在 ${exchange.name} 自动做空。每单 ${formatUsdt(confirmSnapshot.order_usdt)} USDT，${confirmSnapshot.leverage} 倍，最多同时 ${confirmSnapshot.max_orders} 单。`
+              : ''}
+          </Dialog.Description>
+          <div className="exchange-auto-dialog-actions">
+            <Dialog.Close asChild>
+              <button type="button" className="sg-button" disabled={switchBusy}>取消</button>
+            </Dialog.Close>
+            <button
+              type="button"
+              className="sg-button exchange-auto-confirm-btn"
+              disabled={switchBusy}
+              onClick={() => {
+                if (confirmSnapshot) void submitAutoOrder(true, confirmSnapshot);
+              }}
+            >
+              {switchBusy ? '开启中…' : '确认开启'}
+            </button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   </section>;
 }
 
@@ -272,14 +550,27 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
         await authHttp.delete(endpoint);
       }
       await client.cancelQueries({ queryKey: EXCHANGES_QUERY });
-      client.setQueryData<ExchangeConnection[]>(EXCHANGES_QUERY, previous => previous?.map(connection =>
-        connection.id === exchange.id
-          ? { ...connection, status: { ...connection.status, [env]: status } }
-          : connection
-      ));
+      client.setQueryData<ExchangeConnection[]>(EXCHANGES_QUERY, previous => previous?.map(connection => {
+        if (connection.id !== exchange.id) return connection;
+        const prevAuto = connection.auto_order?.[env];
+        return {
+          ...connection,
+          status: { ...connection.status, [env]: status },
+          auto_order: live && prevAuto?.enabled
+            ? {
+                ...connection.auto_order,
+                [env]: {
+                  ...prevAuto,
+                  enabled: false,
+                  disabled_reason: 'key_changed',
+                },
+              }
+            : connection.auto_order,
+        };
+      }));
       client.removeQueries({ queryKey: exchangeAccountQuery(exchange.id, env), exact: true });
       client.removeQueries({ queryKey: exchangeContractsQuery(exchange.id, env), exact: true });
-      if (exchange.id === 'binance') {
+      if (live) {
         await client.invalidateQueries({ queryKey: ['desk-balance'] });
       }
     } catch (error) {
@@ -306,7 +597,7 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
   const canTrade = permissions.includes('trade');
   return <section className="sg-panel exchange-key-card" aria-label={label}>
     <header><h4>{label}</h4><span className="sg-tag">{status.configured ? '已配置' : '未配置'}</span></header>
-    {live && !isBinance && <p className="sg-muted exchange-live-note">实盘自动交易需要在账户页确认开启</p>}
+    {live && !isBinance && <p className="sg-muted exchange-live-note">自动下单请在右侧下单设置中开启</p>}
     {live && isBinance && <p className="sg-muted exchange-live-note">请使用只读 API 密钥（不要开启交易和提现权限）</p>}
     {notice && <div className="sg-inline-error" role="alert">{notice}</div>}
     {status.configured ? <>
@@ -343,7 +634,7 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
 
 export default function ExchangeSettings() {
   const section = useRef<HTMLElement>(null);
-  const exchanges = useExchanges();
+  const exchanges = useExchanges({ refetchInterval: 15_000 });
 
   useEffect(() => {
     if (window.location.hash === '#exchanges') section.current?.scrollIntoView?.();

@@ -552,24 +552,19 @@ def test_api_risk_param_clamps_and_confirm_only_on_risk_increases_while_armed(
         )
         assert res.status_code == 422, bad
 
-    # Risk INCREASES while armed without confirm -> 400
-    for inc in (
-        {"long_leverage": 7},
-        {"short_leverage": 5},
-        {"jev_max_positions": 5},
-        {"daily_loss_pct": 0.06},
-        {"cooldown_hours": 12},
-    ):
-        res = client.put(
-            "/api/exchanges/okx/bot/live-auto", json={**base_payload, **inc}
-        )
-        assert res.status_code == 400, inc
+    # Arming via the retired live-auto endpoint is always refused (410)
+    res_retired = client.put(
+        "/api/exchanges/okx/bot/live-auto",
+        json={**base_payload, "confirm": "开启实盘自动交易"},
+    )
+    assert res_retired.status_code == 410
 
-    # Risk DECREASES while armed without confirm -> 200!
+    # Disarming with updated risk fields (enabled=False) still succeeds cleanly
     res_dec = client.put(
         "/api/exchanges/okx/bot/live-auto",
         json={
             **base_payload,
+            "enabled": False,
             "long_leverage": 5,
             "short_leverage": 3,
             "jev_max_positions": 3,
@@ -579,31 +574,10 @@ def test_api_risk_param_clamps_and_confirm_only_on_risk_increases_while_armed(
     )
     assert res_dec.status_code == 200
     dec_body = res_dec.json()
+    assert dec_body["armed"] is False
     assert dec_body["long_leverage"] == 5
     assert dec_body["short_leverage"] == 3
     assert dec_body["auto_leverage"] == 5
     assert dec_body["jev_max_positions"] == 3
     assert dec_body["daily_loss_pct"] == pytest.approx(0.03)
     assert dec_body["cooldown_hours"] == 48
-
-    # Risk INCREASES while armed WITH confirm -> 200 and syncs auto_leverage = long
-    res_inc = client.put(
-        "/api/exchanges/okx/bot/live-auto",
-        json={
-            **base_payload,
-            "long_leverage": 8,
-            "short_leverage": 4,
-            "jev_max_positions": 5,
-            "daily_loss_pct": 0.06,
-            "cooldown_hours": 12,
-            "confirm": "开启实盘自动交易",
-        },
-    )
-    assert res_inc.status_code == 200
-    inc_body = res_inc.json()
-    assert inc_body["long_leverage"] == 8
-    assert inc_body["short_leverage"] == 4
-    assert inc_body["auto_leverage"] == 8
-    assert inc_body["jev_max_positions"] == 5
-    assert inc_body["daily_loss_pct"] == pytest.approx(0.06)
-    assert inc_body["cooldown_hours"] == 12

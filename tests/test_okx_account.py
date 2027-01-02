@@ -290,6 +290,26 @@ def api(tmp_path, monkeypatch):
     app = create_app(settings)
     app.dependency_overrides[current_user] = lambda: {"sub": "operator"}
 
+    class _NoopDB:
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+
+        async def fetch(self, *args, **kwargs):
+            return []
+
+        async def fetchval(self, *args, **kwargs):
+            return None
+
+        async def execute(self, *args, **kwargs):
+            return None
+
+    @asynccontextmanager
+    async def _acquire(*, timeout=None):
+        yield _NoopDB()
+
+    app.state.database = SimpleNamespace(pool=SimpleNamespace(acquire=_acquire))
+
     def connect(handler):
         def factory(settings, keys, env):
             client = OkxAdapter(
@@ -721,12 +741,19 @@ def test_contracts_and_account_caches_on_live_slot(api, monkeypatch):
             data = []
         return httpx.Response(200, json={"code": "0", "data": data})
 
+    @asynccontextmanager
+    async def _noop_tx():
+        yield
+
     db = SimpleNamespace(
         fetch=AsyncMock(
             return_value=[
                 {"symbol": f"{symbol}-USDT-SWAP"} for symbol in ("XRP", "SOL", "ADA")
             ]
-        )
+        ),
+        transaction=_noop_tx,
+        fetchval=AsyncMock(return_value=None),
+        execute=AsyncMock(return_value=None),
     )
 
     @asynccontextmanager
@@ -825,3 +852,41 @@ async def test_net_position_reports_operable_direction(size, side):
     (position,) = await client.positions()
     assert position["side"] == side
     assert position["size"] == 2
+
+
+async def test_position_tiers_sends_inst_family_without_swap_suffix():
+    seen_urls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        assert request.url.path == "/api/v5/public/position-tiers"
+        assert request.url.params["instType"] == "SWAP"
+        assert request.url.params["tdMode"] == "isolated"
+        assert request.url.params["instFamily"] == "BTC-USDT"
+        assert "instId" not in request.url.params
+        return httpx.Response(
+            200,
+            json={
+                "code": "0",
+                "data": [
+                    {
+                        "tier": "1",
+                        "minSz": "0",
+                        "maxSz": "15000",
+                        "mmr": "0.02",
+                        "maxLever": "10",
+                    }
+                ],
+            },
+        )
+
+    client = OkxAdapter(
+        "https://okx.invalid",
+        OkxKeys(**KEYS),
+        "live",
+        transport=httpx.MockTransport(respond),
+    )
+    rows = await client.position_tiers("BTC-USDT-SWAP")
+    assert len(seen_urls) == 1
+    assert rows[0]["mmr"] == "0.02"
+    assert rows[0]["maxLever"] == "10"

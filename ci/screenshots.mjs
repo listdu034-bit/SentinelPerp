@@ -58,11 +58,14 @@ function exchangeFixture(connected) {
   const okxOrder = connected
     ? { max_orders: 3, order_usdt: 100, leverage: 5, updated_at: new Date(accountTime - 3600000).toISOString() }
     : null;
+  const okxAutoLive = { enabled: false, available: true, unavailable_reason: null, enabled_at: null, disabled_reason: null, service_ok: true, last_seen: new Date(accountTime - 10000).toISOString(), activity_ok: true, open_orders: [], recent_skips: [] };
+  const binanceAutoLive = { enabled: false, available: false, unavailable_reason: '币安下单还没接上', enabled_at: null, disabled_reason: null, service_ok: false, last_seen: null };
+  const unsupportedAuto = { enabled: false, available: false, unavailable_reason: '暂未支持', enabled_at: null, disabled_reason: null, service_ok: false, last_seen: null };
   return [
-    { id: 'okx', name: 'OKX', supported: true, envs, fields: [...apiFields, passphrase], status: { demo: emptyOkxSlot, live }, order_settings: { demo: null, live: okxOrder }, order_settings_available: true },
-    { id: 'binance', name: 'Binance', supported: true, envs, fields: apiFields, status, order_settings: emptyOrders, order_settings_available: true },
-    { id: 'bybit', name: 'Bybit', supported: false, envs, fields: apiFields, status, order_settings: emptyOrders, order_settings_available: true },
-    { id: 'bitget', name: 'Bitget', supported: false, envs, fields: [...apiFields, passphrase], status, order_settings: emptyOrders, order_settings_available: true },
+    { id: 'okx', name: 'OKX', supported: true, envs, fields: [...apiFields, passphrase], status: { demo: emptyOkxSlot, live }, order_settings: { demo: null, live: okxOrder }, order_settings_available: true, auto_order: { demo: unsupportedAuto, live: okxAutoLive } },
+    { id: 'binance', name: 'Binance', supported: true, envs, fields: apiFields, status, order_settings: emptyOrders, order_settings_available: true, auto_order: { demo: binanceAutoLive, live: binanceAutoLive } },
+    { id: 'bybit', name: 'Bybit', supported: false, envs, fields: apiFields, status, order_settings: emptyOrders, order_settings_available: true, auto_order: { demo: unsupportedAuto, live: unsupportedAuto } },
+    { id: 'bitget', name: 'Bitget', supported: false, envs, fields: [...apiFields, passphrase], status, order_settings: emptyOrders, order_settings_available: true, auto_order: { demo: unsupportedAuto, live: unsupportedAuto } },
   ];
 }
 const expiryDelay = profile.user.expires_at * 1000 - Date.parse(profile.now);
@@ -1096,10 +1099,13 @@ try {
         const okxOrderPanel = okxCard.getByRole('region', { name: '下单设置', exact: true });
         await okxOrderPanel.getByText('已设置', { exact: true }).waitFor();
         await okxOrderPanel.getByText('500 USDT', { exact: true }).waitFor();
+        await okxOrderPanel.getByRole('switch', { name: '自动下单' }).waitFor();
+        await okxOrderPanel.getByText('已关闭', { exact: true }).waitFor();
         const bnCard = exchanges.getByRole('region', { name: 'Binance', exact: true });
         await bnCard.getByText('请使用只读 API 密钥（不要开启交易和提现权限）', { exact: true }).first().waitFor();
         const bnOrderPanel = bnCard.getByRole('region', { name: '下单设置', exact: true });
         await bnOrderPanel.getByText('未设置', { exact: true }).waitFor();
+        await bnOrderPanel.getByText('币安下单还没接上', { exact: true }).waitFor();
         if (await exchanges.getByRole('region', { name: '模拟盘' }).count() !== 0) {
           throw new Error('Exchange settings must not render demo slot');
         }

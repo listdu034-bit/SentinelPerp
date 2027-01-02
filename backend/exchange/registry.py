@@ -23,10 +23,15 @@ class ExchangeAdapter:
     envs: tuple[str, ...]
     fields: tuple[CredentialField, ...]
     factory: Callable[[Settings, Credentials, str], ExchangeClient] | None = None
+    order_adapter_envs: tuple[str, ...] = ()
+    order_unavailable_reason: str | None = None
 
     @property
     def supported(self) -> bool:
         return self.factory is not None
+
+    def supports_auto_order(self, env: str) -> bool:
+        return self.supported and env in self.order_adapter_envs
 
 
 _API_KEYS = (
@@ -40,9 +45,22 @@ EXCHANGES = {
     adapter.id: adapter
     for adapter in (
         ExchangeAdapter(
-            "okx", "OKX", _ENVS, (*_API_KEYS, _PASSPHRASE), create_okx_client
+            "okx",
+            "OKX",
+            _ENVS,
+            (*_API_KEYS, _PASSPHRASE),
+            create_okx_client,
+            order_adapter_envs=("live",),
         ),
-        ExchangeAdapter("binance", "Binance", _ENVS, _API_KEYS, create_binance_client),
+        ExchangeAdapter(
+            "binance",
+            "Binance",
+            _ENVS,
+            _API_KEYS,
+            create_binance_client,
+            order_adapter_envs=(),
+            order_unavailable_reason="币安下单还没接上",
+        ),
         ExchangeAdapter("bybit", "Bybit", _ENVS, _API_KEYS),
         ExchangeAdapter("bitget", "Bitget", _ENVS, (*_API_KEYS, _PASSPHRASE)),
     )

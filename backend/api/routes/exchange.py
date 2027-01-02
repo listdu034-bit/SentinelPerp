@@ -1,6 +1,7 @@
 """Authenticated exchange connections and read-only account snapshots."""
 
 import asyncio
+import json
 import logging
 import math
 from collections import defaultdict
@@ -16,6 +17,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     ValidationError,
     field_validator,
     model_validator,
@@ -60,6 +62,11 @@ from backend.trading.executor import (
     compute_live_auto_unrealized,
     day_start,
     validate_live_key_config,
+)
+from backend.trading.v8_orders import (
+    format_failed_order_reason,
+    format_leverage_reason,
+    format_skip_reason,
 )
 
 log = logging.getLogger(__name__)
@@ -143,10 +150,25 @@ ORDER_MAX_ORDERS_MAX = 100
 ORDER_USDT_MAX = Decimal("1000000")
 ORDER_LEVERAGE_MIN = 1
 ORDER_LEVERAGE_MAX = 125
+ORDERS_HEARTBEAT_REDIS_KEY = "bn:orders:heartbeat:v1"
+ORDERS_HEARTBEAT_MAX_AGE_SECONDS = 60
+ORDERS_HEARTBEAT_MAX_FUTURE_SECONDS = 5
+LIVE_AUTO_RETIRED_MSG = "旧实盘开关已停用，请到设置页使用交易所的自动下单开关"
+KEY_CHANGE_DISARM_FAILED_MSG = "没能先关掉自动下单，密钥没有改动"
+SETTINGS_CHANGED_CONFLICT_MSG = "下单设置刚被改过，请重新确认"
+SERVICE_OFFLINE_MSG = "下单程序没在运行"
 
 _SELECT_ORDER_SETTINGS_SQL = """
-SELECT exchange, env, max_orders, order_usdt, leverage, updated_at
+SELECT exchange, env, max_orders, order_usdt, leverage, updated_at,
+       auto_enabled, auto_enabled_at, auto_disabled_at, auto_disabled_reason
 FROM exchange_order_settings
+"""
+
+_SELECT_ONE_ORDER_SETTINGS_SQL = """
+SELECT exchange, env, max_orders, order_usdt, leverage, updated_at,
+       auto_enabled, auto_enabled_at, auto_disabled_at, auto_disabled_reason
+FROM exchange_order_settings
+WHERE exchange = $1 AND env = $2
 """
 
 _UPSERT_ORDER_SETTINGS_SQL = """
@@ -162,6 +184,71 @@ ON CONFLICT (exchange, env) DO UPDATE SET
 RETURNING max_orders, order_usdt, leverage, updated_at
 """
 
+_ENABLE_AUTO_ORDER_SQL = """
+UPDATE exchange_order_settings
+SET auto_enabled = TRUE,
+    auto_enabled_at = CASE
+        WHEN auto_enabled THEN coalesce(auto_enabled_at, now())
+        ELSE now()
+    END,
+    auto_disabled_at = NULL,
+    auto_disabled_reason = NULL,
+    auto_consecutive_errors = 0
+WHERE exchange = $1
+  AND env = $2
+  AND max_orders = $3
+  AND order_usdt = $4
+  AND leverage = $5
+RETURNING auto_enabled, auto_enabled_at, auto_disabled_at, auto_disabled_reason
+"""
+
+_SELECT_V8_OPEN_ORDERS_SQL = """
+SELECT id, symbol, binance_symbol, status, size, filled_sz,
+       entry_px, ref_px, sl_px, liq_px, margin_usdt,
+       requested_leverage, used_leverage, leverage_reason,
+       opened_at, created_at
+FROM trade_bot_trades
+WHERE exchange = $1 AND env = $2
+  AND source = 'v8'
+  AND status IN ('submitting', 'pending', 'open')
+ORDER BY coalesce(opened_at, created_at) DESC, id DESC
+LIMIT 20
+"""
+
+_SELECT_V8_RECENT_SKIPS_SQL = """
+SELECT id, symbol, binance_symbol, status, skip_reason, error, created_at
+FROM trade_bot_trades
+WHERE exchange = $1 AND env = $2
+  AND source = 'v8'
+  AND status IN ('skipped', 'failed')
+ORDER BY created_at DESC, id DESC
+LIMIT 5
+"""
+
+_DISABLE_AUTO_ORDER_SQL = """
+UPDATE exchange_order_settings
+SET auto_enabled = FALSE,
+    auto_disabled_at = CASE
+        WHEN auto_enabled THEN now()
+        ELSE auto_disabled_at
+    END,
+    auto_disabled_reason = CASE
+        WHEN auto_enabled THEN $3
+        ELSE auto_disabled_reason
+    END
+WHERE exchange = $1 AND env = $2
+RETURNING auto_enabled, auto_enabled_at, auto_disabled_at, auto_disabled_reason
+"""
+
+_DISABLE_AUTO_ORDER_ON_KEY_CHANGE_SQL = """
+UPDATE exchange_order_settings
+SET auto_enabled = FALSE,
+    auto_disabled_at = now(),
+    auto_disabled_reason = 'key_changed'
+WHERE exchange = $1 AND env = $2
+  AND auto_enabled = TRUE
+"""
+
 
 def _serialize_order_settings(row) -> dict:
     return {
@@ -170,6 +257,213 @@ def _serialize_order_settings(row) -> dict:
         "leverage": int(row["leverage"]),
         "updated_at": row["updated_at"].isoformat(),
     }
+
+
+def _parse_heartbeat_timestamp(raw: object) -> datetime | None:
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode("utf-8", errors="ignore")
+    candidate = raw
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = text
+        if isinstance(parsed, dict):
+            candidate = (
+                parsed.get("ts") or parsed.get("last_seen") or parsed.get("updated_at")
+            )
+        else:
+            candidate = parsed
+    if isinstance(candidate, (int, float)) and not isinstance(candidate, bool):
+        if math.isfinite(candidate) and candidate > 0:
+            return datetime.fromtimestamp(float(candidate), UTC)
+        return None
+    if isinstance(candidate, str) and candidate.strip():
+        try:
+            dt = datetime.fromisoformat(candidate.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+    return None
+
+
+async def _read_orders_heartbeat(
+    request: Request, *, now: datetime | None = None
+) -> tuple[bool, str | None]:
+    redis_client = getattr(request.app.state, "redis", None)
+    if redis_client is None:
+        return False, None
+    try:
+        conn = (
+            redis_client.connection()
+            if hasattr(redis_client, "connection")
+            else redis_client
+        )
+        if conn is None or not hasattr(conn, "get"):
+            return False, None
+        raw = await conn.get(ORDERS_HEARTBEAT_REDIS_KEY)
+    except Exception:
+        log.debug("Failed to read orders service heartbeat", exc_info=True)
+        return False, None
+    hb_dt = _parse_heartbeat_timestamp(raw)
+    if hb_dt is None:
+        return False, None
+    as_of = (now or datetime.now(UTC)).astimezone(UTC)
+    age_sec = (as_of - hb_dt).total_seconds()
+    service_ok = (
+        -float(ORDERS_HEARTBEAT_MAX_FUTURE_SECONDS)
+        <= age_sec
+        <= float(ORDERS_HEARTBEAT_MAX_AGE_SECONDS)
+    )
+    return service_ok, hb_dt.isoformat()
+
+
+async def _load_v8_auto_order_activity(
+    request: Request, exchange: str, env: str
+) -> tuple[bool, list[dict], list[dict]]:
+    database = getattr(request.app.state, "database", None)
+    pool = getattr(database, "pool", None)
+    if pool is None:
+        return False, [], []
+    try:
+        async with pool.acquire(timeout=2) as db:
+            open_rows = await db.fetch(
+                _SELECT_V8_OPEN_ORDERS_SQL, exchange, env, timeout=2
+            )
+            skip_rows = await db.fetch(
+                _SELECT_V8_RECENT_SKIPS_SQL, exchange, env, timeout=2
+            )
+    except (PostgresError, TimeoutError, OSError):
+        log.warning(
+            "Failed to load V8 auto-order activity for %s/%s",
+            exchange,
+            env,
+            exc_info=True,
+        )
+        return False, [], []
+
+    open_orders = [
+        {
+            "id": int(r["id"]),
+            "symbol": r["symbol"],
+            "binance_symbol": r["binance_symbol"],
+            "status": r["status"],
+            "size": _float_or_none(r["size"]),
+            "filled_sz": _float_or_none(r["filled_sz"]),
+            "entry_px": _float_or_none(r["entry_px"] or r["ref_px"]),
+            "sl_px": _float_or_none(r["sl_px"]),
+            "liq_px": _float_or_none(r["liq_px"]),
+            "margin_usdt": _float_or_none(r["margin_usdt"]),
+            "requested_leverage": (
+                int(r["requested_leverage"])
+                if r["requested_leverage"] is not None
+                else None
+            ),
+            "used_leverage": (
+                int(r["used_leverage"]) if r["used_leverage"] is not None else None
+            ),
+            "leverage_reason": r["leverage_reason"],
+            "leverage_reason_text": format_leverage_reason(r["leverage_reason"]),
+            "opened_at": _iso_or_none(r["opened_at"] or r["created_at"]),
+        }
+        for r in open_rows
+    ]
+    recent_skips = []
+    for r in skip_rows:
+        row_map = dict(r)
+        is_failed = row_map.get("status") == "failed"
+        recent_skips.append(
+            {
+                "id": int(row_map["id"]),
+                "symbol": row_map["symbol"],
+                "binance_symbol": row_map.get("binance_symbol"),
+                "status": "failed" if is_failed else "skipped",
+                "skip_reason": row_map.get("skip_reason"),
+                "skip_reason_text": (
+                    format_failed_order_reason(row_map.get("error"))
+                    if is_failed
+                    else format_skip_reason(row_map.get("skip_reason"))
+                ),
+                "created_at": _iso_or_none(row_map.get("created_at")),
+            }
+        )
+    return True, open_orders, recent_skips
+
+
+def _build_auto_order_state(
+    adapter: ExchangeAdapter,
+    env: str,
+    *,
+    order_settings_available: bool,
+    row: dict | None,
+    service_ok: bool,
+    last_seen: str | None,
+    activity_ok: bool = True,
+    open_orders: list[dict] | None = None,
+    recent_skips: list[dict] | None = None,
+) -> dict:
+    has_adapter = adapter.supports_auto_order(env)
+    available = has_adapter and order_settings_available
+    if not has_adapter:
+        if adapter.order_unavailable_reason:
+            unavailable_reason = adapter.order_unavailable_reason
+        elif not adapter.supported:
+            unavailable_reason = "暂未支持"
+        elif env != "live":
+            unavailable_reason = "仅实盘支持自动下单"
+        else:
+            unavailable_reason = f"{adapter.name}下单还没接上"
+    elif not order_settings_available:
+        unavailable_reason = "暂无法读取下单设置"
+    else:
+        unavailable_reason = None
+    enabled = (
+        bool(row.get("auto_enabled"))
+        if (row is not None and order_settings_available)
+        else False
+    )
+    enabled_at = _iso_or_none(row.get("auto_enabled_at")) if row else None
+    disabled_reason = row.get("auto_disabled_reason") if row else None
+    return {
+        "enabled": enabled,
+        "available": available,
+        "unavailable_reason": unavailable_reason,
+        "enabled_at": enabled_at,
+        "disabled_reason": disabled_reason,
+        "service_ok": bool(service_ok) if has_adapter else False,
+        "last_seen": last_seen if has_adapter else None,
+        "activity_ok": bool(activity_ok) if has_adapter else True,
+        "open_orders": list(open_orders) if (has_adapter and open_orders) else [],
+        "recent_skips": list(recent_skips) if (has_adapter and recent_skips) else [],
+    }
+
+
+class ExpectedOrderSettingsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    max_orders: Annotated[
+        int, Field(strict=True, ge=ORDER_MAX_ORDERS_MIN, le=ORDER_MAX_ORDERS_MAX)
+    ]
+    order_usdt: Decimal
+    leverage: Annotated[
+        int, Field(strict=True, ge=ORDER_LEVERAGE_MIN, le=ORDER_LEVERAGE_MAX)
+    ]
+
+    @field_validator("order_usdt", mode="before")
+    @classmethod
+    def _check_order_usdt(cls, value: object) -> Decimal:
+        return _validate_order_usdt(value)
+
+
+class AutoOrderSwitchInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool
+    confirm: StrictBool = False
+    expected: ExpectedOrderSettingsInput | None = None
 
 
 def _validate_order_usdt(value: object) -> Decimal:
@@ -230,7 +524,7 @@ async def _load_order_settings(
         return False, {}
     result: dict[tuple[str, str], dict] = {}
     for row in rows:
-        result[(row["exchange"], row["env"])] = _serialize_order_settings(row)
+        result[(row["exchange"], row["env"])] = dict(row)
     return True, result
 
 
@@ -238,20 +532,41 @@ async def _load_order_settings(
 async def list_exchanges(request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
     store = _store(request)
-    order_settings_available, saved_order_settings = await _load_order_settings(request)
+    order_settings_available, saved_rows = await _load_order_settings(request)
+    service_ok, last_seen = await _read_orders_heartbeat(request)
     exchanges = []
     for adapter in EXCHANGES.values():
         statuses = {}
         order_settings = {}
+        auto_order = {}
         for env in adapter.envs:
             record = store.load(adapter.id, env) if adapter.supported else None
             statuses[env] = (
                 record.status(adapter.fields[0].id) if record else _EMPTY_STATUS
             )
-            order_settings[env] = (
-                saved_order_settings.get((adapter.id, env))
+            raw_row = (
+                saved_rows.get((adapter.id, env))
                 if adapter.supported and order_settings_available
                 else None
+            )
+            order_settings[env] = (
+                _serialize_order_settings(raw_row) if raw_row is not None else None
+            )
+            activity_ok, open_orders, recent_skips = (
+                await _load_v8_auto_order_activity(request, adapter.id, env)
+                if adapter.supports_auto_order(env)
+                else (True, [], [])
+            )
+            auto_order[env] = _build_auto_order_state(
+                adapter,
+                env,
+                order_settings_available=order_settings_available,
+                row=raw_row,
+                service_ok=service_ok,
+                last_seen=last_seen,
+                activity_ok=activity_ok,
+                open_orders=open_orders,
+                recent_skips=recent_skips,
             )
         exchanges.append(
             {
@@ -263,9 +578,134 @@ async def list_exchanges(request: Request, response: Response):
                 "status": statuses,
                 "order_settings": order_settings,
                 "order_settings_available": order_settings_available,
+                "auto_order": auto_order,
             }
         )
     return exchanges
+
+
+@router.put("/{exchange}/auto-order/{env}")
+async def set_auto_order_switch(
+    connection: OrderSettingsConnection,
+    payload: AutoOrderSwitchInput,
+    request: Request,
+    response: Response,
+):
+    adapter, env = connection
+    response.headers["Cache-Control"] = "no-store"
+    service_ok, last_seen = await _read_orders_heartbeat(request)
+
+    database = getattr(request.app.state, "database", None)
+    pool = getattr(database, "pool", None)
+
+    if not payload.enabled:
+        if pool is None:
+            raise HTTPException(503, "Database unavailable")
+        try:
+            async with pool.acquire(timeout=2) as db:
+                row = await db.fetchrow(
+                    _DISABLE_AUTO_ORDER_SQL,
+                    adapter.id,
+                    env,
+                    "user_stop",
+                    timeout=2,
+                )
+        except TimeoutError:
+            raise HTTPException(503, "Database request timed out") from None
+        except (PostgresError, OSError):
+            log.warning("Failed to disable auto-order switch", exc_info=True)
+            raise HTTPException(503, "Database unavailable") from None
+        activity_ok, open_orders, recent_skips = (
+            await _load_v8_auto_order_activity(request, adapter.id, env)
+            if adapter.supports_auto_order(env)
+            else (True, [], [])
+        )
+        return _build_auto_order_state(
+            adapter,
+            env,
+            order_settings_available=True,
+            row=dict(row) if row is not None else None,
+            service_ok=service_ok,
+            last_seen=last_seen,
+            activity_ok=activity_ok,
+            open_orders=open_orders,
+            recent_skips=recent_skips,
+        )
+
+    # Enabling ON requires adapter, trade-only key, order settings, and confirm=True.
+    if not adapter.supports_auto_order(env):
+        if adapter.order_unavailable_reason:
+            reason = adapter.order_unavailable_reason
+        elif env != "live":
+            reason = "仅实盘支持自动下单"
+        else:
+            reason = f"{adapter.name}下单还没接上"
+        raise HTTPException(409, reason)
+
+    record = _store(request).load(adapter.id, env)
+    if record is None:
+        raise HTTPException(409, "请先保存带交易权限的实盘密钥")
+    perm = record.perm or ""
+    if "withdraw" in perm.lower():
+        raise HTTPException(409, "当前密钥包含提现权限，不能开启自动下单")
+    perm_tokens = {tok.strip().lower() for tok in perm.split(",") if tok.strip()}
+    if "trade" not in perm_tokens:
+        raise HTTPException(409, "当前密钥没有交易权限，不能开启自动下单")
+
+    if pool is None:
+        raise HTTPException(503, "Database unavailable")
+
+    try:
+        async with pool.acquire(timeout=2) as db:
+            existing = await db.fetchrow(
+                _SELECT_ONE_ORDER_SETTINGS_SQL,
+                adapter.id,
+                env,
+                timeout=2,
+            )
+            if existing is None:
+                raise HTTPException(
+                    409, "请先保存下单设置（同时下几单、每单金额、杠杆倍数）"
+                )
+            if not service_ok:
+                raise HTTPException(409, SERVICE_OFFLINE_MSG)
+            if not payload.confirm:
+                raise HTTPException(409, "开启自动下单需要二次确认")
+            if payload.expected is None:
+                raise HTTPException(409, SETTINGS_CHANGED_CONFLICT_MSG)
+            updated = await db.fetchrow(
+                _ENABLE_AUTO_ORDER_SQL,
+                adapter.id,
+                env,
+                payload.expected.max_orders,
+                payload.expected.order_usdt,
+                payload.expected.leverage,
+                timeout=2,
+            )
+            if updated is None:
+                raise HTTPException(409, SETTINGS_CHANGED_CONFLICT_MSG)
+    except HTTPException:
+        raise
+    except TimeoutError:
+        raise HTTPException(503, "Database request timed out") from None
+    except (PostgresError, OSError):
+        log.warning("Failed to enable auto-order switch", exc_info=True)
+        raise HTTPException(503, "Database unavailable") from None
+
+    activity_ok, open_orders, recent_skips = await _load_v8_auto_order_activity(
+        request, adapter.id, env
+    )
+    return _build_auto_order_state(
+        adapter,
+        env,
+        order_settings_available=True,
+        row=dict(updated) if updated is not None else None,
+        service_ok=service_ok,
+        last_seen=last_seen,
+        activity_ok=activity_ok,
+        open_orders=open_orders,
+        recent_skips=recent_skips,
+    )
 
 
 @router.put("/{exchange}/order-settings/{env}")
@@ -300,30 +740,62 @@ async def save_order_settings(
     return _serialize_order_settings(row)
 
 
-async def _disarm_live_on_key_change(request: Request, exchange: str) -> None:
-    if exchange != "okx":
-        return
+async def _disarm_live_on_key_change(
+    request: Request, exchange: str, env: str = "live"
+) -> None:
     database = getattr(request.app.state, "database", None)
     pool = getattr(database, "pool", None)
     if pool is None:
-        return
+        raise HTTPException(503, KEY_CHANGE_DISARM_FAILED_MSG)
     try:
         async with pool.acquire(timeout=2) as db:
             if not hasattr(db, "transaction") or not hasattr(db, "execute"):
-                return
+                raise HTTPException(503, KEY_CHANGE_DISARM_FAILED_MSG)
             async with db.transaction():
-                await db.fetchval("SELECT pg_advisory_xact_lock($1::bigint)", LIVE_LOCK)
-                await db.execute(
-                    """UPDATE trade_bot_settings
-                       SET jev_enabled = FALSE,
-                           disarmed_at = now(),
-                           disarm_reason = 'key_changed',
-                           updated_at = now()
-                       WHERE exchange = 'okx' AND env = 'live'
-                         AND jev_enabled = TRUE"""
+                await asyncio.wait_for(
+                    db.execute(
+                        _DISABLE_AUTO_ORDER_ON_KEY_CHANGE_SQL,
+                        exchange,
+                        env,
+                    ),
+                    timeout=2,
                 )
-    except (PostgresError, TimeoutError):
-        log.warning("Failed to disarm live auto bot after key change", exc_info=True)
+            if exchange == "okx" and env == "live":
+                try:
+                    async with db.transaction():
+                        await asyncio.wait_for(
+                            db.fetchval(
+                                "SELECT pg_advisory_xact_lock($1::bigint)", LIVE_LOCK
+                            ),
+                            timeout=2,
+                        )
+                        await asyncio.wait_for(
+                            db.execute(
+                                """UPDATE trade_bot_settings
+                                   SET jev_enabled = FALSE,
+                                       disarmed_at = now(),
+                                       disarm_reason = 'key_changed',
+                                       updated_at = now()
+                                   WHERE exchange = 'okx' AND env = 'live'
+                                     AND jev_enabled = TRUE"""
+                            ),
+                            timeout=2,
+                        )
+                except (PostgresError, TimeoutError, OSError):
+                    log.debug(
+                        "Best-effort trade_bot_settings key_changed update skipped",
+                        exc_info=True,
+                    )
+    except HTTPException:
+        raise
+    except (PostgresError, TimeoutError, OSError):
+        log.warning(
+            "Failed to disable auto_enabled before key change for %s/%s",
+            exchange,
+            env,
+            exc_info=True,
+        )
+        raise HTTPException(503, KEY_CHANGE_DISARM_FAILED_MSG) from None
 
 
 @router.put("/{exchange}/keys/{env}")
@@ -395,9 +867,9 @@ async def delete_keys(exchange: str, env: str, request: Request):
     cache = _cache(request)
     slot = (exchange, env)
     async with cache.locks[slot], cache.contract_locks[slot]:
-        _store(request).delete(exchange, env)
         if env == "live":
             await _disarm_live_on_key_change(request, exchange)
+        _store(request).delete(exchange, env)
         cache.invalidate(slot)
         if env == "live":
             await _clear_balance_status_cache(request, exchange)
@@ -948,6 +1420,8 @@ async def save_live_auto_settings(
         )
         if modifying_config:
             raise HTTPException(403, BINANCE_TRADING_DISABLED_MSG)
+    if settings.enabled:
+        raise HTTPException(410, LIVE_AUTO_RETIRED_MSG)
     now = datetime.now(UTC)
     existing = await db.fetchrow(SETTINGS_ENV, "live")
     existing_map = dict(existing) if existing else {}
