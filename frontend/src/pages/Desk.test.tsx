@@ -113,23 +113,49 @@ const makeBalanceFixture = (
   range: '24h' | '7d' | '30d' = '24h',
   overrides: Partial<DeskBalanceData> = {},
 ): DeskBalanceData => ({
-  exchange: 'binance',
+  exchange: 'all',
   range,
   status: 'ok',
   configured: true,
   latest: {
     time: '2026-12-15T14:35:00Z',
-    wallet: 10180.0,
+    wallet: null,
     upl: 70.0,
     equity: 10250.0,
     available: 8400.0,
   },
+  lo: 9980.0,
+  hi: 10310.0,
   change_usdt: range === '7d' ? 650.0 : range === '30d' ? 1400.0 : 250.0,
   change_pct: range === '7d' ? 0.0677 : range === '30d' ? 0.1582 : 0.025,
   points: [
-    { time: '2026-12-14T15:00:00Z', wallet: 9980, upl: 20, equity: 10000, available: 8100 },
-    { time: '2026-12-15T03:00:00Z', wallet: 10090, upl: 40, equity: 10130, available: 8250 },
-    { time: '2026-12-15T14:35:00Z', wallet: 10180, upl: 70, equity: 10250, available: 8400 },
+    { time: '2026-12-14T15:00:00Z', wallet: null, upl: 20, equity: 10000, available: 8100 },
+    { time: '2026-12-15T03:00:00Z', wallet: null, upl: 40, equity: 10130, available: 8250 },
+    { time: '2026-12-15T14:35:00Z', wallet: null, upl: 70, equity: 10250, available: 8400 },
+  ],
+  exchanges: [
+    {
+      id: 'okx',
+      name: 'OKX',
+      configured: true,
+      equity: 1234.5,
+      available: 1234.5,
+      upl: null,
+      time: '2026-12-15T14:35:00Z',
+      status: 'ok',
+      error: null,
+    },
+    {
+      id: 'binance',
+      name: '币安',
+      configured: false,
+      equity: null,
+      available: null,
+      upl: null,
+      time: null,
+      status: 'unconfigured',
+      error: null,
+    },
   ],
   ...overrides,
 });
@@ -904,11 +930,23 @@ it('disables motion classes under prefers-reduced-motion and locks 7-panel deskt
   expect(mock.history.get.some(req => (req.url ?? '').startsWith('/api/desk/chart'))).toBe(false);
 });
 
-it('renders Binance 账户余额 curve with range switch, empty/error states, and AI 面板 statuses', async () => {
+it('renders total multi-exchange 账户余额 curve with range switch, exchange line, failure/empty/single/flat/gap/time-axis states, and AI 面板 statuses', async () => {
   renderDesk();
   const balPanel = await screen.findByRole('region', { name: '账户余额' });
+  expect(within(balPanel).getByRole('heading', { level: 2 }).textContent).toContain('◆ 账户余额');
+  expect(within(balPanel).getByRole('heading', { level: 2 }).textContent).toContain('全部交易所');
   await within(balPanel).findByText('10,250.00 USDT');
-  expect(within(balPanel).getByRole('img', { name: '币安账户余额曲线' })).toBeTruthy();
+  expect(within(balPanel).getByRole('img', { name: '全部交易所账户余额曲线' })).toBeTruthy();
+  // Change has title="含充值、提现"
+  const chgEl = within(balPanel).getByText(/\+250\.00 USDT/);
+  expect(chgEl.getAttribute('title')).toBe('含充值、提现');
+  // Pre-thinning lo/hi shown even though points are [10000, 10130, 10250]
+  expect(within(balPanel).getByText('低 9,980 · 高 10,310')).toBeTruthy();
+  // Per-exchange line: OKX 1,234.50 · 币安 未连接
+  const exLine = within(balPanel).getByRole('group', { name: '各交易所余额' });
+  expect(within(exLine).getByText('OKX 1,234.50')).toBeTruthy();
+  expect(within(exLine).getByText('币安 未连接')).toBeTruthy();
+  expect(within(balPanel).queryByText(/每 5 分钟/)).toBeNull();
 
   fireEvent.click(within(balPanel).getByRole('button', { name: '7天' }));
   await within(balPanel).findByText(/\+650\.00 USDT/);
@@ -932,17 +970,116 @@ it('renders Binance 账户余额 curve with range switch, empty/error states, an
   expect(within(aiPanel).getByText('DeepSeek')).toBeTruthy();
   expect(within(aiPanel).getByText('48.50 CNY')).toBeTruthy();
 
-  // Unconfigured Binance keys + unconfigured DeepSeek
+  // Failing exchange: keeps last complete total + time and shows "OKX 读取失败，最后一次 22:41"
+  cleanup();
+  mock.onGet('/api/desk/balance').reply(200, makeBalanceFixture('24h', {
+    status: 'partial_error',
+    latest: {
+      time: '2026-12-15T14:41:00Z',
+      wallet: null,
+      upl: null,
+      equity: 2234.5,
+      available: 2050.0,
+    },
+    exchanges: [
+      {
+        id: 'okx',
+        name: 'OKX',
+        configured: true,
+        equity: 1234.5,
+        available: 1100.0,
+        upl: null,
+        time: '2026-12-15T14:41:00Z',
+        status: 'error',
+        error: '请求超时',
+      },
+      {
+        id: 'binance',
+        name: '币安',
+        configured: true,
+        equity: 1000.0,
+        available: 950.0,
+        upl: 0,
+        time: '2026-12-15T14:42:00Z',
+        status: 'ok',
+        error: null,
+      },
+    ],
+  }));
+  renderDesk();
+  const balFail = await screen.findByRole('region', { name: '账户余额' });
+  expect(await within(balFail).findByText('2,234.50 USDT')).toBeTruthy();
+  expect(within(balFail).getByText('最后完整 22:41')).toBeTruthy();
+  expect(within(balFail).getByText('OKX 读取失败，最后一次 22:41')).toBeTruthy();
+
+  // Single point -> dot and "刚开始记录"
+  cleanup();
+  mock.onGet('/api/desk/balance').reply(200, makeBalanceFixture('24h', {
+    lo: 1234.5,
+    hi: 1234.5,
+    points: [
+      { time: '2026-12-15T14:35:00Z', wallet: null, upl: null, equity: 1234.5, available: 1234.5 },
+    ],
+  }));
+  renderDesk();
+  const balOne = await screen.findByRole('region', { name: '账户余额' });
+  expect(await within(balOne).findByText('刚开始记录')).toBeTruthy();
+  expect(balOne.querySelectorAll('svg circle').length).toBe(1);
+  expect(balOne.querySelector('svg path')).toBeNull();
+
+  // Flat balance -> flat line right in the middle (y = 61.0)
+  cleanup();
+  mock.onGet('/api/desk/balance').reply(200, makeBalanceFixture('24h', {
+    lo: 500,
+    hi: 500,
+    points: [
+      { time: '2026-12-15T14:00:00Z', wallet: null, upl: null, equity: 500, available: 500 },
+      { time: '2026-12-15T14:30:00Z', wallet: null, upl: null, equity: 500, available: 500 },
+    ],
+  }));
+  renderDesk();
+  const balFlat = await screen.findByRole('region', { name: '账户余额' });
+  await within(balFlat).findByText('低 500 · 高 500');
+  const flatD = balFlat.querySelector('svg path')?.getAttribute('d') ?? '';
+  expect(flatD).toBe('M6.0 61.0 L454.0 61.0');
+
+  // Gap + time-based X axis (10:00, 10:06 [10% of 60m], GAP, 11:00 [100%])
+  cleanup();
+  mock.onGet('/api/desk/balance').reply(200, makeBalanceFixture('24h', {
+    lo: 100,
+    hi: 200,
+    points: [
+      { time: '2026-12-15T10:00:00Z', wallet: null, upl: null, equity: 100, available: 100 },
+      { time: '2026-12-15T10:06:00Z', wallet: null, upl: null, equity: 150, available: 150 },
+      { time: '2026-12-15T10:30:00Z', wallet: null, upl: null, equity: null, available: null },
+      { time: '2026-12-15T11:00:00Z', wallet: null, upl: null, equity: 200, available: 200 },
+    ],
+  }));
+  renderDesk();
+  const balGap = await screen.findByRole('region', { name: '账户余额' });
+  await within(balGap).findByText('低 100 · 高 200');
+  const gapD = balGap.querySelector('svg path')?.getAttribute('d') ?? '';
+  // 10% across [6..454] is 6 + 0.1 * 448 = 50.8 (NOT index-based 155.3!), and gap starts new M
+  expect(gapD).toContain('M6.0 110.0 L50.8 61.0');
+  expect(gapD).toContain('M454.0 12.0');
+
+  // No exchange connected + unconfigured DeepSeek
   cleanup();
   mock.onGet('/api/desk/balance').reply(200, {
-    exchange: 'binance',
+    exchange: 'all',
     range: '24h',
-    status: '未填写币安密钥',
+    status: '未连接交易所',
     configured: false,
     latest: null,
+    lo: null,
+    hi: null,
     change_usdt: null,
     change_pct: null,
     points: [],
+    exchanges: [
+      { id: 'okx', name: 'OKX', configured: false, equity: null, available: null, upl: null, time: null, status: 'unconfigured', error: null },
+      { id: 'binance', name: '币安', configured: false, equity: null, available: null, upl: null, time: null, status: 'unconfigured', error: null },
+    ],
   });
   mock.onGet('/api/desk/ai-status').reply(200, makeAIStatusFixture({
     providers: makeAIStatusFixture().providers.map(p =>
@@ -953,7 +1090,7 @@ it('renders Binance 账户余额 curve with range switch, empty/error states, an
   }));
   renderDesk();
   const balEmpty = await screen.findByRole('region', { name: '账户余额' });
-  expect(await within(balEmpty).findByText('未连接币安账户，去设置里填只读密钥')).toBeTruthy();
+  expect(await within(balEmpty).findByText('未连接任何交易所，去设置里填只读密钥')).toBeTruthy();
   expect(within(balEmpty).getByRole('link', { name: '去设置填写只读密钥' }).getAttribute('href')).toBe('/settings#exchanges');
 
   const aiEmpty = screen.getByRole('region', { name: 'AI 面板' });

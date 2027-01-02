@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   botChipState, bpsPercent, compactCoins,
   deskLivePositions, deskLiveState,
-  formatAge, formatFreshStartNotice, formatMonthDay,
+  formatAge, formatBalanceAmount, formatExchangeBalanceChip,
+  formatFreshStartNotice, formatMonthDay,
   formatPickDuration, formatPickPct,
   FRESH_START_FULL_HOURS,
   fundingPercent, heatCellColor, isFreshStartAccumulating,
@@ -146,8 +147,25 @@ describe('desk neon data helpers', () => {
     ]);
   });
 
-  it('preserves null gaps in linePath', () => {
+  it('preserves null gaps, explicit bounds, and flat middle in linePath and formats exchange chips', () => {
     expect(linePath([1, null, 2, 3], index => index * 10, 0, 20)).toBe('M0.0 20.0  M20.0 10.0 L30.0 0.0');
+    expect(linePath([100, 100, 100], index => index * 10, 12, 110)).toBe('M0.0 61.0 L10.0 61.0 L20.0 61.0');
+    expect(linePath([50, 50], index => index * 10, 0, 100, { lo: 0, hi: 100 })).toBe('M0.0 50.0 L10.0 50.0');
+
+    expect(formatBalanceAmount(1234.5)).toBe('1,234.50');
+    expect(formatBalanceAmount(10250)).toBe('10,250.00');
+    expect(formatExchangeBalanceChip({
+      id: 'okx', name: 'OKX', configured: true, equity: 1234.5,
+      available: 1234.5, upl: null, time: '2026-12-15T14:41:00Z', status: 'ok',
+    })).toEqual({ text: 'OKX 1,234.50', tone: 'ok' });
+    expect(formatExchangeBalanceChip({
+      id: 'binance', name: '币安', configured: false, equity: null,
+      available: null, upl: null, time: null, status: 'unconfigured',
+    })).toEqual({ text: '币安 未连接', tone: 'muted' });
+    expect(formatExchangeBalanceChip({
+      id: 'okx', name: 'OKX', configured: true, equity: 1234.5,
+      available: 1234.5, upl: null, time: '2026-12-15T14:41:00Z', status: 'error',
+    })).toEqual({ text: 'OKX 读取失败，最后一次 22:41', tone: 'err' });
   });
 
   it('formats honest ages and merges live coin values', () => {

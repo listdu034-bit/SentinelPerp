@@ -108,15 +108,30 @@ export interface BalancePoint {
   available: number | null;
 }
 
+export interface ExchangeBalanceItem {
+  id: string;
+  name: string;
+  configured: boolean;
+  equity: number | null;
+  available: number | null;
+  upl: number | null;
+  time: string | null;
+  status: string;
+  error?: string | null;
+}
+
 export interface DeskBalanceData {
-  exchange: 'binance';
+  exchange: 'all';
   range: BalanceRange;
   status: string;
   configured: boolean;
   latest: BalancePoint | null;
+  lo?: number | null;
+  hi?: number | null;
   change_usdt: number | null;
   change_pct: number | null;
   points: BalancePoint[];
+  exchanges: ExchangeBalanceItem[];
 }
 
 export interface AIAgentState {
@@ -150,23 +165,50 @@ export interface DeskAIStatusData {
   providers: AIProviderStatus[];
 }
 
+export function formatBalanceAmount(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 export function formatBalanceUsdt(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return '—';
-  return `${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`;
+  return `${formatBalanceAmount(value)} USDT`;
 }
 
 export function formatSignedBalanceUsdt(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return '—';
   if (Math.abs(value) < 0.005) return '0.00 USDT';
   const sign = value > 0 ? '+' : '−';
-  return `${sign}${Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`;
+  return `${sign}${formatBalanceAmount(Math.abs(value))} USDT`;
 }
 
-function scale(values: (number | null)[], top: number, bottom: number) {
+export function formatExchangeBalanceChip(
+  item: ExchangeBalanceItem,
+): { text: string; tone: 'ok' | 'err' | 'muted' } {
+  if (!item.configured || item.status === 'unconfigured') {
+    return { text: `${item.name} 未连接`, tone: 'muted' };
+  }
+  if (item.status === 'error') {
+    const last = item.time ? `，最后一次 ${beijing(item.time)}` : '';
+    return { text: `${item.name} 读取失败${last}`, tone: 'err' };
+  }
+  if (item.equity != null && Number.isFinite(item.equity)) {
+    return { text: `${item.name} ${formatBalanceAmount(item.equity)}`, tone: 'ok' };
+  }
+  return { text: `${item.name} 等待记录`, tone: 'muted' };
+}
+
+function scale(
+  values: (number | null)[],
+  top: number,
+  bottom: number,
+  bounds?: { lo: number; hi: number },
+) {
   const known = values.filter((value): value is number => value != null);
   if (!known.length) return () => (top + bottom) / 2;
-  const low = Math.min(...known);
-  const spread = Math.max(...known) - low;
+  const low = bounds ? Math.min(bounds.lo, ...known) : Math.min(...known);
+  const high = bounds ? Math.max(bounds.hi, ...known) : Math.max(...known);
+  const spread = high - low;
   return (value: number) => spread === 0 ? (top + bottom) / 2 :
     bottom - (value - low) / spread * (bottom - top);
 }
@@ -176,8 +218,9 @@ export function linePath(
   x: (index: number) => number,
   top: number,
   bottom: number,
+  bounds?: { lo: number; hi: number },
 ) {
-  const y = scale(values, top, bottom);
+  const y = scale(values, top, bottom, bounds);
   return values.map((value, index) => value == null ? '' :
     `${index > 0 && values[index - 1] != null ? 'L' : 'M'}${x(index).toFixed(1)} ${y(value).toFixed(1)}`).join(' ');
 }

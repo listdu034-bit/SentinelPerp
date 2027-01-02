@@ -86,14 +86,40 @@ export const freshDeskFixture = {
 };
 
 export const freshDeskBalanceFixture = {
-  exchange: 'binance',
+  exchange: 'all',
   range: '24h',
-  status: '未填写币安密钥',
+  status: '未连接交易所',
   configured: false,
   latest: null,
+  lo: null,
+  hi: null,
   change_usdt: null,
   change_pct: null,
   points: [],
+  exchanges: [
+    {
+      id: 'okx',
+      name: 'OKX',
+      configured: false,
+      equity: null,
+      available: null,
+      upl: null,
+      time: null,
+      status: 'unconfigured',
+      error: null,
+    },
+    {
+      id: 'binance',
+      name: '币安',
+      configured: false,
+      equity: null,
+      available: null,
+      upl: null,
+      time: null,
+      status: 'unconfigured',
+      error: null,
+    },
+  ],
 };
 
 export const freshDeskPicksFixture = {
