@@ -1,0 +1,19 @@
+F401 [*] `backend.library_match.constants.DECISION_DELAY_SEC` imported but unused
+  --> tests/test_library_match_v6_service.py:15:5
+   |
+13 | from backend.library_match.constants import (
+14 |     BAR_SEC,
+15 |     DECISION_DELAY_SEC,
+   |     ^^^^^^^^^^^^^^^^^^
+16 |     LIBRARY_RULE_VERSION,
+17 |     UTC,
+   |
+help: Remove unused import: `backend.library_match.constants.DECISION_DELAY_SEC`
+   |
+14 |     BAR_SEC,
+   -     DECISION_DELAY_SEC,
+15 |     LIBRARY_RULE_VERSION,
+   |
+
+Found 1 error.
+[*] 1 fixable with `--fix`.

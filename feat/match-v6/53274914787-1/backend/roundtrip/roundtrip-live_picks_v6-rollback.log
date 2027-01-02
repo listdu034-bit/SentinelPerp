@@ -1,0 +1,15 @@
+BEGIN
+SET
+psql:/task-scripts/rollback_live_picks_v6.sql:16: NOTICE:  table "live_picks_v6_backup" does not exist, skipping
+DROP TABLE
+SELECT 0
+psql:/task-scripts/rollback_live_picks_v6.sql:19: NOTICE:  table "live_pick_checks_v6_backup" does not exist, skipping
+DROP TABLE
+SELECT 0
+DROP INDEX
+DROP INDEX
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+DROP TABLE
+COMMIT
