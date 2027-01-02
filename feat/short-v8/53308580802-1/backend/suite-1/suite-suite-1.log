@@ -1,0 +1,1613 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/SentinelPerp/SentinelPerp
+configfile: pyproject.toml
+plugins: asyncio-1.5.0, langsmith-0.18.5, anyio-4.17.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 582 items
+
+tests/test_api_import_light.py .                                         [  0%]
+tests/test_api_logging.py .                                              [  0%]
+tests/test_backfill_basis_obi.py ......                                  [  1%]
+tests/test_backfill_basis_obi_integration.py .....                       [  2%]
+tests/test_basis_feature_integration.py ......                           [  3%]
+tests/test_basis_migration.py .                                          [  3%]
+tests/test_bn_features_loader_integration.py ...                         [  3%]
+tests/test_bn_features_schema_integration.py .                           [  4%]
+tests/test_bn_history_publish.py ........                                [  5%]
+tests/test_bn_history_runner.py ........................................ [ 12%]
+.                                                                        [ 12%]
+tests/test_bn_history_sources.py ............                            [ 14%]
+tests/test_bn_switch_schema_integration.py .....                         [ 15%]
+tests/test_bn_switch_status_desk.py ........                             [ 16%]
+tests/test_bn_symbols_integration.py .....                               [ 17%]
+tests/test_book_diagnostics.py .........                                 [ 19%]
+tests/test_book_hedge_busy.py .                                          [ 19%]
+tests/test_book_process.py ...............                               [ 21%]
+tests/test_candle_live_writer.py ...................                     [ 25%]
+tests/test_case_tags.py ...                                              [ 25%]
+tests/test_cross_section.py .............                                [ 28%]
+tests/test_cross_section_integration.py .                                [ 28%]
+tests/test_cvd_invalidation.py ..............                            [ 30%]
+tests/test_cycle_feedback.py ...                                         [ 31%]
+tests/test_cycle_library.py ...........................                  [ 35%]
+tests/test_cycle_program_report.py ....................................  [ 41%]
+tests/test_db_cleanup.py .                                               [ 42%]
+tests/test_desk_balance_ai.py .......                                    [ 43%]
+tests/test_discovery_watchdog.py ............                            [ 45%]
+tests/test_drop_feature_aggregates_integration.py .                      [ 45%]
+tests/test_env_instruments.py ..                                         [ 45%]
+tests/test_feature_hourly.py .........                                   [ 47%]
+tests/test_feed_trade_lag.py ..............                              [ 49%]
+tests/test_funding_percentile_7d.py ......................               [ 53%]
+tests/test_hardening.py ................                                 [ 56%]
+tests/test_integrity.py .........                                        [ 57%]
+tests/test_integrity_integration.py ................                     [ 60%]
+tests/test_latency_liquidation.py .................                      [ 63%]
+tests/test_library_match_v6_engine.py ........................           [ 67%]
+tests/test_library_match_v7.py ........                                  [ 69%]
+tests/test_liquidation_row_queue_integration.py ...                      [ 69%]
+tests/test_live_margin_headroom.py ........                              [ 70%]
+tests/test_long_short_catchup.py ...................................     [ 76%]
+tests/test_m2_integration.py ..                                          [ 77%]
+tests/test_mark_index_candles.py .............                           [ 79%]
+tests/test_obi_10bps_feature.py ...............                          [ 82%]
+tests/test_open_rebound_gate.py ....                                     [ 82%]
+tests/test_quality_cache.py ......                                       [ 83%]
+tests/test_recent_invalidation_integration.py .........                  [ 85%]
+tests/test_reference_symbols.py ...............                          [ 87%]
+tests/test_retire_oi_direction_integration.py .                          [ 88%]
+tests/test_review_lessons.py ...                                         [ 88%]
+tests/test_source_status.py ..............................               [ 93%]
+tests/test_source_status_integration.py ...                              [ 94%]
+tests/test_trade_batch_ingest.py ...............                         [ 96%]
+tests/test_trade_exhausted.py .......                                    [ 98%]
+tests/test_trade_shards_integration.py .                                 [ 98%]
+tests/test_ws_close.py ..........                                        [100%]
+
+=============================== warnings summary ===============================
+../../../../../opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/testclient.py:45
+  /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/testclient.py:45: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+==================================== PASSES ====================================
+_______________ test_arguments_are_dry_run_unless_explicit_apply _______________
+----------------------------- Captured stderr call -----------------------------
+usage: __main__.py [-h] --feature {basis,obi} --start START --end END
+                   [--apply] [--batch-minutes BATCH_MINUTES]
+                   [--sleep-seconds SLEEP_SECONDS]
+                   [--contract-sizes CONTRACT_SIZES]
+__main__.py: error: start/end must include a timezone
+usage: __main__.py [-h] --feature {basis,obi} --start START --end END
+                   [--apply] [--batch-minutes BATCH_MINUTES]
+                   [--sleep-seconds SLEEP_SECONDS]
+                   [--contract-sizes CONTRACT_SIZES]
+__main__.py: error: start/end must be minute-aligned
+usage: __main__.py [-h] --feature {basis,obi} --start START --end END
+                   [--apply] [--batch-minutes BATCH_MINUTES]
+                   [--sleep-seconds SLEEP_SECONDS]
+                   [--contract-sizes CONTRACT_SIZES]
+__main__.py: error: feature must be basis/obi and start must precede end
+usage: __main__.py [-h] --feature {basis,obi} --start START --end END
+                   [--apply] [--batch-minutes BATCH_MINUTES]
+                   [--sleep-seconds SLEEP_SECONDS]
+                   [--contract-sizes CONTRACT_SIZES]
+__main__.py: error: positive batch minutes and finite nonnegative sleep required
+usage: __main__.py [-h] --feature {basis,obi} --start START --end END
+                   [--apply] [--batch-minutes BATCH_MINUTES]
+                   [--sleep-seconds SLEEP_SECONDS]
+                   [--contract-sizes CONTRACT_SIZES]
+__main__.py: error: positive batch minutes and finite nonnegative sleep required
+usage: __main__.py [-h] --feature {basis,obi} --start START --end END
+                   [--apply] [--batch-minutes BATCH_MINUTES]
+                   [--sleep-seconds SLEEP_SECONDS]
+                   [--contract-sizes CONTRACT_SIZES]
+__main__.py: error: obi requires --contract-sizes offline runtime JSON
+usage: __main__.py [-h] --feature {basis,obi} --start START --end END
+                   [--apply] [--batch-minutes BATCH_MINUTES]
+                   [--sleep-seconds SLEEP_SECONDS]
+                   [--contract-sizes CONTRACT_SIZES]
+__main__.py: error: obi requires start >= 2026-11-08 12:33 UTC
+____________ test_obi_later_dry_run_but_narrow_apply_and_no_future _____________
+----------------------------- Captured stderr call -----------------------------
+usage: __main__.py [-h] --feature {basis,obi} --start START --end END
+                   [--apply] [--batch-minutes BATCH_MINUTES]
+                   [--sleep-seconds SLEEP_SECONDS]
+                   [--contract-sizes CONTRACT_SIZES]
+__main__.py: error: obi --apply is restricted to 2026-11-08 12:33–15:15 UTC
+_______ test_verify_publish_readiness_refuses_missing_pending_and_error ________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:04 [info     ] bn_history_publish_readiness   done_count=1 dry_run=True missing_binance_files_count=1 missing_binance_files_sample=[{'symbol': 'BTC-USDT-SWAP', 'day': '2026-12-20', 'dataset': 'metrics', 'file': 'BTCUSDT-metrics-2026-12-20.zip'}] not_listed_yet_count=2 ready=False unready_count=3
+2027-01-02 14:13:04 [info     ] bn_history_publish_readiness   done_count=1 dry_run=False missing_binance_files_count=1 missing_binance_files_sample=[{'symbol': 'BTC-USDT-SWAP', 'day': '2026-12-20', 'dataset': 'metrics', 'file': 'BTCUSDT-metrics-2026-12-20.zip'}] not_listed_yet_count=2 ready=False unready_count=3
+__ test_publish_history_one_txn_under_lock_then_outside_txn_cagg_and_analyze ___
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:04 [info     ] bn_history_publish_readiness   done_count=69 dry_run=True missing_binance_files_count=2 missing_binance_files_sample=[{'symbol': 'BTC-USDT-SWAP', 'day': '2026-11-05', 'dataset': 'fundingRate', 'file': 'BTCUSDT-fundingRate-2026-11.zip'}, {'symbol': 'BTC-USDT-SWAP', 'day': '2026-12-21', 'dataset': 'metrics', 'file': 'BTCUSDT-metrics-2026-12-21.zip'}] not_listed_yet_count=26 ready=True unready_count=0
+2027-01-02 14:13:04 [info     ] bn_history_publish_readiness   done_count=69 dry_run=False missing_binance_files_count=2 missing_binance_files_sample=[{'symbol': 'BTC-USDT-SWAP', 'day': '2026-11-05', 'dataset': 'fundingRate', 'file': 'BTCUSDT-fundingRate-2026-11.zip'}, {'symbol': 'BTC-USDT-SWAP', 'day': '2026-12-21', 'dataset': 'metrics', 'file': 'BTCUSDT-metrics-2026-12-21.zip'}] not_listed_yet_count=26 ready=True unready_count=0
+2027-01-02 14:13:04 [info     ] bn_history_published           analyze_seconds=0.0 cagg_refresh_seconds=0.0 end=2026-12-21T09:00:00+00:00 hours=1113 hours_txn_seconds=0.0 missing_binance_files_count=2 not_listed_yet_count=26 rows=2226 rows_unchanged=226 rows_written=2000 start=2026-11-05T00:00:00+00:00
+_____________ test_publish_history_lock_busy_and_active_txn_guard ______________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:04 [info     ] bn_history_publish_readiness   done_count=1 dry_run=False missing_binance_files_count=0 missing_binance_files_sample=[] not_listed_yet_count=0 ready=True unready_count=0
+2027-01-02 14:13:04 [info     ] bn_history_publish_readiness   done_count=1 dry_run=False missing_binance_files_count=0 missing_binance_files_sample=[] not_listed_yet_count=0 ready=True unready_count=0
+__________ test_publish_history_enables_paused_compression_job_first ___________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:04 [info     ] bn_history_publish_readiness   done_count=1 dry_run=True missing_binance_files_count=0 missing_binance_files_sample=[] not_listed_yet_count=0 ready=True unready_count=0
+2027-01-02 14:13:04 [info     ] bn_history_publish_readiness   done_count=1 dry_run=False missing_binance_files_count=0 missing_binance_files_sample=[] not_listed_yet_count=0 ready=True unready_count=0
+2027-01-02 14:13:04 [warning  ] bn_history_compression_job_was_paused job_id=91
+2027-01-02 14:13:04 [info     ] bn_history_published           analyze_seconds=0.0 cagg_refresh_seconds=0.0 end=2026-12-21T00:00:00+00:00 hours=24 hours_txn_seconds=0.0 missing_binance_files_count=0 not_listed_yet_count=0 rows=24 rows_unchanged=0 rows_written=24 start=2026-12-20T00:00:00+00:00
+_____________ test_publish_history_refuses_symbols_unless_dry_run ______________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:04 [info     ] bn_history_publish_readiness   done_count=1 dry_run=True missing_binance_files_count=0 missing_binance_files_sample=[] not_listed_yet_count=0 ready=True unready_count=0
+____________ test_compression_pause_resume_guaranteed_on_exception _____________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:05 [warning  ] bn_history_compression_job_was_paused job_id=99
+_______ test_run_history_stops_on_two_slow_ticks_and_resumes_compression _______
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:05 [warning  ] bn_history_guard_stopped       day=2026-12-19 reason=slow_bn_features_tick:36.0s_x2
+2027-01-02 14:13:05 [warning  ] bn_history_guard_stopped       day=2026-12-20 reason=collector_status_stale:missing
+__________ test_run_history_skips_pre_onboard_and_handles_coin_error ___________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:05 [warning  ] bn_history_coin_day_failed     day=2026-12-20 symbol=BTC-USDT-SWAP
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/history.py", line 1080, in _run_coin_day
+    written, sf = await process_coin_day(meta, day)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_bn_history_runner.py", line 716, in _boom
+    raise ValueError("corrupt zip")
+ValueError: corrupt zip
+____ test_run_history_december_rest_funding_transition_fail_fast_and_proof _____
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:05 [info     ] bn_history_funding_done        coins=1 complete=True fetched_from=2026-12-01T00:00:00+00:00 fetched_to=2026-12-06T00:00:00+00:00 pages=1 path=/tmp/pytest-of-runner/pytest-0/test_run_history_december_rest0/ok/funding-rest.json phase=funding rows=103 seconds=0.001
+________ test_resume_compression_job_retries_three_times_and_logs_error ________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:06 [warning  ] bn_history_resume_compression_retry attempt=1 error='db blip 1' job_id=77 max_attempts=3
+2027-01-02 14:13:06 [warning  ] bn_history_resume_compression_retry attempt=2 error='db blip 2' job_id=77 max_attempts=3
+2027-01-02 14:13:06 [warning  ] bn_history_resume_compression_retry attempt=1 error='db blip 1' job_id=88 max_attempts=3
+2027-01-02 14:13:06 [warning  ] bn_history_resume_compression_retry attempt=2 error='db blip 2' job_id=88 max_attempts=3
+2027-01-02 14:13:06 [warning  ] bn_history_resume_compression_retry attempt=3 error='db blip 3' job_id=88 max_attempts=3
+___________ test_run_cli_uses_360s_command_timeout_for_minutes_phase ___________
+----------------------------- Captured stdout call -----------------------------
+{
+  "phase": "minutes",
+  "errors": 0,
+  "ready": true
+}
+___________ test_funding_phase_checkpoint_403_stop_resume_and_append ___________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:06 [warning  ] bn_history_funding_stopped     coins=2 complete=False cursor_ms=1796155200001 fetched_from=2026-12-01T00:00:00+00:00 fetched_to=2026-12-01T20:00:00+00:00 pages=21 path=/tmp/pytest-of-runner/pytest-0/test_funding_phase_checkpoint_0/funding-rest.json phase=funding reason='Binance HTTP 403: Binance HTTP 403 on /fapi/v1/fundingRate (retry_after=60.0s)' rows=42 seconds=0.001 status=403 stopped=True
+2027-01-02 14:13:06 [info     ] bn_history_funding_done        coins=2 complete=True fetched_from=2026-12-01T00:00:00+00:00 fetched_to=2026-12-20T23:59:00+00:00 pages=5 path=/tmp/pytest-of-runner/pytest-0/test_funding_phase_checkpoint_0/funding-rest.json phase=funding rows=50 seconds=0.001
+2027-01-02 14:13:06 [info     ] bn_history_funding_done        coins=2 complete=True fetched_from=2026-12-01T00:00:00+00:00 fetched_to=2026-12-21T13:00:00+00:00 pages=2 path=/tmp/pytest-of-runner/pytest-0/test_funding_phase_checkpoint_0/funding-rest.json phase=funding rows=51 seconds=0.0
+________ test_funding_phase_cli_returns_exit_code_3_on_rate_limit[403] _________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:06 [warning  ] bn_history_funding_stopped     coins=0 complete=False cursor_ms=1796083200000 fetched_from=2026-12-01T00:00:00+00:00 fetched_to=2026-12-01T00:00:00+00:00 pages=0 path=/tmp/pytest-of-runner/pytest-0/test_funding_phase_cli_returns0/funding-rest.json phase=funding reason='Binance HTTP 403: Binance HTTP 403 on /fapi/v1/fundingRate (retry_after=60.0s)' rows=0 seconds=0.0 status=403 stopped=True
+{
+  "phase": "funding",
+  "path": "/tmp/pytest-of-runner/pytest-0/test_funding_phase_cli_returns0/funding-rest.json",
+  "fetched_from": "2026-12-01T00:00:00+00:00",
+  "fetched_to": "2026-12-01T00:00:00+00:00",
+  "complete": false,
+  "stopped": true,
+  "reason": "Binance HTTP 403: Binance HTTP 403 on /fapi/v1/fundingRate (retry_after=60.0s)",
+  "status": 403,
+  "cursor_ms": 1796083200000,
+  "pages": 0,
+  "rows": 0,
+  "coins": 0,
+  "seconds": 0.0
+}
+________ test_funding_phase_cli_returns_exit_code_3_on_rate_limit[418] _________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:06 [warning  ] bn_history_funding_stopped     coins=0 complete=False cursor_ms=1796083200000 fetched_from=2026-12-01T00:00:00+00:00 fetched_to=2026-12-01T00:00:00+00:00 pages=0 path=/tmp/pytest-of-runner/pytest-0/test_funding_phase_cli_returns1/funding-rest.json phase=funding reason='Binance HTTP 418: Binance HTTP 418 on /fapi/v1/fundingRate (retry_after=60.0s)' rows=0 seconds=0.0 status=418 stopped=True
+{
+  "phase": "funding",
+  "path": "/tmp/pytest-of-runner/pytest-0/test_funding_phase_cli_returns1/funding-rest.json",
+  "fetched_from": "2026-12-01T00:00:00+00:00",
+  "fetched_to": "2026-12-01T00:00:00+00:00",
+  "complete": false,
+  "stopped": true,
+  "reason": "Binance HTTP 418: Binance HTTP 418 on /fapi/v1/fundingRate (retry_after=60.0s)",
+  "status": 418,
+  "cursor_ms": 1796083200000,
+  "pages": 0,
+  "rows": 0,
+  "coins": 0,
+  "seconds": 0.0
+}
+________ test_funding_phase_cli_returns_exit_code_3_on_rate_limit[429] _________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:06 [warning  ] bn_history_funding_stopped     coins=0 complete=False cursor_ms=1796083200000 fetched_from=2026-12-01T00:00:00+00:00 fetched_to=2026-12-01T00:00:00+00:00 pages=0 path=/tmp/pytest-of-runner/pytest-0/test_funding_phase_cli_returns2/funding-rest.json phase=funding reason='Binance HTTP 429: Binance HTTP 429 on /fapi/v1/fundingRate (retry_after=60.0s)' rows=0 seconds=0.0 status=429 stopped=True
+{
+  "phase": "funding",
+  "path": "/tmp/pytest-of-runner/pytest-0/test_funding_phase_cli_returns2/funding-rest.json",
+  "fetched_from": "2026-12-01T00:00:00+00:00",
+  "fetched_to": "2026-12-01T00:00:00+00:00",
+  "complete": false,
+  "stopped": true,
+  "reason": "Binance HTTP 429: Binance HTTP 429 on /fapi/v1/fundingRate (retry_after=60.0s)",
+  "status": 429,
+  "cursor_ms": 1796083200000,
+  "pages": 0,
+  "rows": 0,
+  "coins": 0,
+  "seconds": 0.0
+}
+_______ test_funding_phase_stops_on_high_redis_weight_or_missing_status ________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:06 [info     ] bn_history_funding_done        coins=0 complete=True fetched_from=2026-12-01T00:00:00+00:00 fetched_to=2027-01-02T14:13:06.393930+00:00 pages=1 path=/tmp/pytest-of-runner/pytest-0/test_funding_phase_stops_on_hi0/mid/funding-rest.json phase=funding rows=0 seconds=0.0
+2027-01-02 14:13:06 [warning  ] bn_history_funding_stopped     coins=0 complete=False cursor_ms=1796083200000 fetched_from=2026-12-01T00:00:00+00:00 fetched_to=2026-12-01T00:00:00+00:00 pages=0 path=/tmp/pytest-of-runner/pytest-0/test_funding_phase_stops_on_hi0/heavy/funding-rest.json phase=funding reason='collector used_weight_1m=2001 > 2000' rows=0 seconds=0.0 status=None stopped=True
+2027-01-02 14:13:06 [warning  ] bn_history_funding_stopped     coins=0 complete=False cursor_ms=1796083200000 fetched_from=2026-12-01T00:00:00+00:00 fetched_to=2026-12-01T00:00:00+00:00 pages=0 path=/tmp/pytest-of-runner/pytest-0/test_funding_phase_stops_on_hi0/miss/funding-rest.json phase=funding reason='collector:binance:status missing' rows=0 seconds=0.0 status=None stopped=True
+__________ test_cleanup_step_failures_isolated_and_resume_runs_first ___________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:06 [warning  ] bn_history_pool_shutdown_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/history.py", line 1332, in run_history
+    pool_exec.shutdown(wait=True, cancel_futures=True)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_bn_history_runner.py", line 1326, in shutdown
+    raise RuntimeError("pool shutdown failed")
+RuntimeError: pool shutdown failed
+2027-01-02 14:13:06 [warning  ] bn_history_file_cleanup_failed path=/tmp/pytest-of-runner/pytest-0/test_cleanup_step_failures_iso0/b38dccffafbe2f4702822558cec39470.zip
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/history.py", line 1356, in run_history
+    dl.cleanup(p)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_bn_history_runner.py", line 1345, in cleanup
+    raise RuntimeError("cleanup boom")
+RuntimeError: cleanup boom
+2027-01-02 14:13:06 [warning  ] bn_history_file_cleanup_failed path=/tmp/pytest-of-runner/pytest-0/test_cleanup_step_failures_iso0/62e39e18126705f13976610a624950cd.zip
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/history.py", line 1356, in run_history
+    dl.cleanup(p)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_bn_history_runner.py", line 1345, in cleanup
+    raise RuntimeError("cleanup boom")
+RuntimeError: cleanup boom
+2027-01-02 14:13:06 [warning  ] bn_history_file_cleanup_failed path=/tmp/pytest-of-runner/pytest-0/test_cleanup_step_failures_iso0/5d6eaf1e964f95e5f090f30e080004a4.zip
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/history.py", line 1356, in run_history
+    dl.cleanup(p)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_bn_history_runner.py", line 1345, in cleanup
+    raise RuntimeError("cleanup boom")
+RuntimeError: cleanup boom
+2027-01-02 14:13:06 [warning  ] bn_history_file_cleanup_failed path=/tmp/pytest-of-runner/pytest-0/test_cleanup_step_failures_iso0/874d311b2029354e7ffa39db58b5105d.zip
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/history.py", line 1356, in run_history
+    dl.cleanup(p)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_bn_history_runner.py", line 1345, in cleanup
+    raise RuntimeError("cleanup boom")
+RuntimeError: cleanup boom
+2027-01-02 14:13:06 [warning  ] bn_history_file_cleanup_failed path=/tmp/pytest-of-runner/pytest-0/test_cleanup_step_failures_iso0/834a9acd5923b368b9f231beb83f0f40.zip
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/history.py", line 1356, in run_history
+    dl.cleanup(p)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_bn_history_runner.py", line 1345, in cleanup
+    raise RuntimeError("cleanup boom")
+RuntimeError: cleanup boom
+2027-01-02 14:13:06 [warning  ] bn_history_file_cleanup_failed path=/tmp/pytest-of-runner/pytest-0/test_cleanup_step_failures_iso0/bd6fc28dee7d3069b762d6fd18a9630b.zip
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/history.py", line 1356, in run_history
+    dl.cleanup(p)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_bn_history_runner.py", line 1345, in cleanup
+    raise RuntimeError("cleanup boom")
+RuntimeError: cleanup boom
+2027-01-02 14:13:06 [warning  ] bn_history_downloader_close_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/binance/history.py", line 1365, in run_history
+    await dl.aclose()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_bn_history_runner.py", line 1349, in aclose
+    raise RuntimeError("aclose boom")
+RuntimeError: aclose boom
+____ test_cancel_during_run_resumes_job_cancels_queued_and_leaves_resumable ____
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:06 [warning  ] bn_history_resume_compression_shielded job_id=63
+________________ test_run_cli_sigint_exits_130_and_cancels_once ________________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:06 [warning  ] bn_history_signal_received     exit_code=130 signal=SIGINT
+___ test_incremental_funding_early_stop_preserves_complete_cache_and_resumes ___
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:07 [info     ] bn_history_funding_done        coins=2 complete=True fetched_from=2026-12-01T00:00:00+00:00 fetched_to=2026-12-20T23:59:00+00:00 pages=4 path=/tmp/pytest-of-runner/pytest-0/test_incremental_funding_early0/funding-rest.json phase=funding rows=6 seconds=0.001
+2027-01-02 14:13:07 [warning  ] bn_history_funding_stopped     coins=2 complete=True cursor_ms=1797814800001 fetched_from=2026-12-01T00:00:00+00:00 fetched_to=2026-12-20T23:59:00+00:00 pages=3 path=/tmp/pytest-of-runner/pytest-0/test_incremental_funding_early0/funding-rest.json phase=funding reason='Binance HTTP 403: Binance HTTP 403 on /fapi/v1/fundingRate (retry_after=60.0s)' rows=10 seconds=0.001 status=403 stopped=True
+2027-01-02 14:13:07 [warning  ] bn_history_funding_stopped     coins=2 complete=True cursor_ms=1797814800001 fetched_from=2026-12-01T00:00:00+00:00 fetched_to=2026-12-20T23:59:00+00:00 pages=0 path=/tmp/pytest-of-runner/pytest-0/test_incremental_funding_early0/funding-rest.json phase=funding reason='collector used_weight_1m=2500 > 2000' rows=10 seconds=0.0 status=None stopped=True
+2027-01-02 14:13:07 [info     ] bn_history_funding_done        coins=2 complete=True fetched_from=2026-12-01T00:00:00+00:00 fetched_to=2026-12-21T20:00:00+00:00 pages=5 path=/tmp/pytest-of-runner/pytest-0/test_incremental_funding_early0/funding-rest.json phase=funding rows=18 seconds=0.002
+_ test_chunk_lock_retry_once_and_exhausted_delays[compress-LockNotAvailableError] _
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=1 day=2026-12-10 delay_seconds=5.0 error=LockNotAvailableError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=1 day=2026-12-10 delay_seconds=5.0 error=LockNotAvailableError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=2 day=2026-12-10 delay_seconds=10.0 error=LockNotAvailableError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=3 day=2026-12-10 delay_seconds=20.0 error=LockNotAvailableError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=4 day=2026-12-10 delay_seconds=30.0 error=LockNotAvailableError max_attempts=5 op=compress_chunk
+_ test_chunk_lock_retry_once_and_exhausted_delays[compress-QueryCanceledError] _
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=1 day=2026-12-10 delay_seconds=5.0 error=QueryCanceledError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=1 day=2026-12-10 delay_seconds=5.0 error=QueryCanceledError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=2 day=2026-12-10 delay_seconds=10.0 error=QueryCanceledError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=3 day=2026-12-10 delay_seconds=20.0 error=QueryCanceledError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=4 day=2026-12-10 delay_seconds=30.0 error=QueryCanceledError max_attempts=5 op=compress_chunk
+_ test_chunk_lock_retry_once_and_exhausted_delays[compress-DeadlockDetectedError] _
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=1 day=2026-12-10 delay_seconds=5.0 error=DeadlockDetectedError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=1 day=2026-12-10 delay_seconds=5.0 error=DeadlockDetectedError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=2 day=2026-12-10 delay_seconds=10.0 error=DeadlockDetectedError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=3 day=2026-12-10 delay_seconds=20.0 error=DeadlockDetectedError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=4 day=2026-12-10 delay_seconds=30.0 error=DeadlockDetectedError max_attempts=5 op=compress_chunk
+_ test_chunk_lock_retry_once_and_exhausted_delays[decompress-LockNotAvailableError] _
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=1 day=2026-12-10 delay_seconds=5.0 error=LockNotAvailableError max_attempts=5 op=decompress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=1 day=2026-12-10 delay_seconds=5.0 error=LockNotAvailableError max_attempts=5 op=decompress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=2 day=2026-12-10 delay_seconds=10.0 error=LockNotAvailableError max_attempts=5 op=decompress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=3 day=2026-12-10 delay_seconds=20.0 error=LockNotAvailableError max_attempts=5 op=decompress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=4 day=2026-12-10 delay_seconds=30.0 error=LockNotAvailableError max_attempts=5 op=decompress_chunk
+_ test_chunk_lock_retry_once_and_exhausted_delays[decompress-QueryCanceledError] _
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=1 day=2026-12-10 delay_seconds=5.0 error=QueryCanceledError max_attempts=5 op=decompress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=1 day=2026-12-10 delay_seconds=5.0 error=QueryCanceledError max_attempts=5 op=decompress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=2 day=2026-12-10 delay_seconds=10.0 error=QueryCanceledError max_attempts=5 op=decompress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=3 day=2026-12-10 delay_seconds=20.0 error=QueryCanceledError max_attempts=5 op=decompress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=4 day=2026-12-10 delay_seconds=30.0 error=QueryCanceledError max_attempts=5 op=decompress_chunk
+_ test_chunk_lock_retry_once_and_exhausted_delays[decompress-DeadlockDetectedError] _
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=1 day=2026-12-10 delay_seconds=5.0 error=DeadlockDetectedError max_attempts=5 op=decompress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=1 day=2026-12-10 delay_seconds=5.0 error=DeadlockDetectedError max_attempts=5 op=decompress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=2 day=2026-12-10 delay_seconds=10.0 error=DeadlockDetectedError max_attempts=5 op=decompress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=3 day=2026-12-10 delay_seconds=20.0 error=DeadlockDetectedError max_attempts=5 op=decompress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=4 day=2026-12-10 delay_seconds=30.0 error=DeadlockDetectedError max_attempts=5 op=decompress_chunk
+___________ test_chunk_retry_pause_reacts_to_cancel_and_resumes_job ____________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=1 day=2026-12-10 delay_seconds=60.0 error=LockNotAvailableError max_attempts=3 op=compress_chunk
+__ test_leftover_uncompressed_days_compressed_at_end_and_next_run_never_live ___
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=1 day=2026-12-20 delay_seconds=0.0 error=LockNotAvailableError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=2 day=2026-12-20 delay_seconds=0.0 error=LockNotAvailableError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=3 day=2026-12-20 delay_seconds=0.0 error=LockNotAvailableError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_lock_retry    attempt=4 day=2026-12-20 delay_seconds=0.0 error=LockNotAvailableError max_attempts=5 op=compress_chunk
+2027-01-02 14:13:07 [warning  ] bn_history_chunk_compress_skipped day=2026-12-20 detail='temp lock' error=LockNotAvailableError
+____________ test_windowed_parse_full_month_bit_identical_and_speed ____________
+----------------------------- Captured stdout call -----------------------------
+NOV_COIN_DAY_WINDOWED_SECONDS=0.330 (parse 0.166s vs full 0.923s)
+_______ test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail ________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:13 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=0
+2027-01-02 14:13:15 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=305
+2027-01-02 14:13:18 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=305
+2027-01-02 14:13:20 [warning  ] binance_discovery_okx_failed   error='OKX timeout' error_type=RuntimeError
+2027-01-02 14:13:20 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=False okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=305
+2027-01-02 14:13:22 [warning  ] binance_discovery_empty_premium_index
+2027-01-02 14:13:22 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=305
+2027-01-02 14:13:24 [warning  ] binance_discovery_low_funding_info_coverage active_count=306 covered=10 new_unknown_funding=1
+2027-01-02 14:13:24 [info     ] binance_symbols_refreshed      active=306 added=1 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=296 unchanged=305
+2027-01-02 14:13:27 [info     ] binance_symbols_refreshed      active=306 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=296 unchanged=305
+2027-01-02 14:13:29 [error    ] binance_discovery_aborted_short_ticker_24h active_count=305 covered=10
+2027-01-02 14:13:31 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=11 okx_available=True okx_matched=104 okx_price_failures=0 promoted=1 relisted=0 removed=0 slow=294 unchanged=304
+2027-01-02 14:13:33 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=1 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=295 unchanged=304
+2027-01-02 14:13:35 [info     ] binance_symbols_refreshed      active=303 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=102 okx_price_failures=0 promoted=0 relisted=0 removed=2 slow=293 unchanged=303
+2027-01-02 14:13:38 [info     ] binance_symbols_refreshed      active=303 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=102 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=293 unchanged=303
+2027-01-02 14:13:40 [info     ] binance_symbols_refreshed      active=304 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=10 okx_available=True okx_matched=103 okx_price_failures=0 promoted=0 relisted=1 removed=0 slow=294 unchanged=303
+------------------------------ Captured log call -------------------------------
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+_________________ test_discovery_transaction_rollback_on_error _________________
+------------------------------ Captured log call -------------------------------
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+_______________ test_cli_dry_run_writes_nothing_and_apply_writes _______________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:46 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=True excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=0
+2027-01-02 14:13:49 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=False excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=0
+2027-01-02 14:13:51 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=True excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=0
+------------------------------ Captured log call -------------------------------
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+________ test_funding_interval_changed_at_migration_and_discovery_rules ________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:13:53 [info     ] binance_symbols_refreshed      active=305 added=305 collisions=0 demoted=0 dry_run=False excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=0
+2027-01-02 14:13:55 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=305
+2027-01-02 14:13:58 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=304
+2027-01-02 14:14:00 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=304
+2027-01-02 14:14:02 [info     ] binance_symbols_refreshed      active=305 added=0 collisions=0 demoted=0 dry_run=False excluded=1 fast=305 okx_available=True okx_matched=104 okx_price_failures=0 promoted=0 relisted=0 removed=0 slow=0 unchanged=305
+------------------------------ Captured log call -------------------------------
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+WARNING  ccxt.base.exchange:exchange.py:100 binanceusdm requires to release all resources with an explicit call to the .close() coroutine. If you are using the exchange instance with async coroutines, add `await exchange.close()` to your code into a place when you're done with the exchange and don't need the exchange instance anymore (at the end of your async coroutine).
+__________ test_books_skip_candles_only_and_resume_after_switch_back ___________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:24 [warning  ] books_modes_read_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/books.py", line 45, in refresh
+    async with self.database.transaction() as db:
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/contextlib.py", line 210, in __aenter__
+    return await anext(self.gen)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_book_process.py", line 189, in transaction
+    raise RuntimeError("modes unavailable")
+RuntimeError: modes unavailable
+2027-01-02 14:15:24 [warning  ] books_modes_read_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/books.py", line 45, in refresh
+    async with self.database.transaction() as db:
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/contextlib.py", line 210, in __aenter__
+    return await anext(self.gen)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_book_process.py", line 189, in transaction
+    raise RuntimeError("modes unavailable")
+RuntimeError: modes unavailable
+_______________ test_books_refuses_inline_mode_before_connecting _______________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:24 [error    ] books_start_refused            required_mode='BOOK_SAMPLER_PROCESS=separate'
+____ test_claim_latency_preserves_cold_schedule_or_starts_immediately[0.5] _____
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:24 [warning  ] book_sweep_incomplete          after_close=0 band_invalid={} close=1800000000 diagnostics={'close': 1800000000, 'hedges': {'books': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}, 'books-full': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}}, 'pending_writes': 0, 'loop_lag_max_seconds': 0.0, 'forgiven_count': 0, 'forgiven_seconds': 0.0, 'max_in_flight': {'cold': 1, 'hot': 0, 'full': 0}, 'endpoints': {'books': {'timings': {'dispatch_delay': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'headers': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'body': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'enqueue_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'publish_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'admission_wait': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'http_incomplete': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}}, 'reasons': {'not_reached': 20}, 'writes_waited_backpressure': 0, 'write_failures': 0}, 'books-full': {'timings': {'dispatch_delay': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'headers': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'body': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'enqueue_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'publish_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'admission_wait': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'http_incomplete': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}}, 'reasons': {}, 'writes_waited_backpressure': 0, 'write_failures': 0}}} endpoint_failures={'books': {}, 'books-full': {}} endpoint_rate_limits={'books': 0, 'books-full': 0} endpoint_requests={'books': 1} failure_reasons={'not_reached': 20} failures=20 fetched_write_pending=0 forgiven_count=0 forgiven_seconds=0.0 hedges={'books': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}, 'books-full': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}} last_depth_sources={'books:400': 1} last_sweep_seconds=0.0 loop_lag_max_seconds=0.0 max_in_flight={'cold': 1, 'hot': 0, 'full': 0} minutes_missed=0 missing=20 not_covered_10bps=['TEST0-USDT-SWAP', 'TEST1-USDT-SWAP', 'TEST10-USDT-SWAP', 'TEST11-USDT-SWAP', 'TEST12-USDT-SWAP', 'TEST13-USDT-SWAP', 'TEST14-USDT-SWAP', 'TEST15-USDT-SWAP', 'TEST16-USDT-SWAP', 'TEST17-USDT-SWAP', 'TEST18-USDT-SWAP', 'TEST19-USDT-SWAP', 'TEST2-USDT-SWAP', 'TEST20-USDT-SWAP', 'TEST3-USDT-SWAP', 'TEST4-USDT-SWAP', 'TEST5-USDT-SWAP', 'TEST6-USDT-SWAP', 'TEST7-USDT-SWAP', 'TEST8-USDT-SWAP'] not_covered_10bps_count=20 not_reached=20 phase_seconds={'cold': 0} rate_limits=0 rows=1 rows_before_close=1 sweeps=1 write_admissions_pending=0 write_pending=0
+____ test_claim_latency_preserves_cold_schedule_or_starts_immediately[2.5] _____
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:24 [warning  ] book_sweep_incomplete          after_close=0 band_invalid={} close=1800000000 diagnostics={'close': 1800000000, 'hedges': {'books': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}, 'books-full': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}}, 'pending_writes': 0, 'loop_lag_max_seconds': 0.0, 'forgiven_count': 0, 'forgiven_seconds': 0.0, 'max_in_flight': {'cold': 1, 'hot': 0, 'full': 0}, 'endpoints': {'books': {'timings': {'dispatch_delay': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'headers': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'body': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'enqueue_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'publish_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'admission_wait': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'http_incomplete': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}}, 'reasons': {'not_reached': 20}, 'writes_waited_backpressure': 0, 'write_failures': 0}, 'books-full': {'timings': {'dispatch_delay': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'headers': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'body': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'enqueue_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'publish_to_commit': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'admission_wait': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'http_incomplete': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}}, 'reasons': {}, 'writes_waited_backpressure': 0, 'write_failures': 0}}} endpoint_failures={'books': {}, 'books-full': {}} endpoint_rate_limits={'books': 0, 'books-full': 0} endpoint_requests={'books': 1} failure_reasons={'not_reached': 20} failures=20 fetched_write_pending=0 forgiven_count=0 forgiven_seconds=0.0 hedges={'books': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}, 'books-full': {'started': 0, 'won': 0, 'original_won_after_hedge': 0, 'failed': 0, 'rows_saved': 0, 'original_timeouts': 0}} last_depth_sources={'books:400': 1} last_sweep_seconds=0.0 loop_lag_max_seconds=0.0 max_in_flight={'cold': 1, 'hot': 0, 'full': 0} minutes_missed=0 missing=20 not_covered_10bps=['TEST0-USDT-SWAP', 'TEST1-USDT-SWAP', 'TEST10-USDT-SWAP', 'TEST11-USDT-SWAP', 'TEST12-USDT-SWAP', 'TEST13-USDT-SWAP', 'TEST14-USDT-SWAP', 'TEST15-USDT-SWAP', 'TEST16-USDT-SWAP', 'TEST17-USDT-SWAP', 'TEST18-USDT-SWAP', 'TEST19-USDT-SWAP', 'TEST2-USDT-SWAP', 'TEST20-USDT-SWAP', 'TEST3-USDT-SWAP', 'TEST4-USDT-SWAP', 'TEST5-USDT-SWAP', 'TEST6-USDT-SWAP', 'TEST7-USDT-SWAP', 'TEST8-USDT-SWAP'] not_covered_10bps_count=20 not_reached=20 phase_seconds={'cold': 0} rate_limits=0 rows=1 rows_before_close=1 sweeps=1 write_admissions_pending=0 write_pending=0
+_____________ test_main_runtime_mode_and_symbol_heartbeat[inline] ______________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:24 [info     ] subscriptions_started          instruments=1
+2027-01-02 14:15:24 [info     ] collector_status               book_rest={} book_sampler_process=inline collection_modes={'reference_symbols': ['BTC-USDT-SWAP'], 'candles_only_symbols': [], 'last_switch_time': '2027-01-02T14:15:24.935069+00:00'} completeness={} completeness_enabled={} connections=0 dedup={'received': 0, 'memory_hits': 0, 'redis_hits': 0, 'duplicates': 0, 'dedup_rate': 0, 'hit_rate': 0, 'pending': 0} discovery={} event_loop=asyncio feed_connections=[] feed_episode_write_failures=0 feed_episodes_dropped=0 feed_episodes_written=0 instruments=1 last_message={} liquidation_ws_replays={'total': 0, 'last_minute': 0} long_short={} loop_health={'loop_lag': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'interval_seconds': 0.0009148760000243783, 'process_cpu_percent': 99.87976512368493} mark_index_candles={} open_connections=0 orderbook_source=rest owner=True owner_holder={'process': 'inline', 'pid': 7971, 'hostname': 'runnervmdxvd2', 'started_at': 1798899324.9352958} pending_writes=0 rest={'requests': 0, 'failures': 0, 'rate_limits': 0} source_rows_duplicate=0 source_rows_inserted=0 trade_ingest_mode=legacy trade_process=inline trade_publish_dropped=0 trade_publish_failures=0 write_backpressure={}
+2027-01-02 14:15:24 [info     ] collector_stopping
+____________ test_main_runtime_mode_and_symbol_heartbeat[separate] _____________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:24 [info     ] subscriptions_started          instruments=1
+2027-01-02 14:15:24 [info     ] collector_status               book_rest={} book_sampler_process=separate collection_modes={'reference_symbols': ['BTC-USDT-SWAP'], 'candles_only_symbols': [], 'last_switch_time': '2027-01-02T14:15:24.944281+00:00'} completeness={} completeness_enabled={} connections=0 dedup={'received': 0, 'memory_hits': 0, 'redis_hits': 0, 'duplicates': 0, 'dedup_rate': 0, 'hit_rate': 0, 'pending': 0} discovery={} event_loop=asyncio feed_connections=[] feed_episode_write_failures=0 feed_episodes_dropped=0 feed_episodes_written=0 instruments=1 last_message={} liquidation_ws_replays={'total': 0, 'last_minute': 0} long_short={} loop_health={'loop_lag': {'count': 0, 'p50_seconds': None, 'p95_seconds': None, 'max_seconds': 0.0, 'over_100ms': 0, 'over_500ms': 0, 'over_1s': 0}, 'interval_seconds': 0.0007877539999867622, 'process_cpu_percent': 99.89996877407157} mark_index_candles={} open_connections=0 orderbook_source=rest-separate pending_writes=0 rest={'requests': 0, 'failures': 0, 'rate_limits': 0} source_rows_duplicate=0 source_rows_inserted=0 trade_ingest_mode=legacy trade_process=inline trade_publish_dropped=0 trade_publish_failures=0 write_backpressure={}
+2027-01-02 14:15:24 [info     ] collector_stopping
+2027-01-02 14:15:24 [warning  ] data_quality                   data_type=trade details={'silence_seconds': 121.0} issue_type=staleness symbol=BTC-USDT-SWAP
+_______ test_persistent_flush_failure_drops_three_attempts_and_unblocks ________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:25 [warning  ] mark_index_candles_live_flush_failed attempt=1 error='commit timed out' reason=timeout rows=1
+2027-01-02 14:15:25 [warning  ] mark_index_candles_live_flush_failed attempt=2 error='commit timed out' reason=timeout rows=1
+2027-01-02 14:15:25 [warning  ] mark_index_candles_live_flush_failed attempt=3 error='commit timed out' reason=timeout rows=1
+2027-01-02 14:15:25 [error    ] mark_index_candles_live_batch_dropped rows=1
+___________ test_transient_flush_failure_retries_and_next_pass_runs ____________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:25 [warning  ] mark_index_candles_live_flush_failed attempt=1 error='commit timed out' reason=timeout rows=1
+___________ test_run_restarts_writer_bug_without_cancelling_siblings ___________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:25 [error    ] mark_index_candles_live_writer_restarting
+Traceback (most recent call last):
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/tasks.py", line 520, in wait_for
+    return await fut
+           ^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/queues.py", line 158, in get
+    await getter
+asyncio.exceptions.CancelledError
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 576, in live_writer
+    event = await asyncio.wait_for(
+            ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/tasks.py", line 519, in wait_for
+    async with timeouts.timeout(timeout):
+               ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/timeouts.py", line 115, in __aexit__
+    raise TimeoutError from exc_val
+TimeoutError
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 662, in supervise
+    await self.live_writer()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 580, in live_writer
+    await flush()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 528, in flush
+    await self.persist(batch)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_candle_live_writer.py", line 413, in persist
+    raise ValueError("unexpected bug")
+ValueError: unexpected bug
+____________ test_unexpected_writer_cancellation_restarts_in_place _____________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:25 [error    ] mark_index_candles_live_writer_restarting
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 662, in supervise
+    await self.live_writer()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 569, in live_writer
+    event = await self.live_queue.get()
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/queues.py", line 158, in get
+    await getter
+asyncio.exceptions.CancelledError
+___________ test_bug_during_duplicate_flush_preserves_dequeued_event ___________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:25 [error    ] mark_index_candles_live_writer_restarting
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 662, in supervise
+    await self.live_writer()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 591, in live_writer
+    await flush()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 528, in flush
+    await self.persist(batch)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_candle_live_writer.py", line 478, in persist
+    raise ValueError("unexpected bug")
+ValueError: unexpected bug
+_____________ test_writer_task_cancelled_before_entry_is_restarted _____________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:25 [error    ] mark_index_candles_live_writer_task_restarting
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 640, in check_live_writer
+    self.live_writer_task.result()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 658, in supervise
+    async def supervise():
+asyncio.exceptions.CancelledError
+______________ test_shutdown_during_retry_finishes_accepted_batch ______________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:25 [warning  ] mark_index_candles_live_flush_failed attempt=1 error='commit timed out' reason=timeout rows=3
+________ test_bug_during_final_shutdown_flush_preserves_stop_and_batch _________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:25 [error    ] mark_index_candles_live_writer_restarting
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 662, in supervise
+    await self.live_writer()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 600, in live_writer
+    await flush()
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/mark_index_candles.py", line 528, in flush
+    await self.persist(batch)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_candle_live_writer.py", line 570, in persist
+    raise ValueError("unexpected final flush bug")
+ValueError: unexpected final flush bug
+______________ test_db_program_report_end_to_end_readonly_and_cli ______________
+----------------------------- Captured stdout call -----------------------------
+{"cycle_id": 10, "symbol": "PGMBCFA6-USDT-SWAP", "legs": 2, "questions": 1, "report_md": "/tmp/pytest-of-runner/pytest-0/test_db_program_report_end_to_0/report_10.md", "report_md_bytes": 6519, "ai_input_json": "/tmp/pytest-of-runner/pytest-0/test_db_program_report_end_to_0/ai_input_10.json", "ai_input_bytes": 3426}
+________________ test_balance_snapshot_job_and_read_api_ranges _________________
+------------------------------ Captured log call -------------------------------
+WARNING  backend.api.desk_balance:desk_balance.py:203 Binance balance snapshot fetch failed: 币安暂不可达：NetworkError
+_ test_prepare_timeout_keeps_old_feed_and_releases_lock_then_recovers[metadata] _
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:47 [error    ] instrument_refresh_failed      stage=prepare type=TimeoutError
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1167, in setup_feeds
+    feed = await self._prepare_feed(symbols)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1252, in _prepare_feed
+    data = await self.rest.get("/api/v5/public/instruments?instType=SWAP", 1)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2302, in _execute_mock_call
+    result = await effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_discovery_watchdog.py", line 61, in hang
+    await asyncio.Event().wait()
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/locks.py", line 212, in wait
+    await fut
+asyncio.exceptions.CancelledError
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1157, in setup_feeds
+    async with asyncio.timeout(
+               ^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/timeouts.py", line 115, in __aexit__
+    raise TimeoutError from exc_val
+TimeoutError
+2027-01-02 14:15:47 [error    ] instrument_refresh_failed      stage=prepare type=TimeoutError
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1167, in setup_feeds
+    feed = await self._prepare_feed(symbols)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1252, in _prepare_feed
+    data = await self.rest.get("/api/v5/public/instruments?instType=SWAP", 1)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2302, in _execute_mock_call
+    result = await effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_discovery_watchdog.py", line 61, in hang
+    await asyncio.Event().wait()
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/locks.py", line 212, in wait
+    await fut
+asyncio.exceptions.CancelledError
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/instrument_discovery.py", line 153, in refresh_subscriptions
+    await self.on_change(symbols)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1157, in setup_feeds
+    async with asyncio.timeout(
+               ^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/timeouts.py", line 115, in __aexit__
+    raise TimeoutError from exc_val
+TimeoutError
+2027-01-02 14:15:47 [info     ] instrument_refresh             added=['JCT-USDT-SWAP'] catalog=2 duration_seconds=0.02236265800002002 outcome=failed removed=[] subscribed=1
+2027-01-02 14:15:47 [warning  ] collector_symbols_cache_failed error_type=AttributeError
+2027-01-02 14:15:47 [info     ] subscriptions_started          instruments=2
+2027-01-02 14:15:47 [info     ] instruments_changed            added=['JCT-USDT-SWAP'] removed=[]
+2027-01-02 14:15:47 [info     ] instrument_refresh             added=['JCT-USDT-SWAP'] catalog=2 duration_seconds=0.0015365020000217555 outcome=applied removed=[] subscribed=2
+__ test_prepare_timeout_keeps_old_feed_and_releases_lock_then_recovers[build] __
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:47 [error    ] instrument_refresh_failed      stage=prepare type=TimeoutError
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1167, in setup_feeds
+    feed = await self._prepare_feed(symbols)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1255, in _prepare_feed
+    feed = await asyncio.to_thread(self._build_feed, symbols)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2302, in _execute_mock_call
+    result = await effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_discovery_watchdog.py", line 61, in hang
+    await asyncio.Event().wait()
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/locks.py", line 212, in wait
+    await fut
+asyncio.exceptions.CancelledError
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1157, in setup_feeds
+    async with asyncio.timeout(
+               ^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/timeouts.py", line 115, in __aexit__
+    raise TimeoutError from exc_val
+TimeoutError
+2027-01-02 14:15:47 [error    ] instrument_refresh_failed      stage=prepare type=TimeoutError
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1167, in setup_feeds
+    feed = await self._prepare_feed(symbols)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1255, in _prepare_feed
+    feed = await asyncio.to_thread(self._build_feed, symbols)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2302, in _execute_mock_call
+    result = await effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_discovery_watchdog.py", line 61, in hang
+    await asyncio.Event().wait()
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/locks.py", line 212, in wait
+    await fut
+asyncio.exceptions.CancelledError
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/instrument_discovery.py", line 153, in refresh_subscriptions
+    await self.on_change(symbols)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1157, in setup_feeds
+    async with asyncio.timeout(
+               ^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/timeouts.py", line 115, in __aexit__
+    raise TimeoutError from exc_val
+TimeoutError
+2027-01-02 14:15:47 [info     ] instrument_refresh             added=['JCT-USDT-SWAP'] catalog=2 duration_seconds=0.021839344999989407 outcome=failed removed=[] subscribed=1
+2027-01-02 14:15:47 [warning  ] collector_symbols_cache_failed error_type=AttributeError
+2027-01-02 14:15:47 [info     ] subscriptions_started          instruments=2
+2027-01-02 14:15:47 [info     ] instruments_changed            added=['JCT-USDT-SWAP'] removed=[]
+2027-01-02 14:15:47 [info     ] instrument_refresh             added=['JCT-USDT-SWAP'] catalog=2 duration_seconds=0.0014669290000028923 outcome=applied removed=[] subscribed=2
+____ test_prepare_lock_wait_is_also_bounded_without_releasing_another_owner ____
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:47 [error    ] instrument_refresh_failed      stage=prepare type=TimeoutError
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1160, in setup_feeds
+    await self.lock.acquire()
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/locks.py", line 113, in acquire
+    await fut
+asyncio.exceptions.CancelledError
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1157, in setup_feeds
+    async with asyncio.timeout(
+               ^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/timeouts.py", line 115, in __aexit__
+    raise TimeoutError from exc_val
+TimeoutError
+_____ test_switch_defers_repeated_outer_cancellation_until_new_feed_starts _____
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:47 [warning  ] collector_symbols_cache_failed error_type=AttributeError
+2027-01-02 14:15:47 [info     ] subscriptions_started          instruments=2
+___________________ test_slow_switch_warns_without_aborting ____________________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:48 [warning  ] collector_symbols_cache_failed error_type=AttributeError
+_____ test_monitor_prepare_timeout_does_not_kill_monitor_or_stop_old_feed ______
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:48 [error    ] instrument_refresh_failed      stage=prepare type=TimeoutError
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1167, in setup_feeds
+    feed = await self._prepare_feed(symbols)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2302, in _execute_mock_call
+    result = await effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_discovery_watchdog.py", line 61, in hang
+    await asyncio.Event().wait()
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/locks.py", line 212, in wait
+    await fut
+asyncio.exceptions.CancelledError
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1157, in setup_feeds
+    async with asyncio.timeout(
+               ^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/timeouts.py", line 115, in __aexit__
+    raise TimeoutError from exc_val
+TimeoutError
+2027-01-02 14:15:48 [error    ] feed_rebuild_failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1167, in setup_feeds
+    feed = await self._prepare_feed(symbols)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2302, in _execute_mock_call
+    result = await effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_discovery_watchdog.py", line 61, in hang
+    await asyncio.Event().wait()
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/locks.py", line 212, in wait
+    await fut
+asyncio.exceptions.CancelledError
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1458, in maintain_feed
+    await self.setup_feeds(None)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1157, in setup_feeds
+    async with asyncio.timeout(
+               ^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/timeouts.py", line 115, in __aexit__
+    raise TimeoutError from exc_val
+TimeoutError
+_______ test_all_four_consumers_use_current_symbols_after_a_feed_change ________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:48 [warning  ] collector_symbols_cache_failed error_type=AttributeError
+2027-01-02 14:15:48 [info     ] subscriptions_started          instruments=2
+2027-01-02 14:15:48 [info     ] long_short_round               catchup_recovered=0 catchup_requests=0 catchup_still_missing=6 duplicates=0 failures=6 failures_by_reason={'empty': 6} last_round_seconds=0.0018566159999977572 overrun=False rate_limits=0 requests=6 round_seconds=0.0018566159999977572 rounds=1 rows=0 slot=2027-01-02T14:10:00+00:00 slots_started_late=1 start_delay_seconds=288.0451431274414
+_________ test_monitor_rebuild_reads_symbols_after_acquiring_the_lock __________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:48 [warning  ] collector_symbols_cache_failed error_type=AttributeError
+2027-01-02 14:15:48 [info     ] subscriptions_started          instruments=2
+_________ test_tradable_symbols_caches_1h_filters_state_and_fails_open _________
+------------------------------ Captured log call -------------------------------
+WARNING  backend.trading.executor:executor.py:471 tradable_symbols(live): no saved OKX key; skipping pool filter
+WARNING  backend.trading.executor:executor.py:471 tradable_symbols(live) failed (OkxUnavailable); failing open without pool filter
+_____________ test_hourly_tick_rewrites_the_last_24_complete_hours _____________
+------------------------------ Captured log call -------------------------------
+INFO     backend.features.runtime:runtime.py:741 hourly hours=24 rows_written=1 rows_unchanged=2 duration_seconds=0.000
+________ test_hourly_tick_does_not_summarize_a_missed_lock_or_a_failure ________
+------------------------------ Captured log call -------------------------------
+ERROR    backend.features.runtime:runtime.py:737 hourly failed
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/features/runtime.py", line 735, in hourly_tick
+    await self._job("hourly", write, with_connection=True)
+  File "/home/runner/work/SentinelPerp/SentinelPerp/tests/test_feature_hourly.py", line 246, in broken
+    raise RuntimeError("db down")
+RuntimeError: db down
+_____ test_clear_frame_ends_the_episode_and_counts_the_two_second_catchup ______
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:53 [warning  ] feed_connection_lagging        label='wss://ws.okx.com/ws/v5/public#0 BTC-USDT-SWAP/1' lag_seconds=6.0 process=trades-0 symbol=S0-USDT-SWAP
+_________ test_lag_between_clear_and_threshold_keeps_the_episode_open __________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:53 [warning  ] feed_connection_lagging        label='wss://ws.okx.com/ws/v5/public#0 BTC-USDT-SWAP/1' lag_seconds=5.0 process=trades-0 symbol=BTC-USDT-SWAP
+___ test_resubscribe_during_catchup_logs_the_ended_episode_without_reconnect ___
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:53 [warning  ] feed_connection_lagging        label='wss://ws.okx.com/ws/v5/public#0 BTC-USDT-SWAP/1' lag_seconds=6.0 process=trades-0 symbol=BTC-USDT-SWAP
+___________ test_probe_tick_closes_the_catchup_window_without_a_task ___________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:53 [warning  ] feed_connection_lagging        label='wss://ws.okx.com/ws/v5/public#0 BTC-USDT-SWAP/1' lag_seconds=6.0 process=trades-0 symbol=BTC-USDT-SWAP
+__________ test_lag_fields_flow_through_collector_shard_and_pipeline ___________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:53 [warning  ] feed_connection_lagging        label='wss://ws.okx.com/ws/v5/public#0 BTC-USDT-SWAP/1' lag_seconds=6.0 process=trades-0 symbol=BTC-USDT-SWAP
+________ test_integrity_good_is_silent_and_one_query_error_is_isolated _________
+------------------------------ Captured log call -------------------------------
+ERROR    backend.features.integrity:integrity.py:214 Integrity check failed: duplicate_liquidations
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/features/integrity.py", line 195, in run
+    row = await db.fetchrow(sql, *bounds)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2300, in _execute_mock_call
+    raise result
+ValueError: query failed
+__________ test_failed_floor_lookup_does_not_cancel_unrelated_checks ___________
+------------------------------ Captured log call -------------------------------
+ERROR    backend.features.integrity:integrity.py:214 Integrity check failed: trade_gap_unrepaired
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/features/integrity.py", line 141, in run
+    floor_values[table] = await self.floors.load(
+                          ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/storage/collection_floors.py", line 32, in load
+    rows = await connection.fetch(
+           ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/mock.py", line 2300, in _execute_mock_call
+    raise result
+ValueError: floor unavailable
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/features/integrity.py", line 162, in run
+    raise RuntimeError(
+RuntimeError: Collection floor lookup failed
+_____ test_dual_dedup_not_marked_before_durability_and_rollback_on_failure _____
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:15:59 [error    ] event_persistence_failed       kind=trade symbol=BTC-USDT-SWAP
+Traceback (most recent call last):
+  File "/home/runner/work/SentinelPerp/SentinelPerp/backend/collector/cryptofeed_wrapper.py", line 1508, in _persist
+    await asyncio.shield(durability)
+ValueError: write failed
+__________ test_v7_service_watch_lifecycle_cooldown_restart_and_fills __________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:14 [info     ] library_match_scan             bar_time=2026-12-03T00:20:00+00:00 coins=3 duration_ms=1 library_version=2027-01-01 qualified=0 rise_gate=0 rss_mb=552.3 rule_changed_closed=0 rule_version=7 status=ok watch_ended=0 watch_marks=3 watches=3
+2027-01-02 14:16:14 [info     ] library_match_scan             bar_time=2026-12-03T00:25:00+00:00 coins=3 duration_ms=1 library_version=2027-01-01 qualified=1 rise_gate=1 rss_mb=552.3 rule_changed_closed=0 rule_version=7 status=ok watch_ended=1 watch_marks=0 watches=1
+2027-01-02 14:16:14 [info     ] library_match_scan             bar_time=2026-12-03T00:30:00+00:00 coins=1 duration_ms=1 library_version=2027-01-01 qualified=1 rise_gate=1 rss_mb=552.3 rule_changed_closed=0 rule_version=7 status=ok watch_ended=0 watch_marks=0 watches=0
+2027-01-02 14:16:14 [info     ] library_match_scan             bar_time=2026-12-03T00:35:00+00:00 coins=12 duration_ms=4 library_version=2027-01-01 qualified=0 rise_gate=0 rss_mb=552.3 rule_changed_closed=0 rule_version=7 status=ok watch_ended=0 watch_marks=11 watches=11
+2027-01-02 14:16:14 [info     ] library_match_scan             bar_time=2026-12-03T00:40:00+00:00 coins=11 duration_ms=11 library_version=2027-01-01 qualified=8 rise_gate=11 rss_mb=552.5 rule_changed_closed=0 rule_version=7 status=ok watch_ended=0 watch_marks=0 watches=3
+2027-01-02 14:16:14 [info     ] library_match_scan             bar_time=2026-12-03T00:45:00+00:00 coins=3 duration_ms=3 library_version=2027-01-01 qualified=0 rise_gate=3 rss_mb=552.5 rule_changed_closed=0 rule_version=7 status=ok watch_ended=0 watch_marks=0 watches=3
+2027-01-02 14:16:15 [info     ] library_match_scan             bar_time=2026-12-03T00:50:00+00:00 coins=1 duration_ms=11 library_version=2027-01-01 qualified=0 rise_gate=0 rss_mb=552.6 rule_changed_closed=0 rule_version=7 status=ok watch_ended=0 watch_marks=0 watches=3
+2027-01-02 14:16:15 [info     ] library_match_scan             bar_time=2026-12-03T00:55:00+00:00 coins=5 duration_ms=13 library_version=2027-01-01 qualified=0 rise_gate=3 rss_mb=552.6 rule_changed_closed=0 rule_version=7 status=ok watch_ended=2 watch_marks=0 watches=3
+____ test_v7_prefix_causality_and_library_t_and_oi_pull75_own_coin_excluded ____
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:15 [info     ] v6_rebuild_stage               peak_rss_mb=552.6 rss_mb=552.6 seconds=0.0 stage=causal_points
+[v6_rebuild] stage=causal_points time=0.00s rss=552.6MB peak=552.6MB
+2027-01-02 14:16:15 [info     ] v6_rebuild_stage               peak_rss_mb=552.6 rss_mb=552.6 seconds=0.3 stage=stream_windows
+[v6_rebuild] stage=stream_windows time=0.30s rss=552.6MB peak=552.6MB
+2027-01-02 14:16:15 [info     ] v6_rebuild_stage               peak_rss_mb=553.8 rss_mb=553.8 seconds=0.0 stage=scale_s_c
+[v6_rebuild] stage=scale_s_c time=0.00s rss=553.8MB peak=553.8MB
+2027-01-02 14:16:18 [info     ] v6_rebuild_stage               peak_rss_mb=565.1 rss_mb=565.1 seconds=3.45 stage=curves_spot
+[v6_rebuild] stage=curves_spot time=3.45s rss=565.1MB peak=565.1MB
+2027-01-02 14:16:18 [info     ] v6_rebuild_stage               peak_rss_mb=565.1 rss_mb=565.1 seconds=0.05 stage=curves_nospot
+[v6_rebuild] stage=curves_nospot time=0.05s rss=565.1MB peak=565.1MB
+2027-01-02 14:16:19 [info     ] v6_rebuild_stage               peak_rss_mb=565.1 rss_mb=563.9 seconds=0.0 stage=atomic_swap
+[v6_rebuild] stage=atomic_swap time=0.00s rss=563.9MB peak=565.1MB
+[v6_rebuild] COMPLETE version=2027-01-01 pts=36 bp=32 total=4.12s peak_rss=565.1MB T50=(0.2666200026869774, 0.2666200026869774) tau=(None, None)
+______ test_v7_review2_watch_gap_cancel_dip_missing_and_last_checked_bar _______
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] library_match_scan             bar_time=2026-12-03T00:20:00+00:00 coins=4 duration_ms=1 library_version=2027-01-01 qualified=0 rise_gate=0 rss_mb=563.9 rule_changed_closed=0 rule_version=7 status=ok watch_ended=0 watch_marks=4 watches=4
+2027-01-02 14:16:19 [info     ] library_match_scan             bar_time=2026-12-03T00:25:00+00:00 coins=1 duration_ms=0 library_version=2027-01-01 qualified=0 rise_gate=0 rss_mb=563.9 rule_changed_closed=0 rule_version=7 status=ok watch_ended=0 watch_marks=0 watches=4
+2027-01-02 14:16:19 [info     ] library_match_scan             bar_time=2026-12-03T00:40:00+00:00 coins=13 duration_ms=5 library_version=2027-01-01 qualified=2 rise_gate=2 rss_mb=563.9 rule_changed_closed=0 rule_version=7 status=ok watch_ended=2 watch_marks=9 watches=9
+__________ test_no_retry_on_other_codes_or_second_51008_or_exit_close __________
+------------------------------ Captured log call -------------------------------
+WARNING  backend.trading.executor:executor.py:432 live_trade_bot disarmed reason=exchange_errors
+______ test_no_retry_when_first_cl_ord_id_filled_or_retry_below_min_size _______
+------------------------------ Captured log call -------------------------------
+WARNING  backend.trading.executor:executor.py:863 live_trade_bot skipping retry; first clOrdId exists id=301 symbol=RIVER-USDT-SWAP cl_ord_id=spjfilled00000000000000000000001 state=filled
+____________ test_up_to_date_pairs_issue_no_catchup_and_do_not_wait ____________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=0 catchup_requests=0 catchup_still_missing=0 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=0.0 overrun=False rate_limits=0 requests=3 round_seconds=0.0 rounds=1 rows=3 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+______ test_transport_5xx_and_empty_main_pass_are_retried_once[failure0] _______
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=all_accounts reason=transport symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=1 catchup_requests=1 catchup_still_missing=0 duplicates=0 failures=1 failures_by_reason={'transport': 1} last_round_seconds=90.0 overrun=False rate_limits=0 requests=4 round_seconds=90.0 rounds=1 rows=3 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+______ test_transport_5xx_and_empty_main_pass_are_retried_once[failure1] _______
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=all_accounts reason=http_503 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=1 catchup_requests=1 catchup_still_missing=0 duplicates=0 failures=1 failures_by_reason={'http_503': 1} last_round_seconds=90.0 overrun=False rate_limits=0 requests=4 round_seconds=90.0 rounds=1 rows=3 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+______ test_transport_5xx_and_empty_main_pass_are_retried_once[failure2] _______
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=1 catchup_requests=1 catchup_still_missing=0 duplicates=0 failures=1 failures_by_reason={'empty': 1} last_round_seconds=90.0 overrun=False rate_limits=0 requests=4 round_seconds=90.0 rounds=1 rows=3 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+____ test_rate_limit_and_non_retryable_errors_are_never_refetched[failure0] ____
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=all_accounts reason=http_429 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=top_accounts reason=http_429 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=top_positions reason=http_429 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=0 catchup_requests=0 catchup_still_missing=0 duplicates=0 failures=3 failures_by_reason={'http_429': 3} last_round_seconds=0.0 overrun=False rate_limits=0 requests=3 round_seconds=0.0 rounds=1 rows=0 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+____ test_rate_limit_and_non_retryable_errors_are_never_refetched[failure1] ____
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=all_accounts reason=okx_50011 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=top_accounts reason=okx_50011 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=top_positions reason=okx_50011 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=0 catchup_requests=0 catchup_still_missing=0 duplicates=0 failures=3 failures_by_reason={'okx_50011': 3} last_round_seconds=0.0 overrun=False rate_limits=0 requests=3 round_seconds=0.0 rounds=1 rows=0 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+____ test_rate_limit_and_non_retryable_errors_are_never_refetched[failure2] ____
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=all_accounts reason=http_400 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=top_accounts reason=http_400 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=top_positions reason=http_400 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=0 catchup_requests=0 catchup_still_missing=0 duplicates=0 failures=3 failures_by_reason={'http_400': 3} last_round_seconds=0.0 overrun=False rate_limits=0 requests=3 round_seconds=0.0 rounds=1 rows=0 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+__________ test_one_attempt_per_missing_pair_and_still_missing_counts __________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=0 catchup_requests=3 catchup_still_missing=3 duplicates=0 failures=6 failures_by_reason={'empty': 6} last_round_seconds=90.0 overrun=False rate_limits=0 requests=6 round_seconds=90.0 rounds=1 rows=0 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=0 catchup_requests=6 catchup_still_missing=6 duplicates=0 failures=12 failures_by_reason={'empty': 12} last_round_seconds=0.0 overrun=False rate_limits=0 requests=12 round_seconds=0.0 rounds=2 rows=0 slot=2026-11-18T04:15:00+00:00 slots_started_late=1 start_delay_seconds=90.0
+_____________ test_main_overrun_stops_catchup_without_new_requests _____________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=0 catchup_requests=0 catchup_still_missing=3 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=220.00000000000006 overrun=False rate_limits=0 requests=3 round_seconds=220.00000000000006 rounds=1 rows=3 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+__________ test_no_sleep_when_main_pass_finishes_after_earliest_start __________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=3 catchup_requests=3 catchup_still_missing=0 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=140.0 overrun=False rate_limits=0 requests=6 round_seconds=140.0 rounds=1 rows=6 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+________ test_stops_issuing_requests_at_next_slot_minus_twenty_seconds _________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=1 catchup_requests=1 catchup_still_missing=5 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=220.00000000000006 overrun=False rate_limits=0 requests=7 round_seconds=220.00000000000006 rounds=1 rows=7 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+________ test_same_pacer_honors_main_pass_429_cooldown_for_other_pairs _________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=top_accounts reason=http_429 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=2 catchup_requests=2 catchup_still_missing=0 duplicates=0 failures=1 failures_by_reason={'http_429': 1} last_round_seconds=117.41999999999996 overrun=False rate_limits=1 requests=5 round_seconds=117.41999999999996 rounds=1 rows=4 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+_____________ test_deadline_cancels_pacer_wait_before_an_http_send _____________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=0 catchup_requests=1 catchup_still_missing=1 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=0.0 overrun=False rate_limits=0 requests=4 round_seconds=0.0 rounds=1 rows=3 slot=2026-11-18T04:15:00+00:00 slots_started_late=1 start_delay_seconds=219.90000009536743
+_____ test_paused_background_still_fetches_and_catches_up_all_289_symbols ______
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=867 catchup_requests=867 catchup_still_missing=0 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=90.0 overrun=False rate_limits=0 requests=1734 round_seconds=90.0 rounds=1 rows=1734 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+______________ test_overrun_replays_1335_to_1340_without_skipping ______________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=0 catchup_requests=0 catchup_still_missing=0 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=309.99999999999994 overrun=True rate_limits=0 requests=3 round_seconds=309.99999999999994 rounds=1 rows=3 slot=2026-11-21T13:35:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=3 catchup_requests=3 catchup_still_missing=0 duplicates=3 failures=0 failures_by_reason={} last_round_seconds=80.0 overrun=False rate_limits=0 requests=9 round_seconds=80.0 rounds=2 rows=6 slot=2026-11-21T13:40:00+00:00 slots_started_late=1 start_delay_seconds=10.0
+________ test_late_start_keeps_slot_relative_catchup_and_cutoff[200-3] _________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=3 catchup_requests=3 catchup_still_missing=0 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=0.0 overrun=False rate_limits=0 requests=6 round_seconds=0.0 rounds=1 rows=6 slot=2026-11-18T04:15:00+00:00 slots_started_late=1 start_delay_seconds=140.0
+________ test_late_start_keeps_slot_relative_catchup_and_cutoff[279-1] _________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=1 catchup_requests=1 catchup_still_missing=2 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=1.0 overrun=False rate_limits=0 requests=4 round_seconds=1.0 rounds=1 rows=4 slot=2026-11-18T04:15:00+00:00 slots_started_late=1 start_delay_seconds=219.0
+________ test_late_start_keeps_slot_relative_catchup_and_cutoff[280-0] _________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=0 catchup_requests=0 catchup_still_missing=3 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=0.0 overrun=False rate_limits=0 requests=3 round_seconds=0.0 rounds=1 rows=3 slot=2026-11-18T04:15:00+00:00 slots_started_late=1 start_delay_seconds=220.0
+___________ test_due_boundary_crossed_at_round_start_does_not_repeat ___________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=0 catchup_requests=0 catchup_still_missing=0 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=0.0 overrun=False rate_limits=0 requests=3 round_seconds=0.0 rounds=1 rows=3 slot=2026-11-18T04:20:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+_____ test_late_start_counter_tolerates_jitter_but_keeps_raw_delay[0.05-0] _____
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=0 catchup_requests=0 catchup_still_missing=0 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=0.0 overrun=False rate_limits=0 requests=3 round_seconds=0.0 rounds=1 rows=3 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.04999995231628418
+______ test_late_start_counter_tolerates_jitter_but_keeps_raw_delay[5-0] _______
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=0 catchup_requests=0 catchup_still_missing=0 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=0.0 overrun=False rate_limits=0 requests=3 round_seconds=0.0 rounds=1 rows=3 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=5.0
+______ test_late_start_counter_tolerates_jitter_but_keeps_raw_delay[10-1] ______
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=0 catchup_requests=0 catchup_still_missing=0 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=0.0 overrun=False rate_limits=0 requests=3 round_seconds=0.0 rounds=1 rows=3 slot=2026-11-18T04:15:00+00:00 slots_started_late=1 start_delay_seconds=10.0
+______________ test_pacer_caps_rolling_window_on_late_small_round ______________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=3 catchup_requests=3 catchup_still_missing=0 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=2.0 overrun=False rate_limits=0 requests=6 round_seconds=2.0 rounds=1 rows=6 slot=2026-11-18T04:15:00+00:00 slots_started_late=1 start_delay_seconds=140.0
+_________ test_virtual_clock_cutoff_and_pacer_across_host_uptimes[0.0] _________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=1 catchup_requests=1 catchup_still_missing=5 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=220.0 overrun=False rate_limits=0 requests=7 round_seconds=220.0 rounds=1 rows=7 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=top_accounts reason=http_429 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=2 catchup_requests=2 catchup_still_missing=0 duplicates=0 failures=1 failures_by_reason={'http_429': 1} last_round_seconds=117.42000000000002 overrun=False rate_limits=1 requests=5 round_seconds=117.42000000000002 rounds=1 rows=4 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+_ test_virtual_clock_cutoff_and_pacer_across_host_uptimes[250.48535571978033] __
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=1 catchup_requests=1 catchup_still_missing=5 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=220.0 overrun=False rate_limits=0 requests=7 round_seconds=220.0 rounds=1 rows=7 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=top_accounts reason=http_429 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=2 catchup_requests=2 catchup_still_missing=0 duplicates=0 failures=1 failures_by_reason={'http_429': 1} last_round_seconds=117.41999999999996 overrun=False rate_limits=1 requests=5 round_seconds=117.41999999999996 rounds=1 rows=4 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+___ test_virtual_clock_cutoff_and_pacer_across_host_uptimes[1000000.123456] ____
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=1 catchup_requests=1 catchup_still_missing=5 duplicates=0 failures=0 failures_by_reason={} last_round_seconds=220.0 overrun=False rate_limits=0 requests=7 round_seconds=220.0 rounds=1 rows=7 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+2027-01-02 14:16:19 [warning  ] long_short_request_failed      metric=top_accounts reason=http_429 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:19 [info     ] long_short_round               catchup_recovered=2 catchup_requests=2 catchup_still_missing=0 duplicates=0 failures=1 failures_by_reason={'http_429': 1} last_round_seconds=117.4199999999255 overrun=False rate_limits=1 requests=5 round_seconds=117.4199999999255 rounds=1 rows=4 slot=2026-11-18T04:15:00+00:00 slots_started_late=0 start_delay_seconds=0.0
+________ test_backfill_rebound_gate_and_replace_populate_binance_cycles ________
+----------------------------- Captured stderr call -----------------------------
+usage: __main__.py [-h] [--apply] [--venue {okx,binance}] [--replace]
+                   [--no-replace] [--start START] [--symbols SYMBOLS]
+                   [--backfill-rebound-gate]
+__main__.py: error: --backfill-rebound-gate is only allowed with --venue binance
+_____________ test_staleness_checks_continue_between_cache_writes ______________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:22 [warning  ] data_quality                   data_type=trade details={'silence_seconds': 18} issue_type=staleness symbol=BTC-USDT-SWAP
+2027-01-02 14:16:22 [warning  ] data_quality                   data_type=trade details={'silence_seconds': 18} issue_type=staleness symbol=ETH-USDT-SWAP
+________ test_host_helper_synthesis_mode_prompt_version_echo_and_limit _________
+----------------------------- Captured stderr call -----------------------------
+2027-01-02T14:16:23Z [claude_cycle_review_helper] start lessons_synthesis
+2027-01-02T14:16:23Z [claude_cycle_review_helper] done lessons_synthesis proposed=1
+2027-01-02T14:16:23Z [claude_cycle_review_helper] start lessons_synthesis
+2027-01-02T14:16:23Z [claude_cycle_review_helper] synthesis_subscription_limit detail=empty claude output
+2027-01-02T14:16:23Z [claude_cycle_review_helper] start lessons_synthesis
+2027-01-02T14:16:23Z [claude_cycle_review_helper] synthesis_spawn_failed detail=FileNotFoundError: no claude
+2027-01-02T14:16:23Z [claude_cycle_review_helper] start cycle_id=123 symbol=TEST-USDT-SWAP attempt=1 stage=initial model=claude-opus-5-5
+2027-01-02T14:16:23Z [claude_cycle_review_helper] done cycle_id=123 symbol=TEST-USDT-SWAP stage=initial verdict=keep
+__________________________ test_seed_outcomes[error] ___________________________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:27 [warning  ] trade_dedup_seed_failed        error_type=RuntimeError
+_________________________ test_seed_outcomes[timeout] __________________________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:27 [warning  ] trade_dedup_seed_failed        error_type=TimeoutError
+__________ test_third_failure_is_persisted_and_skipped_after_restart ___________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:28 [warning  ] trade_repair_failed            attempt=1 error='still incomplete' minute='2026-11-17 10:00:00+00:00' symbol=BTC-USDT-SWAP
+2027-01-02 14:16:28 [warning  ] trade_repair_failed            attempt=2 error='still incomplete' minute='2026-11-17 10:00:00+00:00' symbol=BTC-USDT-SWAP
+2027-01-02 14:16:28 [warning  ] trade_repair_failed            attempt=3 error='still incomplete' minute='2026-11-17 10:00:00+00:00' symbol=BTC-USDT-SWAP
+____________ test_page_limit_is_immediately_exhausted_and_persisted ____________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:28 [warning  ] trade_page_limit_excluded      minute=2026-11-17T10:00:00+00:00 pages=1000 symbol=BTC-USDT-SWAP
+2027-01-02 14:16:28 [warning  ] trade_repair_failed            attempt=3 error='trade history page limit exceeded (1000 pages)' minute='2026-11-17 10:00:00+00:00' symbol=BTC-USDT-SWAP
+______________ test_redis_failure_keeps_in_memory_behaviour[zadd] ______________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:28 [warning  ] trade_repair_failed            attempt=3 error='still incomplete' minute='2026-11-17 10:00:00+00:00' symbol=BTC-USDT-SWAP
+2027-01-02 14:16:28 [warning  ] trade_exhausted_write_failed   type=RedisError
+_________ test_redis_failure_keeps_in_memory_behaviour[zrangebyscore] __________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:28 [warning  ] trade_repair_failed            attempt=3 error='still incomplete' minute='2026-11-17 10:00:00+00:00' symbol=BTC-USDT-SWAP
+2027-01-02 14:16:28 [warning  ] trade_exhausted_read_failed    type=RedisError
+________ test_redis_failure_keeps_in_memory_behaviour[zremrangebyscore] ________
+----------------------------- Captured stdout call -----------------------------
+2027-01-02 14:16:28 [warning  ] trade_repair_failed            attempt=3 error='still incomplete' minute='2026-11-17 10:00:00+00:00' symbol=BTC-USDT-SWAP
+2027-01-02 14:16:28 [warning  ] trade_exhausted_read_failed    type=RedisError
+- generated xml file: /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/backend-part/suite-1/suite-1/junit.xml -
+=========================== short test summary info ============================
+PASSED tests/test_api_import_light.py::test_api_main_imports_without_picks_only_packages
+PASSED tests/test_api_logging.py::test_api_startup_logs_integrity_info_access_and_errors
+PASSED tests/test_backfill_basis_obi.py::test_basis_refactor_exactly_matches_prechange_live_output[basis0]
+PASSED tests/test_backfill_basis_obi.py::test_basis_refactor_exactly_matches_prechange_live_output[basis1]
+PASSED tests/test_backfill_basis_obi.py::test_basis_refactor_exactly_matches_prechange_live_output[basis2]
+PASSED tests/test_backfill_basis_obi.py::test_basis_refactor_exactly_matches_prechange_live_output[basis3]
+PASSED tests/test_backfill_basis_obi.py::test_arguments_are_dry_run_unless_explicit_apply
+PASSED tests/test_backfill_basis_obi.py::test_obi_later_dry_run_but_narrow_apply_and_no_future
+PASSED tests/test_backfill_basis_obi_integration.py::test_basis_batch_parity_dry_run_guards_and_idempotence
+PASSED tests/test_backfill_basis_obi_integration.py::test_obi_matches_live_selection_and_leaves_earlier_rows_unassessed
+PASSED tests/test_backfill_basis_obi_integration.py::test_concurrent_live_winner_is_never_overwritten
+PASSED tests/test_backfill_basis_obi_integration.py::test_held_lock_retries_three_times_then_rolls_back_whole_batch
+PASSED tests/test_backfill_basis_obi_integration.py::test_later_obi_dry_run_reports_populated_rows_identical
+PASSED tests/test_basis_feature_integration.py::test_same_bucket_sql_revision_and_api_zero_null
+PASSED tests/test_basis_feature_integration.py::test_late_invalidation_is_exact_opted_in_and_atomic
+PASSED tests/test_basis_feature_integration.py::test_commit_after_final_snapshot_reaches_valid_final_row
+PASSED tests/test_basis_feature_integration.py::test_first_revision_queues_valid_then_runtime_marks_invalid[2]
+PASSED tests/test_basis_feature_integration.py::test_first_revision_queues_valid_then_runtime_marks_invalid[10]
+PASSED tests/test_basis_feature_integration.py::test_queue_cleanup_uses_catalog_actual_feature_existence_and_rotates
+PASSED tests/test_basis_migration.py::test_basis_ddl_online_compressed_metadata_rollback_and_old_api
+PASSED tests/test_bn_features_loader_integration.py::test_loader_all_sources_edges_and_upsert_revision_idempotence
+PASSED tests/test_bn_features_loader_integration.py::test_find_catchup_minutes_prunes_old_archive_chunks_and_filters_final
+PASSED tests/test_bn_features_loader_integration.py::test_1m_spot_live_pass1_pass2_multiplier_delisted_and_audit
+PASSED tests/test_bn_features_schema_integration.py::test_bn_features_schema_migration_policies_and_safe_rollback
+PASSED tests/test_bn_history_publish.py::test_no_binance_image_only_imports_and_no_okx_sql
+PASSED tests/test_bn_history_publish.py::test_verify_publish_readiness_refuses_missing_pending_and_error
+PASSED tests/test_bn_history_publish.py::test_publish_history_one_txn_under_lock_then_outside_txn_cagg_and_analyze
+PASSED tests/test_bn_history_publish.py::test_publish_history_lock_busy_and_active_txn_guard
+PASSED tests/test_bn_history_publish.py::test_hourly_null_uncollected_liq_for_bn_and_okx_bit_identical
+PASSED tests/test_bn_history_publish.py::test_verify_publish_readiness_ignores_december_rest_funding_none
+PASSED tests/test_bn_history_publish.py::test_publish_history_enables_paused_compression_job_first
+PASSED tests/test_bn_history_publish.py::test_publish_history_refuses_symbols_unless_dry_run
+PASSED tests/test_bn_history_runner.py::test_no_binance_image_only_imports_and_no_okx_sql
+PASSED tests/test_bn_history_runner.py::test_iter_days_newest_first_ordering
+PASSED tests/test_bn_history_runner.py::test_cli_parser_flags
+PASSED tests/test_bn_history_runner.py::test_check_operational_guards_disk_and_slow_streak
+PASSED tests/test_bn_history_runner.py::test_archive_hourly_upsert_sql_derived_single_pass_null_liq_no_okx
+PASSED tests/test_bn_history_runner.py::test_upsert_archive_day_hours_bounds_and_lock
+PASSED tests/test_bn_history_runner.py::test_copy_archive_rows_sql_guards
+PASSED tests/test_bn_history_runner.py::test_copy_archive_rows_uses_temp_table_and_live_minute_start
+PASSED tests/test_bn_history_runner.py::test_dry_run_plans_newest_first_without_writing
+PASSED tests/test_bn_history_runner.py::test_compression_pause_resume_guaranteed_on_exception
+PASSED tests/test_bn_history_runner.py::test_compression_helpers_and_no_compress_on_live_day
+PASSED tests/test_bn_history_runner.py::test_run_history_stops_on_two_slow_ticks_and_resumes_compression
+PASSED tests/test_bn_history_runner.py::test_run_history_synthetic_zips_no_network_and_cleanup
+PASSED tests/test_bn_history_runner.py::test_run_history_skips_pre_onboard_and_handles_coin_error
+PASSED tests/test_bn_history_runner.py::test_run_history_december_rest_funding_transition_fail_fast_and_proof
+PASSED tests/test_bn_history_runner.py::test_import_history_modules_with_cryptofeed_blocked
+PASSED tests/test_bn_history_runner.py::test_resume_compression_job_retries_three_times_and_logs_error
+PASSED tests/test_bn_history_runner.py::test_run_cli_uses_360s_command_timeout_for_minutes_phase
+PASSED tests/test_bn_history_runner.py::test_funding_phase_checkpoint_403_stop_resume_and_append
+PASSED tests/test_bn_history_runner.py::test_funding_phase_cli_returns_exit_code_3_on_rate_limit[403]
+PASSED tests/test_bn_history_runner.py::test_funding_phase_cli_returns_exit_code_3_on_rate_limit[418]
+PASSED tests/test_bn_history_runner.py::test_funding_phase_cli_returns_exit_code_3_on_rate_limit[429]
+PASSED tests/test_bn_history_runner.py::test_funding_phase_stops_on_high_redis_weight_or_missing_status
+PASSED tests/test_bn_history_runner.py::test_load_funding_rest_file_refusal_cases_and_live_cap
+PASSED tests/test_bn_history_runner.py::test_pool_creation_failure_still_resumes_compression_job
+PASSED tests/test_bn_history_runner.py::test_cleanup_step_failures_isolated_and_resume_runs_first
+PASSED tests/test_bn_history_runner.py::test_cancel_during_run_resumes_job_cancels_queued_and_leaves_resumable
+PASSED tests/test_bn_history_runner.py::test_sigterm_subprocess_exits_143_and_resumes_compression
+PASSED tests/test_bn_history_runner.py::test_run_cli_sigint_exits_130_and_cancels_once
+PASSED tests/test_bn_history_runner.py::test_spawn_worker_matches_in_process_and_sets_blas_and_nice
+PASSED tests/test_bn_history_runner.py::test_incremental_funding_early_stop_preserves_complete_cache_and_resumes
+PASSED tests/test_bn_history_runner.py::test_chunk_lock_retry_once_and_exhausted_delays[compress-LockNotAvailableError]
+PASSED tests/test_bn_history_runner.py::test_chunk_lock_retry_once_and_exhausted_delays[compress-QueryCanceledError]
+PASSED tests/test_bn_history_runner.py::test_chunk_lock_retry_once_and_exhausted_delays[compress-DeadlockDetectedError]
+PASSED tests/test_bn_history_runner.py::test_chunk_lock_retry_once_and_exhausted_delays[decompress-LockNotAvailableError]
+PASSED tests/test_bn_history_runner.py::test_chunk_lock_retry_once_and_exhausted_delays[decompress-QueryCanceledError]
+PASSED tests/test_bn_history_runner.py::test_chunk_lock_retry_once_and_exhausted_delays[decompress-DeadlockDetectedError]
+PASSED tests/test_bn_history_runner.py::test_run_history_compress_always_locked_logs_continues_and_reports
+PASSED tests/test_bn_history_runner.py::test_run_history_decompress_locked_skips_day_keeps_pending_and_continues
+PASSED tests/test_bn_history_runner.py::test_chunk_retry_pause_reacts_to_cancel_and_resumes_job
+PASSED tests/test_bn_history_runner.py::test_leftover_uncompressed_days_compressed_at_end_and_next_run_never_live
+PASSED tests/test_bn_history_sources.py::test_constants_and_import_isolation
+PASSED tests/test_bn_history_sources.py::test_archive_url_all_six_datasets
+PASSED tests/test_bn_history_sources.py::test_downloader_checksum_crc_retry_404_cap_concurrency_cleanup
+PASSED tests/test_bn_history_sources.py::test_downloader_enforces_max_concurrency
+PASSED tests/test_bn_history_sources.py::test_parsers_valid_header_headerless_and_validation
+PASSED tests/test_bn_history_sources.py::test_funding_interval_causal_and_reference_estimates
+PASSED tests/test_bn_history_sources.py::test_build_archive_day_rows_lookback_causality_and_not_collected
+PASSED tests/test_bn_history_sources.py::test_build_archive_day_rows_midday_gap_and_onboard_at
+PASSED tests/test_bn_history_sources.py::test_build_archive_day_rows_collection_modes_candles_only_and_incomplete_day
+PASSED tests/test_bn_history_sources.py::test_archive_url_unicode_chinese_symbols_and_ascii_local_paths
+PASSED tests/test_bn_history_sources.py::test_fetch_rest_funding_settlements_pagination_merge_and_interval_transition
+PASSED tests/test_bn_history_sources.py::test_windowed_parse_full_month_bit_identical_and_speed
+PASSED tests/test_bn_switch_schema_integration.py::test_venue_guard_constants_disjoint_and_complete
+PASSED tests/test_bn_switch_schema_integration.py::test_venue_guard_unit_checks
+PASSED tests/test_bn_switch_schema_integration.py::test_build_candles_query_okx_vs_binance_bounds
+PASSED tests/test_bn_switch_schema_integration.py::test_bn_switch_migration_guard_parity_fks_sequences_and_rollback
+PASSED tests/test_bn_switch_schema_integration.py::test_bn_switch_views_data_and_chunk_exclusion
+PASSED tests/test_bn_switch_status_desk.py::test_read_live_coin_binance_quotes_candles_only_and_fallbacks
+PASSED tests/test_bn_switch_status_desk.py::test_known_symbol_parameterizes_exchange_and_prefixes_instruments_cache
+PASSED tests/test_bn_switch_status_desk.py::test_pipeline_status_binance_healthy_without_okx_and_tls_not_collected
+PASSED tests/test_bn_switch_status_desk.py::test_system_status_and_market_snapshot_schema_filter_and_cache_prefix
+PASSED tests/test_bn_switch_status_desk.py::test_read_desk_binance_metadata_and_fresh_start_empty_data
+PASSED tests/test_bn_switch_status_desk.py::test_quality_overview_binance_skips_okx_integrity_and_prefixes_keys
+PASSED tests/test_bn_switch_status_desk.py::test_desk_and_quality_routes_use_venue_prefixed_redis_keys
+PASSED tests/test_bn_switch_status_desk.py::test_websocket_market_passes_venue_to_market_snapshot
+PASSED tests/test_bn_symbols_integration.py::test_bn_symbols_migration_roundtrip
+PASSED tests/test_bn_symbols_integration.py::test_discovery_first_unchanged_tiers_delist_relist_and_okx_fail
+PASSED tests/test_bn_symbols_integration.py::test_discovery_transaction_rollback_on_error
+PASSED tests/test_bn_symbols_integration.py::test_cli_dry_run_writes_nothing_and_apply_writes
+PASSED tests/test_bn_symbols_integration.py::test_funding_interval_changed_at_migration_and_discovery_rules
+PASSED tests/test_book_diagnostics.py::test_loop_lag_idle_then_block_and_status_interval
+PASSED tests/test_book_diagnostics.py::test_dispatch_headers_full_multichunk_body_by_endpoint[False]
+PASSED tests/test_book_diagnostics.py::test_dispatch_headers_full_multichunk_body_by_endpoint[True]
+PASSED tests/test_book_diagnostics.py::test_body_stalled_after_first_chunk_ends_at_original_deadline
+PASSED tests/test_book_diagnostics.py::test_dispatch_delay_includes_scheduled_task_block
+PASSED tests/test_book_diagnostics.py::test_write_observation_waits_behind_slots_and_excludes_redis
+PASSED tests/test_book_diagnostics.py::test_thousand_sweeps_do_not_accumulate_diagnostic_state
+PASSED tests/test_book_diagnostics.py::test_late_write_summary_keeps_its_sweep_and_stays_bounded
+PASSED tests/test_book_diagnostics.py::test_threshold_counts_and_process_cpu_interval
+PASSED tests/test_book_hedge_busy.py::test_busy_loop_enabled_matches_disabled_without_dispatcher_handoff
+PASSED tests/test_book_process.py::test_lease_takeover_excludes_inline_and_separate_for_each_close
+PASSED tests/test_book_process.py::test_two_sweep_loops_start_one_sweep_per_close
+PASSED tests/test_book_process.py::test_symbols_wait_keep_stale_and_replace_at_next_sweep
+PASSED tests/test_book_process.py::test_books_skip_candles_only_and_resume_after_switch_back
+PASSED tests/test_book_process.py::test_quality_cache_prefix[inline-True-quality:]
+PASSED tests/test_book_process.py::test_quality_cache_prefix[separate-True-quality:orderbook:]
+PASSED tests/test_book_process.py::test_books_refuses_inline_mode_before_connecting
+PASSED tests/test_book_process.py::test_separate_requires_rest_books_before_connecting[backend.collector.main]
+PASSED tests/test_book_process.py::test_separate_requires_rest_books_before_connecting[backend.collector.books]
+PASSED tests/test_book_process.py::test_claim_latency_preserves_cold_schedule_or_starts_immediately[0.5]
+PASSED tests/test_book_process.py::test_claim_latency_preserves_cold_schedule_or_starts_immediately[2.5]
+PASSED tests/test_book_process.py::test_publisher_failure_future_preserves_commit_gate_and_releases_slot
+PASSED tests/test_book_process.py::test_pacer_reports_forgiven_debt_without_changing_send_schedule
+PASSED tests/test_book_process.py::test_main_runtime_mode_and_symbol_heartbeat[inline]
+PASSED tests/test_book_process.py::test_main_runtime_mode_and_symbol_heartbeat[separate]
+PASSED tests/test_candle_live_writer.py::test_shutdown_flush_and_duplicate_keys_stay_sequential
+PASSED tests/test_candle_live_writer.py::test_periodic_flush_while_pass_still_fetching
+PASSED tests/test_candle_live_writer.py::test_shutdown_during_commit_finishes_accepted_events
+PASSED tests/test_candle_live_writer.py::test_bounded_handoff_backpressure_and_cancel_flush
+PASSED tests/test_candle_live_writer.py::test_persistent_flush_failure_drops_three_attempts_and_unblocks
+PASSED tests/test_candle_live_writer.py::test_status_timing_http_excludes_pacer_and_is_bounded
+PASSED tests/test_candle_live_writer.py::test_persist_clock_includes_transaction_exit_commit
+PASSED tests/test_candle_live_writer.py::test_cancelled_pacer_wait_is_not_http_time
+PASSED tests/test_candle_live_writer.py::test_overdue_writer_drains_backlog_in_one_batch
+PASSED tests/test_candle_live_writer.py::test_pass_returns_and_next_pass_fetches_while_writer_is_behind
+PASSED tests/test_candle_live_writer.py::test_late_pass_and_skipped_slot_counters
+PASSED tests/test_candle_live_writer.py::test_transient_flush_failure_retries_and_next_pass_runs
+PASSED tests/test_candle_live_writer.py::test_run_shutdown_drains_writer_even_between_passes
+PASSED tests/test_candle_live_writer.py::test_run_restarts_writer_bug_without_cancelling_siblings
+PASSED tests/test_candle_live_writer.py::test_unexpected_writer_cancellation_restarts_in_place
+PASSED tests/test_candle_live_writer.py::test_bug_during_duplicate_flush_preserves_dequeued_event
+PASSED tests/test_candle_live_writer.py::test_writer_task_cancelled_before_entry_is_restarted
+PASSED tests/test_candle_live_writer.py::test_shutdown_during_retry_finishes_accepted_batch
+PASSED tests/test_candle_live_writer.py::test_bug_during_final_shutdown_flush_preserves_stop_and_batch
+PASSED tests/test_case_tags.py::test_version_is_the_v1_string
+PASSED tests/test_case_tags.py::test_each_rule_at_above_and_below_its_threshold
+PASSED tests/test_case_tags.py::test_fired_tags_record_metric_ids_and_do_not_treat_null_as_zero
+PASSED tests/test_cross_section.py::test_missing_current_symbol_union_and_empty
+PASSED tests/test_cross_section.py::test_each_provisional_endpoint_affects_finality[-360]
+PASSED tests/test_cross_section.py::test_each_provisional_endpoint_affects_finality[-15]
+PASSED tests/test_cross_section.py::test_each_provisional_endpoint_affects_finality[0]
+PASSED tests/test_cross_section.py::test_each_provisional_endpoint_affects_finality[-4320]
+PASSED tests/test_cross_section.py::test_each_provisional_endpoint_affects_finality[-1440]
+PASSED tests/test_cross_section.py::test_each_provisional_endpoint_affects_finality[-720]
+PASSED tests/test_cross_section.py::test_aggregate_finality_and_recent_hole_count
+PASSED tests/test_cross_section.py::test_long_middle_provisional_is_now_an_input
+PASSED tests/test_cross_section.py::test_fields_and_closed_schema[windows0]
+PASSED tests/test_cross_section.py::test_fields_and_closed_schema[windows1]
+PASSED tests/test_cross_section.py::test_fields_and_closed_schema[windows2]
+PASSED tests/test_cross_section.py::test_validation_queries_and_no_lookahead
+PASSED tests/test_cross_section_integration.py::test_random_sql_groups_match_rolling_and_full_finality
+PASSED tests/test_cvd_invalidation.py::test_trade_only_invalidates_its_minute_but_candles_keep_their_horizon
+PASSED tests/test_cvd_invalidation.py::test_markers_coalesce_by_utc_day_and_never_spill_into_next_day
+PASSED tests/test_cvd_invalidation.py::test_source_transaction_uses_two_bounded_statements_and_a_prefix_fence
+PASSED tests/test_cvd_invalidation.py::test_ack_is_head_cas_and_delete_checks_the_extended_tail
+PASSED tests/test_cvd_invalidation.py::test_cvd_queue_selects_the_same_source_and_generation_guards_ack[None]
+PASSED tests/test_cvd_invalidation.py::test_cvd_queue_selects_the_same_source_and_generation_guards_ack[ready1]
+PASSED tests/test_cvd_invalidation.py::test_sql_preserves_nulls_float_order_and_changed_only_revisions
+PASSED tests/test_cvd_invalidation.py::test_cvd_default_limits_are_time_and_300_markers
+PASSED tests/test_cvd_invalidation.py::test_snapshot_precedes_update_and_survives_budget_exhaustion
+PASSED tests/test_cvd_invalidation.py::test_update_timeout_preserves_snapshot_without_ack_or_extra_count
+PASSED tests/test_cvd_invalidation.py::test_count_timeout_leaves_all_diagnostic_fields_unknown
+PASSED tests/test_cvd_invalidation.py::test_empty_queue_does_not_count_or_read_sources
+PASSED tests/test_cvd_invalidation.py::test_cap_handles_300_candidates_in_one_tick_when_budget_allows
+PASSED tests/test_cvd_invalidation.py::test_newer_day_drains_before_old_day
+PASSED tests/test_cycle_feedback.py::test_sanitize_user_note_signature_and_balanced_4shot_retrieval
+PASSED tests/test_cycle_feedback.py::test_feedback_api_hide_while_unresolved_and_rereview_outcomes
+PASSED tests/test_cycle_feedback.py::test_auto_rule_disagreement_feedback_backfill_and_replace_survival
+PASSED tests/test_cycle_library.py::test_cycle_end_rule[tail0-complete-30-31-31]
+PASSED tests/test_cycle_library.py::test_cycle_end_rule[tail1-complete-30-31-31]
+PASSED tests/test_cycle_library.py::test_cycle_end_rule[tail2-open-30-102-None]
+PASSED tests/test_cycle_library.py::test_cycle_end_rule[tail3-open-102-103-None]
+PASSED tests/test_cycle_library.py::test_cycle_end_rule[tail4-abandoned-30-31-750]
+PASSED tests/test_cycle_library.py::test_cycle_end_rule[tail5-abandoned-30-31-750]
+PASSED tests/test_cycle_library.py::test_down_launch_is_ignored
+PASSED tests/test_cycle_library.py::test_resume_keeps_post_top_trough
+PASSED tests/test_cycle_library.py::test_phase_bounds
+PASSED tests/test_cycle_library.py::test_open_profile_ends_at_evaluated_hour_even_without_a_post_top_low
+PASSED tests/test_cycle_library.py::test_pump_window_covers_zero_length_rise
+PASSED tests/test_cycle_library.py::test_pump_window_when_start_equals_top
+PASSED tests/test_cycle_library.py::test_cycle_pump_refresh_write_batch_locks
+PASSED tests/test_cycle_library.py::test_cycle_minute_column_parity
+PASSED tests/test_cycle_library.py::test_stats_route_sets_readonly_timeout
+PASSED tests/test_cycle_library.py::test_cycle_stats_and_type_filter
+PASSED tests/test_cycle_library.py::test_reconcile_dry_run_documents_and_analysis_queue
+PASSED tests/test_cycle_library.py::test_analysis_tick_drains_sequentially_until_time_budget
+PASSED tests/test_cycle_library.py::test_hourly_completion_enqueues_once
+PASSED tests/test_cycle_library.py::test_backfill_resumes_after_failed_batch
+PASSED tests/test_cycle_library.py::test_percentile_ranks_use_midpoints_for_ties
+PASSED tests/test_cycle_library.py::test_features_reads_pump_instead_of_rise
+PASSED tests/test_cycle_library.py::test_nearest_filters_overlap_and_missing_features_and_breaks_ties_by_id
+PASSED tests/test_cycle_library.py::test_open_cycle_matching_job_at_ci_scale
+PASSED tests/test_cycle_library.py::test_pump_window_for_zero_and_short_rise_cycles
+PASSED tests/test_cycle_library.py::test_cycle_pump_refresh_dry_run_apply_and_resume
+PASSED tests/test_cycle_library.py::test_pump_start_equals_top_and_mixed_minute_hourly_oi
+PASSED tests/test_cycle_program_report.py::test_rule_branches_up_and_down_oi_delta_and_borderline_band
+PASSED tests/test_cycle_program_report.py::test_liquidation_three_tiers_and_exact_status_enums
+PASSED tests/test_cycle_program_report.py::test_spot_main_minor_none_opposite_and_premium_dislocation
+PASSED tests/test_cycle_program_report.py::test_ratios_oi_conditioned_and_never_mislabeled_small_accounts
+PASSED tests/test_cycle_program_report.py::test_funding_sign_direction_interval_switch_and_init_narrow_cap_guard
+PASSED tests/test_cycle_program_report.py::test_narrow_cap_time_scoped_init_series
+PASSED tests/test_cycle_program_report.py::test_wide_cap_uses_observed_extreme_and_fallback_says_cankaozhi
+PASSED tests/test_cycle_program_report.py::test_settled_cap_2pct_preserved_over_5m_predicted_3_3974
+PASSED tests/test_cycle_program_report.py::test_leg_cap_pruning_keeps_major_swings_relaxes_to_10_and_splits_resolv_l10
+PASSED tests/test_cycle_program_report.py::test_narrow_cap_mid_interval_5m_switch_init_l15
+PASSED tests/test_cycle_program_report.py::test_fall_threshold_capped_15pct_and_wide_range_never_hengpan
+PASSED tests/test_cycle_program_report.py::test_oi_reversal_regime_split_at_turning_bar
+PASSED tests/test_cycle_program_report.py::test_funding_intraleg_sign_flip_and_high_vol_absorption
+PASSED tests/test_cycle_program_report.py::test_absorption_move_gate_basis_10bp_spot_decouple_clamped_and_liq_0_5pct
+PASSED tests/test_cycle_program_report.py::test_group_consecutive_ai_questions_and_20_leg_banner_threshold
+PASSED tests/test_cycle_program_report.py::test_flat_leg_labels_use_phase_hengpan
+PASSED tests/test_cycle_program_report.py::test_basis_wording_follows_bavg_sign_and_short_attack_missing_confirmation
+PASSED tests/test_cycle_program_report.py::test_partial_liq_and_book_coverage_shows_subwindow_with_start_time
+PASSED tests/test_cycle_program_report.py::test_library_percentiles_all_9_metrics_including_microstructure
+PASSED tests/test_cycle_program_report.py::test_regime_split_6h_river_blowoff_and_init_chop_crash_respecting_caps
+PASSED tests/test_cycle_program_report.py::test_intraleg_price_extremes_and_30m_launch_ats_jump
+PASSED tests/test_cycle_program_report.py::test_book_thinning_positive_pct_exhausted_and_no_unverified_book_claim
+PASSED tests/test_cycle_program_report.py::test_segmentation_peak_boundary_half_open_no_double_count_and_mega_split
+PASSED tests/test_cycle_program_report.py::test_segmentation_leg_caps_and_micro_leg_merge
+PASSED tests/test_cycle_program_report.py::test_full_report_sections_peak_anchored_top2h_and_compact_ai_input
+PASSED tests/test_cycle_program_report.py::test_code_lint_numbers_timestamps_banned_words_and_tag_rules
+PASSED tests/test_cycle_program_report.py::test_db_program_report_end_to_end_readonly_and_cli
+PASSED tests/test_cycle_program_report.py::test_code_lint_handles_timestamps_directly_adjacent_to_cjk
+PASSED tests/test_cycle_program_report.py::test_a1_displayed_precision_for_low_vol_high_and_liq_1pct
+PASSED tests/test_cycle_program_report.py::test_a2_missing_perp_data_renders_not_collected_never_zero_or_100pct
+PASSED tests/test_cycle_program_report.py::test_a3_long_leg_acc_extremes_peak_1h_vol_top_5m_vol_and_liq_peak_time
+PASSED tests/test_cycle_program_report.py::test_eval2_a1_a2_a3_lib_min_ratio_times_pre24_extremes_and_12h_threshold
+PASSED tests/test_cycle_program_report.py::test_code_lint_parity_live_vs_persisted_lint_ctx
+PASSED tests/test_cycle_program_report.py::test_canary_fix1_system_prompt_rules_and_liq_hard_lint_gate
+PASSED tests/test_cycle_program_report.py::test_backfill1_fixes_prompt_absorption_funding_and_liq_gates
+PASSED tests/test_cycle_program_report.py::test_code_lint_allowlist_digit_boundaries
+PASSED tests/test_db_cleanup.py::test_schema_cleanup_removes_raw_and_cagg_jobs_only_for_its_schema
+PASSED tests/test_desk_balance_ai.py::test_binance_readonly_client_ccxt_stub_and_no_order_methods
+PASSED tests/test_desk_balance_ai.py::test_exchange_route_accepts_binance_readonly_keys
+PASSED tests/test_desk_balance_ai.py::test_balance_snapshot_job_and_read_api_ranges
+PASSED tests/test_desk_balance_ai.py::test_ai_status_redis_parsing_and_deepseek_balance_mocked
+PASSED tests/test_desk_balance_ai.py::test_desk_balance_and_ai_http_routes
+PASSED tests/test_desk_balance_ai.py::test_host_ai_status_publisher_log_parser_and_units
+PASSED tests/test_desk_balance_ai.py::test_db_account_balance_snapshots_roundtrip
+PASSED tests/test_discovery_watchdog.py::test_discover_timeout_recreates_paced_exchange_and_next_cycle_applies
+PASSED tests/test_discovery_watchdog.py::test_discover_exception_resets_exchange_and_logs_all_outcomes
+PASSED tests/test_discovery_watchdog.py::test_prepare_timeout_keeps_old_feed_and_releases_lock_then_recovers[metadata]
+PASSED tests/test_discovery_watchdog.py::test_prepare_timeout_keeps_old_feed_and_releases_lock_then_recovers[build]
+PASSED tests/test_discovery_watchdog.py::test_prepare_lock_wait_is_also_bounded_without_releasing_another_owner
+PASSED tests/test_discovery_watchdog.py::test_switch_defers_repeated_outer_cancellation_until_new_feed_starts
+PASSED tests/test_discovery_watchdog.py::test_slow_switch_warns_without_aborting
+PASSED tests/test_discovery_watchdog.py::test_monitor_prepare_timeout_does_not_kill_monitor_or_stop_old_feed
+PASSED tests/test_discovery_watchdog.py::test_discovery_pending_and_change_lists_are_bounded_with_full_counts
+PASSED tests/test_discovery_watchdog.py::test_all_four_consumers_use_current_symbols_after_a_feed_change
+PASSED tests/test_discovery_watchdog.py::test_refresh_timeout_setting_default_and_positive_constraint
+PASSED tests/test_discovery_watchdog.py::test_monitor_rebuild_reads_symbols_after_acquiring_the_lock
+PASSED tests/test_drop_feature_aggregates_integration.py::test_drop_roundtrip_preserves_other_aggregates_and_matches_fresh_schema
+PASSED tests/test_env_instruments.py::test_live_catalog_caches_1h_and_uses_live_sizing
+PASSED tests/test_env_instruments.py::test_tradable_symbols_caches_1h_filters_state_and_fails_open
+PASSED tests/test_feature_hourly.py::test_feature_hourly_sql_matches_init_and_follows_ci_order
+PASSED tests/test_feature_hourly.py::test_aggregate_sql_follows_the_reference_filters
+PASSED tests/test_feature_hourly.py::test_unchanged_rows_do_not_compare_computed_at
+PASSED tests/test_feature_hourly.py::test_complete_window_is_the_last_24_finished_hours
+PASSED tests/test_feature_hourly.py::test_upsert_is_one_statement_and_reuses_an_open_transaction
+PASSED tests/test_feature_hourly.py::test_hourly_tick_rewrites_the_last_24_complete_hours
+PASSED tests/test_feature_hourly.py::test_hourly_tick_does_not_summarize_a_missed_lock_or_a_failure
+PASSED tests/test_feature_hourly.py::test_hourly_leaves_liquidation_sums_coalesced_and_trade_volume_unfiltered
+PASSED tests/test_feature_hourly.py::test_plan_hours_does_not_write
+PASSED tests/test_feed_trade_lag.py::test_lag_below_the_threshold_updates_the_reading_and_does_not_open
+PASSED tests/test_feed_trade_lag.py::test_lag_at_the_threshold_opens_one_episode_for_many_frames
+PASSED tests/test_feed_trade_lag.py::test_clear_frame_ends_the_episode_and_counts_the_two_second_catchup
+PASSED tests/test_feed_trade_lag.py::test_lag_between_clear_and_threshold_keeps_the_episode_open
+PASSED tests/test_feed_trade_lag.py::test_non_trade_connections_ignore_frames_that_contain_ts
+PASSED tests/test_feed_trade_lag.py::test_book_frames_on_a_mixed_connection_are_not_trade_lag
+PASSED tests/test_feed_trade_lag.py::test_a_frame_uses_the_last_trade_ts
+PASSED tests/test_feed_trade_lag.py::test_missing_or_malformed_ts_and_pong_do_not_raise_or_move_state
+PASSED tests/test_feed_trade_lag.py::test_resubscribe_closes_an_open_episode_with_reason_reconnect
+PASSED tests/test_feed_trade_lag.py::test_resubscribe_during_catchup_logs_the_ended_episode_without_reconnect
+PASSED tests/test_feed_trade_lag.py::test_probe_tick_closes_the_catchup_window_without_a_task
+PASSED tests/test_feed_trade_lag.py::test_configured_threshold_is_what_starts_an_episode
+PASSED tests/test_feed_trade_lag.py::test_lag_fields_flow_through_collector_shard_and_pipeline
+PASSED tests/test_feed_trade_lag.py::test_feed_lag_settings_reject_clear_at_or_above_threshold
+PASSED tests/test_funding_percentile_7d.py::test_exact_mid_rank[ties]
+PASSED tests/test_funding_percentile_7d.py::test_exact_mid_rank[equal]
+PASSED tests/test_funding_percentile_7d.py::test_exact_mid_rank[max]
+PASSED tests/test_funding_percentile_7d.py::test_exact_mid_rank[min]
+PASSED tests/test_funding_percentile_7d.py::test_exact_mid_rank[exact_double]
+PASSED tests/test_funding_percentile_7d.py::test_exact_window_boundary_and_no_lookahead
+PASSED tests/test_funding_percentile_7d.py::test_sample_threshold[9071-INSUFFICIENT_HISTORY]
+PASSED tests/test_funding_percentile_7d.py::test_sample_threshold[9072-VALID]
+PASSED tests/test_funding_percentile_7d.py::test_current_endpoint_precedes_insufficient_history[ABSENT-ENDPOINT_MISSING]
+PASSED tests/test_funding_percentile_7d.py::test_current_endpoint_precedes_insufficient_history[STALE-ENDPOINT_STALE]
+PASSED tests/test_funding_percentile_7d.py::test_current_endpoint_precedes_insufficient_history[None-ENDPOINT_INVALID]
+PASSED tests/test_funding_percentile_7d.py::test_current_endpoint_precedes_insufficient_history[MISSING-ENDPOINT_INVALID]
+PASSED tests/test_funding_percentile_7d.py::test_current_endpoint_precedes_insufficient_history[INVALID-ENDPOINT_INVALID]
+PASSED tests/test_funding_percentile_7d.py::test_current_endpoint_precedes_insufficient_history[NAN-ENDPOINT_INVALID]
+PASSED tests/test_funding_percentile_7d.py::test_current_endpoint_precedes_insufficient_history[INF-ENDPOINT_INVALID]
+PASSED tests/test_funding_percentile_7d.py::test_current_endpoint_precedes_insufficient_history[NULL_RATE-ENDPOINT_INVALID]
+PASSED tests/test_funding_percentile_7d.py::test_stale_null_invalid_nonfinite_and_absent_rows_never_count
+PASSED tests/test_funding_percentile_7d.py::test_finality_tracks_present_provisional_even_when_not_a_sample
+PASSED tests/test_funding_percentile_7d.py::test_old_absent_settled_recent_absent_not_settled_and_none_unchanged
+PASSED tests/test_funding_percentile_7d.py::test_window_independence_and_source_row_validation
+PASSED tests/test_funding_percentile_7d.py::test_randomized_sliding_matches_brute_force_with_ties_gaps_and_statuses
+PASSED tests/test_funding_percentile_7d.py::test_funding_openapi_enum_adds_only_not_collected
+PASSED tests/test_hardening.py::test_docs_disabled_by_default
+PASSED tests/test_hardening.py::test_sync_budget_bounds[0]
+PASSED tests/test_hardening.py::test_sync_budget_bounds[0.9]
+PASSED tests/test_hardening.py::test_sync_budget_bounds[61]
+PASSED tests/test_hardening.py::test_settings_slow_upstream_within_budget[openai]
+PASSED tests/test_hardening.py::test_settings_slow_upstream_within_budget[claude]
+PASSED tests/test_hardening.py::test_settings_total_deadline_errors
+PASSED tests/test_hardening.py::test_nginx_overwrites_forwarded_client_ip[~ ^/(auth|users)/]
+PASSED tests/test_hardening.py::test_nginx_overwrites_forwarded_client_ip[/api/]
+PASSED tests/test_hardening.py::test_nginx_overwrites_forwarded_client_ip[/ws/]
+PASSED tests/test_hardening.py::test_api_trusts_forwarded_ips_only_with_loopback_port_binding
+PASSED tests/test_hardening.py::test_compose_service_resource_limits[timescaledb-DB_MEM_LIMIT-2500m]
+PASSED tests/test_hardening.py::test_compose_service_resource_limits[redis-REDIS_MEM_LIMIT-1g]
+PASSED tests/test_hardening.py::test_compose_service_resource_limits[backend-COLLECTOR_MEM_LIMIT-1500m]
+PASSED tests/test_hardening.py::test_compose_service_resource_limits[api-API_MEM_LIMIT-1536m]
+PASSED tests/test_hardening.py::test_compose_service_resource_limits[frontend-FRONTEND_MEM_LIMIT-128m]
+PASSED tests/test_integrity.py::test_integrity_good_is_silent_and_one_query_error_is_isolated
+PASSED tests/test_integrity.py::test_aged_trade_gap_reports_the_actual_checked_window[15]
+PASSED tests/test_integrity.py::test_aged_trade_gap_reports_the_actual_checked_window[30]
+PASSED tests/test_integrity.py::test_aged_trade_gap_reports_the_actual_checked_window[240]
+PASSED tests/test_integrity.py::test_failed_floor_lookup_does_not_cancel_unrelated_checks
+PASSED tests/test_integrity.py::test_scope_branches_fence_distinct_before_any_and_keep_every_source
+PASSED tests/test_integrity.py::test_trade_gap_band_setting_rejects_out_of_range_values[14]
+PASSED tests/test_integrity.py::test_trade_gap_band_setting_rejects_out_of_range_values[241]
+PASSED tests/test_integrity.py::test_trade_gap_band_default_is_thirty_minutes
+PASSED tests/test_integrity_integration.py::test_each_integrity_check_good_and_bad[duplicate_liquidations]
+PASSED tests/test_integrity_integration.py::test_each_integrity_check_good_and_bad[missing_candles]
+PASSED tests/test_integrity_integration.py::test_each_integrity_check_good_and_bad[bad_ohlc]
+PASSED tests/test_integrity_integration.py::test_each_integrity_check_good_and_bad[trade_volume_over]
+PASSED tests/test_integrity_integration.py::test_each_integrity_check_good_and_bad[trade_gap_unrepaired]
+PASSED tests/test_integrity_integration.py::test_each_integrity_check_good_and_bad[missing_features]
+PASSED tests/test_integrity_integration.py::test_each_integrity_check_good_and_bad[oldest_invalidation]
+PASSED tests/test_integrity_integration.py::test_each_integrity_check_good_and_bad[outside_crypto_scope]
+PASSED tests/test_integrity_integration.py::test_stale_liquidation_minute_is_an_old_invalidation
+PASSED tests/test_integrity_integration.py::test_skipped_feature_ticks_are_healed_oldest_first
+PASSED tests/test_integrity_integration.py::test_startup_heals_old_candle_and_deadline_preserves_work
+PASSED tests/test_integrity_integration.py::test_delisted_crypto_is_not_a_scope_violation
+PASSED tests/test_integrity_integration.py::test_scope_count_is_per_table_symbol_pair_and_scope_symbols_are_exempt
+PASSED tests/test_integrity_integration.py::test_trade_gap_uses_only_the_configured_half_open_aged_band[15]
+PASSED tests/test_integrity_integration.py::test_trade_gap_uses_only_the_configured_half_open_aged_band[30]
+PASSED tests/test_integrity_integration.py::test_trade_gap_uses_only_the_configured_half_open_aged_band[240]
+PASSED tests/test_latency_liquidation.py::test_latest_coalesces_orders_and_flushes_shutdown
+PASSED tests/test_latency_liquidation.py::test_latest_failure_and_concurrent_newer_value_retained
+PASSED tests/test_latency_liquidation.py::test_dedup_pipelines_memory_first_and_durable_marks
+PASSED tests/test_latency_liquidation.py::test_slow_redis_bounds_admitted_events_and_preserves_trades
+PASSED tests/test_latency_liquidation.py::test_ws_rest_liquidations_share_identity_and_filter_symbols
+PASSED tests/test_latency_liquidation.py::test_invalidation_dependency_ranges_and_transaction_merge
+PASSED tests/test_latency_liquidation.py::test_feature_tick_revisits_finalizes_and_acknowledges_dirty_generation
+PASSED tests/test_latency_liquidation.py::test_feature_tick_bounds_nonfinal_query_by_lookback
+PASSED tests/test_latency_liquidation.py::test_dual_dedup_not_marked_before_durability_and_rollback_on_failure
+PASSED tests/test_latency_liquidation.py::test_calculator_watermark_and_revision_upsert[False]
+PASSED tests/test_latency_liquidation.py::test_calculator_watermark_and_revision_upsert[True]
+PASSED tests/test_latency_liquidation.py::test_redis_timeout_falls_back_to_pk_and_memory_cache_is_bounded
+PASSED tests/test_latency_liquidation.py::test_rest_catchup_uses_filled_and_low_rate
+PASSED tests/test_latency_liquidation.py::test_trade_stream_publishes_every_trade_in_order_and_one_latest_write
+PASSED tests/test_latency_liquidation.py::test_trade_publication_failure_overflow_and_shutdown_are_counted
+PASSED tests/test_latency_liquidation.py::test_trade_admission_preserves_stream_order_across_durability_reordering
+PASSED tests/test_latency_liquidation.py::test_rest_high_watermark_consumes_newest_first_then_skips_replay
+PASSED tests/test_library_match_v6_engine.py::test_v6_causality_future_bars_change_nothing
+PASSED tests/test_library_match_v6_engine.py::test_v6_one_unlike_kind_blocks_buy
+PASSED tests/test_library_match_v6_engine.py::test_v6_own_coin_never_matched
+PASSED tests/test_library_match_v6_engine.py::test_v6_missing_data_never_sells
+PASSED tests/test_library_match_v6_engine.py::test_v6_post_buy_drift_exits_quickly_while_24h_stays_alike
+PASSED tests/test_library_match_v6_engine.py::test_v6_r12_coin_ahead_of_cycle_never_leaves
+PASSED tests/test_library_match_v6_engine.py::test_v6_r12_behind_price_only_never_leaves
+PASSED tests/test_library_match_v6_engine.py::test_v6_right_pair_not_thrown_out_by_one_shaken_bar
+PASSED tests/test_library_match_v6_engine.py::test_v6_switch_sharp_test_max_one_and_top_sell
+PASSED tests/test_library_match_v6_engine.py::test_v6_story_facts_neutral_funding_and_since_entry
+PASSED tests/test_library_match_v6_engine.py::test_v6_trajectory_prefix_sum_matches_direct_eval
+PASSED tests/test_library_match_v6_engine.py::test_v6_kind_names_include_split_and_spot
+PASSED tests/test_library_match_v6_engine.py::test_v6_review1_resolve_point_idx_requires_exact_epoch
+PASSED tests/test_library_match_v6_engine.py::test_v6_review1_missing_library_point_rebuilds_or_holds_never_sells
+PASSED tests/test_library_match_v6_engine.py::test_v6_review1_adjacent_bars_required_across_missing_gap
+PASSED tests/test_library_match_v6_engine.py::test_v6_review1_missing_exit_line_never_silent
+PASSED tests/test_library_match_v6_engine.py::test_v6_r11_two_bar_gap_does_break
+PASSED tests/test_library_match_v6_engine.py::test_v6_prefilter_pre_lb_is_strictly_lossless
+PASSED tests/test_library_match_v6_engine.py::test_v6_review7_1_ratio_delay_enforced_per_bar_in_post_and_live_ref
+PASSED tests/test_library_match_v6_engine.py::test_v6_review7_3_lag_clamps_r_at_last_rising_never_crashed_or_none
+PASSED tests/test_library_match_v6_engine.py::test_v6_review7_4_recomputes_prev_lag_against_current_snap_ignores_stored
+PASSED tests/test_library_match_v6_engine.py::test_v6_review7_5_delisted_coin_idx_minus_one_never_reads_last_coin
+PASSED tests/test_library_match_v6_engine.py::test_v6_review7_6_and_7_aligns_decision_bar_and_uses_persisted_frozen_base
+PASSED tests/test_library_match_v6_engine.py::test_v6_review7_9_scan_bar_abstains_with_named_reason_on_missing_lag_or_spot_sc
+PASSED tests/test_library_match_v7.py::test_v7_all_four_stories_and_removed_shorts_press
+PASSED tests/test_library_match_v7.py::test_v7_spot_price_from_spot_premium_spot_delta_ignored_and_perp_only
+PASSED tests/test_library_match_v7.py::test_v7_each_missing_input_per_rule_isolation_and_ratio_window
+PASSED tests/test_library_match_v7.py::test_v7_exits_squeeze_pullback_holds_liquidation_sells_back_below_and_cycle_over
+PASSED tests/test_library_match_v7.py::test_v7_service_watch_lifecycle_cooldown_restart_and_fills
+PASSED tests/test_library_match_v7.py::test_v7_prefix_causality_and_library_t_and_oi_pull75_own_coin_excluded
+PASSED tests/test_library_match_v7.py::test_v7_review1_activity_90pct_finite_and_single_basis_field
+PASSED tests/test_library_match_v7.py::test_v7_review2_watch_gap_cancel_dip_missing_and_last_checked_bar
+PASSED tests/test_liquidation_row_queue_integration.py::test_late_liquidation_queues_one_existing_minute_and_bumps_generation
+PASSED tests/test_liquidation_row_queue_integration.py::test_lane_recomputes_exact_rows_and_generation_cas_keeps_bumps
+PASSED tests/test_liquidation_row_queue_integration.py::test_liquidation_cleanup_drops_orphans_and_keeps_basis_cursor
+PASSED tests/test_live_margin_headroom.py::test_floor_size_to_lot_and_cl_ord_id_invariants
+PASSED tests/test_live_margin_headroom.py::test_headroom_caps_fifth_slot_and_preserves_equal_split_when_ample
+PASSED tests/test_live_margin_headroom.py::test_retry_once_at_95pct_on_insufficient_balance_and_sl_uses_filled_size[51008-msg0]
+PASSED tests/test_live_margin_headroom.py::test_retry_once_at_95pct_on_insufficient_balance_and_sl_uses_filled_size[51004-Order amount exceeds available balance]
+PASSED tests/test_live_margin_headroom.py::test_retry_once_at_95pct_on_insufficient_balance_and_sl_uses_filled_size[51131-Insufficient balance]
+PASSED tests/test_live_margin_headroom.py::test_retry_once_at_95pct_on_insufficient_balance_and_sl_uses_filled_size[59999-Your available USDT balance is insufficient]
+PASSED tests/test_live_margin_headroom.py::test_no_retry_on_other_codes_or_second_51008_or_exit_close
+PASSED tests/test_live_margin_headroom.py::test_no_retry_when_first_cl_ord_id_filled_or_retry_below_min_size
+PASSED tests/test_long_short_catchup.py::test_expected_bucket_follows_the_due_round_slot[0--5]
+PASSED tests/test_long_short_catchup.py::test_expected_bucket_follows_the_due_round_slot[59--5]
+PASSED tests/test_long_short_catchup.py::test_expected_bucket_follows_the_due_round_slot[60-0]
+PASSED tests/test_long_short_catchup.py::test_expected_bucket_follows_the_due_round_slot[299-0]
+PASSED tests/test_long_short_catchup.py::test_expected_bucket_follows_the_due_round_slot[360-5]
+PASSED tests/test_long_short_catchup.py::test_late_bucket_real_receipt_second_batch_and_log
+PASSED tests/test_long_short_catchup.py::test_up_to_date_pairs_issue_no_catchup_and_do_not_wait
+PASSED tests/test_long_short_catchup.py::test_transport_5xx_and_empty_main_pass_are_retried_once[failure0]
+PASSED tests/test_long_short_catchup.py::test_transport_5xx_and_empty_main_pass_are_retried_once[failure1]
+PASSED tests/test_long_short_catchup.py::test_transport_5xx_and_empty_main_pass_are_retried_once[failure2]
+PASSED tests/test_long_short_catchup.py::test_rate_limit_and_non_retryable_errors_are_never_refetched[failure0]
+PASSED tests/test_long_short_catchup.py::test_rate_limit_and_non_retryable_errors_are_never_refetched[failure1]
+PASSED tests/test_long_short_catchup.py::test_rate_limit_and_non_retryable_errors_are_never_refetched[failure2]
+PASSED tests/test_long_short_catchup.py::test_one_attempt_per_missing_pair_and_still_missing_counts
+PASSED tests/test_long_short_catchup.py::test_main_overrun_stops_catchup_without_new_requests
+PASSED tests/test_long_short_catchup.py::test_no_sleep_when_main_pass_finishes_after_earliest_start
+PASSED tests/test_long_short_catchup.py::test_stops_issuing_requests_at_next_slot_minus_twenty_seconds
+PASSED tests/test_long_short_catchup.py::test_same_pacer_honors_main_pass_429_cooldown_for_other_pairs
+PASSED tests/test_long_short_catchup.py::test_deadline_cancels_pacer_wait_before_an_http_send
+PASSED tests/test_long_short_catchup.py::test_paused_background_still_fetches_and_catches_up_all_289_symbols
+PASSED tests/test_long_short_catchup.py::test_overrun_replays_1335_to_1340_without_skipping
+PASSED tests/test_long_short_catchup.py::test_late_start_keeps_slot_relative_catchup_and_cutoff[200-3]
+PASSED tests/test_long_short_catchup.py::test_late_start_keeps_slot_relative_catchup_and_cutoff[279-1]
+PASSED tests/test_long_short_catchup.py::test_late_start_keeps_slot_relative_catchup_and_cutoff[280-0]
+PASSED tests/test_long_short_catchup.py::test_early_wake_rechecks_due_time_without_repeating_slot
+PASSED tests/test_long_short_catchup.py::test_completeness_background_work_still_waits_on_pressure
+PASSED tests/test_long_short_catchup.py::test_due_boundary_crossed_at_round_start_does_not_repeat
+PASSED tests/test_long_short_catchup.py::test_late_start_counter_tolerates_jitter_but_keeps_raw_delay[0.05-0]
+PASSED tests/test_long_short_catchup.py::test_late_start_counter_tolerates_jitter_but_keeps_raw_delay[5-0]
+PASSED tests/test_long_short_catchup.py::test_late_start_counter_tolerates_jitter_but_keeps_raw_delay[10-1]
+PASSED tests/test_long_short_catchup.py::test_main_pass_pacing_budget_leaves_time_for_catchup
+PASSED tests/test_long_short_catchup.py::test_pacer_caps_rolling_window_on_late_small_round
+PASSED tests/test_long_short_catchup.py::test_virtual_clock_cutoff_and_pacer_across_host_uptimes[0.0]
+PASSED tests/test_long_short_catchup.py::test_virtual_clock_cutoff_and_pacer_across_host_uptimes[250.48535571978033]
+PASSED tests/test_long_short_catchup.py::test_virtual_clock_cutoff_and_pacer_across_host_uptimes[1000000.123456]
+PASSED tests/test_m2_integration.py::test_migration_and_feature_calculation
+PASSED tests/test_m2_integration.py::test_late_liquidation_insert_only_invalidation_and_expired_redis_replay
+PASSED tests/test_mark_index_candles.py::test_confirmed_only_no_lookahead_and_ohlc_validation
+PASSED tests/test_mark_index_candles.py::test_backpressure_pauses_http_and_live_blocks_repair
+PASSED tests/test_mark_index_candles.py::test_per_endpoint_real_http_pacing_and_no_catchup
+PASSED tests/test_mark_index_candles.py::test_rate_limit_stops_all_future_requests
+PASSED tests/test_mark_index_candles.py::test_repair_paging_endpoint_choice_and_empty_floor
+PASSED tests/test_mark_index_candles.py::test_failed_http_does_not_exhaust_empty_floor
+PASSED tests/test_mark_index_candles.py::test_generic_invalidation_ignores_mark_index_candles
+PASSED tests/test_mark_index_candles.py::test_history_pacing_both_endpoints
+PASSED tests/test_mark_index_candles.py::test_clean_full_pass_slow_walk_and_recent_gap_resumes
+PASSED tests/test_mark_index_candles.py::test_gap_in_full_pass_prevents_slow_walk
+PASSED tests/test_mark_index_candles.py::test_history_repair_runs_during_live_but_recent_waits
+PASSED tests/test_mark_index_candles.py::test_history_still_waits_for_write_pressure
+PASSED tests/test_mark_index_candles.py::test_history_lane_is_not_queued_behind_recent_lane
+PASSED tests/test_obi_10bps_feature.py::test_status_order[MISSING-None-MISSING]
+PASSED tests/test_obi_10bps_feature.py::test_status_order[STALE-book1-STALE]
+PASSED tests/test_obi_10bps_feature.py::test_status_order[NO_BAND-book2-VALID]
+PASSED tests/test_obi_10bps_feature.py::test_status_order[INVALID-book3-VALID]
+PASSED tests/test_obi_10bps_feature.py::test_status_order[UNCOVERED-book4-VALID]
+PASSED tests/test_obi_10bps_feature.py::test_status_order[ZERO-book5-VALID]
+PASSED tests/test_obi_10bps_feature.py::test_status_order[VALID-book6-VALID]
+PASSED tests/test_obi_10bps_feature.py::test_one_side_zero_is_valid[0-2--1]
+PASSED tests/test_obi_10bps_feature.py::test_one_side_zero_is_valid[2-0-1]
+PASSED tests/test_obi_10bps_feature.py::test_exact_usd_and_exhaustion
+PASSED tests/test_obi_10bps_feature.py::test_decimal_ratio_precedes_float_conversion
+PASSED tests/test_obi_10bps_feature.py::test_band_does_not_change_old_fields_even_when_stale
+PASSED tests/test_obi_10bps_feature.py::test_model_boundaries[updates0]
+PASSED tests/test_obi_10bps_feature.py::test_model_boundaries[updates1]
+PASSED tests/test_obi_10bps_feature.py::test_model_boundaries[updates2]
+PASSED tests/test_open_rebound_gate.py::test_compute_rebound_gate_matches_review_rebound_rule_and_edge_cases
+PASSED tests/test_open_rebound_gate.py::test_case_anchors_detect_causal_breakout_gate
+PASSED tests/test_open_rebound_gate.py::test_cycles_run_open_rebound_lifecycle_profiles_matches_and_consumers
+PASSED tests/test_open_rebound_gate.py::test_backfill_rebound_gate_and_replace_populate_binance_cycles
+PASSED tests/test_quality_cache.py::test_quality_cache_writes_one_pipeline_per_interval_with_same_values[quality:]
+PASSED tests/test_quality_cache.py::test_quality_cache_writes_one_pipeline_per_interval_with_same_values[quality:orderbook:]
+PASSED tests/test_quality_cache.py::test_quality_cache_writes_one_pipeline_per_interval_with_same_values[quality:trade:]
+PASSED tests/test_quality_cache.py::test_quality_cache_tolerates_redis_error_and_timeout[False]
+PASSED tests/test_quality_cache.py::test_quality_cache_tolerates_redis_error_and_timeout[True]
+PASSED tests/test_quality_cache.py::test_staleness_checks_continue_between_cache_writes
+PASSED tests/test_recent_invalidation_integration.py::test_split_upserts_intersect_existing_rows_in_both_lanes[-120]
+PASSED tests/test_recent_invalidation_integration.py::test_split_upserts_intersect_existing_rows_in_both_lanes[-30]
+PASSED tests/test_recent_invalidation_integration.py::test_split_upserts_intersect_existing_rows_in_both_lanes[0]
+PASSED tests/test_recent_invalidation_integration.py::test_merge_head_fence_and_tail_cas_are_identical_in_both_lanes[feature_invalidations]
+PASSED tests/test_recent_invalidation_integration.py::test_merge_head_fence_and_tail_cas_are_identical_in_both_lanes[feature_invalidations_recent]
+PASSED tests/test_recent_invalidation_integration.py::test_manual_split_preserves_an_already_selected_history_prefix_cas[False]
+PASSED tests/test_recent_invalidation_integration.py::test_manual_split_preserves_an_already_selected_history_prefix_cas[True]
+PASSED tests/test_recent_invalidation_integration.py::test_all_recent_manual_split_and_lossless_migration_roundtrip
+PASSED tests/test_recent_invalidation_integration.py::test_rollback_merges_existing_history_and_preserves_oldest_pending
+PASSED tests/test_reference_symbols.py::test_effective_minute_and_historical_half_open_intervals
+PASSED tests/test_reference_symbols.py::test_switch_is_idempotent_and_preserves_closed_history
+PASSED tests/test_reference_symbols.py::test_reference_feature_ignores_inflight_trades_and_normalizes_coverage
+PASSED tests/test_reference_symbols.py::test_candles_only_minute_keeps_the_candle_and_nulls_other_sources
+PASSED tests/test_reference_symbols.py::test_trade_window_with_reference_minute_never_returns_partial_number
+PASSED tests/test_reference_symbols.py::test_cagg_uses_intent_not_valid_count_and_ranking_excludes_reference
+PASSED tests/test_reference_symbols.py::test_pipeline_does_not_treat_reference_as_a_gap
+PASSED tests/test_reference_symbols.py::test_completeness_skips_reference_before_http_but_full_reaches_repair
+PASSED tests/test_reference_symbols.py::test_feed_build_has_per_channel_scope
+PASSED tests/test_reference_symbols.py::test_integrity_and_migration_contracts
+PASSED tests/test_reference_symbols.py::test_quality_monitor_ignores_reference_trade_gaps_and_silence
+PASSED tests/test_reference_symbols.py::test_mode_poll_only_rebuilds_a_changed_trade_set
+PASSED tests/test_reference_symbols.py::test_installed_cryptofeed_accepts_per_channel_subscription
+PASSED tests/test_reference_symbols.py::test_reference_baseline_does_not_require_a_stored_trade
+PASSED tests/test_reference_symbols.py::test_modes_schema_has_one_source_after_m2_in_bootstrap
+PASSED tests/test_retire_oi_direction_integration.py::test_fresh_schema_new_writer_old_schema_drop_and_rollback
+PASSED tests/test_review_lessons.py::test_compose_prompt_version_cap_validation_and_gates
+PASSED tests/test_review_lessons.py::test_host_helper_synthesis_mode_prompt_version_echo_and_limit
+PASSED tests/test_review_lessons.py::test_lessons_export_two_stage_replay_activation_rollback_and_cap
+PASSED tests/test_source_status.py::test_trade_boundaries[None-10-1-UNKNOWN]
+PASSED tests/test_source_status.py::test_trade_boundaries[None-0-0-UNKNOWN]
+PASSED tests/test_source_status.py::test_trade_boundaries[0-0-0-ZERO]
+PASSED tests/test_source_status.py::test_trade_boundaries[1-0-0-MISSING]
+PASSED tests/test_source_status.py::test_trade_boundaries[10-9-1-PARTIAL]
+PASSED tests/test_source_status.py::test_trade_boundaries[10-10-1-VALID]
+PASSED tests/test_source_status.py::test_trade_boundaries[10-11-1-INVALID]
+PASSED tests/test_source_status.py::test_trade_boundaries[0-0.000000001-1-INVALID]
+PASSED tests/test_source_status.py::test_trade_boundaries[0.000000001-0-0-MISSING]
+PASSED tests/test_source_status.py::test_trade_boundaries[1-1.00000001-1-VALID]
+PASSED tests/test_source_status.py::test_trade_boundaries[1-1.000000011-1-INVALID]
+PASSED tests/test_source_status.py::test_trade_boundaries[1-0.99999999-1-VALID]
+PASSED tests/test_source_status.py::test_trade_boundaries[1-0.999999989-1-PARTIAL]
+PASSED tests/test_source_status.py::test_trade_boundaries[1000000000-1000000001-1-VALID]
+PASSED tests/test_source_status.py::test_trade_boundaries[1000000000-1000000001.01-1-INVALID]
+PASSED tests/test_source_status.py::test_zero_keeps_daily_cvd_and_ratios_undefined
+PASSED tests/test_source_status.py::test_source_age_boundaries[-0.001-VALID-book-30]
+PASSED tests/test_source_status.py::test_source_age_boundaries[-0.001-VALID-oi-60]
+PASSED tests/test_source_status.py::test_source_age_boundaries[-0.001-VALID-funding-120]
+PASSED tests/test_source_status.py::test_source_age_boundaries[0-VALID-book-30]
+PASSED tests/test_source_status.py::test_source_age_boundaries[0-VALID-oi-60]
+PASSED tests/test_source_status.py::test_source_age_boundaries[0-VALID-funding-120]
+PASSED tests/test_source_status.py::test_source_age_boundaries[0.001-STALE-book-30]
+PASSED tests/test_source_status.py::test_source_age_boundaries[0.001-STALE-oi-60]
+PASSED tests/test_source_status.py::test_source_age_boundaries[0.001-STALE-funding-120]
+PASSED tests/test_source_status.py::test_legacy_book_uses_time_and_missing_differs_from_stale
+PASSED tests/test_source_status.py::test_bad_0608_minute_is_not_scored_as_complete_before_trade_repair
+PASSED tests/test_source_status.py::test_unknown_invalid_keep_observed_values_liq_not_coverage
+PASSED tests/test_source_status.py::test_old_api_rows_default_to_not_evaluated
+PASSED tests/test_source_status.py::test_0608_real_legacy_book_age_and_pre_repair_partial_scenario
+PASSED tests/test_source_status_integration.py::test_source_status_upgrade_main_shape_with_writes_and_lock_timeout
+PASSED tests/test_source_status_integration.py::test_late_trade_and_repaired_late_candles_revise_source_status
+PASSED tests/test_source_status_integration.py::test_rollback_preserves_aggregates_and_real_legacy_select_star_model
+PASSED tests/test_trade_batch_ingest.py::test_dedup_classification_eviction_and_commit_attribution
+PASSED tests/test_trade_batch_ingest.py::test_commit_rejects_out_of_order_admissions
+PASSED tests/test_trade_batch_ingest.py::test_forget_does_not_restore_pruned_state_on_commit
+PASSED tests/test_trade_batch_ingest.py::test_seed_outcomes[success]
+PASSED tests/test_trade_batch_ingest.py::test_seed_outcomes[error]
+PASSED tests/test_trade_batch_ingest.py::test_seed_outcomes[timeout]
+PASSED tests/test_trade_batch_ingest.py::test_batch_failure_surfaces_and_never_publishes_failed_writes[writer]
+PASSED tests/test_trade_batch_ingest.py::test_batch_failure_surfaces_and_never_publishes_failed_writes[post_commit]
+PASSED tests/test_trade_batch_ingest.py::test_full_queue_wait_raises_when_writer_dies
+PASSED tests/test_trade_batch_ingest.py::test_feed_cancellation_finishes_a_blocked_admission_in_order
+PASSED tests/test_trade_batch_ingest.py::test_backpressure_counts_writer_and_post_commit_rows_through_close
+PASSED tests/test_trade_batch_ingest.py::test_writer_flushes_trickle_at_first_row_deadline_and_ready_rows_at_size[legacy]
+PASSED tests/test_trade_batch_ingest.py::test_writer_flushes_trickle_at_first_row_deadline_and_ready_rows_at_size[batch]
+PASSED tests/test_trade_batch_ingest.py::test_reference_index_matches_historical_scan
+PASSED tests/test_trade_batch_ingest.py::test_trade_insert_parameters_match_generic_serialization
+PASSED tests/test_trade_exhausted.py::test_third_failure_is_persisted_and_skipped_after_restart
+PASSED tests/test_trade_exhausted.py::test_page_limit_is_immediately_exhausted_and_persisted
+PASSED tests/test_trade_exhausted.py::test_load_prunes_older_scores_and_preserves_the_inclusive_boundary
+PASSED tests/test_trade_exhausted.py::test_redis_failure_keeps_in_memory_behaviour[zadd]
+PASSED tests/test_trade_exhausted.py::test_redis_failure_keeps_in_memory_behaviour[zrangebyscore]
+PASSED tests/test_trade_exhausted.py::test_redis_failure_keeps_in_memory_behaviour[zremrangebyscore]
+PASSED tests/test_trade_exhausted.py::test_sweep_restores_exhaustion_before_querying_repair_candidates
+PASSED tests/test_trade_shards_integration.py::test_two_shards_match_single_batch_replay
+PASSED tests/test_ws_close.py::test_pong_timeout_logs_reason_and_status_counters
+PASSED tests/test_ws_close.py::test_client_disconnect_includes_close_code
+PASSED tests/test_ws_close.py::test_auth_expiry_wins_over_the_disconnect_it_causes
+PASSED tests/test_ws_close.py::test_watch_socket_auth_reports_why_it_closed[error0-auth_expired-1008-None]
+PASSED tests/test_ws_close.py::test_watch_socket_auth_reports_why_it_closed[error1-auth_unavailable-1013-HTTPException]
+PASSED tests/test_ws_close.py::test_watch_socket_auth_reports_why_it_closed[error2-auth_unavailable-1013-RedisError]
+PASSED tests/test_ws_close.py::test_producer_error_logs_exception_type_only
+PASSED tests/test_ws_close.py::test_server_shutdown_is_swallowed
+PASSED tests/test_ws_close.py::test_early_auth_and_symbol_failures_are_not_logged
+PASSED tests/test_ws_close.py::test_producer_redis_error_is_logged_once_per_ten_seconds
+================== 582 passed, 1 warning in 235.31s (0:03:55) ==================
+### suite-1 test results
+
+| Report | Pass | Fail | Error | Skip |
+|---|---:|---:|---:|---:|
+| /home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/backend-part/suite-1/suite-1/junit.xml | 582 | 0 | 0 | 0 |
+
