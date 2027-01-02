@@ -1,0 +1,55 @@
+unformatted: File would be reformatted
+   --> backend/library_match/v4_dist.py:582:29
+    |
+581 |         ng = 7 if (q_has_spot and (pt_has_spot[r] != 0)) else 6
+    -         d = v4_gap_h0_numba(
+    -             q_raw, q_mask, pt_raw[r], pt_mask[r], ng, np.float32(1e30)
+    -         )
+582 +         d = v4_gap_h0_numba(q_raw, q_mask, pt_raw[r], pt_mask[r], ng, np.float32(1e30))
+583 |         dtw_cnt += 1
+    |
+
+unformatted: File would be reformatted
+   --> backend/library_match/v4_library.py:480:43
+    |
+479 |         }
+    -         _, raw_pts = catalog.points_as_of(
+    -             version_epoch, store, drop_counter=cat_drops
+    -         )
+480 +         _, raw_pts = catalog.points_as_of(version_epoch, store, drop_counter=cat_drops)
+481 |         win_drops: dict[str, Counter[str]] = {
+--------------------------------------------------------------------------------
+620 |         }
+    -         _, raw_pts = catalog.points_as_of(
+    -             version_epoch, store, drop_counter=cat_drops
+    -         )
+621 +         _, raw_pts = catalog.points_as_of(version_epoch, store, drop_counter=cat_drops)
+622 |         max_n = len(raw_pts)
+--------------------------------------------------------------------------------
+725 |
+    -         _atomic_write_json(
+    -             stage_dir / "items.json", [pt.to_dict() for pt in valid_pts]
+    -         )
+726 +         _atomic_write_json(stage_dir / "items.json", [pt.to_dict() for pt in valid_pts])
+727 |         manifest = {
+    |
+
+unformatted: File would be reformatted
+   --> backend/library_match/v4_refs.py:201:21
+    |
+200 |         )
+    -         top_start = (
+    -             self.top_zone_start if self.top_zone_start is not None else peak_ep
+    -         )
+201 +         top_start = self.top_zone_start if self.top_zone_start is not None else peak_ep
+202 |         if t_bar < top_start:
+--------------------------------------------------------------------------------
+407 |         )
+    -         top_ep = (
+    -             ledger.top_zone_start if ledger.top_zone_start is not None else peak_ep
+    -         )
+408 +         top_ep = ledger.top_zone_start if ledger.top_zone_start is not None else peak_ep
+409 |         top_b = store.time_to_idx(top_ep)
+    |
+
+3 files would be reformatted, 380 files already formatted
