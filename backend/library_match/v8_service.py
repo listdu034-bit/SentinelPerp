@@ -78,6 +78,13 @@ ORDER BY bar_time DESC
 LIMIT 1
 """
 
+FETCH_LATEST_OK_V8_SCAN_BAR_SQL = """
+SELECT bar_time FROM bn.v8_scans
+WHERE status IN ('ok', 'late')
+ORDER BY bar_time DESC
+LIMIT 1
+"""
+
 FETCH_ACTIVE_V8_TRADES_SQL = """
 SELECT id, symbol, rule_version, state, decision_bar, decision_close,
        entry_bar, entry_price, high_48h, high_48h_bar, low_72h, low_72h_bar,
@@ -313,11 +320,10 @@ FETCH_SETTLED_FUNDING_SQL = """
 SELECT DISTINCT ON (time) time, funding_rate, rate_type
 FROM public.bn_funding
 WHERE symbol = $1
+  AND rate_type = 'Regular'
   AND time > $2::timestamptz
   AND time <= $3::timestamptz
-ORDER BY time ASC,
-         CASE WHEN rate_type IN ('settled', 'actual', 'realized') THEN 0 ELSE 1 END,
-         receipt_timestamp DESC
+ORDER BY time ASC, receipt_timestamp DESC
 """
 
 FETCH_SYMBOL_FUNDING_INTERVALS_SQL = """
@@ -614,13 +620,15 @@ async def resolve_short_funding(
             _dt(exit_close_ep),
         )
         for r in rows:
+            if str(r.get("rate_type") or "") != "Regular":
+                continue
             t_ep = _to_epoch(r["time"])
             fr_raw = r["funding_rate"]
             if t_ep is None or fr_raw is None:
                 continue
             fr = float(fr_raw)
             if math.isfinite(fr):
-                db_rows_by_ep[int(t_ep)] = (fr, str(r.get("rate_type") or "settled"))
+                db_rows_by_ep[int(t_ep)] = (fr, "Regular")
 
     # If no expected settlement timestamps AND interval is known AND no DB settlements
     if not expected_eps and iv_known and not db_rows_by_ep:
@@ -755,6 +763,7 @@ class V8ShortService:
         env_commit = (os.getenv("GIT_COMMIT") or "").strip() or None
         self.code_commit = code_commit if code_commit is not None else env_commit
         self.allow_store_funding_fallback = bool(allow_store_funding_fallback)
+        self._last_hourly_housekeeping_hour: int | None = None
 
     def close(self) -> None:
         pass
@@ -891,8 +900,15 @@ class V8ShortService:
                 scan_status = "ok"
 
             if not skip_store_sync:
-                await self.store.sync_recent(db, end_epoch=bar_ep)
-                self.store.sync_from_disk_if_changed()
+                last_synced = self.store.meta.get("last_synced_epoch")
+                if last_synced is not None and int(last_synced) < bar_ep - BAR_SEC:
+                    gap_hours = math.ceil((bar_ep - int(last_synced)) / 3600.0)
+                    lookback_h = max(2, gap_hours + 2)
+                else:
+                    lookback_h = 2
+                await self.store.refresh_before_scan(
+                    db, bar_ep, lookback_hours=lookback_h
+                )
 
             bar_idx = self.store.time_to_idx(bar_ep)
             if bar_idx < 0 or bar_idx >= self.store.n_bars:
@@ -940,6 +956,12 @@ class V8ShortService:
                 decided_at=decided_at,
                 status=summary.status,
                 library_version=f"v{V8_RULE_VERSION}",
+            )
+            await self._maybe_run_hourly_housekeeping(
+                db,
+                bar_ep=bar_ep,
+                decided_at=decided_at,
+                skip_store_sync=skip_store_sync,
             )
             return summary
         except Exception as exc:
@@ -994,6 +1016,10 @@ class V8ShortService:
                 _to_epoch(prev_scan_row["bar_time"])
                 if prev_scan_row is not None
                 else None
+            )
+            prev_ok_row = await conn.fetchrow(FETCH_LATEST_OK_V8_SCAN_BAR_SQL)
+            prev_ok_scan_ep = (
+                _to_epoch(prev_ok_row["bar_time"]) if prev_ok_row is not None else None
             )
             if prev_scan_ep is not None and bar_ep - prev_scan_ep > BAR_SEC:
                 for m_ep in range(prev_scan_ep + BAR_SEC, bar_ep, BAR_SEC):
@@ -1365,11 +1391,13 @@ class V8ShortService:
                 if not reset_seen and bar_idx > exit_idx:
                     cidx = self.store.sym_to_idx.get(sym)
                     if cidx is not None:
-                        # Check bars strictly after exit_idx up to bar_idx
+                        # Check bars strictly after exit_idx up to bar_idx.
+                        # Use the last ok/late scan bar so a rolled-back failed
+                        # scan never hides a pump reset that happened on its bar.
                         check_start = max(V8_FIRST_DECISION_BAR, exit_idx + 1)
-                        if prev_scan_ep is not None:
-                            prev_scan_idx = self.store.time_to_idx(prev_scan_ep)
-                            check_start = max(check_start, prev_scan_idx + 1)
+                        if prev_ok_scan_ep is not None:
+                            prev_ok_idx = self.store.time_to_idx(prev_ok_scan_ep)
+                            check_start = max(check_start, prev_ok_idx + 1)
                         if check_start <= bar_idx:
                             win_s = check_start - V8_FIRST_DECISION_BAR
                             s0, cl_1d, _, _, bp_1d = self._coin_arrays_through(
@@ -1501,29 +1529,6 @@ class V8ShortService:
                 )
                 if inserted_id is not None:
                     entry_symbols.append(sym)
-
-            # 6. Refresh library cycle status/phase for trades still missing/open
-            if has_cycles_tbl:
-                cyc_trades = await conn.fetch(FETCH_OPEN_CYCLE_TRADES_SQL)
-                for ct in cyc_trades:
-                    ct_dec = ct["decision_bar"]
-                    cyc_row = await conn.fetchrow(
-                        FETCH_CYCLE_FOR_SYMBOL_SQL, str(ct["symbol"]), ct_dec
-                    )
-                    cyc_id, cyc_st, cyc_ph = _map_cycle_status_and_phase(
-                        cyc_row, ct_dec
-                    )
-                    if cyc_id is not None and (
-                        cyc_id != ct["cycle_id"] or cyc_st != ct["cycle_status"]
-                    ):
-                        await conn.execute(
-                            UPDATE_V8_TRADE_CYCLE_SQL,
-                            int(ct["id"]),
-                            cyc_id,
-                            cyc_st,
-                            cyc_ph,
-                            decided_at,
-                        )
 
             dur_ms = int((time.monotonic() - t_start) * 1000)
             await conn.execute(
@@ -1691,3 +1696,80 @@ class V8ShortService:
                     None,
                     decided_at,
                 )
+
+    async def _maybe_run_hourly_housekeeping(
+        self,
+        db: Any,
+        *,
+        bar_ep: int,
+        decided_at: datetime,
+        skip_store_sync: bool = False,
+    ) -> None:
+        """Once per UTC hour after a finished scan:
+        1. Re-read last 4 days of late 5m revisions via ``refresh_recent_revisions``.
+        2. Refresh library cycle status/phase for trades still missing/open.
+        Errors are logged and never stop scans.
+        """
+        cur_utc_hour = int(bar_ep) // 3600
+        if self._last_hourly_housekeeping_hour == cur_utc_hour:
+            return
+        self._last_hourly_housekeeping_hour = cur_utc_hour
+
+        if not skip_store_sync:
+            try:
+                upd = await self.store.refresh_recent_revisions(
+                    db,
+                    bar_ep,
+                    days=4,
+                    overlap_minutes=10,
+                    now_epoch=int(decided_at.timestamp()),
+                )
+                if upd.cells_changed:
+                    log.info(
+                        "v8_hourly_revision_sweep_done",
+                        bar_epoch=bar_ep,
+                        rows=upd.rows_applied,
+                        cells_changed=upd.cells_changed,
+                        days_written=len(upd.days_written),
+                    )
+            except Exception as exc:
+                log.warning(
+                    "v8_hourly_revision_sweep_failed",
+                    bar_epoch=bar_ep,
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+
+        try:
+            async with db_transaction(db) as conn:
+                await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
+                has_cycles_tbl = bool(
+                    await conn.fetchval(CHECK_LIBRARY_CYCLES_EXISTS_SQL)
+                )
+                if not has_cycles_tbl:
+                    return
+                cyc_trades = await conn.fetch(FETCH_OPEN_CYCLE_TRADES_SQL)
+                for ct in cyc_trades:
+                    ct_dec = ct["decision_bar"]
+                    cyc_row = await conn.fetchrow(
+                        FETCH_CYCLE_FOR_SYMBOL_SQL, str(ct["symbol"]), ct_dec
+                    )
+                    cyc_id, cyc_st, cyc_ph = _map_cycle_status_and_phase(
+                        cyc_row, ct_dec
+                    )
+                    if cyc_id is not None and (
+                        cyc_id != ct["cycle_id"] or cyc_st != ct["cycle_status"]
+                    ):
+                        await conn.execute(
+                            UPDATE_V8_TRADE_CYCLE_SQL,
+                            int(ct["id"]),
+                            cyc_id,
+                            cyc_st,
+                            cyc_ph,
+                            decided_at,
+                        )
+        except Exception as exc:
+            log.warning(
+                "v8_hourly_cycle_refresh_failed",
+                bar_epoch=bar_ep,
+                error=f"{type(exc).__name__}: {exc}",
+            )

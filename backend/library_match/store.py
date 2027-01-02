@@ -1620,6 +1620,10 @@ class MarketStore:
                             disk_meta.get("last_revision_sweep_at"),
                             self.meta.get("last_revision_sweep_at"),
                         ),
+                        "last_hourly_revision_sweep_at": _max_opt(
+                            disk_meta.get("last_hourly_revision_sweep_at"),
+                            self.meta.get("last_hourly_revision_sweep_at"),
+                        ),
                     }
                 )
                 _atomic_write_json(syms_path, merged_syms)
@@ -1751,6 +1755,69 @@ class MarketStore:
             res.days_written = w_days
             res.bytes_written = w_bytes
         return res
+
+    async def refresh_recent_revisions(
+        self,
+        db: Any,
+        bar_epoch: int,
+        *,
+        days: int = 4,
+        overlap_minutes: int = 10,
+        pause_seconds: float = 0.05,
+        now_epoch: int | None = None,
+    ) -> StoreUpdateResult:
+        """Hourly late-correction sweep over the last ``days`` UTC days.
+
+        Queries one UTC day at a time via ``FETCH_5M_RANGE_UPDATED_SQL`` using
+        ``updated_at > last_successful_hourly_sweep - overlap_minutes``.
+        Changes no past decisions; only later bars see revised values.
+        """
+        total = StoreUpdateResult()
+        self.sync_from_disk_if_changed()
+        if self.n_bars == 0:
+            return total
+
+        sweep_started_at = int(time.time()) if now_epoch is None else int(now_epoch)
+        last_sweep = self.meta.get("last_hourly_revision_sweep_at")
+        if last_sweep is None:
+            last_sweep = self.meta.get("last_revision_sweep_at")
+        if last_sweep is not None:
+            since_ep = max(0, int(last_sweep) - int(overlap_minutes) * 60)
+        else:
+            since_ep = max(0, int(bar_epoch) - int(days) * 86400)
+        since_dt = datetime.fromtimestamp(since_ep, tz=UTC)
+
+        end_excl = ((int(bar_epoch) // BAR_SEC) + 1) * BAR_SEC
+        first_day = max(
+            (self.t0_epoch // 86400) * 86400,
+            ((int(bar_epoch) - max(0, int(days) - 1) * 86400) // 86400) * 86400,
+        )
+        cur = first_day
+        while cur < end_excl:
+            nxt = min(cur + 86400, end_excl)
+            t_lo = datetime.fromtimestamp(cur, tz=UTC)
+            t_hi = datetime.fromtimestamp(nxt, tz=UTC)
+            async with db_transaction(db, readonly=True) as conn:
+                await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
+                rows = await conn.fetch(
+                    FETCH_5M_RANGE_UPDATED_SQL, t_lo, t_hi, since_dt
+                )
+            upd = self.apply_rows(rows)
+            total.rows_applied += upd.rows_applied
+            total.cells_changed += upd.cells_changed
+            total.new_symbols.extend(upd.new_symbols)
+            if upd.dirty_disk:
+                w_days, w_bytes = self.save_dirty(reload_mmap=True)
+                total.days_written.extend(w_days)
+                total.bytes_written += w_bytes
+                total.dirty_disk = True
+            cur = nxt
+            if cur < end_excl and pause_seconds > 0:
+                await asyncio.sleep(pause_seconds)
+
+        self.meta["last_hourly_revision_sweep_at"] = sweep_started_at
+        self.save_dirty(reload_mmap=True, force_meta=True)
+        return total
 
     async def sync_revisions_day_by_day(
         self,
