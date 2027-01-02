@@ -21,7 +21,7 @@ import {
   heatCellColor, isDeskTradingDisabled, isFreshStartAccumulating,
   lagClock, lagSource, lagTone, price,
   resolveCoin, retTone, signedPercent, utcClock,
-  type DeskData, type HeatRow, type LivePickSummary,
+  type DeskData, type HeatRow, type V8TradeSummary,
 } from './deskData';
 import {
   disarmReasonLabel, formatHeldMinutes, formatPerfMetaLine, formatPerfPct,
@@ -539,14 +539,13 @@ export default function Desk() {
   const selectedPickSummary = useMemo(() => {
     if (selectedPickId == null || !picksQuery.data) return undefined;
     const all = [
-      ...picksQuery.data.scan_picks,
-      ...picksQuery.data.open_picks,
-      ...picksQuery.data.recent_left,
+      ...picksQuery.data.open_trades,
+      ...picksQuery.data.recent_closed,
     ];
     return all.find(item => item.id === selectedPickId);
   }, [selectedPickId, picksQuery.data]);
 
-  function handleSelectPick(pick: LivePickSummary) {
+  function handleSelectPick(pick: V8TradeSummary) {
     setSelection(pick.symbol);
     setSelectedPickId(current => (current === pick.id ? null : pick.id));
   }

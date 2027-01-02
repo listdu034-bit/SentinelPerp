@@ -182,369 +182,161 @@ export function linePath(
     `${index > 0 && values[index - 1] != null ? 'L' : 'M'}${x(index).toFixed(1)} ${y(value).toFixed(1)}`).join(' ');
 }
 
-export type PipClass = 'rise' | 'failed' | 'top' | 'fall' | 'normal';
-export type PickState = 'pending' | 'holding' | 'left';
-export type ExitReason =
-  | 'back_below'
-  | 'two_weak'
-  | 'cycle_over'
-  | 'wrong_buy'
-  | 'wrong_buy_failed'
-  | 'wrong_buy_never_moved'
-  | 'exit_unlike_all'
-  | 'sell_top_fall'
-  | 'split'
-  | 'extended'
-  | 'entry_missing'
-  | 'rule_changed';
 export type ScanStatus = 'ok' | 'late' | 'failed' | 'not_scanned';
 export type DeskPicksStatus = 'ok' | 'empty' | 'late' | 'failed' | 'stale' | 'never_ran';
-export type VerdictStatus =
-  | 'accumulating'
-  | 'early_fail'
-  | 'target_reached'
-  | 'below_target_small_losses'
-  | 'failed';
+export type V8TradeState = 'pending_entry' | 'open' | 'pending_exit' | 'closed' | 'cancelled';
+export type V8ExitReason = 'take_profit' | 'rebound_broken';
+export type V8CheckpointStatus = 'pending' | 'passed' | 'failed';
 
-export interface KindComparisonItem {
-  kind: string;
-  coin_val?: number | null;
-  cycle_val?: number | null;
-  entry_dist?: number | null;
-  post_dist?: number | null;
-  b_ratio?: number | null;
-  unit?: string | null;
-}
-
-export interface SwitchHistoryItem {
-  bar_time?: string | null;
-  hold_minutes?: number | null;
-  from_cycle_id?: number | null;
-  from_symbol?: string | null;
-  to_cycle_id?: number | null;
-  to_symbol?: string | null;
-  to_point_at?: string | null;
-  to_report_group?: string | null;
-  d_whole?: number | null;
-  t50_h?: number | null;
-  b_raw?: number | null;
-  c_line?: number | null;
-  breach_kind?: string | null;
-}
-
-export interface StoryFactWindow {
-  course?: string | null;
-  payer?: string | null;
-  funding_state?: string | null;
-  handover?: boolean;
-  unwind?: boolean;
-  spot_dump?: boolean;
-  funding_pct?: number | null;
-  basis_bps?: number | null;
-}
-
-export interface StoryFactsSnapshot {
-  window_1h?: StoryFactWindow | null;
-  since_entry?: StoryFactWindow | null;
-}
-
-export interface ScorecardBucket {
-  key: string;
-  count: number;
-  win_rate_pct: number | null;
-  avg_net_pct: number | null;
-  median_hold_minutes: number | null;
-}
-
-export interface PostExitSummary {
-  count_1h: number;
-  med_1h_pct: number | null;
-  count_4h: number;
-  med_4h_pct: number | null;
-  count_24h: number;
-  med_24h_pct: number | null;
-}
-
-export interface VerdictSampleStats {
-  closed_count: number;
-  distinct_coins: number;
-  span_days: number;
-  win_rate_pct: number | null;
-  profit_factor: number | null;
-  total_net_return_pct: number;
-  first_half_net_pct: number | null;
-  second_half_net_pct: number | null;
-  decided_at: string | null;
-}
-
-export interface ScorecardStats {
-  closed_count: number;
-  distinct_coins: number;
-  span_days: number;
-  win_count: number;
-  loss_count: number;
-  win_rate_pct: number | null;
-  win_rate_target_pct: number;
-  profit_factor: number | null;
-  fee_per_round_trip_pct: number;
-  total_gross_return_pct: number;
-  total_fee_pct: number;
-  total_funding_pct: number;
-  total_net_return_pct: number;
-  net_without_best_pct: number | null;
-  avg_win_pct: number | null;
-  avg_loss_pct: number | null;
-  payoff_ratio: number | null;
-  wrong_buy_count: number;
-  avg_loss_wrong_buy_pct: number | null;
-  median_minutes_to_wrong_buy: number | null;
-  first_30_net_pct: number | null;
-  last_30_net_pct: number | null;
-  verdict_status: VerdictStatus;
-  verdict_label: string;
-  verdict_reasons: string[];
-  verdict_sample?: VerdictSampleStats | null;
-  by_exit_reason: ScorecardBucket[];
-  by_worst_kind: ScorecardBucket[];
-  by_report_group: ScorecardBucket[];
-  by_route?: ScorecardBucket[];
-  by_tag?: ScorecardBucket[];
-  by_story_fact: Record<string, ScorecardBucket[]>;
-  post_exit_summary: PostExitSummary;
-}
-
-export interface LivePickWatchItem {
-  symbol: string;
-  mark_bar: string;
-  mark_price: number;
-  watch_low: number;
-  mark_oi: number;
-  mark_spot_delta?: number | null;
-  mark_story: string;
-  dip_seen: boolean;
-  dip_bar?: string | null;
-  last_checked_bar: string;
-  last_state?: string | null;
-  last_story?: string | null;
-  last_block_reason?: string | null;
-  last_missing?: string[];
-  latest_close?: number | null;
-  updated_at?: string | null;
-}
-
-export interface LivePickScorecard {
-  rule_version: number;
-  max_concurrent: number | null;
-  max_concurrent_source: string;
-  all_picks: ScorecardStats;
-  capped_picks: ScorecardStats | null;
-}
-
-export interface LivePickNeighbourLater {
-  change_pct?: number | null;
-  hours?: number | null;
-}
-
-export interface LivePickNeighbour {
-  rank: number;
-  symbol: string;
-  cycle_id?: number | null;
-  class: PipClass;
-  ref_at?: string | null;
-  leg?: string | null;
-  distance?: number | null;
-  later?: LivePickNeighbourLater | null;
-}
-
-export interface LivePickPath {
-  live: (number | null)[];
-  best: (number | null)[];
-  now_index: number;
-}
-
-export interface LivePickScanSummary {
+export interface V8ScanSummary {
   bar_time: string;
   decided_at: string;
-  library_version: string | null;
+  rule_version: number;
   code_commit: string | null;
-  rule_version?: number;
-  coins_scanned: number;
-  rise_gate_passed?: number;
-  skipped_count: number;
-  skipped: Array<{ symbol?: string; reason?: string }>;
-  missing_kinds?: string[];
-  qualified: number;
-  duration_ms: number | null;
   status: ScanStatus;
+  coins: number;
+  prefiltered: number;
+  entries: number;
+  reason_counts: Record<string, number>;
+  duration_ms: number | null;
   error: string | null;
 }
 
-export interface NearMissItem {
+export interface V8NearMissItem {
   symbol: string;
-  n_rise: number;
-  closeness: number | null;
-  missing: string | null;
-  worst_kind?: string | null;
-  matched_cycle?: {
-    symbol?: string;
-    cycle_id?: number | null;
-    point_at?: string | null;
-    stage?: string | null;
-    report_group?: string | null;
-  } | null;
-  top3_matches?: LivePickNeighbour[];
-  counts?: { rise?: number; failed?: number; top_fall?: number; k?: number } | null;
-  neighbours?: LivePickNeighbour[];
+  pump_ratio?: number | null;
+  rise_pct?: number | null;
+  off_high_pct?: number | null;
+  oi_24h_pct?: number | null;
+  oi_1h_pct?: number | null;
+  close?: number | null;
+  high_48h?: number | null;
+  failed_conditions: string[];
+  primary_reason?: string | null;
+  missing_text: string;
 }
 
-export interface LivePickSummary {
+export interface V8FundingSettlementItem {
+  time: string;
+  rate: number;
+  pct: number;
+  source: string;
+}
+
+export interface V8TradeSummary {
   id: number;
   symbol: string;
+  side: 'short';
+  rule_version: number;
+  code_commit: string | null;
+  state: V8TradeState;
   decision_bar: string;
   decided_at: string;
+  decision_close: number | null;
   entry_bar: string | null;
   entry_price: number | null;
-  library_version: string | null;
-  code_commit: string | null;
-  rule_version?: number;
-  scan_rank?: number | null;
-  median_distance: number | null;
-  threshold: number | null;
-  closeness: number | null;
-  entry_dist?: number | null;
-  entry_t50?: number | null;
-  entry_worst_kind?: string | null;
-  entry_kind_dists?: Record<string, number | null>;
-  kind_comparisons?: KindComparisonItem[];
-  top3_matches?: Array<{
-    rank?: number;
-    symbol: string;
-    cycle_id?: number | null;
-    point_at?: string | null;
-    stage?: string | null;
-    distance?: number | null;
-    report_group?: string | null;
-  }>;
-  story_facts?: StoryFactsSnapshot;
-  matched_cycle_id?: number | null;
-  matched_symbol?: string | null;
-  matched_point_at?: string | null;
-  matched_stage?: string | null;
-  matched_report_group?: string | null;
-  switch_count?: number;
-  switch_history?: SwitchHistoryItem[];
-  latest_b_value?: number | null;
-  latest_b_raw?: number | null;
-  latest_w_eff?: number | null;
-  latest_c_line?: number | null;
-  latest_c_whole?: number | null;
-  latest_b_kind?: string | null;
-  latest_d_whole?: number | null;
-  latest_t75_h?: number | null;
-  latest_lag_value?: number | null;
-  latest_lag_tau?: number | null;
-  latest_lag_behind_count?: number | null;
-  latest_lag_behind_kinds?: string[];
-  latest_lag_e_k?: Record<string, number | null>;
-  line_missing_warning?: boolean;
-  hold_minutes?: number | null;
-  gross_return_pct?: number | null;
-  funding_rate_sum?: number;
-  net_return_pct?: number | null;
-  post_exit_price_1h?: number | null;
-  post_exit_price_4h?: number | null;
-  post_exit_price_24h?: number | null;
-  post_exit_1h_pct?: number | null;
-  post_exit_4h_pct?: number | null;
-  post_exit_24h_pct?: number | null;
-  watch_route?: string | null;
-  watch_tag?: string | null;
-  mark_bar?: string | null;
-  mark_price?: number | null;
-  mark_low?: number | null;
-  entry_low?: number | null;
-  mark_story?: string | null;
-  buy_story?: string | null;
-  dip_seen?: boolean;
-  cycle_over_reached?: boolean;
-  cycle_ended?: boolean;
-  exit_delay_bars?: number;
-  latest_v7_state?: string | null;
-  latest_v7_story?: string | null;
-  latest_v7_missing?: string[];
-  has_spot: boolean;
-  missing: string[];
-  state: PickState;
-  counts: { rise?: number; failed?: number; top_fall?: number; k?: number };
-  pips: PipClass[];
-  top_neighbour: LivePickNeighbour | null;
+  cancel_reason: string | null;
+  high_48h: number;
+  high_48h_bar: string;
+  low_72h: number;
+  low_72h_bar: string;
+  pump_ratio: number;
+  weak_k_bar: string;
+  rebound_high: number;
+  rebound_gap_pct: number | null;
+  shadow_rebound_high: number;
+  reason_text: string;
+  story_words: string[];
+  entry_features: Record<string, unknown>;
   last_checked_bar: string | null;
   last_price: number | null;
   latest_close: number | null;
   latest_close_bar: string | null;
-  change_pct: number | null;
+  max_close_held: number | null;
+  min_close_held: number | null;
+  last_unknown_reasons: string[];
+  live_return_pct: number | null;
+  result_pct: number | null;
+  exit_signal_bar: string | null;
+  exit_reason: V8ExitReason | null;
+  exit_late: boolean;
   exit_bar: string | null;
   exit_price: number | null;
-  exit_change_pct: number | null;
-  exit_reason: ExitReason | null;
+  exit_delay_bars: number;
+  hold_minutes: number | null;
+  gross_return_pct: number | null;
+  fee_pct: number;
+  funding_pct: number | null;
+  funding_resolved: boolean;
+  funding_settlements: V8FundingSettlementItem[];
+  net_return_pct: number | null;
+  market_median_ratio: number | null;
+  market_coin_count: number | null;
+  market_short_return_pct: number | null;
+  excess_return_pct: number | null;
+  shadow_state: string;
+  shadow_exit_signal_bar: string | null;
+  shadow_exit_reason: V8ExitReason | null;
+  shadow_exit_bar: string | null;
+  shadow_exit_price: number | null;
+  shadow_gross_return_pct: number | null;
+  shadow_net_return_pct: number | null;
+  entry_cycle_id: number | null;
+  entry_cycle_status: string | null;
+  entry_cycle_phase: string | null;
+  cycle_id: number | null;
+  cycle_status: string | null;
+  cycle_phase: string | null;
   created_at: string;
   updated_at: string;
 }
 
+export interface V8CheckpointItem {
+  target: 25 | 50 | 100;
+  status: V8CheckpointStatus;
+  label: string;
+  sample_count: number;
+  win_rate_pct?: number | null;
+  mean_net_pct?: number | null;
+  mean_without_best3_pct?: number | null;
+  excess_over_market_pct?: number | null;
+  big_losses_over_30_count?: number;
+  reasons: string[];
+}
+
+export interface V8Scorecard {
+  rule_version: number;
+  trades: number;
+  unresolved_funding_count: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number | null;
+  mean_net_pct: number | null;
+  mean_without_best3_pct: number | null;
+  median_loss_pct: number | null;
+  worst_pct: number | null;
+  excess_over_market_pct: number | null;
+  checkpoint_failed: boolean;
+  verdict_label: string;
+  checkpoints: V8CheckpointItem[];
+}
+
 export interface DeskPicksResponse {
   as_of: string;
+  rule_version: number;
   status: DeskPicksStatus;
   stale: boolean;
   scan_age_seconds: number | null;
   scan_age_minutes: number | null;
-  latest_scan: LivePickScanSummary | null;
-  watching?: LivePickWatchItem[];
-  scan_picks: LivePickSummary[];
-  open_picks: LivePickSummary[];
-  recent_left: LivePickSummary[];
-  near_misses: NearMissItem[];
-  scorecard?: LivePickScorecard;
-}
-
-export interface LivePickCheckItem {
-  bar_time: string;
-  counts: { rise?: number; failed?: number; top_fall?: number; k?: number };
-  action: string;
-  price: number | null;
-  neighbours: LivePickNeighbour[];
-  hold_minutes?: number | null;
-  current_cycle_id?: number | null;
-  current_symbol?: string | null;
-  current_report_group?: string | null;
-  matched_phase?: string | null;
-  d_whole?: number | null;
-  t75_h?: number | null;
-  w_eff?: number | null;
-  c_whole?: number | null;
-  worst_whole_kind?: string | null;
-  b_value?: number | null;
-  b_raw?: number | null;
-  c_line?: number | null;
-  b_breach_kind?: string | null;
-  post_kind_dists?: Record<string, { d_post?: number; m_k?: number; ratio?: number }>;
-  kind_comparisons?: KindComparisonItem[];
-  post_breach_kinds?: string[];
-  lag_value?: number | null;
-  lag_tau?: number | null;
-  lag_e_k?: Record<string, number | null>;
-  lag_behind_kinds?: string[];
-  story_facts?: StoryFactsSnapshot;
-  v7_state?: string | null;
-  v7_story?: string | null;
-  v7_active?: boolean | null;
-  v7_missing?: string[];
+  latest_scan: V8ScanSummary | null;
+  open_trades: V8TradeSummary[];
+  recent_closed: V8TradeSummary[];
+  near_misses: V8NearMissItem[];
+  scorecard: V8Scorecard;
 }
 
 export interface DeskPickDetailResponse {
-  pick: LivePickSummary;
-  neighbours: LivePickNeighbour[];
-  path: LivePickPath | null;
-  checks: LivePickCheckItem[];
+  trade: V8TradeSummary;
 }
 
 export type CoinTagKind = 'cycle';
@@ -595,243 +387,47 @@ export function searchDeskStars(stars: readonly StarCoin[], query: string): Star
   return matched;
 }
 
-export function pickStateDisplay(
-  pick: Pick<LivePickSummary, 'state' | 'exit_reason'>,
-): { label: string; tone: 'cyan' | 'green' | 'red' | 'muted' } {
-  if (pick.state === 'pending') return { label: '选中', tone: 'cyan' };
-  if (pick.state === 'holding') return { label: '拿着', tone: 'green' };
-  if (
-    pick.exit_reason === 'back_below'
-    || pick.exit_reason === 'two_weak'
-    || pick.exit_reason === 'wrong_buy'
-    || pick.exit_reason === 'wrong_buy_failed'
-    || pick.exit_reason === 'wrong_buy_never_moved'
-  ) {
-    return { label: '买错，走', tone: 'red' };
-  }
-  if (
-    pick.exit_reason === 'cycle_over'
-    || pick.exit_reason === 'sell_top_fall'
-    || pick.exit_reason === 'extended'
-  ) {
-    return { label: '卖', tone: 'red' };
-  }
-  if (pick.exit_reason === 'rule_changed') {
-    return { label: '换规关', tone: 'muted' };
-  }
-  return { label: '走', tone: 'muted' };
+export function v8StateDisplay(
+  trade: Pick<V8TradeSummary, 'state' | 'exit_reason'>,
+): { label: string; tone: 'cyan' | 'green' | 'red' | 'warn' | 'muted' } {
+  if (trade.state === 'pending_entry') return { label: '待成交', tone: 'cyan' };
+  if (trade.state === 'open') return { label: '持仓中', tone: 'green' };
+  if (trade.state === 'pending_exit') return { label: '待平仓', tone: 'warn' };
+  if (trade.state === 'cancelled') return { label: '已取消', tone: 'muted' };
+  if (trade.exit_reason === 'take_profit') return { label: '已止盈', tone: 'green' };
+  if (trade.exit_reason === 'rebound_broken') return { label: '破认错线', tone: 'red' };
+  return { label: '已平仓', tone: 'muted' };
 }
 
-export function pickExitReasonLabel(reason: ExitReason | null | undefined): string {
-  if (reason === 'back_below') return '跌破买入前低点';
-  if (reason === 'two_weak') return '连续转弱创新低';
-  if (reason === 'cycle_over') return '周期到头又转弱';
-  if (reason === 'wrong_buy') return '更像没涨成的';
-  if (reason === 'wrong_buy_failed') return '更像拉升失败';
-  if (reason === 'wrong_buy_never_moved') return '更像没动过的';
-  if (reason === 'exit_unlike_all') return '偏离且不像库里任何段';
-  if (reason === 'sell_top_fall') return '更像到顶或下跌的';
-  if (reason === 'extended') return '拿久重比不再像涨';
-  if (reason === 'split') return '说法不一';
-  if (reason === 'entry_missing') return '连续缺数，未成交';
-  if (reason === 'rule_changed') return '规则切换自动平仓';
-  return '';
+export function v8ExitReasonLabel(reason: V8ExitReason | null | undefined, cancelReason?: string | null): string {
+  if (reason === 'take_profit') return '止盈（出现买盘创 3 小时新高）';
+  if (reason === 'rebound_broken') return '破认错线';
+  if (cancelReason === 'entry_missing') return '下一根缺数据，未成交';
+  return '—';
 }
 
-export function v7RouteLabel(route: string | null | undefined): string {
-  if (route === 'straight') return '直冲';
-  if (route === 'recovered') return '回踩再上';
-  return '';
+export function v8ShadowStateLabel(state: string | null | undefined): string {
+  if (state === 'open') return '跟踪中';
+  if (state === 'pending_exit') return '待平仓';
+  if (state === 'closed') return '已平仓';
+  if (state === 'cancelled') return '已取消';
+  return '待成交';
 }
 
-export function v7TagLabel(tag: string | null | undefined): string {
-  if (tag === 'discount') return '负基差负费率';
-  if (tag === 'crowd_short') return '散户偏空';
-  if (tag === 'other') return '普通';
-  return '';
+export function v8CycleStatusLabel(status: string | null | undefined): string {
+  if (status === 'complete') return '已完成';
+  if (status === 'open') return '进行中';
+  if (status === 'rejected') return '已放弃';
+  return '未归入周期';
 }
 
-export function v7StoryLabel(story: string | null | undefined): string {
-  if (story === 'NEW_MONEY') return '新钱进来';
-  if (story === 'SQUEEZE') return '空头被逼';
-  if (story === 'LONGS_LEAVE') return '多头在撤';
-  if (story === 'LIQUIDATION') return '持仓急掉';
-  return '';
-}
-
-export function v7StateLabel(state: string | null | undefined): string {
-  if (state === 'demand') return '有人在推';
-  if (state === 'weakness') return '转弱';
-  if (state === 'neutral') return '没有新变化';
-  if (state === 'unknown') return '缺数据';
-  return '';
-}
-
-const V7_MISSING_INPUT_LABELS: Record<string, string> = {
-  oi: '持仓',
-  oi_pull75: '持仓',
-  funding: '资金费',
-  basis: '价差',
-  account_ls: '账户多空比',
-  top_account_ls: '大户多空比',
-  top_position_ls: '大户持仓比',
-  spot: '现货',
-  spot_price: '现货',
-  activity: '成交活跃度',
-  activity_t: '成交活跃度',
-  price: '价格',
-  taker_delta: '主动买卖',
-  taker_flow: '主动买卖',
-  entry_low: '买入前低点',
-  missing_bar: '价格',
-  matched_cycle: '匹配周期',
-  no_history: '历史数据',
-  no_48h_history: '历史数据',
-};
-
-const HAS_CJK_RE = /[\u4e00-\u9fff]/;
-
-export function formatV7MissingNames(raw: string): string {
-  const parts = raw
-    .split(',')
-    .map(s => s.trim().replace(/^prev:/, ''))
-    .filter(Boolean);
-  const labels = Array.from(
-    new Set(parts.map(k => V7_MISSING_INPUT_LABELS[k]).filter((v): v is string => Boolean(v))),
-  );
-  return labels.length > 0 ? `缺数据：${labels.join('、')}` : '缺数据';
-}
-
-export function v7WatchBlockLabel(reason: string | null | undefined): string {
-  const r = (reason ?? '').trim();
-  if (!r || r === 'wait_confirm') return '等第二次买盘';
-  if (r === 'oi_below_mark') return '持仓低于盯住时';
-  if (r === 'buyback_cooldown') return '8小时冷却中';
-  if (r === 'rise_gate_failed') return '涨得还不够';
-  if (r.startsWith('missing:')) return formatV7MissingNames(r.slice('missing:'.length));
-  if (r.startsWith('incomplete:')) return '缺数据';
-  if (r === 'missing_bar' || r === 'heavy_gaps' || r === 'no_history' || r === 'late') {
-    return '缺数据';
-  }
-  if (r === 'unclear_no_thresh' || r.startsWith('unclear_no_thresh:')) {
-    return '周期库缺门槛';
-  }
-  if (r === 'no_buy' || r === 'library_no_match') return '周期库不像';
-  if (HAS_CJK_RE.test(r)) return `周期库不像：${r}`;
-  return '周期库不像';
-}
-
-export const V6_KIND_LABELS: Record<string, string> = {
-  price: '价格',
-  oi: '持仓量',
-  turnover: '成交额',
-  activity: '活跃度',
-  taker_flow: '主动买卖',
-  trades: '成交额',
-  funding: '资金费',
-  basis: '基差',
-  account_ls: '账户多空',
-  top_account_ls: '大户账户',
-  top_position_ls: '大户持仓',
-  split: '大户/散户差',
-  spot: '现货',
-  no_48h_history: '不足48h历史',
-};
-
-export function pickKindLabel(kind: string | null | undefined): string {
-  if (!kind) return '—';
-  return V6_KIND_LABELS[kind] ?? kind;
-}
-
-export function pickStageLabel(stage: string | null | undefined): string {
-  if (stage === 'rising') return '还在涨';
-  if (stage === 'top') return '到顶区';
-  if (stage === 'falling') return '下跌';
-  if (stage === 'failed') return '未涨成';
-  if (stage === 'never_moved') return '未动';
-  return stage ?? '—';
-}
-
-export function formatMissingKinds(kinds: readonly string[] | null | undefined): string {
-  if (!kinds?.length) return '';
-  return Array.from(new Set(kinds.map(k => pickKindLabel(k)))).join('、');
-}
-
-export function formatKindValue(val: number | null | undefined, unit: string | null | undefined): string {
-  if (val == null || !Number.isFinite(val)) return '—';
-  if (unit === '%') {
-    const sign = val > 0 ? '+' : val < 0 ? '−' : '';
-    return `${sign}${Math.abs(val).toFixed(val !== 0 && Math.abs(val) < 0.1 ? 3 : 1)}%`;
-  }
-  if (unit === 'x24h') return `${val.toFixed(1)}x`;
-  if (unit === 'bp') return `${val > 0 ? '+' : ''}${val.toFixed(1)}bp`;
-  return val.toFixed(2);
-}
-
-export function formatPayerLabel(payer: string | null | undefined): string {
-  if (payer === 'shorts_pay') return '空头付费';
-  if (payer === 'longs_pay') return '多头付费';
-  if (payer === 'neutral') return '中性';
-  return '未知';
-}
-
-const PICK_RATIO_LABELS: Record<string, string> = {
-  account_ls: '账户多空比',
-  top_account_ls: '大户账户多空比',
-  top_position_ls: '大户持仓多空比',
-};
-
-const PICK_RATIO_RE = /^(account_ls|top_account_ls|top_position_ls):(\d+)bars$/;
-
-export function formatPickMissing(missing: readonly string[] | null | undefined): string[] {
-  if (!missing?.length) return [];
-  const codes = missing.map(raw => String(raw).trim()).filter(Boolean);
-  if (!codes.length) return [];
-
-  const ratioMatches = new Map<string, string>();
-  let ratioCount = 0;
-  for (const code of codes) {
-    const match = PICK_RATIO_RE.exec(code);
-    if (match) {
-      ratioCount += 1;
-      ratioMatches.set(match[1], match[2]);
-    }
-  }
-
-  const allThreeSameN =
-    ratioCount === 3 &&
-    ratioMatches.size === 3 &&
-    ratioMatches.get('account_ls') === ratioMatches.get('top_account_ls') &&
-    ratioMatches.get('account_ls') === ratioMatches.get('top_position_ls')
-      ? ratioMatches.get('account_ls')!
-      : null;
-
-  const out: string[] = [];
-  let emittedCombined = false;
-  for (const code of codes) {
-    if (code === 'spot') {
-      out.push('没有现货');
-      continue;
-    }
-    if (code === 'basis') {
-      out.push('最新一根没有基差');
-      continue;
-    }
-    const match = PICK_RATIO_RE.exec(code);
-    if (match) {
-      if (allThreeSameN != null) {
-        if (!emittedCombined) {
-          out.push(`三种多空比最近 ${allThreeSameN} 根还没公布`);
-          emittedCombined = true;
-        }
-      } else {
-        out.push(`${PICK_RATIO_LABELS[match[1]]}最近 ${match[2]} 根还没公布`);
-      }
-      continue;
-    }
-    out.push(code);
-  }
-  return out;
+export function v8CyclePhaseLabel(phase: string | null | undefined): string {
+  if (phase === 'before') return '起涨前';
+  if (phase === 'rising') return '拉升期';
+  if (phase === 'top') return '顶部区';
+  if (phase === 'falling') return '回落期';
+  if (phase === 'after') return '周期后';
+  return '—';
 }
 
 export function formatPickPct(value: number | null | undefined, digits = 1): string {
@@ -857,46 +453,6 @@ export function formatMonthDay(time: string | null | undefined): string {
   const parsed = new Date(time);
   if (Number.isNaN(parsed.getTime())) return '';
   return bjParts(parsed).md;
-}
-
-export function pipVisualTone(cls: PipClass): 'rise' | 'top-fall' | 'grey' {
-  if (cls === 'rise') return 'rise';
-  if (cls === 'top' || cls === 'fall') return 'top-fall';
-  return 'grey';
-}
-
-export function summarizePips(pips: readonly PipClass[]): string {
-  let rise = 0;
-  let topFall = 0;
-  let grey = 0;
-  for (const cls of pips) {
-    if (cls === 'rise') rise += 1;
-    else if (cls === 'top' || cls === 'fall') topFall += 1;
-    else grey += 1;
-  }
-  return `最像 ${pips.length} 段：${rise} 段接着涨，${grey} 段没成或平常，${topFall} 段到顶或下跌`;
-}
-
-export function nearMissPips(item: NearMissItem): PipClass[] {
-  if (item.neighbours && item.neighbours.length > 0) {
-    return item.neighbours.slice(0, 9).map(n => n.class);
-  }
-  const total = Math.min(9, Math.max(item.counts?.k ?? 9, item.n_rise));
-  const rise = Math.min(total, Math.max(0, item.n_rise));
-  const topFall = Math.min(total - rise, Math.max(0, item.counts?.top_fall ?? 0));
-  const out: PipClass[] = [];
-  for (let i = 0; i < rise; i++) out.push('rise');
-  for (let i = 0; i < topFall; i++) out.push('top');
-  while (out.length < total) out.push('failed');
-  return out;
-}
-
-export function neighbourClassDisplay(cls: string): { label: string; tone: 'up' | 'down' | 'muted' } {
-  if (cls === 'rise') return { label: '接着涨', tone: 'up' };
-  if (cls === 'top') return { label: '快到顶', tone: 'down' };
-  if (cls === 'fall') return { label: '已在跌', tone: 'down' };
-  if (cls === 'failed') return { label: '没成', tone: 'muted' };
-  return { label: '平常', tone: 'muted' };
 }
 
 const bjFmt = new Intl.DateTimeFormat('en-US', {
