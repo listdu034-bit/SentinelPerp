@@ -1,0 +1,59 @@
+{
+  "manifest": [
+    {
+      "page": "login",
+      "width": 1440,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-1440.png"
+    },
+    {
+      "page": "login",
+      "width": 1440,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-1440.png"
+    },
+    {
+      "page": "login",
+      "width": 1024,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-1024.png"
+    },
+    {
+      "page": "login",
+      "width": 1024,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-1024.png"
+    },
+    {
+      "page": "login",
+      "width": 390,
+      "scenario": "default",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-default-390.png"
+    },
+    {
+      "page": "login",
+      "width": 390,
+      "scenario": "error",
+      "screenshot": "/home/runner/work/SentinelPerp/SentinelPerp/ci-artifacts/frontend/screenshots/login-error-390.png"
+    }
+  ],
+  "failures": [
+    {
+      "width": 1440,
+      "stage": "desk",
+      "error": "locator.waitFor: Timeout 15000ms exceeded.\nCall log:\n  - waiting for locator('.desk-page.desk-neon').getByRole('region', { name: '实时选币', exact: true }).getByText('只选币，不下单', { exact: true }) to be visible\n\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:437:65"
+    },
+    {
+      "width": 1024,
+      "stage": "desk",
+      "error": "locator.waitFor: Timeout 15000ms exceeded.\nCall log:\n  - waiting for locator('.desk-page.desk-neon').getByRole('region', { name: '实时选币', exact: true }).getByText('只选币，不下单', { exact: true }) to be visible\n\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:437:65"
+    },
+    {
+      "width": 390,
+      "stage": "desk",
+      "error": "locator.waitFor: Timeout 15000ms exceeded.\nCall log:\n  - waiting for locator('.desk-page.desk-neon').getByRole('region', { name: '实时选币', exact: true }).getByText('只选币，不下单', { exact: true }) to be visible\n\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:437:65"
+    }
+  ],
+  "unexpected": [],
+  "error": "Error: 3 screenshot width(s) failed; inspect failure-*.png/html/json\n[width=1440 stage=desk] locator.waitFor: Timeout 15000ms exceeded.\nCall log:\n  - waiting for locator('.desk-page.desk-neon').getByRole('region', { name: '实时选币', exact: true }).getByText('只选币，不下单', { exact: true }) to be visible\n\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:437:65\n[width=1024 stage=desk] locator.waitFor: Timeout 15000ms exceeded.\nCall log:\n  - waiting for locator('.desk-page.desk-neon').getByRole('region', { name: '实时选币', exact: true }).getByText('只选币，不下单', { exact: true }) to be visible\n\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:437:65\n[width=390 stage=desk] locator.waitFor: Timeout 15000ms exceeded.\nCall log:\n  - waiting for locator('.desk-page.desk-neon').getByRole('region', { name: '实时选币', exact: true }).getByText('只选币，不下单', { exact: true }) to be visible\n\n    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:437:65\n    at file:///home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1213:11"
+}

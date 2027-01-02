@@ -1,0 +1,23 @@
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+Error: 3 screenshot width(s) failed; inspect failure-*.png/html/json
+[width=1440 stage=desk] locator.waitFor: Timeout 15000ms exceeded.
+Call log:
+  - waiting for locator('.desk-page.desk-neon').getByRole('region', { name: '实时选币', exact: true }).getByText('只选币，不下单', { exact: true }) to be visible
+
+    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:437:65
+[width=1024 stage=desk] locator.waitFor: Timeout 15000ms exceeded.
+Call log:
+  - waiting for locator('.desk-page.desk-neon').getByRole('region', { name: '实时选币', exact: true }).getByText('只选币，不下单', { exact: true }) to be visible
+
+    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:437:65
+[width=390 stage=desk] locator.waitFor: Timeout 15000ms exceeded.
+Call log:
+  - waiting for locator('.desk-page.desk-neon').getByRole('region', { name: '实时选币', exact: true }).getByText('只选币，不下单', { exact: true }) to be visible
+
+    at /home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:437:65
+    at file:///home/runner/work/SentinelPerp/SentinelPerp/ci/screenshots.mjs:1213:11
+
+Node.js v22.23.5
