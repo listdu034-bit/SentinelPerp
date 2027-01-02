@@ -413,7 +413,7 @@ async def test_order_settings_save_read_separate_exchanges_and_limits_db(tmp_pat
                 },
             )
             assert offline_res.status_code == 409
-            assert "下单程序没在运行" in offline_res.json()["detail"]
+            assert "下单程序没在运行" in offline_res.json()["error"]["message"]
 
             # Fresh heartbeat allows ON only when expected matches (Decimal equality)
             db_redis_store[ORDERS_HEARTBEAT_REDIS_KEY] = json.dumps(
@@ -428,7 +428,10 @@ async def test_order_settings_save_read_separate_exchanges_and_limits_db(tmp_pat
                 },
             )
             assert mismatch_res.status_code == 409
-            assert "下单设置刚被改过，请重新确认" in mismatch_res.json()["detail"]
+            assert (
+                "下单设置刚被改过，请重新确认"
+                in mismatch_res.json()["error"]["message"]
+            )
 
             on_res = await client.put(
                 f"{EXCHANGES_URL}/okx/auto-order/live",
@@ -687,7 +690,7 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
                 json={"enabled": True, "confirm": True},
             )
             assert r_bn.status_code == 409
-            assert "币安下单还没接上" in r_bn.json()["detail"]
+            assert "币安下单还没接上" in r_bn.json()["error"]["message"]
 
             # 3) OKX ON refused 409 for each missing prerequisite
             # 3a) no key
@@ -704,7 +707,7 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
                 json={"enabled": True, "confirm": True},
             )
             assert r_ro.status_code == 409
-            assert "交易权限" in r_ro.json()["detail"]
+            assert "交易权限" in r_ro.json()["error"]["message"]
 
             # 3c) withdraw key
             _put_okx_key("read_only,trade,withdraw")
@@ -713,7 +716,7 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
                 json={"enabled": True, "confirm": True},
             )
             assert r_wd.status_code == 409
-            assert "提现" in r_wd.json()["detail"]
+            assert "提现" in r_wd.json()["error"]["message"]
 
             # 3d) trade key, but no saved order settings
             _put_okx_key("read_only,trade")
@@ -722,7 +725,7 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
                 json={"enabled": True, "confirm": True},
             )
             assert r_noset.status_code == 409
-            assert "下单设置" in r_noset.json()["detail"]
+            assert "下单设置" in r_noset.json()["error"]["message"]
 
             # 3e) order settings saved, but service heartbeat missing -> 409 offline
             r_set = await client.put(
@@ -737,7 +740,7 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
                 json={"enabled": True, "confirm": True, "expected": exp_ok},
             )
             assert r_offline.status_code == 409
-            assert "下单程序没在运行" in r_offline.json()["detail"]
+            assert "下单程序没在运行" in r_offline.json()["error"]["message"]
 
             # 3f) Heartbeat > 5s in future or > 60s old -> service_ok=False, 409
             future_bad = (datetime.now(UTC) + timedelta(seconds=10)).isoformat()
@@ -749,7 +752,7 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
                 json={"enabled": True, "confirm": True, "expected": exp_ok},
             )
             assert r_fut.status_code == 409
-            assert "下单程序没在运行" in r_fut.json()["detail"]
+            assert "下单程序没在运行" in r_fut.json()["error"]["message"]
 
             stale_ts = (datetime.now(UTC) - timedelta(seconds=90)).isoformat()
             redis_store[ORDERS_HEARTBEAT_REDIS_KEY] = json.dumps({"ts": stale_ts})
@@ -772,14 +775,14 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
                 json={"enabled": True, "confirm": False, "expected": exp_ok},
             )
             assert r_noconf.status_code == 409
-            assert "确认" in r_noconf.json()["detail"]
+            assert "确认" in r_noconf.json()["error"]["message"]
 
             r_noexp = await client.put(
                 f"{EXCHANGES_URL}/okx/auto-order/live",
                 json={"enabled": True, "confirm": True},
             )
             assert r_noexp.status_code == 409
-            assert "下单设置刚被改过，请重新确认" in r_noexp.json()["detail"]
+            assert "下单设置刚被改过，请重新确认" in r_noexp.json()["error"]["message"]
 
             r_stale_exp = await client.put(
                 f"{EXCHANGES_URL}/okx/auto-order/live",
@@ -790,7 +793,9 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
                 },
             )
             assert r_stale_exp.status_code == 409
-            assert "下单设置刚被改过，请重新确认" in r_stale_exp.json()["detail"]
+            assert (
+                "下单设置刚被改过，请重新确认" in r_stale_exp.json()["error"]["message"]
+            )
 
             # 4) Strict bool validation -> 422
             r_bad = await client.put(
@@ -851,12 +856,18 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
                 },
             )
             assert r_key_fail.status_code == 503
-            assert "没能先关掉自动下单，密钥没有改动" in r_key_fail.json()["detail"]
+            assert (
+                "没能先关掉自动下单，密钥没有改动"
+                in r_key_fail.json()["error"]["message"]
+            )
             assert key_path.read_bytes() == key_bytes_before
 
             r_del_fail = await client.delete(f"{EXCHANGES_URL}/okx/keys/live")
             assert r_del_fail.status_code == 503
-            assert "没能先关掉自动下单，密钥没有改动" in r_del_fail.json()["detail"]
+            assert (
+                "没能先关掉自动下单，密钥没有改动"
+                in r_del_fail.json()["error"]["message"]
+            )
             assert key_path.read_bytes() == key_bytes_before
             fail_db_execute["enabled"] = False
 
@@ -865,7 +876,10 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
             app.state.database = SimpleNamespace(pool=None)
             r_nopool = await client.delete(f"{EXCHANGES_URL}/okx/keys/live")
             assert r_nopool.status_code == 503
-            assert "没能先关掉自动下单，密钥没有改动" in r_nopool.json()["detail"]
+            assert (
+                "没能先关掉自动下单，密钥没有改动"
+                in r_nopool.json()["error"]["message"]
+            )
             assert key_path.read_bytes() == key_bytes_before
             app.state.database = saved_db
 

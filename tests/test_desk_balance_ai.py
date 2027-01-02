@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import asyncpg
 import ccxt.async_support as ccxt
@@ -420,6 +421,26 @@ def test_exchange_route_accepts_binance_readonly_keys(tmp_path, monkeypatch):
     app.state.settings = settings
     app.include_router(exchange.router, prefix="/api")
     app.dependency_overrides[current_user] = lambda: {"username": "operator"}
+
+    class _NoopDB:
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+
+        async def fetch(self, *args, **kwargs):
+            return []
+
+        async def fetchval(self, *args, **kwargs):
+            return None
+
+        async def execute(self, *args, **kwargs):
+            return None
+
+    @asynccontextmanager
+    async def _acquire(*, timeout=None):
+        yield _NoopDB()
+
+    app.state.database = SimpleNamespace(pool=SimpleNamespace(acquire=_acquire))
 
     class _OkClient:
         async def account_config(self):

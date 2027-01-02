@@ -166,7 +166,7 @@ it('shows live key rejections, saves/deletes a masked live key, and renders no d
     expect(okx.queryByRole('region', { name: '模拟盘' })).toBeNull();
     expect(screen.queryByText(/模拟盘/)).toBeNull();
     const live = within(okx.getByRole('region', { name: '实盘' }));
-    expect(live.getByText('实盘自动交易需要在账户页确认开启')).toBeTruthy();
+    expect(live.getByText('自动下单请在右侧下单设置中开启')).toBeTruthy();
     expect(live.getByText(/查看账户只需勾选"读取"/)).toBeTruthy();
     expect(live.queryByRole('switch')).toBeNull();
     for (const label of ['API Key', 'Secret Key', 'Passphrase']) {
