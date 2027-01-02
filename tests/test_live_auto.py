@@ -60,6 +60,32 @@ def _settings_obj(tmp_path: Path):
     )
 
 
+def _gate_db(price: Decimal = Decimal("10"), checked_at: datetime = T0):
+    class _GateDB:
+        async def execute(self, sql, *args):
+            return None
+
+        async def fetchval(self, sql, *args):
+            return None
+
+        async def fetchrow(self, sql, *args):
+            if "bn_symbols" in sql:
+                sym = args[0]
+                return {
+                    "symbol": sym,
+                    "binance_symbol": sym.replace("-USDT-SWAP", "USDT"),
+                    "status": "active",
+                    "okx_symbol": sym,
+                    "okx_price_mult": 1,
+                    "okx_checked_at": checked_at,
+                }
+            if "bn_kline_1m" in sql:
+                return {"close": price, "time": checked_at}
+            return None
+
+    return _GateDB()
+
+
 def _live_settings_row(**overrides) -> dict:
     base = {
         "exchange": "okx",
@@ -337,6 +363,21 @@ async def test_live_consecutive_errors_disarm_and_success_resets(
     submitted_syms: list[str] = []
 
     class FakeDB:
+        async def fetchrow(self, sql, *args):
+            if "bn_symbols" in sql:
+                sym = args[0]
+                return {
+                    "symbol": sym,
+                    "binance_symbol": sym.replace("-USDT-SWAP", "USDT"),
+                    "status": "active",
+                    "okx_symbol": sym,
+                    "okx_price_mult": 1,
+                    "okx_checked_at": T0,
+                }
+            if "bn_kline_1m" in sql:
+                return {"close": Decimal("10"), "time": T0}
+            return None
+
         async def fetchval(self, sql, *args):
             if "consecutive_errors + 1" in sql:
                 state["errors"] += 1
@@ -982,12 +1023,8 @@ async def test_live_auto_sizing_and_set_leverage_1x_to_20x(
         async def order(self, sym, cl_ord_id):
             return None
 
-    class FakeDB:
-        async def execute(self, sql, *args):
-            return None
-
     ok = await trader._submit(
-        FakeDB(),
+        _gate_db(Decimal("10")),
         FakeClient(),
         _live_settings_row(auto_leverage=lever),
         301,
@@ -1049,7 +1086,7 @@ async def test_live_auto_insufficient_margin_skips_before_exchange_write(
             return {"ordId": "never"}
 
     ok = await trader._submit(
-        SimpleNamespace(),
+        _gate_db(Decimal("10")),
         FakeClient(),
         _live_settings_row(pct=Decimal("1.0"), auto_leverage=3),
         302,
@@ -1111,7 +1148,7 @@ async def test_live_auto_invalid_leverage_refused(
             return {"ordId": "never"}
 
     ok = await trader._submit(
-        SimpleNamespace(),
+        _gate_db(Decimal("10")),
         FakeClient(),
         _live_settings_row(auto_leverage=bad_lever),
         303,
@@ -1289,12 +1326,8 @@ async def test_executor_equal_split_uncapped_ignores_pct_and_handles_fifth_slot(
         async def order(self, sym, cl_ord_id):
             return None
 
-    class FakeDB:
-        async def execute(self, sql, *args):
-            return None
-
     ok = await trader._submit(
-        FakeDB(),
+        _gate_db(Decimal("1")),
         FakeClient(),
         _live_settings_row(pct=pct, auto_leverage=lever),
         401,
@@ -1334,7 +1367,7 @@ async def test_executor_equal_split_fails_closed_when_total_eq_non_positive(
 
     with pytest.raises(OkxUnavailable):
         await trader._submit(
-            SimpleNamespace(),
+            _gate_db(Decimal("10")),
             ZeroEqClient(),
             _live_settings_row(auto_leverage=5),
             402,
@@ -1406,6 +1439,21 @@ async def test_live_auto_per_contract_leverage_clamp_no_error_no_disarm(
 
     class FakeDB:
         async def execute(self, sql, *args):
+            return None
+
+        async def fetchrow(self, sql, *args):
+            if "bn_symbols" in sql:
+                sym = args[0]
+                return {
+                    "symbol": sym,
+                    "binance_symbol": sym.replace("-USDT-SWAP", "USDT"),
+                    "status": "active",
+                    "okx_symbol": sym,
+                    "okx_price_mult": 1,
+                    "okx_checked_at": T0,
+                }
+            if "bn_kline_1m" in sql:
+                return {"close": Decimal("10"), "time": T0}
             return None
 
         async def fetchval(self, sql, *args):

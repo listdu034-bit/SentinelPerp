@@ -166,7 +166,26 @@ async def test_auto_trader_reconciles_ambiguous_placement_without_retry(monkeypa
     update = AsyncMock()
     monkeypatch.setattr(executor, "_update", update)
     trader = executor.AutoTrader(None)
-    db = SimpleNamespace(execute=AsyncMock(), fetchval=AsyncMock())
+
+    async def fake_fetchrow(sql, *args):
+        if "bn_symbols" in sql:
+            return {
+                "symbol": symbol,
+                "binance_symbol": "SOLUSDT",
+                "status": "active",
+                "okx_symbol": symbol,
+                "okx_price_mult": 1,
+                "okx_checked_at": stamp,
+            }
+        if "bn_kline_1m" in sql:
+            return {"close": Decimal("100"), "time": stamp}
+        return None
+
+    db = SimpleNamespace(
+        execute=AsyncMock(),
+        fetchval=AsyncMock(return_value=None),
+        fetchrow=AsyncMock(side_effect=fake_fetchrow),
+    )
     with pytest.raises(executor.OkxUnavailable):
         await trader._submit(
             db,

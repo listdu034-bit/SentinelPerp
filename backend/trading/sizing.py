@@ -66,3 +66,45 @@ def e1a_short_stop_price(
     if sl <= price:
         return None
     return sl
+
+
+def round_stop_price(
+    raw_sl: Decimal, price: Decimal, tick: Decimal, side: str
+) -> Decimal | None:
+    """Round a given stop price to OKX tickSz (short up, long down) and check side."""
+    if raw_sl <= 0 or price <= 0 or tick <= 0:
+        return None
+    if side == "short":
+        if raw_sl <= price:
+            return None
+        sl = (raw_sl / tick).to_integral_value(rounding=ROUND_CEILING) * tick
+        return sl if sl > price else None
+    if side == "long":
+        if raw_sl >= price:
+            return None
+        sl = (raw_sl / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
+        return sl if 0 < sl < price else None
+    return None
+
+
+def round_target_price(
+    raw_tp: Decimal, price: Decimal, tick: Decimal, side: str
+) -> Decimal | None:
+    """Round a given target price to the safe-side OKX tickSz and check side.
+
+    Safe side means closer to entry so the take-profit is at least as reachable:
+    short rounds up (CEILING, still < price); long rounds down (FLOOR, still > price).
+    """
+    if raw_tp <= 0 or price <= 0 or tick <= 0:
+        return None
+    if side == "short":
+        if raw_tp >= price:
+            return None
+        tp = (raw_tp / tick).to_integral_value(rounding=ROUND_CEILING) * tick
+        return tp if 0 < tp < price else None
+    if side == "long":
+        if raw_tp <= price:
+            return None
+        tp = (raw_tp / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
+        return tp if tp > price else None
+    return None

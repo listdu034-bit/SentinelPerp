@@ -1033,13 +1033,17 @@ def filter_jev_candidates(
     exclude_keys: (
         set[tuple[str, Direction]] | frozenset[tuple[str, Direction]] | None
     ) = None,
+    okx_mapping: dict[str, str] | None = None,
     cap: int = JEV_POOL_CAP,
 ) -> tuple[list[ActiveSlot], set[tuple[str, Direction]], set[str]]:
     """Filter candidates by tradable and excluded symbols/keys BEFORE slicing top-cap.
 
     Returns ``(jev_candidates, visible_keys, not_listed_symbols)``.
-    When ``tradable is None`` (shadow-only or fail-open), all non-excluded
-    candidates remain eligible and ``not_listed_symbols`` is empty.
+    When ``tradable is None`` (shadow-only), all non-excluded candidates remain
+    eligible and ``not_listed_symbols`` is empty. When ``okx_mapping`` is
+    supplied (``binance_symbol -> okx_symbol``), membership is checked strictly
+    through that verified mapping — never by raw symbol name — and an empty
+    ``tradable`` set blocks all new openings without touching existing trades.
     """
     ordered = sorted(slots, key=lambda s: (s.slot_index, s.symbol, s.direction))
     limit = max(0, int(cap))
@@ -1053,11 +1057,18 @@ def filter_jev_candidates(
         ]
         jev_cands = eligible[:limit]
         return jev_cands, {s.key for s in jev_cands}, set()
-    not_listed = {s.symbol for s in ordered if s.symbol not in tradable}
+
+    def _is_tradable(binance_sym: str) -> bool:
+        if okx_mapping is not None:
+            mapped = okx_mapping.get(binance_sym)
+            return bool(mapped) and mapped in tradable
+        return binance_sym in tradable
+
+    not_listed = {s.symbol for s in ordered if not _is_tradable(s.symbol)}
     eligible = [
         s
         for s in ordered
-        if s.symbol in tradable
+        if _is_tradable(s.symbol)
         and s.symbol not in excluded
         and s.key not in excluded_keys
     ]
