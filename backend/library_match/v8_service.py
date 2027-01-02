@@ -71,6 +71,76 @@ from backend.storage.collection_modes import mode_at
 
 log = structlog.get_logger(__name__)
 
+FETCH_BN_OKX_INFO_SQL = """
+SELECT symbol, status, okx_symbol, okx_price_mult, okx_checked_at
+FROM public.bn_symbols
+WHERE symbol = ANY($1::text[])
+"""
+
+V8_OKX_MAPPING_MAX_AGE = timedelta(hours=3)
+
+
+def _parse_positive_int_opt(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    try:
+        iv = int(value)
+    except (TypeError, ValueError):
+        return None
+    return iv if iv > 0 and float(value) == float(iv) else None
+
+
+def classify_bn_symbol_okx(
+    row: Mapping[str, Any] | None,
+    now: datetime,
+) -> dict[str, Any]:
+    """Classify a ``public.bn_symbols`` row for V8 entry/near-miss recording.
+
+    Returns ``okx_symbol``, ``okx_price_mult``, ``okx_checked_at`` (ISO UTC or
+    None), and ``okx_status`` in ``{'ok', 'not_on_okx', 'unknown'}``.
+    """
+    if row is None or not isinstance(row, Mapping) or row.get("status") != "active":
+        return {
+            "okx_symbol": None,
+            "okx_price_mult": None,
+            "okx_checked_at": None,
+            "okx_status": "unknown",
+        }
+    now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    checked_at = row.get("okx_checked_at")
+    checked_iso: str | None = None
+    is_fresh = False
+    if isinstance(checked_at, datetime):
+        checked_utc = (
+            checked_at.replace(tzinfo=UTC)
+            if checked_at.tzinfo is None
+            else checked_at.astimezone(UTC)
+        )
+        checked_iso = checked_utc.isoformat()
+        is_fresh = (now_utc - checked_utc) <= V8_OKX_MAPPING_MAX_AGE
+
+    raw_okx = row.get("okx_symbol")
+    okx_sym = raw_okx.strip() if isinstance(raw_okx, str) and raw_okx.strip() else None
+    okx_mult = _parse_positive_int_opt(row.get("okx_price_mult"))
+
+    if not is_fresh:
+        status = "unknown"
+    elif okx_sym is None:
+        status = "not_on_okx"
+    elif okx_mult is None:
+        status = "unknown"
+    else:
+        status = "ok"
+    return {
+        "okx_symbol": okx_sym,
+        "okx_price_mult": okx_mult,
+        "okx_checked_at": checked_iso,
+        "okx_status": status,
+    }
+
+
 # --- SQL statements ---
 
 FETCH_LATEST_V8_SCAN_BAR_SQL = """
@@ -1459,7 +1529,34 @@ class V8ShortService:
                 near_misses = []
                 prefiltered_cnt = 0
 
-            # Insert new pending_entry trades
+            # Read bn_symbols OKX mapping in a savepoint inside the scan tx
+            needed_okx_syms = sorted(
+                {sym for sym, _ in entries}
+                | {
+                    str(nm["symbol"])
+                    for nm in near_misses
+                    if isinstance(nm, Mapping) and nm.get("symbol")
+                }
+            )
+            okx_rows_by_sym: dict[str, Mapping[str, Any]] = {}
+            if needed_okx_syms:
+                try:
+                    async with conn.transaction():
+                        await conn.execute("SET LOCAL statement_timeout = '2s'")
+                        okx_rows = await conn.fetch(
+                            FETCH_BN_OKX_INFO_SQL, needed_okx_syms
+                        )
+                        for row in okx_rows or ():
+                            r_map = row if isinstance(row, Mapping) else dict(row)
+                            r_sym = r_map.get("symbol")
+                            if isinstance(r_sym, str):
+                                okx_rows_by_sym[r_sym] = r_map
+                except Exception:
+                    log.warning("v8_bn_okx_lookup_failed", exc_info=True)
+                finally:
+                    await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
+
+            # Insert new pending_entry trades (recording goes on for ALL coins)
             for sym, dec in entries:
                 cidx = self.store.sym_to_idx[sym]
                 win_start = bar_idx - V8_LOW_WIN + 1
@@ -1480,6 +1577,9 @@ class V8ShortService:
                     off_high_pct=float(dec.off_high_pct or 0.0),
                     oi_1h_pct=dec.oi_1h_pct,
                     oi_24h_pct=dec.oi_24h_pct,
+                )
+                feats.update(
+                    classify_bn_symbol_okx(okx_rows_by_sym.get(sym), decided_at)
                 )
                 cyc_id, cyc_st, cyc_ph = None, None, None
                 if has_cycles_tbl:
@@ -1513,6 +1613,15 @@ class V8ShortService:
                 if inserted_id is not None:
                     entry_symbols.append(sym)
 
+            enriched_near_misses: list[dict[str, Any]] = []
+            for nm in near_misses:
+                nm_item = dict(nm)
+                nm_sym = str(nm_item.get("symbol") or "")
+                nm_item.update(
+                    classify_bn_symbol_okx(okx_rows_by_sym.get(nm_sym), decided_at)
+                )
+                enriched_near_misses.append(nm_item)
+
             dur_ms = int((time.monotonic() - t_start) * 1000)
             await conn.execute(
                 UPSERT_V8_SCAN_SQL,
@@ -1525,7 +1634,7 @@ class V8ShortService:
                 prefiltered_cnt,
                 len(entry_symbols),
                 _json_dumps(reason_counts),
-                _json_dumps(near_misses),
+                _json_dumps(enriched_near_misses),
                 dur_ms,
                 None,
             )

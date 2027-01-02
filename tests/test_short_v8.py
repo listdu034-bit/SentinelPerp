@@ -33,7 +33,7 @@ from typing import Any
 import numpy as np
 
 from backend.library_match.constants import BAR_SEC, UTC, V8_FEE_ROUND_TRIP_PCT
-from backend.library_match.store import MarketStore
+from backend.library_match.store import DEFAULT_STATEMENT_TIMEOUT_SQL, MarketStore
 from backend.library_match.v8_service import V8ShortService
 from backend.library_match.v8_short import (
     compute_high_low_at_bar,
@@ -827,6 +827,11 @@ class _FakeV8DB:
         self.v8_trades: dict[int, dict[str, Any]] = {}
         self._next_id = 1
         self.funding_intervals: dict[str, float] = {s: 8.0 for s in symbols}
+        self.bn_okx_rows: dict[str, dict[str, Any]] = {}
+        self.fail_okx_lookup = False
+        self.tx_depth = 0
+        self.okx_lookup_tx_depths: list[int] = []
+        self.statement_timeouts: list[str] = []
         self.range_queries: list[tuple[datetime, datetime]] = []
         self.updated_queries: list[tuple[datetime, datetime, datetime]] = []
         self.fail_updated_queries = False
@@ -909,11 +914,17 @@ class _FakeV8DB:
     @asynccontextmanager
     async def transaction(self, readonly: bool = False):
         _ = readonly
-        yield self
+        self.tx_depth += 1
+        try:
+            yield self
+        finally:
+            self.tx_depth -= 1
 
     async def execute(self, sql: str, *args: Any) -> Any:
         s = " ".join(sql.split())
         if s.startswith("SET LOCAL"):
+            if "statement_timeout" in s:
+                self.statement_timeouts.append(s)
             return None
         if "INSERT INTO bn.v8_scans" in s and "'not_scanned'" in s:
             bt = args[0]
@@ -1197,6 +1208,16 @@ class _FakeV8DB:
 
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
         s = " ".join(sql.split())
+        if "FROM public.bn_symbols" in s and "okx_symbol" in s:
+            self.okx_lookup_tx_depths.append(self.tx_depth)
+            if self.fail_okx_lookup:
+                raise RuntimeError("simulated bn_symbols lookup failure")
+            syms = set(args[0])
+            return [
+                dict(self.bn_okx_rows[sy])
+                for sy in self.symbols
+                if sy in syms and sy in self.bn_okx_rows
+            ]
         if "FROM public.bn_symbols" in s and "funding_interval_hours" in s:
             syms = set(args[0])
             return [
@@ -1790,5 +1811,162 @@ def test_service_excludes_candles_only_and_reference_modes_via_real_mode_at(
         scan_row = db.v8_scans[bar_dt]
         assert scan_row["coins"] == 1
         assert scan_row["entries"] == 1
+
+    asyncio.run(_run())
+
+
+def test_service_records_okx_fields_on_entries_and_near_misses_for_all_coins(
+    tmp_path: Path,
+):
+    """V8 records okx_symbol, okx_price_mult, okx_checked_at, okx_status in
+    entry_features and near_misses while keeping recording active for ALL coins.
+    """
+    b = 900
+    n_bars = 920
+    syms = [
+        "1000PEPE-USDT-SWAP",
+        "BB-USDT-SWAP",
+        "STALE-USDT-SWAP",
+        "NEAR-USDT-SWAP",
+    ]
+    db = _FakeV8DB(syms)
+    for sym in ("1000PEPE-USDT-SWAP", "BB-USDT-SWAP", "STALE-USDT-SWAP"):
+        c, d, o, p = _make_baseline_entry_arrays(n_bars=n_bars, b=b)
+        db.load_arrays(sym, T0_EPOCH, c, d, o, p)
+    # NEAR-USDT-SWAP: passes pump/off-high/weak, misses final net-sell (near miss)
+    cn, dn, on, pn = _make_baseline_entry_arrays(n_bars=n_bars, b=b)
+    dn[b] = 10.0  # positive delta at b -> misses selling_now, becomes near miss
+    db.load_arrays("NEAR-USDT-SWAP", T0_EPOCH, cn, dn, on, pn)
+
+    now_utc = datetime.now(UTC)
+    fresh_ts = now_utc - timedelta(minutes=15)
+    stale_ts = now_utc - timedelta(hours=5)
+    db.bn_okx_rows = {
+        "1000PEPE-USDT-SWAP": {
+            "symbol": "1000PEPE-USDT-SWAP",
+            "status": "active",
+            "okx_symbol": "PEPE-USDT-SWAP",
+            "okx_price_mult": 1000,
+            "okx_checked_at": fresh_ts,
+        },
+        "BB-USDT-SWAP": {
+            "symbol": "BB-USDT-SWAP",
+            "status": "active",
+            "okx_symbol": None,
+            "okx_price_mult": None,
+            "okx_checked_at": fresh_ts,
+        },
+        "STALE-USDT-SWAP": {
+            "symbol": "STALE-USDT-SWAP",
+            "status": "active",
+            "okx_symbol": "STALE-USDT-SWAP",
+            "okx_price_mult": 1,
+            "okx_checked_at": stale_ts,
+        },
+        "NEAR-USDT-SWAP": {
+            "symbol": "NEAR-USDT-SWAP",
+            "status": "active",
+            "okx_symbol": "NEAR-USDT-SWAP",
+            "okx_price_mult": 1,
+            "okx_checked_at": fresh_ts,
+        },
+    }
+
+    async def _run() -> None:
+        store = await _init_store_from_db(
+            tmp_path, db, end_ep=T0_EPOCH + (b - 1) * BAR_SEC
+        )
+        svc = V8ShortService(store=store, heartbeat_path=tmp_path / "hb.json")
+        summary = await svc.run_scan(db, T0_EPOCH + b * BAR_SEC, skip_wait=True)
+
+        # ALL three qualifying coins are recorded (no rule filtering by OKX!)
+        assert sorted(summary.entry_symbols) == [
+            "1000PEPE-USDT-SWAP",
+            "BB-USDT-SWAP",
+            "STALE-USDT-SWAP",
+        ]
+        by_sym = {tr["symbol"]: tr for tr in db.v8_trades.values()}
+        f_pepe = by_sym["1000PEPE-USDT-SWAP"]["entry_features"]
+        assert f_pepe["okx_status"] == "ok"
+        assert f_pepe["okx_symbol"] == "PEPE-USDT-SWAP"
+        assert f_pepe["okx_price_mult"] == 1000
+        assert f_pepe["okx_checked_at"] == fresh_ts.isoformat()
+
+        f_bb = by_sym["BB-USDT-SWAP"]["entry_features"]
+        assert f_bb["okx_status"] == "not_on_okx"
+        assert f_bb["okx_symbol"] is None
+        assert f_bb["okx_price_mult"] is None
+        assert f_bb["okx_checked_at"] == fresh_ts.isoformat()
+
+        f_stale = by_sym["STALE-USDT-SWAP"]["entry_features"]
+        assert f_stale["okx_status"] == "unknown"
+        assert f_stale["okx_checked_at"] == stale_ts.isoformat()
+
+        bar_dt = _dt(T0_EPOCH + b * BAR_SEC)
+        nms = db.v8_scans[bar_dt]["near_misses"]
+        nm_near = next((x for x in nms if x["symbol"] == "NEAR-USDT-SWAP"), None)
+        assert nm_near is not None
+        assert nm_near["okx_status"] == "ok"
+        assert nm_near["okx_symbol"] == "NEAR-USDT-SWAP"
+        assert nm_near["okx_price_mult"] == 1
+        # Verified savepoint depth >= 2 (nested inside scan tx) and timeout restored
+        assert db.okx_lookup_tx_depths == [2]
+        idx_2s = next(i for i, s in enumerate(db.statement_timeouts) if "'2s'" in s)
+        assert db.statement_timeouts[idx_2s + 1] == " ".join(
+            DEFAULT_STATEMENT_TIMEOUT_SQL.split()
+        )
+
+    asyncio.run(_run())
+
+
+def test_service_okx_lookup_failure_in_savepoint_keeps_entries_and_scan_row(
+    tmp_path: Path,
+):
+    """If bn_symbols lookup fails inside its savepoint, outer scan tx survives,
+    entries and scan row are still saved, timeout is restored, okx_status='unknown'.
+    """
+    b = 900
+    n_bars = 920
+    syms = ["ALPHA-USDT-SWAP", "NEAR-USDT-SWAP"]
+    db = _FakeV8DB(syms)
+    c, d, o, p = _make_baseline_entry_arrays(n_bars=n_bars, b=b)
+    db.load_arrays("ALPHA-USDT-SWAP", T0_EPOCH, c, d, o, p)
+    cn, dn, on, pn = _make_baseline_entry_arrays(n_bars=n_bars, b=b)
+    dn[b] = 10.0
+    db.load_arrays("NEAR-USDT-SWAP", T0_EPOCH, cn, dn, on, pn)
+    db.fail_okx_lookup = True
+
+    async def _run() -> None:
+        store = await _init_store_from_db(
+            tmp_path, db, end_ep=T0_EPOCH + (b - 1) * BAR_SEC
+        )
+        svc = V8ShortService(store=store, heartbeat_path=tmp_path / "hb.json")
+        summary = await svc.run_scan(db, T0_EPOCH + b * BAR_SEC, skip_wait=True)
+
+        assert summary.entry_symbols == ["ALPHA-USDT-SWAP"]
+        assert len(db.v8_trades) == 1
+        tr = db.v8_trades[1]
+        assert tr["symbol"] == "ALPHA-USDT-SWAP"
+        feats = tr["entry_features"]
+        assert feats["okx_status"] == "unknown"
+        assert feats["okx_symbol"] is None
+        assert feats["okx_price_mult"] is None
+        assert feats["okx_checked_at"] is None
+
+        bar_dt = _dt(T0_EPOCH + b * BAR_SEC)
+        assert bar_dt in db.v8_scans
+        scan_row = db.v8_scans[bar_dt]
+        assert scan_row["entries"] == 1
+        nm_near = next(
+            (x for x in scan_row["near_misses"] if x["symbol"] == "NEAR-USDT-SWAP"),
+            None,
+        )
+        assert nm_near is not None
+        assert nm_near["okx_status"] == "unknown"
+        # Savepoint ran at depth 2 and outer statement_timeout was restored
+        assert db.okx_lookup_tx_depths == [2]
+        assert db.statement_timeouts[-1] == " ".join(
+            DEFAULT_STATEMENT_TIMEOUT_SQL.split()
+        )
 
     asyncio.run(_run())
