@@ -292,6 +292,11 @@ const makeDeskPicksFixture = (
     latest_b_value: 0.85,
     latest_c_line: 1.65,
     latest_b_kind: 'price',
+    latest_lag_value: 0.12,
+    latest_lag_tau: 0.25,
+    latest_lag_behind_count: 1,
+    latest_lag_behind_kinds: ['price'],
+    latest_lag_e_k: { price: 0.45, oi: -0.20, activity: -0.10 },
     switch_count: 1,
     switch_history: [{
       bar_time: '2026-12-15T12:00:00Z',
@@ -665,9 +670,9 @@ it('renders 实时选币 panel with state words, accessible 9 pips, coin search,
     expect(within(picks).getByText('卖')).toBeTruthy();
     expect(within(picks).getByText('走')).toBeTruthy();
     expect(within(picks).getAllByText(/EUL 11-30 · 还在涨/).length).toBeGreaterThan(0);
-    expect(within(picks).getByText('B 0.85 / c 1.65')).toBeTruthy();
+    expect(within(picks).getByText('落后 0.12 / 0.25')).toBeTruthy();
     expect(within(picks).getByText('换仓 1/1')).toBeTruthy();
-    expect(within(picks).getByText(/选中 3 小时 10 分 · \+6\.4%/)).toBeTruthy();
+    expect(within(picks).getByText(/选中 3 小时 10 分 · \+6\.4% · 落后：价格/)).toBeTruthy();
     expect(within(picks).getByText(/更像没涨成的/)).toBeTruthy();
 
     // Scorecard shows v6 metrics, 60% target, unset cap (never invents 3), and 0.30% fee

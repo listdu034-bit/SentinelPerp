@@ -417,6 +417,11 @@ export interface LivePickSummary {
   latest_b_kind?: string | null;
   latest_d_whole?: number | null;
   latest_t75_h?: number | null;
+  latest_lag_value?: number | null;
+  latest_lag_tau?: number | null;
+  latest_lag_behind_count?: number | null;
+  latest_lag_behind_kinds?: string[];
+  latest_lag_e_k?: Record<string, number | null>;
   line_missing_warning?: boolean;
   hold_minutes?: number | null;
   gross_return_pct?: number | null;
@@ -484,6 +489,10 @@ export interface LivePickCheckItem {
   post_kind_dists?: Record<string, { d_post?: number; m_k?: number; ratio?: number }>;
   kind_comparisons?: KindComparisonItem[];
   post_breach_kinds?: string[];
+  lag_value?: number | null;
+  lag_tau?: number | null;
+  lag_e_k?: Record<string, number | null>;
+  lag_behind_kinds?: string[];
   story_facts?: StoryFactsSnapshot;
 }
 
@@ -580,6 +589,8 @@ export const V6_KIND_LABELS: Record<string, string> = {
   price: '价格',
   oi: '持仓量',
   turnover: '成交额',
+  activity: '活跃度',
+  taker_flow: '主动买卖',
   trades: '成交额',
   funding: '资金费',
   basis: '基差',

@@ -92,6 +92,8 @@ _PICK_COLUMNS = """
     latest_b_value, latest_b_raw, latest_w_eff, latest_w_raw,
     latest_c_line, latest_c_whole, latest_b_kind,
     latest_d_whole, latest_t75_h,
+    latest_lag_value, latest_lag_tau, latest_lag_behind_count,
+    latest_lag_behind_kinds, latest_lag_e_k,
     hold_minutes, gross_return_pct, funding_rate_sum, net_return_pct,
     post_exit_price_1h, post_exit_price_4h, post_exit_price_24h,
     has_spot, missing, neighbours, path, state, counts, last_checked_bar,
@@ -151,7 +153,8 @@ SELECT bar_time, counts, action, price, neighbours,
        hold_minutes, current_cycle_id, current_symbol, current_report_group,
        matched_phase, d_whole, t75_h, w_eff, c_whole, worst_whole_kind,
        b_value, b_raw, c_line, b_breach_kind,
-       post_kind_dists, kind_comparisons, post_breach_kinds, story_facts
+       post_kind_dists, kind_comparisons, post_breach_kinds,
+       lag_value, lag_tau, lag_e_k, lag_behind_kinds, story_facts
 FROM bn.live_pick_checks
 WHERE pick_id = $1
 ORDER BY bar_time ASC
@@ -266,6 +269,11 @@ class LivePickSummary(BaseModel):
     latest_b_kind: str | None = None
     latest_d_whole: float | None = None
     latest_t75_h: float | None = None
+    latest_lag_value: float | None = None
+    latest_lag_tau: float | None = None
+    latest_lag_behind_count: int | None = None
+    latest_lag_behind_kinds: list[str] = []
+    latest_lag_e_k: dict[str, float | None] = {}
     line_missing_warning: bool = False
     hold_minutes: int | None = None
     gross_return_pct: float | None = None
@@ -406,6 +414,10 @@ class LivePickCheckItem(BaseModel):
     post_kind_dists: dict[str, Any] = {}
     kind_comparisons: list[KindComparisonItem] = []
     post_breach_kinds: list[str] = []
+    lag_value: float | None = None
+    lag_tau: float | None = None
+    lag_e_k: dict[str, float | None] = {}
+    lag_behind_kinds: list[str] = []
     story_facts: dict[str, Any] = {}
 
 
@@ -557,6 +569,17 @@ def _build_pick_summary(
 
     latest_act = (latest_actions or {}).get(pid, "")
     line_missing = latest_act == "line_missing"
+    lag_beh_raw = _decode_json(_row_get(row, "latest_lag_behind_kinds", []), [])
+    lag_beh = (
+        [str(x) for x in lag_beh_raw if x] if isinstance(lag_beh_raw, list) else []
+    )
+    lag_ek_raw = _decode_json(_row_get(row, "latest_lag_e_k", {}), {})
+    lag_ek = (
+        {str(k): _finite(v) for k, v in lag_ek_raw.items()}
+        if isinstance(lag_ek_raw, dict)
+        else {}
+    )
+    raw_lag_cnt = _row_get(row, "latest_lag_behind_count")
 
     summary = LivePickSummary(
         id=pid,
@@ -602,6 +625,13 @@ def _build_pick_summary(
         latest_b_kind=_row_get(row, "latest_b_kind"),
         latest_d_whole=_finite(_row_get(row, "latest_d_whole")),
         latest_t75_h=_finite(_row_get(row, "latest_t75_h")),
+        latest_lag_value=_finite(_row_get(row, "latest_lag_value")),
+        latest_lag_tau=_finite(_row_get(row, "latest_lag_tau")),
+        latest_lag_behind_count=(
+            int(raw_lag_cnt) if raw_lag_cnt is not None else None
+        ),
+        latest_lag_behind_kinds=lag_beh,
+        latest_lag_e_k=lag_ek,
         line_missing_warning=line_missing,
         hold_minutes=(
             int(row["hold_minutes"])
@@ -1488,6 +1518,8 @@ async def read_desk_pick_detail(
         cnt_raw = _decode_json(_row_get(chk, "counts", {}), {})
         pkd_raw = _decode_json(_row_get(chk, "post_kind_dists", {}), {})
         pb_raw = _decode_json(_row_get(chk, "post_breach_kinds", []), [])
+        lek_raw = _decode_json(_row_get(chk, "lag_e_k", {}), {})
+        lbk_raw = _decode_json(_row_get(chk, "lag_behind_kinds", []), [])
         sf_raw = _decode_json(_row_get(chk, "story_facts", {}), {})
         checks.append(
             LivePickCheckItem(
@@ -1524,6 +1556,16 @@ async def read_desk_pick_detail(
                 ),
                 post_breach_kinds=(
                     [str(x) for x in pb_raw] if isinstance(pb_raw, list) else []
+                ),
+                lag_value=_finite(_row_get(chk, "lag_value")),
+                lag_tau=_finite(_row_get(chk, "lag_tau")),
+                lag_e_k=(
+                    {str(k): _finite(v) for k, v in lek_raw.items()}
+                    if isinstance(lek_raw, dict)
+                    else {}
+                ),
+                lag_behind_kinds=(
+                    [str(x) for x in lbk_raw] if isinstance(lbk_raw, list) else []
                 ),
                 story_facts=sf_raw if isinstance(sf_raw, dict) else {},
             )

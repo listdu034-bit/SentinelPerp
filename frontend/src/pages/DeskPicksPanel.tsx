@@ -47,13 +47,13 @@ function MatchedBadge({ pick }: { pick: LivePickSummary }) {
     : pick.top_neighbour?.class === 'rise'
       ? '还在涨'
       : null;
-  const bVal = pick.latest_b_value ?? pick.latest_b_raw;
-  const cVal = pick.latest_c_line;
-  const bTone =
-    bVal != null && cVal != null && cVal > 0
-      ? bVal > cVal
+  const lagVal = pick.latest_lag_value;
+  const tauVal = pick.latest_lag_tau;
+  const lagTone =
+    lagVal != null && tauVal != null
+      ? lagVal > tauVal
         ? 'is-red'
-        : bVal > cVal * 0.8
+        : lagVal > 0
           ? 'is-warn'
           : 'is-green'
       : 'is-muted';
@@ -72,9 +72,9 @@ function MatchedBadge({ pick }: { pick: LivePickSummary }) {
         <span className="dn-pick-bc-chip is-warn" title="离场阈值线缺失，暂持有">
           线缺失
         </span>
-      ) : bVal != null && cVal != null ? (
-        <span className={`dn-pick-bc-chip ${bTone}`} title="买后偏离 B 对比阈值线 c">
-          B {bVal.toFixed(2)} / c {cVal.toFixed(2)}
+      ) : lagVal != null && tauVal != null ? (
+        <span className={`dn-pick-bc-chip ${lagTone}`} title="相对匹配周期的落后度对比离场线">
+          落后 {lagVal.toFixed(2)} / {tauVal.toFixed(2)}
         </span>
       ) : pick.closeness != null ? (
         <span className="dn-pick-bc-chip is-muted" title="入场距离比 D / T50">
@@ -133,7 +133,10 @@ function pickSummaryLine(
     const parts: string[] = [];
     if (dur) parts.push(`选中 ${dur}`);
     if (pick.change_pct != null) parts.push(formatPickPct(pick.change_pct));
-    if (pick.latest_b_kind) parts.push(`B主因 ${pickKindLabel(pick.latest_b_kind)}`);
+    const behind = pick.latest_lag_behind_kinds ?? [];
+    if (behind.length > 0) {
+      parts.push(`落后：${behind.map(k => pickKindLabel(k)).join('、')}`);
+    }
     return parts.join(' · ') || '持续跟踪中';
   }
 

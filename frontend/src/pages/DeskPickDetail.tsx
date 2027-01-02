@@ -163,6 +163,13 @@ export default function DeskPickDetail({
   const cVal = pick?.latest_c_line;
   const wVal = pick?.latest_w_eff;
   const cwVal = pick?.latest_c_whole;
+  const lagVal = pick?.latest_lag_value;
+  const tauVal = pick?.latest_lag_tau;
+  const lagBehind = pick?.latest_lag_behind_kinds ?? [];
+  const lagBehindSet = new Set(lagBehind);
+  const lagEkEntries = Object.entries(pick?.latest_lag_e_k ?? {}).filter(
+    ([, val]) => val != null,
+  );
   const switches = pick?.switch_history ?? [];
   const kinds = pick?.kind_comparisons ?? [];
   const story1h = pick?.story_facts?.window_1h;
@@ -293,21 +300,41 @@ export default function DeskPickDetail({
                   )}
                 </div>
 
-                {/* 2. B against c & W against c_whole */}
+                {/* 2. R12 Lag against tau (primary) + B/c & W/c_whole (reference) */}
                 <div className="dn-pick-bc-bar">
                   {detail.pick.line_missing_warning ? (
                     <span className="dn-amber">⚠ 线缺失（暂持有）</span>
                   ) : (
                     <>
                       <span>
-                        B <strong>{bVal != null ? bVal.toFixed(2) : '—'}</strong>
-                        {' / c '}
-                        <strong>{cVal != null ? cVal.toFixed(2) : '—'}</strong>
-                        {detail.pick.latest_b_kind ? ` (${pickKindLabel(detail.pick.latest_b_kind)})` : ''}
+                        落后{' '}
+                        <strong
+                          className={
+                            lagVal != null && tauVal != null && lagVal > tauVal
+                              ? 'dn-down'
+                              : lagVal != null && lagVal <= 0
+                                ? 'dn-up'
+                                : undefined
+                          }
+                        >
+                          {lagVal != null ? lagVal.toFixed(2) : '—'}
+                        </strong>
+                        {' / 线 '}
+                        <strong>{tauVal != null ? tauVal.toFixed(2) : '—'}</strong>
                       </span>
+                      {lagBehind.length > 0 && (
+                        <span className="dn-amber">
+                          落后项：{lagBehind.map(k => pickKindLabel(k)).join('、')}
+                        </span>
+                      )}
+                      {bVal != null && cVal != null && (
+                        <span className="dn-muted">
+                          B {bVal.toFixed(2)}/{cVal.toFixed(2)}
+                        </span>
+                      )}
                       {wVal != null && cwVal != null && (
-                        <span>
-                          W <strong>{wVal.toFixed(2)}</strong> / {cwVal.toFixed(2)}
+                        <span className="dn-muted">
+                          W {wVal.toFixed(2)}/{cwVal.toFixed(2)}
                         </span>
                       )}
                     </>
@@ -315,6 +342,20 @@ export default function DeskPickDetail({
                   <span>换仓 <strong>{detail.pick.switch_count ?? 0}/1</strong></span>
                 </div>
               </div>
+
+              {lagEkEntries.length > 0 && (
+                <div className="dn-pick-lag-ek-row" aria-label="各类落后分项">
+                  <span className="dn-muted">分项落后：</span>
+                  {lagEkEntries.map(([k, v]) => (
+                    <span
+                      key={k}
+                      className={`dn-pick-lag-chip${lagBehindSet.has(k) ? ' is-behind' : ''}`}
+                    >
+                      {pickKindLabel(k)} {v != null ? v.toFixed(2) : '—'}
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {/* 3. Kinds side by side (coin / cycle) */}
               {kinds.length > 0 ? (
