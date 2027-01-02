@@ -24,6 +24,33 @@ export interface ExchangeOrderSettings {
   updated_at: string;
 }
 
+export interface ExchangeAutoOpenOrder {
+  id: number;
+  symbol: string;
+  binance_symbol: string | null;
+  status: string;
+  size: number | null;
+  filled_sz: number | null;
+  entry_px: number | null;
+  sl_px: number | null;
+  liq_px: number | null;
+  margin_usdt: number | null;
+  requested_leverage: number | null;
+  used_leverage: number | null;
+  leverage_reason: string | null;
+  leverage_reason_text: string | null;
+  opened_at: string | null;
+}
+
+export interface ExchangeAutoSkipItem {
+  id: number;
+  symbol: string;
+  binance_symbol: string | null;
+  skip_reason: string | null;
+  skip_reason_text: string;
+  created_at: string | null;
+}
+
 export interface ExchangeAutoOrderStatus {
   enabled: boolean;
   available: boolean;
@@ -32,6 +59,8 @@ export interface ExchangeAutoOrderStatus {
   disabled_reason: string | null;
   service_ok: boolean;
   last_seen: string | null;
+  open_orders?: ExchangeAutoOpenOrder[];
+  recent_skips?: ExchangeAutoSkipItem[];
 }
 
 export interface ExchangeConnection {

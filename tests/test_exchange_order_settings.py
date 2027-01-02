@@ -664,6 +664,8 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
                 "disabled_reason": None,
                 "service_ok": False,
                 "last_seen": None,
+                "open_orders": [],
+                "recent_skips": [],
             }
             assert by_id["binance"]["auto_order"]["live"]["available"] is False
             assert (

@@ -42,6 +42,8 @@ export function exchangeList(live = emptyKey, options: ExchangeListOptions = {})
     disabled_reason: null,
     service_ok: true,
     last_seen: '2026-12-10T09:59:50Z',
+    open_orders: [],
+    recent_skips: [],
     ...options.okxAutoOrder,
   };
   const binanceAutoLive: ExchangeAutoOrderStatus = {

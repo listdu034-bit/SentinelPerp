@@ -22,6 +22,34 @@ const AUTO_DISABLED_REASON_LABELS: Record<string, string> = {
   user_stop: '已手动关闭',
 };
 
+const AUTO_ORDER_STATUS_LABELS: Record<string, string> = {
+  submitting: '提交中',
+  pending: '挂单中',
+  open: '持仓中',
+};
+
+function shortCoinName(symbol: string): string {
+  return symbol.replace(/-USDT-SWAP$/, '');
+}
+
+function formatPriceBrief(value: number | null): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  return value.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 6 });
+}
+
+function formatShortTime(iso: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
 function defaultAutoOrder(exchange: ExchangeConnection): ExchangeAutoOrderStatus {
   return {
     enabled: false,
@@ -31,6 +59,8 @@ function defaultAutoOrder(exchange: ExchangeConnection): ExchangeAutoOrderStatus
     disabled_reason: null,
     service_ok: false,
     last_seen: null,
+    open_orders: [],
+    recent_skips: [],
   };
 }
 
@@ -378,6 +408,68 @@ function OrderSettingsSlot({ exchange, env }: { exchange: ExchangeConnection; en
         <p id={!switchOnBlockedReason ? switchDescId : undefined} className="sg-muted exchange-auto-note">
           关闭后不开新单，已经开的单继续按规则平掉
         </p>
+      )}
+      {autoOrder.available && (autoOrder.open_orders?.length ?? 0) > 0 && (
+        <div className="exchange-auto-activity" aria-label="自动下单实盘持仓">
+          <p className="exchange-auto-activity-title">
+            当前自动单（{autoOrder.open_orders?.length}）
+          </p>
+          <ul className="exchange-auto-list">
+            {autoOrder.open_orders?.map(order => {
+              const lowered =
+                order.used_leverage != null
+                && order.requested_leverage != null
+                && order.used_leverage < order.requested_leverage;
+              return (
+                <li key={order.id} className="exchange-auto-item">
+                  <div className="exchange-auto-item-top">
+                    <strong className="sg-number">{shortCoinName(order.symbol)}</strong>
+                    <span className="sg-tag">
+                      {AUTO_ORDER_STATUS_LABELS[order.status] ?? order.status}
+                    </span>
+                    {order.margin_usdt != null && (
+                      <span className="sg-muted sg-number">
+                        {formatUsdt(order.margin_usdt)} USDT
+                      </span>
+                    )}
+                    {order.used_leverage != null && (
+                      <span className="sg-muted sg-number">{order.used_leverage} 倍</span>
+                    )}
+                  </div>
+                  <div className="exchange-auto-item-sub sg-muted">
+                    <span className="sg-number">
+                      开仓 {formatPriceBrief(order.entry_px)} · 止损 {formatPriceBrief(order.sl_px)}
+                    </span>
+                    {lowered && (
+                      <span className="exchange-auto-lev-note">
+                        原设 {order.requested_leverage} 倍 → 实开 {order.used_leverage} 倍
+                        {order.leverage_reason_text ? `（${order.leverage_reason_text}）` : ''}
+                      </span>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {autoOrder.available && (autoOrder.recent_skips?.length ?? 0) > 0 && (
+        <div className="exchange-auto-activity" aria-label="最近跳过记录">
+          <p className="exchange-auto-activity-title">最近跳过记录</p>
+          <ul className="exchange-auto-list">
+            {autoOrder.recent_skips?.map(skip => (
+              <li key={skip.id} className="exchange-auto-skip-item">
+                <span className="sg-number exchange-auto-skip-coin">
+                  {shortCoinName(skip.binance_symbol || skip.symbol)}
+                </span>
+                <span className="exchange-auto-skip-reason">{skip.skip_reason_text}</span>
+                <time className="sg-muted sg-number exchange-auto-skip-time" dateTime={skip.created_at ?? undefined}>
+                  {formatShortTime(skip.created_at)}
+                </time>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
     <Dialog.Root

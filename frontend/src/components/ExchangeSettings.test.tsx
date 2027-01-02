@@ -451,3 +451,61 @@ it('shows server 409 error without flipping switch, shows service-offline warnin
   });
   expect(okxPanel2.getByText('已关闭')).toBeTruthy();
 });
+
+it('displays open V8 orders with lowered leverage reason and recent skip reasons in plain Chinese', async () => {
+  await mount(
+    exchangeList(savedKey, {
+      okxOrderSettings: {
+        max_orders: 3,
+        order_usdt: 200,
+        leverage: 5,
+        updated_at: '2026-12-10T09:30:00Z',
+      },
+      okxAutoOrder: {
+        enabled: true,
+        available: true,
+        enabled_at: '2026-12-10T09:40:00Z',
+        service_ok: true,
+        open_orders: [
+          {
+            id: 11,
+            symbol: 'SOL-USDT-SWAP',
+            binance_symbol: 'SOL-USDT-SWAP',
+            status: 'open',
+            size: 6,
+            filled_sz: 6,
+            entry_px: 100.5,
+            sl_px: 120.0,
+            liq_px: 132.0,
+            margin_usdt: 200,
+            requested_leverage: 5,
+            used_leverage: 3,
+            leverage_reason: 'stop_safety_cap',
+            leverage_reason_text: '按止损安全距离自动降杠杆',
+            opened_at: '2026-12-10T09:45:00Z',
+          },
+        ],
+        recent_skips: [
+          {
+            id: 12,
+            symbol: 'DOGE-USDT-SWAP',
+            binance_symbol: 'DOGE-USDT-SWAP',
+            skip_reason: 'slots_full',
+            skip_reason_text: '已满仓，未开新单',
+            created_at: '2026-12-10T09:50:00Z',
+          },
+        ],
+      },
+    }),
+  );
+
+  const okx = within(screen.getByRole('region', { name: 'OKX' }));
+  const okxPanel = within(okx.getByRole('region', { name: '下单设置' }));
+  expect(okxPanel.getByText('当前自动单（1）')).toBeTruthy();
+  expect(okxPanel.getByText('SOL')).toBeTruthy();
+  expect(okxPanel.getByText('持仓中')).toBeTruthy();
+  expect(okxPanel.getByText(/原设 5 倍 → 实开 3 倍（按止损安全距离自动降杠杆）/)).toBeTruthy();
+  expect(okxPanel.getByText('最近跳过记录')).toBeTruthy();
+  expect(okxPanel.getByText('DOGE')).toBeTruthy();
+  expect(okxPanel.getByText('已满仓，未开新单')).toBeTruthy();
+});
