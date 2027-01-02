@@ -88,6 +88,7 @@ bootstrap() {
     migrate_account_balance_snapshots migrate_bn_top_account_ratio
     migrate_bn_features_5m migrate_bn_features_5m_v2 migrate_bn_spot
     migrate_bn_spot_features migrate_library_cycle_reports_v4_archive
+    migrate_live_picks migrate_live_picks_v6 migrate_live_picks_v7
   )
   local -A applied=()
   for script in "${ordered[@]}"; do
