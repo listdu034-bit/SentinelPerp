@@ -4,11 +4,16 @@ import { authHttp } from '../auth';
 import {
   beijing,
   coin,
+  formatKindValue,
   formatMonthDay,
+  formatPayerLabel,
   formatPickMissing,
   formatPickPct,
-  neighbourClassDisplay,
+  pickExitReasonLabel,
+  pickKindLabel,
+  pickStageLabel,
   pickStateDisplay,
+  retTone,
   type DeskPickDetailResponse,
   type LivePickPath,
   type LivePickSummary,
@@ -104,7 +109,7 @@ function OverlaidPathsChart({ path }: { path: LivePickPath | null }) {
           />
         )}
         <text x="0" y={SVG_HEIGHT - 6} fill="var(--dn-secondary)" fontSize="12">
-          48 小时前
+          24 小时前
         </text>
         <text
           x={nowX.toFixed(1)}
@@ -129,7 +134,7 @@ function OverlaidPathsChart({ path }: { path: LivePickPath | null }) {
       </svg>
       <p className="dn-pick-legend">
         <span className="dn-cyan">━ 现在这个币</span>
-        <span>┅ 库里最像的一段，竖线右边是它后来怎么走</span>
+        <span>┅ 匹配周期，竖线右边是它后来怎么走</span>
       </p>
     </div>
   );
@@ -146,28 +151,41 @@ export default function DeskPickDetail({
 }) {
   const query = useDeskPickDetail(pickId);
   const detail = query.data;
-  const summary = detail?.pick ?? fallbackPick;
-  const badge = summary ? pickStateDisplay(summary) : null;
-  const symName = summary ? coin(summary.symbol) : `#${pickId}`;
+  const pick = detail?.pick ?? fallbackPick;
+  const badge = pick ? pickStateDisplay(pick) : null;
+  const symName = pick ? coin(pick.symbol) : `#${pickId}`;
   const missingLabels = detail ? formatPickMissing(detail.pick.missing) : [];
+  const matchSym = pick?.matched_symbol ?? pick?.top_neighbour?.symbol;
+  const matchMd = formatMonthDay(pick?.matched_point_at ?? pick?.top_neighbour?.ref_at);
+  const matchCid = pick?.matched_cycle_id ?? pick?.top_neighbour?.cycle_id;
+  const matchStage = pickStageLabel(pick?.matched_stage);
+  const bVal = pick?.latest_b_value ?? pick?.latest_b_raw;
+  const cVal = pick?.latest_c_line;
+  const wVal = pick?.latest_w_eff;
+  const cwVal = pick?.latest_c_whole;
+  const switches = pick?.switch_history ?? [];
+  const kinds = pick?.kind_comparisons ?? [];
+  const story1h = pick?.story_facts?.window_1h;
+  const storySince = pick?.story_facts?.since_entry;
 
   return (
     <section className="dn-panel dn-pick-detail" aria-label="选币详情">
       <div className="dn-panel-head">
         <h2>
-          ◆ {symName} 像库里哪 9 段
+          ◆ {symName} 匹配详情
           {badge && (
             <span className="dn-panel-head-sub">
               {' '}· {badge.label}
-              {summary?.decision_bar ? ` · 选中 ${beijing(summary.decision_bar, true)}` : ''}
+              {pick?.decision_bar ? ` · 选中 ${beijing(pick.decision_bar, true)}` : ''}
+              {pick?.scan_rank != null ? ` · 本轮 #${pick.scan_rank}` : ''}
             </span>
           )}
         </h2>
         <div className="dn-pick-detail-actions">
-          {summary && (
+          {pick && (
             <Link
               className="dn-pick-detail-link"
-              to={`/markets/${encodeURIComponent(summary.symbol)}`}
+              to={`/markets/${encodeURIComponent(pick.symbol)}`}
               aria-label={`查看 ${symName} 详情`}
             >
               查看 {symName} 详情
@@ -190,77 +208,179 @@ export default function DeskPickDetail({
         ) : !detail ? (
           <p className="dn-empty" role="status">加载选币详情…</p>
         ) : (
-          <>
-            <div className="dn-pick-detail-grid">
-              <div className="dn-pick-detail-left">
-                <OverlaidPathsChart path={detail.path} />
-                <div className="dn-pick-detail-meta">
-                  {detail.pick.closeness != null && (
-                    <span>距离比 {detail.pick.closeness.toFixed(2)}</span>
-                  )}
-                  <span>{detail.pick.has_spot ? '有现货' : '没有现货'}</span>
-                  {detail.pick.library_version && (
-                    <span>库版本 {detail.pick.library_version}</span>
-                  )}
-                  {missingLabels.length > 0 && (
-                    <span className="dn-amber">缺数据：{missingLabels.join('、')}</span>
-                  )}
-                </div>
-              </div>
+          <div className="dn-pick-detail-grid">
+            <div className="dn-pick-detail-left">
+              <OverlaidPathsChart path={detail.path} />
 
-              <div className="dn-pick-detail-right">
-                {detail.neighbours.length === 0 ? (
-                  <p className="dn-empty">暂无参考段记录</p>
-                ) : (
-                  <div className="dn-pick-nine" role="list" aria-label="最像的 9 段参考">
-                    {detail.neighbours.map((n, idx) => {
-                      const cls = neighbourClassDisplay(n.class);
-                      const md = formatMonthDay(n.ref_at);
-                      const refTitle = `${coin(n.symbol)}${md ? ` ${md}` : ''}`;
-                      const laterPct = n.later?.change_pct;
-                      const laterHours = n.later?.hours;
-                      const laterTone =
-                        laterPct == null ? 'dn-muted' : laterPct > 0 ? 'dn-up' : laterPct < 0 ? 'dn-down' : '';
-                      return (
-                        <div key={`${n.rank}-${n.symbol}-${idx}`} className="dn-pick-nine-row" role="listitem">
-                          <span className="dn-muted">{n.rank ?? idx + 1}</span>
-                          <span className="dn-pick-nine-ref">
-                            {n.cycle_id != null ? (
-                              <Link className="dn-pick-cycle-link" to={`/library/cycles/${n.cycle_id}`}>
-                                {refTitle}
-                              </Link>
-                            ) : (
-                              <span>{refTitle}</span>
-                            )}
-                            {n.leg && <span className="dn-muted"> · {n.leg}</span>}
-                          </span>
-                          <span className={cls.tone === 'up' ? 'dn-up' : cls.tone === 'down' ? 'dn-down' : 'dn-muted'}>
-                            {cls.label}
-                          </span>
-                          <span className={`dn-pick-nine-later ${laterTone}`}>
-                            {formatPickPct(laterPct, 1)}
-                            {laterHours != null ? ` / ${laterHours}h` : ''}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
+              <div className="dn-pick-detail-meta">
+                {detail.pick.closeness != null && (
+                  <span>D/T50 {detail.pick.closeness.toFixed(2)}</span>
                 )}
-
-                <div className="dn-pick-pip-key">
-                  <span><i className="dn-pip is-rise" aria-hidden="true" />后来接着涨</span>
-                  <span><i className="dn-pip is-grey" aria-hidden="true" />拉起来没成或平常</span>
-                  <span><i className="dn-pip is-top-fall" aria-hidden="true" />到顶或下跌</span>
-                </div>
-
-                {detail.checks.length > 0 && (
-                  <p className="dn-pick-checks-note">
-                    已跟踪复查 {detail.checks.length} 次 · 最近 {beijing(detail.checks[detail.checks.length - 1].bar_time, true)}
-                  </p>
+                <span>{detail.pick.has_spot ? '有现货 (10类)' : '无现货 (9类)'}</span>
+                {detail.pick.library_version && (
+                  <span>库 {detail.pick.library_version}</span>
+                )}
+                {detail.pick.exit_reason && (
+                  <span>离场：{pickExitReasonLabel(detail.pick.exit_reason)}</span>
+                )}
+                {detail.pick.net_return_pct != null && (
+                  <span className={retTone(detail.pick.net_return_pct)}>
+                    净 {formatPickPct(detail.pick.net_return_pct)}（毛 {formatPickPct(detail.pick.gross_return_pct)} − 0.30% − 资费 {detail.pick.funding_rate_sum?.toFixed(2) ?? '0.00'}%）
+                  </span>
+                )}
+                {missingLabels.length > 0 && (
+                  <span className="dn-amber">缺数据：{missingLabels.join('、')}</span>
                 )}
               </div>
+
+              {(detail.pick.post_exit_1h_pct != null
+                || detail.pick.post_exit_4h_pct != null
+                || detail.pick.post_exit_24h_pct != null) && (
+                <div className="dn-pick-post-exit">
+                  <strong>离场后价格：</strong>
+                  <span>1h {formatPickPct(detail.pick.post_exit_1h_pct)}</span>
+                  <span>4h {formatPickPct(detail.pick.post_exit_4h_pct)}</span>
+                  <span>24h {formatPickPct(detail.pick.post_exit_24h_pct)}</span>
+                </div>
+              )}
+
+              {(story1h || storySince) && (
+                <div className="dn-pick-story-box">
+                  <div className="dn-pick-section-lbl">走势事实（仅记录，不作开关）</div>
+                  {story1h && (
+                    <div className="dn-pick-story-row">
+                      <span>近1h：</span>
+                      <span>路径 {story1h.course ?? '—'}</span>
+                      <span>付费 {formatPayerLabel(story1h.payer)}</span>
+                      {story1h.handover && <span className="dn-amber">散户接盘</span>}
+                      {story1h.unwind && <span className="dn-amber">减仓回落</span>}
+                      {story1h.spot_dump && <span className="dn-amber">现货抛压</span>}
+                    </div>
+                  )}
+                  {storySince && (
+                    <div className="dn-pick-story-row">
+                      <span>买后：</span>
+                      <span>路径 {storySince.course ?? '—'}</span>
+                      <span>付费 {formatPayerLabel(storySince.payer)}</span>
+                      {storySince.handover && <span className="dn-amber">散户接盘</span>}
+                      {storySince.unwind && <span className="dn-amber">减仓回落</span>}
+                      {storySince.spot_dump && <span className="dn-amber">现货抛压</span>}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-          </>
+
+            <div className="dn-pick-detail-right">
+              {/* 1. Matched cycle & stage */}
+              <div className="dn-pick-v6-summary-bar">
+                <div>
+                  <span className="dn-muted">匹配周期：</span>
+                  {matchSym ? (
+                    matchCid != null ? (
+                      <Link className="dn-pick-cycle-link" to={`/library/cycles/${matchCid}`}>
+                        <strong>{coin(matchSym)}{matchMd ? ` ${matchMd}` : ''}</strong>
+                      </Link>
+                    ) : (
+                      <strong>{coin(matchSym)}{matchMd ? ` ${matchMd}` : ''}</strong>
+                    )
+                  ) : (
+                    <span>—</span>
+                  )}
+                  <span className="dn-pick-stage-pill">{matchStage}</span>
+                  {detail.pick.matched_report_group && (
+                    <span className="dn-pick-group-pill">组 {detail.pick.matched_report_group}</span>
+                  )}
+                </div>
+
+                {/* 2. B against c & W against c_whole */}
+                <div className="dn-pick-bc-bar">
+                  {detail.pick.line_missing_warning ? (
+                    <span className="dn-amber">⚠ 线缺失（暂持有）</span>
+                  ) : (
+                    <>
+                      <span>
+                        B <strong>{bVal != null ? bVal.toFixed(2) : '—'}</strong>
+                        {' / c '}
+                        <strong>{cVal != null ? cVal.toFixed(2) : '—'}</strong>
+                        {detail.pick.latest_b_kind ? ` (${pickKindLabel(detail.pick.latest_b_kind)})` : ''}
+                      </span>
+                      {wVal != null && cwVal != null && (
+                        <span>
+                          W <strong>{wVal.toFixed(2)}</strong> / {cwVal.toFixed(2)}
+                        </span>
+                      )}
+                    </>
+                  )}
+                  <span>换仓 <strong>{detail.pick.switch_count ?? 0}/1</strong></span>
+                </div>
+              </div>
+
+              {/* 3. Kinds side by side (coin / cycle) */}
+              {kinds.length > 0 ? (
+                <div className="dn-pick-kinds-table" role="table" aria-label="各类指标币与周期对比">
+                  <div className="dn-pick-kinds-head" role="row">
+                    <span role="columnheader">数据类</span>
+                    <span role="columnheader">当前币</span>
+                    <span role="columnheader">匹配周期</span>
+                    <span role="columnheader">入场差</span>
+                    <span role="columnheader">买后 B比</span>
+                  </div>
+                  {kinds.map(k => {
+                    const isBreach =
+                      detail.pick.latest_b_kind === k.kind
+                      && bVal != null
+                      && cVal != null
+                      && bVal > cVal;
+                    return (
+                      <div
+                        key={k.kind}
+                        className={`dn-pick-kinds-row${isBreach ? ' is-breach' : ''}`}
+                        role="row"
+                      >
+                        <span role="cell">{pickKindLabel(k.kind)}</span>
+                        <span role="cell">{formatKindValue(k.coin_val, k.unit)}</span>
+                        <span role="cell">{formatKindValue(k.cycle_val, k.unit)}</span>
+                        <span role="cell">
+                          {k.entry_dist != null ? k.entry_dist.toFixed(2) : '—'}
+                        </span>
+                        <span role="cell">
+                          {k.b_ratio != null ? k.b_ratio.toFixed(2) : '—'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="dn-empty">暂无分类对比数据</p>
+              )}
+
+              {/* 4. Switches */}
+              {switches.length > 0 && (
+                <div className="dn-pick-switches">
+                  <div className="dn-pick-section-lbl">换仓记录 ({switches.length}/1)</div>
+                  {switches.map((sw, idx) => (
+                    <div key={idx} className="dn-pick-switch-row">
+                      <span>{beijing(sw.bar_time ?? null, true)}</span>
+                      <span>
+                        {sw.from_symbol ? coin(sw.from_symbol) : '—'} →{' '}
+                        <strong>{sw.to_symbol ? coin(sw.to_symbol) : '—'}</strong>
+                      </span>
+                      {sw.breach_kind && (
+                        <span className="dn-muted">触发：{pickKindLabel(sw.breach_kind)}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {detail.checks.length > 0 && (
+                <p className="dn-pick-checks-note">
+                  已跟踪复查 {detail.checks.length} 次 · 最近 {beijing(detail.checks[detail.checks.length - 1].bar_time, true)}
+                </p>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </section>

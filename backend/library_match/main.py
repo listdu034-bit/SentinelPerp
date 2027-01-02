@@ -57,7 +57,9 @@ DEFAULT_CACHE_DIR = Path("/app/cache/library_match")
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m backend.library_match.main",
-        description="Live 5m library-match picks service v6 (picks only, never orders).",
+        description=(
+            "Live 5m library-match picks service v6 (picks only, never orders)."
+        ),
     )
     parser.add_argument(
         "--cache-dir",

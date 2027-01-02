@@ -983,23 +983,24 @@ class V4LedgerCatalog:
         sampling_log_path: Path | None = None,
     ) -> V4LedgerCatalog:
         """Build causal v4 catalog directly from TimescaleDB as of ``version_epoch``."""
-        timeline = await HourlyDetectorTimeline.build_from_db(
-            db, max_epoch=version_epoch
+        timeline = await HourlyDetectorTimeline.from_db(
+            db, version_epoch=version_epoch
         )
         async with db_transaction(db, readonly=True) as conn:
             await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
             cyc_rows = await conn.fetch(FETCH_CYCLE_REPORTS_SQL)
 
-        reports, known_by_cycle_id = derive_known_from_db_rows(cyc_rows, timeline)
+        reports, known_by_cycle_id = derive_known_from_db_rows(timeline, cyc_rows)
         # Attach db_trigger_at from cyc_rows for visible_rise_bar calculation
         trig_by_cid = {
             str(int(r["cycle_id"])): _dt_to_epoch(r["trigger_at"])
             for r in cyc_rows
-            if r.get("cycle_id") is not None
+            if r["cycle_id"] is not None
         }
         for cid_s, info in known_by_cycle_id.items():
-            if trig_by_cid.get(cid_s) is not None:
-                info["db_trigger_at"] = int(trig_by_cid[cid_s])  # type: ignore[index]
+            trig_ep = trig_by_cid.get(cid_s)
+            if trig_ep is not None:
+                info["db_trigger_at"] = int(trig_ep)
 
         return cls.build_from_data(
             store,

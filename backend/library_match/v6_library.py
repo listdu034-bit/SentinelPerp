@@ -309,7 +309,7 @@ def _compute_s_c_channelwise(
     pt_raw: np.ndarray,
     buy_pool_indices: np.ndarray,
 ) -> np.ndarray:
-    """Compute per-channel S_c = P90(X_c) - P10(X_c) across buy-pool windows (R10 #2)."""
+    """Compute per-channel S_c = P90(X_c) - P10(X_c) across buy-pool (R10 #2)."""
     s_c = np.full(N_FEATURES_ALL, np.nan, dtype=np.float32)
     if buy_pool_indices.size == 0:
         return s_c
@@ -443,8 +443,12 @@ def _compute_group_h0_and_curves(
         it_q = items[qi]
         it_r = items[pi]
         # Rising horizon for query p and peer q*
-        q_avail = min(it_q.post_end_bar - it_q.point_bar, store.n_bars - 1 - it_q.point_bar)
-        r_avail = min(it_r.post_end_bar - it_r.point_bar, store.n_bars - 1 - it_r.point_bar)
+        q_avail = min(
+            it_q.post_end_bar - it_q.point_bar, store.n_bars - 1 - it_q.point_bar
+        )
+        r_avail = min(
+            it_r.post_end_bar - it_r.point_bar, store.n_bars - 1 - it_r.point_bar
+        )
         if q_avail < 1 or r_avail < 1:
             continue
 
@@ -540,7 +544,10 @@ def _compute_group_h0_and_curves(
             r_anc = _last_valid_pre_anchor_numba(r_full, V4_WINDOW_BARS - 1)
             r_av_full = r_full.shape[0] - V4_WINDOW_BARS
             for h_e in extra_grid:
-                if h_e > max_q_rising or it_r.phase_at_post_len(min(h_e, r_av_full)) != V4_PHASE_RISING:
+                if (
+                    h_e > max_q_rising
+                    or it_r.phase_at_post_len(min(h_e, r_av_full)) != V4_PHASE_RISING
+                ):
                     break
                 if check_q_post_completeness(q_post_m[:h_e]):
                     continue
@@ -548,7 +555,8 @@ def _compute_group_h0_and_curves(
                 best_dw_e = float("inf")
                 best_dp_e: np.ndarray | None = None
                 for lv in cands:
-                    if check_q_post_completeness(r_mask_full[V4_WINDOW_BARS : V4_WINDOW_BARS + lv]):
+                    r_seg_m = r_mask_full[V4_WINDOW_BARS : V4_WINDOW_BARS + lv]
+                    if check_q_post_completeness(r_seg_m):
                         continue
                     dw_f, _ = eval_whole_and_post_at_l_numba(
                         q_full,
@@ -584,7 +592,7 @@ def _compute_group_h0_and_curves(
                             grid_dp[gp][k][q_cid].append(dp_v)
                     extra_dp_list.append((qc, q_cid, gp, best_dp_e))
 
-    # 3. Aggregate 14-point grid T50(H), T75(H), m_k(H) with carry-forward < min_coins_age
+    # 3. Aggregate 14-pt grid T50(H), T75(H), m_k(H) with carry-forward < min_coins_age
     t50_arr = np.full(n_ages, np.nan, dtype=np.float32)
     t75_arr = np.full(n_ages, np.nan, dtype=np.float32)
     mk_arr = np.full((n_ages, V6_N_KINDS_ALL), np.nan, dtype=np.float32)
@@ -806,7 +814,10 @@ def build_v6_snapshot_streaming_to_disk(
         bp_path = staging_dir / "pt_in_buy_pool.npy"
 
         mm_raw = np.lib.format.open_memmap(
-            raw_path, mode="w+", dtype=np.float32, shape=(n_cand, V4_WINDOW_BARS, N_FEATURES_ALL)
+            raw_path,
+            mode="w+",
+            dtype=np.float32,
+            shape=(n_cand, V4_WINDOW_BARS, N_FEATURES_ALL),
         )
         mm_mask = np.lib.format.open_memmap(
             mask_path, mode="w+", dtype=np.uint32, shape=(n_cand, V4_WINDOW_BARS)
@@ -884,7 +895,18 @@ def build_v6_snapshot_streaming_to_disk(
         del mm_raw, mm_mask, mm_m, mm_f6, mm_hs, mm_cls, mm_knd, mm_bas, mm_bp
         gc.collect()
 
-        for fp in (raw_path, mask_path, m_path, f6_path, hs_path, cls_path, knd_path, bas_path, bp_path):
+        all_paths = (
+            raw_path,
+            mask_path,
+            m_path,
+            f6_path,
+            hs_path,
+            cls_path,
+            knd_path,
+            bas_path,
+            bp_path,
+        )
+        for fp in all_paths:
             _shrink_memmap_file(fp, n_valid)
         _mark("stream_windows", t_s)
 
@@ -1011,7 +1033,8 @@ def build_v6_snapshot_streaming_to_disk(
     print(
         f"[v6_rebuild] COMPLETE version={version_bj} pts={n_valid} "
         f"bp={buy_pool_idx.size} total={total_sec:.2f}s peak_rss={peak_rss:.1f}MB "
-        f"T50=({t50_spot}, {t50_nospot}) c=({spot_curves.c_line}, {nospot_curves.c_line})",
+        f"T50=({t50_spot}, {t50_nospot}) "
+        f"c=({spot_curves.c_line}, {nospot_curves.c_line})",
         flush=True,
     )
     return RebuildReport(
@@ -1134,7 +1157,7 @@ async def fetch_report_groups_from_db(db: Any) -> dict[int, str]:
         return {
             int(r["cycle_id"]): str(r["report_group"])
             for r in rows
-            if r.get("cycle_id") is not None and r.get("report_group")
+            if r["cycle_id"] is not None and r["report_group"]
         }
     except Exception:
         log.warning("v6_fetch_report_groups_failed", exc_info=True)

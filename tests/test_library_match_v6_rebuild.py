@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import json
 import math
+from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from backend.library_match.constants import (
+    BAR_SEC,
+    BJ_TZ,
     DECISION_DELAY_SEC,
     LIBRARY_RULE_VERSION,
+    UTC,
     V4_CLS_GOOD,
     V6_AGE_BARS,
     V6_N_KINDS_ALL,
@@ -30,6 +36,7 @@ from backend.library_match.v6_engine import (
 from backend.library_match.v6_library import (
     MANIFEST_CREATOR,
     V6_BIG_ARRAY_FILES,
+    build_daily_v6_library_version,
     build_v6_snapshot_streaming_to_disk,
     load_v6_snapshot_mmap,
     prune_old_v6_library_versions,
@@ -52,7 +59,7 @@ def _make_multi_coin_catalog(
         top_b = 620
         peak_b = 626
         end_b = 640
-        # Cycle c=n_good-1 optionally has known_at == version_epoch (NOT strictly before!)
+        # Cycle c=n_good-1 optionally has known_at == version_epoch (not <!)
         if include_future_cycle and c == n_good - 1:
             known_at = version_epoch
         else:
@@ -214,3 +221,219 @@ def test_v6_rebuild_atomic_swap_rule_guard_and_pruning(tmp_path: Path):
     man_p.write_text(json.dumps(man), encoding="utf-8")
     assert read_current_v6_version_dir(lib_root) is None
     _ = MANIFEST_CREATOR, V6_BIG_ARRAY_FILES, prune_old_v6_library_versions
+
+
+class _StrictRecord:
+    """Mimics asyncpg.Record with strict column-name enforcement."""
+
+    def __init__(self, data: dict[str, Any]):
+        self._data = dict(data)
+
+    def __getitem__(self, key: str) -> Any:
+        return self._data[key]
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._data.get(key, default)
+
+    def keys(self):
+        return self._data.keys()
+
+
+def _fmt_bj(ep: int) -> str:
+    return datetime.fromtimestamp(ep, tz=BJ_TZ).strftime("%m-%d %H:%M")
+
+
+async def test_v6_build_from_db_and_daily_rebuild_with_real_schema_fake_db(
+    tmp_path: Path,
+):
+    """Review 4 #1-#2: exercise V4LedgerCatalog.build_from_db & daily rebuild via DB."""
+    n_hours = 130
+    n_bars = n_hours * 12 + 24
+    syms = [f"DB{i}-USDT-SWAP" for i in range(4)]
+    store = _build_synthetic_store(tmp_path, syms, n_bars=n_bars)
+    t0 = store.t0_epoch
+
+    # Build hourly rows (bn.feature_hourly) & matching 5m store profiles:
+    # Coins 0..2 complete a real cycle detected by cycle_detector.detect at h=112;
+    # Coin 3 completes at h=122 (AFTER version_epoch at h=118 -> must be excluded!).
+    hourly_rows: list[_StrictRecord] = []
+    cycle_report_rows: list[_StrictRecord] = []
+
+    for c, sym in enumerate(syms):
+        shift_h = 0 if c < 3 else 10
+        h_low0 = 52 + shift_h
+        h_trig = 54 + shift_h
+        h_peak = 60 + shift_h
+        h_rt = 64 + shift_h
+        h_end_win = 65 + shift_h
+
+        # Align 5m close/oi/volume in store with the hourly cycle shape
+        for b in range(n_bars):
+            h = b // 12
+            if h < h_trig:
+                px = 9.9 if h == h_low0 else 10.0
+            elif h <= h_peak:
+                frac = (h - h_trig) / max(1, h_peak - h_trig)
+                px = 13.0 + 3.0 * frac + 0.05 * c
+            elif h < h_rt:
+                frac = (h - h_peak) / max(1, h_rt - h_peak)
+                px = 16.0 - 6.0 * frac
+            elif h == h_rt:
+                px = 9.5
+            else:
+                px = 9.6
+            store.set_coin_slice("open", c, b, px)
+            store.set_coin_slice("high", c, b, px * 1.01)
+            store.set_coin_slice("low", c, b, px * 0.99)
+            store.set_coin_slice("close", c, b, px)
+
+        # Ensure rising ignition (5x volume + rising OI) at h_trig
+        b_trig = h_trig * 12
+        store.set_coin_slice("volume_usd", c, b_trig - 11, 250_000.0, b_trig + 24)
+        store.set_coin_slice("oi", c, b_trig - 12, 1200.0 + 50.0 * c, b_trig + 80)
+
+        for h in range(n_hours):
+            ep = t0 + h * 3600
+            if h < h_trig:
+                cl = 10.0
+                hi = 10.1
+                lo = 9.9 if h == h_low0 else 10.0
+            elif h <= h_peak:
+                frac = (h - h_trig) / max(1, h_peak - h_trig)
+                cl = 13.0 + 3.0 * frac
+                hi = cl * 1.01
+                lo = cl * 0.99
+            elif h < h_rt:
+                frac = (h - h_peak) / max(1, h_rt - h_peak)
+                cl = 16.0 - 6.0 * frac
+                hi = cl * 1.01
+                lo = cl * 0.99
+            elif h == h_rt:
+                cl = 9.5
+                hi = 9.6
+                lo = 9.5
+            else:
+                cl = 9.6
+                hi = 9.7
+                lo = 9.55
+            hourly_rows.append(
+                _StrictRecord(
+                    {
+                        "symbol": sym,
+                        "hour": datetime.fromtimestamp(ep, tz=UTC),
+                        "close": cl,
+                        "high": hi,
+                        "low": lo,
+                    }
+                )
+            )
+
+        start_ep = t0 + h_low0 * 3600
+        trig_ep = t0 + h_trig * 3600
+        peak_ep = t0 + h_peak * 3600
+        end_ep = t0 + h_rt * 3600
+        eval_ep = t0 + (h_rt + 48) * 3600
+        climax_ep = t0 + (h_peak - 1) * 3600
+        fall_ep = t0 + (h_peak + 1) * 3600
+        win_end_ep = t0 + h_end_win * 3600
+
+        ai_input = {
+            "window_bj": f"{_fmt_bj(start_ep)}–{_fmt_bj(win_end_ep)}",
+            "legs": [
+                {"name": "上涨", "t": f"{_fmt_bj(start_ep)}–{_fmt_bj(climax_ep)}"},
+                {"name": "冲顶", "t": f"{_fmt_bj(climax_ep)}–{_fmt_bj(fall_ep)}"},
+                {"name": "下跌", "t": f"{_fmt_bj(fall_ep)}–{_fmt_bj(win_end_ep)}"},
+            ],
+            "top_check": {"peak_t": _fmt_bj(peak_ep)},
+        }
+        cycle_report_rows.append(
+            _StrictRecord(
+                {
+                    "cycle_id": 1000 + c,
+                    "symbol": sym,
+                    "start_at": datetime.fromtimestamp(start_ep, tz=UTC),
+                    "trigger_at": datetime.fromtimestamp(trig_ep, tz=UTC),
+                    "extreme_at": datetime.fromtimestamp(peak_ep, tz=UTC),
+                    "end_at": datetime.fromtimestamp(end_ep, tz=UTC),
+                    "end_reason": "round_trip",
+                    "evaluated_at": datetime.fromtimestamp(eval_ep, tz=UTC),
+                    "cycle_status": "complete",
+                    "report_status": "passed",
+                    "prompt_version": "v4",
+                    "pack": json.dumps({"ai_input": ai_input}),
+                    "report": None,
+                    "report_created_at": datetime.fromtimestamp(eval_ep, tz=UTC),
+                    "report_updated_at": datetime.fromtimestamp(eval_ep, tz=UTC),
+                }
+            )
+        )
+
+    report_group_rows = [
+        _StrictRecord({"cycle_id": 1000, "report_group": "D"}),
+        _StrictRecord({"cycle_id": 1001, "report_group": "C"}),
+    ]
+    queries_seen: list[str] = []
+
+    class _FakeRealSchemaDB:
+        @asynccontextmanager
+        async def acquire(self):
+            yield self
+
+        @asynccontextmanager
+        async def transaction(self, readonly: bool = False):
+            _ = readonly
+            yield self
+
+        async def execute(self, sql: str, *args: Any) -> str:
+            return "SET"
+
+        async def fetchval(self, sql: str, *args: Any) -> Any:
+            queries_seen.append(sql)
+            if "to_regclass('bn.cycle_report_groups')" in sql:
+                return True
+            return None
+
+        async def fetch(self, sql: str, *args: Any) -> list[_StrictRecord]:
+            queries_seen.append(sql)
+            if "FROM bn.feature_hourly" in sql:
+                cutoff = args[0]
+                return [r for r in hourly_rows if r["hour"] <= cutoff]
+            if "FROM bn.library_cycles" in sql:
+                return list(cycle_report_rows)
+            if "FROM bn.cycle_report_groups" in sql:
+                return list(report_group_rows)
+            raise AssertionError(f"Unexpected SQL: {sql}")
+
+    ver_ep = t0 + 118 * 3600
+    lib_root = tmp_path / "lib_from_db"
+    rep = await build_daily_v6_library_version(
+        _FakeRealSchemaDB(),
+        store,
+        library_root=lib_root,
+        version_bj="2026-12-06",
+        version_epoch=ver_ep,
+        sweep_older_revisions=False,
+        n_threads=1,
+    )
+    assert rep.n_points > 0
+    assert rep.n_good_rising > 0
+    assert any("FROM bn.feature_hourly" in q for q in queries_seen)
+    assert any("FROM bn.library_cycles" in q for q in queries_seen)
+    assert any("FROM bn.cycle_report_groups" in q for q in queries_seen)
+
+    snap = load_v6_snapshot_mmap(rep.output_dir, store.sym_to_idx, store.t0_epoch)
+    cids = {it.cycle_id for it in snap.items if it.cycle_id is not None}
+    # Coins 0..2 (cycles 1000..1002) completed at h=112 < h=118 -> included!
+    assert {1000, 1001, 1002}.issubset(cids)
+    # Coin 3 (cycle 1003) completes at h=122 > h=118 -> causally excluded!
+    assert 1003 not in cids
+
+    rg_by_cid = {
+        it.cycle_id: rg
+        for it, rg in zip(snap.items, snap.report_groups)
+        if it.cycle_id is not None
+    }
+    assert rg_by_cid[1000] == "D"
+    assert rg_by_cid[1001] == "C"
+    assert rg_by_cid[1002] is None
+    _ = BAR_SEC

@@ -186,12 +186,135 @@ export type PipClass = 'rise' | 'failed' | 'top' | 'fall' | 'normal';
 export type PickState = 'pending' | 'holding' | 'left';
 export type ExitReason =
   | 'wrong_buy'
+  | 'wrong_buy_failed'
+  | 'wrong_buy_never_moved'
+  | 'exit_unlike_all'
   | 'sell_top_fall'
   | 'split'
   | 'extended'
-  | 'entry_missing';
+  | 'entry_missing'
+  | 'rule_changed';
 export type ScanStatus = 'ok' | 'late' | 'failed' | 'not_scanned';
 export type DeskPicksStatus = 'ok' | 'empty' | 'late' | 'failed' | 'stale' | 'never_ran';
+export type VerdictStatus =
+  | 'accumulating'
+  | 'early_fail'
+  | 'target_reached'
+  | 'below_target_small_losses'
+  | 'failed';
+
+export interface KindComparisonItem {
+  kind: string;
+  coin_val?: number | null;
+  cycle_val?: number | null;
+  entry_dist?: number | null;
+  post_dist?: number | null;
+  b_ratio?: number | null;
+  unit?: string | null;
+}
+
+export interface SwitchHistoryItem {
+  bar_time?: string | null;
+  hold_minutes?: number | null;
+  from_cycle_id?: number | null;
+  from_symbol?: string | null;
+  to_cycle_id?: number | null;
+  to_symbol?: string | null;
+  to_point_at?: string | null;
+  to_report_group?: string | null;
+  d_whole?: number | null;
+  t50_h?: number | null;
+  b_raw?: number | null;
+  c_line?: number | null;
+  breach_kind?: string | null;
+}
+
+export interface StoryFactWindow {
+  course?: string | null;
+  payer?: string | null;
+  funding_state?: string | null;
+  handover?: boolean;
+  unwind?: boolean;
+  spot_dump?: boolean;
+  funding_pct?: number | null;
+  basis_bps?: number | null;
+}
+
+export interface StoryFactsSnapshot {
+  window_1h?: StoryFactWindow | null;
+  since_entry?: StoryFactWindow | null;
+}
+
+export interface ScorecardBucket {
+  key: string;
+  count: number;
+  win_rate_pct: number | null;
+  avg_net_pct: number | null;
+  median_hold_minutes: number | null;
+}
+
+export interface PostExitSummary {
+  count_1h: number;
+  med_1h_pct: number | null;
+  count_4h: number;
+  med_4h_pct: number | null;
+  count_24h: number;
+  med_24h_pct: number | null;
+}
+
+export interface VerdictSampleStats {
+  closed_count: number;
+  distinct_coins: number;
+  span_days: number;
+  win_rate_pct: number | null;
+  profit_factor: number | null;
+  total_net_return_pct: number;
+  first_half_net_pct: number | null;
+  second_half_net_pct: number | null;
+  decided_at: string | null;
+}
+
+export interface ScorecardStats {
+  closed_count: number;
+  distinct_coins: number;
+  span_days: number;
+  win_count: number;
+  loss_count: number;
+  win_rate_pct: number | null;
+  win_rate_target_pct: number;
+  profit_factor: number | null;
+  fee_per_round_trip_pct: number;
+  total_gross_return_pct: number;
+  total_fee_pct: number;
+  total_funding_pct: number;
+  total_net_return_pct: number;
+  net_without_best_pct: number | null;
+  avg_win_pct: number | null;
+  avg_loss_pct: number | null;
+  payoff_ratio: number | null;
+  wrong_buy_count: number;
+  avg_loss_wrong_buy_pct: number | null;
+  median_minutes_to_wrong_buy: number | null;
+  first_30_net_pct: number | null;
+  last_30_net_pct: number | null;
+  verdict_status: VerdictStatus;
+  verdict_label: string;
+  verdict_reasons: string[];
+  verdict_sample?: VerdictSampleStats | null;
+  by_exit_reason: ScorecardBucket[];
+  by_worst_kind: ScorecardBucket[];
+  by_report_group: ScorecardBucket[];
+  by_story_fact: Record<string, ScorecardBucket[]>;
+  post_exit_summary: PostExitSummary;
+}
+
+export interface LivePickScorecard {
+  rule_version: number;
+  max_concurrent: number | null;
+  max_concurrent_source: string;
+  all_picks: ScorecardStats;
+  capped_picks: ScorecardStats | null;
+}
 
 export interface LivePickNeighbourLater {
   change_pct?: number | null;
@@ -220,9 +343,12 @@ export interface LivePickScanSummary {
   decided_at: string;
   library_version: string | null;
   code_commit: string | null;
+  rule_version?: number;
   coins_scanned: number;
+  rise_gate_passed?: number;
   skipped_count: number;
   skipped: Array<{ symbol?: string; reason?: string }>;
+  missing_kinds?: string[];
   qualified: number;
   duration_ms: number | null;
   status: ScanStatus;
@@ -234,6 +360,15 @@ export interface NearMissItem {
   n_rise: number;
   closeness: number | null;
   missing: string | null;
+  worst_kind?: string | null;
+  matched_cycle?: {
+    symbol?: string;
+    cycle_id?: number | null;
+    point_at?: string | null;
+    stage?: string | null;
+    report_group?: string | null;
+  } | null;
+  top3_matches?: LivePickNeighbour[];
   counts?: { rise?: number; failed?: number; top_fall?: number; k?: number } | null;
   neighbours?: LivePickNeighbour[];
 }
@@ -247,9 +382,52 @@ export interface LivePickSummary {
   entry_price: number | null;
   library_version: string | null;
   code_commit: string | null;
+  rule_version?: number;
+  scan_rank?: number | null;
   median_distance: number | null;
   threshold: number | null;
   closeness: number | null;
+  entry_dist?: number | null;
+  entry_t50?: number | null;
+  entry_worst_kind?: string | null;
+  entry_kind_dists?: Record<string, number | null>;
+  kind_comparisons?: KindComparisonItem[];
+  top3_matches?: Array<{
+    rank?: number;
+    symbol: string;
+    cycle_id?: number | null;
+    point_at?: string | null;
+    stage?: string | null;
+    distance?: number | null;
+    report_group?: string | null;
+  }>;
+  story_facts?: StoryFactsSnapshot;
+  matched_cycle_id?: number | null;
+  matched_symbol?: string | null;
+  matched_point_at?: string | null;
+  matched_stage?: string | null;
+  matched_report_group?: string | null;
+  switch_count?: number;
+  switch_history?: SwitchHistoryItem[];
+  latest_b_value?: number | null;
+  latest_b_raw?: number | null;
+  latest_w_eff?: number | null;
+  latest_c_line?: number | null;
+  latest_c_whole?: number | null;
+  latest_b_kind?: string | null;
+  latest_d_whole?: number | null;
+  latest_t75_h?: number | null;
+  line_missing_warning?: boolean;
+  hold_minutes?: number | null;
+  gross_return_pct?: number | null;
+  funding_rate_sum?: number;
+  net_return_pct?: number | null;
+  post_exit_price_1h?: number | null;
+  post_exit_price_4h?: number | null;
+  post_exit_price_24h?: number | null;
+  post_exit_1h_pct?: number | null;
+  post_exit_4h_pct?: number | null;
+  post_exit_24h_pct?: number | null;
   has_spot: boolean;
   missing: string[];
   state: PickState;
@@ -280,6 +458,7 @@ export interface DeskPicksResponse {
   open_picks: LivePickSummary[];
   recent_left: LivePickSummary[];
   near_misses: NearMissItem[];
+  scorecard?: LivePickScorecard;
 }
 
 export interface LivePickCheckItem {
@@ -288,6 +467,24 @@ export interface LivePickCheckItem {
   action: string;
   price: number | null;
   neighbours: LivePickNeighbour[];
+  hold_minutes?: number | null;
+  current_cycle_id?: number | null;
+  current_symbol?: string | null;
+  current_report_group?: string | null;
+  matched_phase?: string | null;
+  d_whole?: number | null;
+  t75_h?: number | null;
+  w_eff?: number | null;
+  c_whole?: number | null;
+  worst_whole_kind?: string | null;
+  b_value?: number | null;
+  b_raw?: number | null;
+  c_line?: number | null;
+  b_breach_kind?: string | null;
+  post_kind_dists?: Record<string, { d_post?: number; m_k?: number; ratio?: number }>;
+  kind_comparisons?: KindComparisonItem[];
+  post_breach_kinds?: string[];
+  story_facts?: StoryFactsSnapshot;
 }
 
 export interface DeskPickDetailResponse {
@@ -350,20 +547,85 @@ export function pickStateDisplay(
 ): { label: string; tone: 'cyan' | 'green' | 'red' | 'muted' } {
   if (pick.state === 'pending') return { label: '选中', tone: 'cyan' };
   if (pick.state === 'holding') return { label: '拿着', tone: 'green' };
-  if (pick.exit_reason === 'wrong_buy') return { label: '买错，走', tone: 'red' };
+  if (
+    pick.exit_reason === 'wrong_buy'
+    || pick.exit_reason === 'wrong_buy_failed'
+    || pick.exit_reason === 'wrong_buy_never_moved'
+  ) {
+    return { label: '买错，走', tone: 'red' };
+  }
   if (pick.exit_reason === 'sell_top_fall' || pick.exit_reason === 'extended') {
     return { label: '卖', tone: 'red' };
+  }
+  if (pick.exit_reason === 'rule_changed') {
+    return { label: '换规关', tone: 'muted' };
   }
   return { label: '走', tone: 'muted' };
 }
 
 export function pickExitReasonLabel(reason: ExitReason | null | undefined): string {
   if (reason === 'wrong_buy') return '更像没涨成的';
+  if (reason === 'wrong_buy_failed') return '更像拉升失败';
+  if (reason === 'wrong_buy_never_moved') return '更像没动过的';
+  if (reason === 'exit_unlike_all') return '偏离且不像库里任何段';
   if (reason === 'sell_top_fall') return '更像到顶或下跌的';
   if (reason === 'extended') return '拿久重比不再像涨';
   if (reason === 'split') return '说法不一';
   if (reason === 'entry_missing') return '连续缺数，未成交';
+  if (reason === 'rule_changed') return '规则切换自动平仓';
   return '';
+}
+
+export const V6_KIND_LABELS: Record<string, string> = {
+  price: '价格',
+  oi: '持仓量',
+  turnover: '成交额',
+  trades: '成交额',
+  funding: '资金费',
+  basis: '基差',
+  account_ls: '账户多空',
+  top_account_ls: '大户账户',
+  top_position_ls: '大户持仓',
+  split: '大户/散户差',
+  spot: '现货',
+  no_48h_history: '不足48h历史',
+};
+
+export function pickKindLabel(kind: string | null | undefined): string {
+  if (!kind) return '—';
+  return V6_KIND_LABELS[kind] ?? kind;
+}
+
+export function pickStageLabel(stage: string | null | undefined): string {
+  if (stage === 'rising') return '还在涨';
+  if (stage === 'top') return '到顶区';
+  if (stage === 'falling') return '下跌';
+  if (stage === 'failed') return '未涨成';
+  if (stage === 'never_moved') return '未动';
+  return stage ?? '—';
+}
+
+export function formatMissingKinds(kinds: readonly string[] | null | undefined): string {
+  if (!kinds?.length) return '';
+  return Array.from(new Set(kinds.map(k => pickKindLabel(k)))).join('、');
+}
+
+export function formatKindValue(val: number | null | undefined, unit: string | null | undefined): string {
+  if (val == null || !Number.isFinite(val)) return '—';
+  if (unit === '%') {
+    const sign = val > 0 ? '+' : val < 0 ? '−' : '';
+    return `${sign}${Math.abs(val).toFixed(val !== 0 && Math.abs(val) < 0.1 ? 3 : 1)}%`;
+  }
+  if (unit === 'x24h') return `${val.toFixed(1)}x`;
+  if (unit === 'bp') return `${val > 0 ? '+' : ''}${val.toFixed(1)}bp`;
+  return val.toFixed(2);
+}
+
+export function formatPayerLabel(payer: string | null | undefined): string {
+  if (payer === 'shorts_pay') return '空头付费';
+  if (payer === 'longs_pay') return '多头付费';
+  if (payer === 'neutral') return '中性';
+  return '未知';
 }
 
 const PICK_RATIO_LABELS: Record<string, string> = {

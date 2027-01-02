@@ -2,7 +2,8 @@
 
 Implements:
   - 10 separate kinds (9 when no spot):
-      0 price [0..3], 1 oi [4], 2 turnover [5..9], 3 funding [10..12] (final/post [10,12]),
+      0 price [0..3], 1 oi [4], 2 turnover [5..9],
+      3 funding [10..12] (final/post [10,12]),
       4 basis [13..16], 5 account_ls [17], 6 top_account_ls [18],
       7 top_position_ls [19], 8 split [20..21] (R9 #2), 9 spot [22..27].
   - Buy distance D(Q, R) (R1): rigid 289-bar bar-to-bar, weights w=1 on 0..239,
@@ -283,7 +284,11 @@ def buy_pair_dist_v6_numba(
                 df = float(vq) - float(vr)
                 f_sq += df * df
                 f_cnt += 1
-        fk = np.float32(math.sqrt(f_sq / float(f_cnt)) / float(sc)) if f_cnt > 0 else np.float32(-1.0)
+        fk = (
+            np.float32(math.sqrt(f_sq / float(f_cnt)) / float(sc))
+            if f_cnt > 0
+            else np.float32(-1.0)
+        )
         if fk >= cutoff:
             return np.float32(np.inf), np.int32(k)
 
@@ -444,7 +449,7 @@ def compute_h0_nearest_good_peers_chunk_numba(
     out_d1: np.ndarray,
     out_i1: np.ndarray,
 ) -> None:
-    """Find H=0 nearest good_rising peer on another coin for each query in [start, end)."""
+    """Find H=0 nearest good_rising peer on another coin in [start_pos, end_pos)."""
     kd_buf = np.empty(V6_N_KINDS_ALL, dtype=np.float32)
     m_peers = peer_indices.shape[0]
     for q_pos in range(start_pos, end_pos):
@@ -588,7 +593,11 @@ def eval_whole_and_post_at_l_numba(
                 df = float(vq) - float(vr)
                 f_sq += df * df
                 f_cnt += 1
-        fk = np.float32(math.sqrt(f_sq / float(f_cnt)) / float(sc)) if f_cnt > 0 else np.float32(-1.0)
+        fk = (
+            np.float32(math.sqrt(f_sq / float(f_cnt)) / float(sc))
+            if f_cnt > 0
+            else np.float32(-1.0)
+        )
 
         if p_den > 0.0:
             pk = np.float32(math.sqrt(p_num / p_den) / float(sc))
@@ -605,7 +614,7 @@ def eval_whole_and_post_at_l_numba(
                 worst_w = dk
                 worst_k = np.int32(k)
 
-        # 3. Post-buy part alone d_post_k(H; L) scaled per channel c by S_c (R10 #2, R11)
+        # 3. Post-buy part alone d_post_k(H; L) scaled by S_c (R10 #2, R11)
         # R11: for H >= 2, drop the ONE post bar with largest squared gap g_h;
         # n < 2 => skipped at that H. H = 1 unchanged.
         n_pc = int(post_len[k])
@@ -787,7 +796,7 @@ def eval_pair_trajectory_every_bar_numba(
                 eq_post_max[k, step] = eq_post_max[k, step - 1]
                 eq_post_cnt[k, step] = eq_post_cnt[k, step - 1]
 
-    # Precompute r_post validity prefix counts per core mask (price=3, oi=4, trades=5, funding=10, basis=13|14)
+    # Precompute r_post validity prefix counts per core mask (3,4,5,10,13|14)
     core_miss = np.zeros((5, r_avail + 1), dtype=np.int32)
     m0 = np.uint32(1 << 3)
     m1 = np.uint32(1 << 4)
@@ -835,7 +844,7 @@ def eval_pair_trajectory_every_bar_numba(
 
         for ci in range(n_cands):
             lv = int(cand_ls[ci])
-            # Core completeness check matching check_q_post_completeness (>10% AND >1 missing)
+            # Core completeness check (>10% AND >1 missing)
             max_miss = int(0.10 * lv)
             if max_miss < 1:
                 max_miss = 1
@@ -891,7 +900,11 @@ def eval_pair_trajectory_every_bar_numba(
                         df = float(vq) - float(vr)
                         f_sq += df * df
                         f_cnt += 1
-                fk = np.float32(math.sqrt(f_sq / float(f_cnt)) / sc) if f_cnt > 0 else np.float32(-1.0)
+                fk = (
+                    np.float32(math.sqrt(f_sq / float(f_cnt)) / sc)
+                    if f_cnt > 0
+                    else np.float32(-1.0)
+                )
                 if p_den > 0.0:
                     pk = np.float32(math.sqrt(p_num / p_den) / sc)
                     dk = pk if (fk < 0.0 or pk >= fk) else fk
@@ -1006,30 +1019,52 @@ def _real_unit_values_from_289(
         return None
 
     c_px = _f(3)
-    out["price"] = round((math.exp(c_px / 10.0) - 1.0) * 100.0, 2) if c_px is not None else None
+    out["price"] = (
+        round((math.exp(c_px / 10.0) - 1.0) * 100.0, 2) if c_px is not None else None
+    )
     c_oi = _f(4)
-    out["oi"] = round((math.exp(c_oi / 10.0) - 1.0) * 100.0, 2) if c_oi is not None else None
+    out["oi"] = (
+        round((math.exp(c_oi / 10.0) - 1.0) * 100.0, 2) if c_oi is not None else None
+    )
     c_vol = _f(5)
-    out["turnover"] = round(max(0.0, (2.0**c_vol) * 1.1 - 0.1), 2) if c_vol is not None else None
+    out["turnover"] = (
+        round(max(0.0, (2.0**c_vol) * 1.1 - 0.1), 2) if c_vol is not None else None
+    )
     c_fr = _f(10)
     out["funding"] = round(c_fr * 0.1, 4) if c_fr is not None else None
     c_bs = _f(13)
     out["basis"] = round(c_bs * 100.0, 1) if c_bs is not None else None
     c_acc = _f(17)
-    out["account_ls"] = round((math.exp(c_acc / 10.0) - 1.0) * 100.0, 2) if c_acc is not None else None
+    out["account_ls"] = (
+        round((math.exp(c_acc / 10.0) - 1.0) * 100.0, 2) if c_acc is not None else None
+    )
     c_tacc = _f(18)
-    out["top_account_ls"] = round((math.exp(c_tacc / 10.0) - 1.0) * 100.0, 2) if c_tacc is not None else None
+    out["top_account_ls"] = (
+        round((math.exp(c_tacc / 10.0) - 1.0) * 100.0, 2)
+        if c_tacc is not None
+        else None
+    )
     c_tpos = _f(19)
-    out["top_position_ls"] = round((math.exp(c_tpos / 10.0) - 1.0) * 100.0, 2) if c_tpos is not None else None
+    out["top_position_ls"] = (
+        round((math.exp(c_tpos / 10.0) - 1.0) * 100.0, 2)
+        if c_tpos is not None
+        else None
+    )
     c_sp0 = _f(20)
     c_sp1 = _f(21)
     if c_sp0 is not None and c_sp1 is not None:
         out["split"] = round(0.5 * (c_sp0 + c_sp1), 2)
+    elif c_sp0 is not None:
+        out["split"] = round(c_sp0, 2)
+    elif c_sp1 is not None:
+        out["split"] = round(c_sp1, 2)
     else:
-        out["split"] = round(c_sp0, 2) if c_sp0 is not None else (round(c_sp1, 2) if c_sp1 is not None else None)
+        out["split"] = None
     if has_spot:
         c_sv = _f(22)
-        out["spot"] = round(max(0.0, (2.0**c_sv) * 1.1 - 0.1), 2) if c_sv is not None else None
+        out["spot"] = (
+            round(max(0.0, (2.0**c_sv) * 1.1 - 0.1), 2) if c_sv is not None else None
+        )
     else:
         out["spot"] = None
     _ = last
@@ -1125,7 +1160,8 @@ def detect_window_missing_tags(win: TransformedWindow) -> list[str]:
     ):
         miss_tail = 0
         bit = 1 << ch
-        for i in range(win.valid_mask.shape[0] - 1, max(-1, win.valid_mask.shape[0] - 13), -1):
+        n_vm = win.valid_mask.shape[0]
+        for i in range(n_vm - 1, max(-1, n_vm - 13), -1):
             if (int(win.valid_mask[i]) & bit) == 0:
                 miss_tail += 1
             else:
@@ -1150,8 +1186,10 @@ class V6AgeCurves:
     c_line: float | None  # 75th pct of cycle-median running-max B_eff (H=2..576)
     c_whole: float | None  # 75th pct of cycle-median running-max W_eff (H=2..576)
 
-    def lookup(self, h: int) -> tuple[float | None, float | None, np.ndarray, float | None]:
-        """Linearly interpolate (T50(H), T75(H), m_k(H), B50(H)) on the 14-point grid."""
+    def lookup(
+        self, h: int
+    ) -> tuple[float | None, float | None, np.ndarray, float | None]:
+        """Linearly interpolate (T50, T75, m_k, B50) on the 14-point grid."""
         if self.age_bars.size == 0 or h < 1:
             return None, None, np.full(V6_N_KINDS_ALL, np.nan, dtype=np.float32), None
 
@@ -1183,7 +1221,10 @@ class V6AgeCurves:
 
     def to_dict(self) -> dict[str, Any]:
         def _arr(a: np.ndarray) -> list[float | None]:
-            return [round(float(x), 6) if math.isfinite(float(x)) else None for x in a.tolist()]
+            return [
+                round(float(x), 6) if math.isfinite(float(x)) else None
+                for x in a.tolist()
+            ]
 
         return {
             "age_bars": [int(x) for x in self.age_bars.tolist()],
@@ -1238,7 +1279,7 @@ class V6LibrarySnapshot:
     buy_pool_indices: np.ndarray  # (N_bp,) int32 — rise-passing good+failed
     good_rising_indices: np.ndarray  # (N_gr,) int32 — all good_rising for switch
     bad_indices: np.ndarray  # (N_bad,) int32 — failed + never_moved for Step 3
-    s_c: np.ndarray  # (28,) float32 — per-channel P90-P10 scale for d_post_k ONLY (R10 #2)
+    s_c: np.ndarray  # (28,) float32 — P90-P10 scale for d_post_k ONLY (R10 #2)
     t50_spot: float | None
     t50_nospot: float | None
     spot_curves: V6AgeCurves
@@ -1291,7 +1332,9 @@ class V6PostCache:
         max_post_bars: int,
         version_epoch: int,
     ) -> tuple[np.ndarray, np.ndarray]:
-        avail_end = min(item.post_end_bar, item.point_bar + max_post_bars, self.store.n_bars - 1)
+        avail_end = min(
+            item.post_end_bar, item.point_bar + max_post_bars, self.store.n_bars - 1
+        )
         if avail_end <= item.point_bar:
             return pt_raw, pt_mask
         key = (pt_idx, avail_end, version_epoch)
@@ -1317,7 +1360,7 @@ class V6PostCache:
 
 
 def _serialize_frozen_base(win: TransformedWindow, m_k: np.ndarray) -> dict[str, Any]:
-    """Serialize frozen 24h entry base + frozen 24h M_k + 289-bar window for DB restart."""
+    """Serialize frozen 24h entry base + frozen 24h M_k for DB restart."""
     return {
         "rule_version": LIBRARY_RULE_VERSION,
         "has_spot": bool(win.has_spot),
@@ -1329,7 +1372,9 @@ def _serialize_frozen_base(win: TransformedWindow, m_k: np.ndarray) -> dict[str,
     }
 
 
-def _deserialize_base_params(frozen_base: Mapping[str, Any]) -> tuple[BaseParams, np.ndarray] | None:
+def _deserialize_base_params(
+    frozen_base: Mapping[str, Any],
+) -> tuple[BaseParams, np.ndarray] | None:
     bp = frozen_base.get("base_params")
     mk = frozen_base.get("m_k_24h")
     if not isinstance(bp, list) or len(bp) != 14:
@@ -1432,7 +1477,11 @@ class V6Matcher:
             cycle_id=it.cycle_id,
             point_at=pt_iso,
             stage=STAGE_BY_PT_KIND.get(it.point_kind, "unknown"),
-            distance=round(float(dist), 5) if (dist is not None and math.isfinite(dist)) else None,
+            distance=(
+                round(float(dist), 5)
+                if (dist is not None and math.isfinite(dist))
+                else None
+            ),
             report_group=rg,
             point_idx=pt_idx,
         )
@@ -1510,7 +1559,9 @@ class V6Matcher:
                 statuses[cidx] = "unclear_no_thresh"
                 continue
 
-            q_m = compute_kind_norms_289_numba(win.features, KIND_PATH_MAT, KIND_PATH_LEN)
+            q_m = compute_kind_norms_289_numba(
+                win.features, KIND_PATH_MAT, KIND_PATH_LEN
+            )
             q_f6 = compute_final6_mean_numba(win.features)
 
             top_i, top_d = scan_buy_pool_top3_v6_numba(
@@ -1569,7 +1620,9 @@ class V6Matcher:
                 kd_buf,
             )
             worst_kind_name = (
-                V6_KIND_NAMES[int(worst_k)] if 0 <= int(worst_k) < V6_N_KINDS_ALL else None
+                V6_KIND_NAMES[int(worst_k)]
+                if 0 <= int(worst_k) < V6_N_KINDS_ALL
+                else None
             )
 
             if all3_complete and rank1_rising and d1 <= t50:
@@ -1692,7 +1745,7 @@ class V6Matcher:
         pt_idx: int,
         n_kinds: int,
     ) -> tuple[float, int, int, np.ndarray, np.ndarray, np.ndarray] | None:
-        """Evaluate one reference candidate across the 3 speed ratios; returns best L*."""
+        """Evaluate one candidate across 3 speed ratios; returns best L*."""
         it = snap.items[pt_idx]
         pc = self._get_post_cache(store)
         max_l = max(6, round(1.33 * h) + 2)
@@ -1770,7 +1823,7 @@ class V6Matcher:
         V4PointItem | None,
         tuple[float, int, int, np.ndarray, np.ndarray, np.ndarray] | None,
     ]:
-        """Rebuild a dropped library reference directly from `store` using persisted meta.
+        """Rebuild a dropped library reference from `store` using persisted meta.
 
         Returns ``(status, rebuilt_item, eval_tuple)`` where status is:
           - ``"ok"``: reference rebuilt and evaluated cleanly
@@ -2043,9 +2096,11 @@ class V6Matcher:
             q_full, entry_idx=V4_WINDOW_BARS - 1, has_spot=q_hs
         )
 
-        # Resolve current matched point inside snapshot by exact point_epoch (Review 1 #1)
+        # Resolve matched point inside snapshot by exact point_epoch (Review 1 #1)
         cur_idx = self._resolve_point_idx(snap, pos)
-        cur_it: V4PointItem | None = snap.items[cur_idx] if cur_idx is not None else None
+        cur_it: V4PointItem | None = (
+            snap.items[cur_idx] if cur_idx is not None else None
+        )
         cur_rg: str | None = (
             snap.report_groups[cur_idx]
             if (cur_idx is not None and cur_idx < len(snap.report_groups))
@@ -2065,7 +2120,7 @@ class V6Matcher:
                 store, snap, q_full, q_m_frozen, q_anc, h, cur_idx, n_kinds
             )
         elif pos.matched_ref_meta is not None:
-            # Review 1 #2: rebuild dropped library reference from store; if that fails -> hold!
+            # Review 1 #2: rebuild dropped ref from store; if that fails -> hold!
             reb_status, reb_it, reb_eval = self._eval_rebuilt_ref_post(
                 store, snap, pos.matched_ref_meta, q_full, q_m_frozen, q_anc, h, n_kinds
             )
@@ -2082,7 +2137,7 @@ class V6Matcher:
             cur_it = reb_it
             cur_eval = reb_eval
         else:
-            # Review 1 #2: matched point missing from library and no persisted meta -> NEVER sell!
+            # Review 1 #2: matched point missing and no meta -> NEVER sell!
             log.error(
                 "v6_matched_cycle_missing",
                 pick_id=pos.pick_id,
@@ -2094,7 +2149,7 @@ class V6Matcher:
             return _hold_missing("matched_cycle_missing")
 
         bar_epoch = int(store.idx_to_time(bar_idx))
-        # Review 1 #3: two bars in a row requires STRICTLY ADJACENT 5-minute bars (bar_idx - 1)
+        # Review 1 #3: 2-bar min requires strictly adjacent 5m bars (bar_idx - 1)
         is_adjacent = (
             pos.prev_eval_bar_epoch is not None
             and store.time_to_idx(pos.prev_eval_bar_epoch) == bar_idx - 1
@@ -2194,7 +2249,7 @@ class V6Matcher:
                     breach_kinds.append(f"whole:{wk_cur_name}")
 
         if not broken:
-            # Review 1 #4: missing exit line (c_line, c_whole, or T50(H)) must NEVER be silent!
+            # Review 1 #4: missing exit line (c/c_whole/T50) must NEVER be silent!
             missing_lines: list[str] = []
             if c_line is None:
                 missing_lines.append("c_line")
@@ -2249,7 +2304,7 @@ class V6Matcher:
                 path=path_p,
             )
 
-        # --- Step 2: Switch to another good cycle (at most V6_MAX_SWITCHES = 1, R3 + R9 #2) ---
+        # --- Step 2: Switch to another good cycle (max V6_MAX_SWITCHES=1, R3/R9) ---
         banned_cycles = set(pos.left_cycle_ids)
         if pos.current_cycle_id is not None:
             banned_cycles.add(int(pos.current_cycle_id))
@@ -2260,9 +2315,11 @@ class V6Matcher:
             and c_line is not None
         ):
             b_switch_cap = (
-                min(1.5 * b50_h, c_line) if (b50_h is not None and math.isfinite(b50_h)) else c_line
+                min(1.5 * b50_h, c_line)
+                if (b50_h is not None and math.isfinite(b50_h))
+                else c_line
             )
-            best_sw: tuple[float, int, int, int, np.ndarray, np.ndarray, np.ndarray, float, str | None, dict[str, float | None], dict[str, Any]] | None = None
+            best_sw: tuple[Any, ...] | None = None
             for cand_idx in snap.good_rising_indices.tolist():
                 if int(snap.pt_coins[cand_idx]) == cidx:
                     continue
@@ -2283,10 +2340,34 @@ class V6Matcher:
                 if br_c is None or br_c > b_switch_cap:
                     continue
                 if best_sw is None or dw_c < best_sw[0]:
-                    best_sw = (dw_c, cand_idx, wk_c, l_c, dp_c, wkd_c, rf_c, br_c, bk_c, brat_c, pdet_c)
+                    best_sw = (
+                        dw_c,
+                        cand_idx,
+                        wk_c,
+                        l_c,
+                        dp_c,
+                        wkd_c,
+                        rf_c,
+                        br_c,
+                        bk_c,
+                        brat_c,
+                        pdet_c,
+                    )
 
             if best_sw is not None:
-                dw_s, s_idx, wk_s, l_s, dp_s, wkd_s, rf_s, br_s, bk_s, brat_s, pdet_s = best_sw
+                (
+                    dw_s,
+                    s_idx,
+                    wk_s,
+                    l_s,
+                    dp_s,
+                    wkd_s,
+                    rf_s,
+                    br_s,
+                    bk_s,
+                    brat_s,
+                    pdet_s,
+                ) = best_sw
                 sit = snap.items[s_idx]
                 s_phase = sit.phase_at_post_len(l_s)
                 s_phase_str = STAGE_BY_PHASE.get(s_phase, "rising")
@@ -2333,7 +2414,7 @@ class V6Matcher:
                 pos.matched_ref_meta = s_ref_meta
                 pos.switch_count += 1
                 pos.switch_history.append(sw_ev.to_dict())
-                # Reset 2-bar trackers to the NEW cycle on this bar (R10 #3 & Review 1 #3)
+                # Reset 2-bar trackers to the NEW cycle on this bar (R10 #3, Rev 1)
                 pos.prev_b_raw = br_s
                 pos.prev_w_raw = dw_s / t50_h if t50_h > 0 else None
                 pos.prev_eval_bar_epoch = bar_epoch
@@ -2354,7 +2435,9 @@ class V6Matcher:
                         w_eff=None,
                         w_raw=round(dw_s / t50_h, 4),
                         c_whole=round(c_whole, 4) if c_whole is not None else None,
-                        worst_whole_kind=V6_KIND_NAMES[wk_s] if 0 <= wk_s < V6_N_KINDS_ALL else None,
+                        worst_whole_kind=(
+                        V6_KIND_NAMES[wk_s] if 0 <= wk_s < V6_N_KINDS_ALL else None
+                    ),
                         b_value=None,
                         b_raw=round(br_s, 4),
                         c_line=round(c_line, 4),
@@ -2384,7 +2467,9 @@ class V6Matcher:
                     w_eff=None,
                     w_raw=round(dw_s / t50_h, 4),
                     c_whole=round(c_whole, 4) if c_whole is not None else None,
-                    worst_whole_kind=V6_KIND_NAMES[wk_s] if 0 <= wk_s < V6_N_KINDS_ALL else None,
+                    worst_whole_kind=(
+                        V6_KIND_NAMES[wk_s] if 0 <= wk_s < V6_N_KINDS_ALL else None
+                    ),
                     b_value=None,
                     b_raw=round(br_s, 4),
                     c_line=round(c_line, 4),
@@ -2457,14 +2542,16 @@ class V6Matcher:
     ) -> int | None:
         """Resolve exact matched point by (cycle_id, symbol, exact point_epoch) ONLY.
 
-        Review 1 #1: NEVER falls back to another point or nearest point of the same cycle.
+        Review 1 #1: NEVER falls back to another point or nearest point of a cycle.
         """
         target_ep: int | None = None
         if pos.matched_ref_meta and pos.matched_ref_meta.get("point_epoch") is not None:
             target_ep = int(pos.matched_ref_meta["point_epoch"])
         elif pos.current_point_at:
             try:
-                target_ep = int(datetime.fromisoformat(pos.current_point_at).timestamp())
+                target_ep = int(
+                    datetime.fromisoformat(pos.current_point_at).timestamp()
+                )
             except ValueError:
                 target_ep = None
         if target_ep is None:

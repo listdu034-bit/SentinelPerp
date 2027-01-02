@@ -182,7 +182,8 @@ INSERT INTO bn.live_picks (
     library_version, code_commit, rule_version, scan_rank,
     median_distance, threshold, closeness,
     entry_dist, entry_t50, entry_worst_kind,
-    entry_kind_dists, kind_comparisons, top3_matches, story_facts,
+    entry_kind_dists, entry_kind_comparisons, entry_story_facts, entry_report_group,
+    kind_comparisons, top3_matches, story_facts,
     matched_cycle_id, matched_symbol, matched_point_at, matched_stage,
     matched_point_idx, matched_report_group, matched_ref_meta,
     has_spot, missing, neighbours, path, state, counts, updated_at
@@ -191,7 +192,8 @@ INSERT INTO bn.live_picks (
     $4, $5, $6, $7,
     $8, $9, $10,
     $8, $9, $11,
-    $12::jsonb, $13::jsonb, $14::jsonb, $15::jsonb,
+    $12::jsonb, $13::jsonb, $15::jsonb, $21,
+    $13::jsonb, $14::jsonb, $15::jsonb,
     $16, $17, $18, $19,
     $20, $21, $22::jsonb,
     $23, $24::jsonb, $14::jsonb, $25::jsonb, 'pending', '{}'::jsonb, $3
@@ -535,7 +537,7 @@ def compute_funding_rate_sum_pct(
     entry_bar_idx: int,
     end_bar_idx: int,
 ) -> float:
-    """R10 #5: signed percent funding settled in `(entry_bar, end_bar]`, + = paid by long."""
+    """R10 #5: signed pct funding settled in `(entry_bar, end_bar]`, + = long pays."""
     if end_bar_idx <= entry_bar_idx or coin_idx < 0:
         return 0.0
     s = max(0, entry_bar_idx + 1)
@@ -1119,7 +1121,9 @@ class LivePicksService:
         dirty_buyback_syms: set[str] = set()
 
         # 6a. Post-exit 1h / 4h / 24h price updates (R6)
-        post_exit_updates: list[tuple[int, float | None, float | None, float | None]] = []
+        post_exit_updates: list[
+            tuple[int, float | None, float | None, float | None]
+        ] = []
         for pr in post_exit_rows:
             pid = int(pr["id"])
             sym = str(pr["symbol"])
@@ -1144,7 +1148,7 @@ class LivePicksService:
             if changed:
                 post_exit_updates.append((pid, vals["1h"], vals["4h"], vals["24h"]))
 
-        # 6b. Process open picks: close old-rule picks as rule_changed; fill entries/exits
+        # 6b. Open picks: close old-rule as rule_changed; fill entries/exits
         rule_changed_closes: list[dict[str, Any]] = []
         entry_fills: list[tuple[int, datetime, float, dict[str, Any]]] = []
         pending_missed_updates: list[tuple[int, int]] = []
@@ -1214,7 +1218,7 @@ class LivePicksService:
                 )
                 continue
 
-            # A) Pending exit fill (R10 #5: exit_bar = exit_signal_bar + 1 or first valid)
+            # A) Pending exit fill (R10 #5: exit_bar = exit_signal_bar + 1 or next)
             if st == "left":
                 sig_ep = _to_epoch(r.get("exit_signal_bar"))
                 entry_ep = _to_epoch(r.get("entry_bar"))
@@ -1440,7 +1444,7 @@ class LivePicksService:
             if s_st is not None and s_st.observe_status(st):
                 dirty_buyback_syms.add(sym)
 
-        # Apply buy-back cooldown, preserving dense scan_rank 1..K on recorded picks (R4)
+        # Apply buy-back cooldown, preserving dense scan_rank 1..K (R4)
         qualified_buys: list[BuyPickResult] = []
         for ev in scan_res.picks:
             s_st = buyback_state.get(ev.symbol)

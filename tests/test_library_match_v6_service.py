@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import math
 from contextlib import asynccontextmanager
@@ -17,11 +18,14 @@ from backend.library_match.constants import (
     V4_CLS_GOOD,
     V4_PT_GOOD_RISING,
 )
+from backend.library_match.main import _parse_args, compute_next_scan_action
 from backend.library_match.service import (
     LivePicksService,
     SymbolBuybackState,
+    check_heartbeat_file,
     compute_funding_rate_sum_pct,
     compute_trade_returns,
+    write_heartbeat,
 )
 from tests.test_library_match_v6_engine import (
     _build_synthetic_store,
@@ -113,6 +117,9 @@ class _InMemoryPicksDB:
                 "closeness": args[9],
                 "entry_worst_kind": args[10],
                 "entry_kind_dists": json.loads(args[11]),
+                "entry_kind_comparisons": json.loads(args[12]),
+                "entry_story_facts": json.loads(args[14]),
+                "entry_report_group": args[20],
                 "kind_comparisons": json.loads(args[12]),
                 "top3_matches": json.loads(args[13]),
                 "story_facts": json.loads(args[14]),
@@ -189,6 +196,17 @@ class _InMemoryPicksDB:
             p["state"] = "left"
             p["last_checked_bar"] = args[1]
             p["last_price"] = args[2]
+            if args[3] is not None:
+                p["matched_cycle_id"] = args[3]
+            if args[4] is not None:
+                p["matched_symbol"] = args[4]
+            if args[5] is not None:
+                p["matched_point_at"] = args[5]
+            if args[6] is not None:
+                p["matched_stage"] = args[6]
+            if args[7] is not None:
+                p["matched_point_idx"] = args[7]
+            p["matched_report_group"] = args[8]
             p["switch_count"] = args[10]
             p["switch_history"] = json.loads(args[11])
             p["latest_b_value"] = args[12]
@@ -196,6 +214,12 @@ class _InMemoryPicksDB:
             p["latest_w_eff"] = args[14]
             p["latest_w_raw"] = args[15]
             p["latest_eval_bar"] = args[21]
+            kc_upd = json.loads(args[22]) if args[22] else []
+            if kc_upd:
+                p["kind_comparisons"] = kc_upd
+            sf_upd = json.loads(args[23]) if args[23] else {}
+            if sf_upd:
+                p["story_facts"] = sf_upd
             p["exit_signal_bar"] = args[1]
             p["exit_reason"] = args[25]
             return "UPDATE 1"
@@ -223,6 +247,12 @@ class _InMemoryPicksDB:
             p["latest_w_eff"] = args[14]
             p["latest_w_raw"] = args[15]
             p["latest_eval_bar"] = args[21]
+            kc_upd = json.loads(args[22]) if args[22] else []
+            if kc_upd:
+                p["kind_comparisons"] = kc_upd
+            sf_upd = json.loads(args[23]) if args[23] else {}
+            if sf_upd:
+                p["story_facts"] = sf_upd
             if args[25] is not None:
                 p["funding_rate_sum"] = args[25]
             return "UPDATE 1"
@@ -319,11 +349,13 @@ async def test_v6_service_closes_old_rule_open_picks_as_rule_changed(tmp_path: P
         assert db.picks[2]["rule_version"] == LIBRARY_RULE_VERSION
 
 
-async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(tmp_path: Path):
-    """Full lifecycle across a service restart + costs + post-exit 1h price backfill."""
+async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
+    tmp_path: Path,
+):
+    """Full lifecycle across a service restart + costs + post-exit 1h backfill."""
     syms = ["LIVE-USDT-SWAP", "R1-USDT-SWAP", "R2-USDT-SWAP", "R3-USDT-SWAP"]
     store = _build_synthetic_store(tmp_path, syms, n_bars=680)
-    # Coin 0 dumps -25% starting at bar 582 (H=1..3 after entry at 581) so it exits at 583!
+    # Coin 0 dumps -25% starting at bar 582 (H=1..3 after 581) so it exits at 583!
     for fn in ("open", "high", "low", "close"):
         _scale_field(store, fn, 0, 582, 587, 0.75)
 
@@ -357,7 +389,13 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(tmp_pa
     assert p["scan_rank"] == 1
     assert p["rule_version"] == LIBRARY_RULE_VERSION
     assert p["matched_report_group"] in ("D", "C", "S1")
+    assert p["entry_report_group"] == p["matched_report_group"]
     assert p["matched_ref_meta"] is not None
+    # Snapshot buy-time write-once state (Review 5 #3)
+    buy_entry_rg = p["entry_report_group"]
+    buy_entry_sf = json.loads(json.dumps(p["entry_story_facts"]))
+    buy_entry_kc = json.loads(json.dumps(p["entry_kind_comparisons"]))
+    assert buy_entry_sf and buy_entry_kc
 
     # Bar 581: entry fills & freezes frozen_base_json to DB!
     await svc1.run_scan(
@@ -391,8 +429,15 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(tmp_pa
     assert p["state"] == "left"
     assert p["exit_reason"] == "exit_unlike_all"
     assert p["exit_bar"] is None  # fills on next bar 584!
+    # Review 5 #3: write-once buy-time columns MUST survive hold & exit updates!
+    assert p["entry_report_group"] == buy_entry_rg
+    assert p["entry_story_facts"] == buy_entry_sf
+    assert p["entry_kind_comparisons"] == buy_entry_kc
+    # Latest columns reflect the exit check (e.g., since_entry story facts populated)
+    assert "since_entry" in p["story_facts"]
+    assert "since_entry" not in p["entry_story_facts"]
 
-    # Bar 584: exit fills -> computes gross_return_pct, funding_rate_sum, net_return_pct!
+    # Bar 584: exit fills -> gross_return_pct, funding_rate_sum, net_return_pct!
     await svc2.run_scan(
         db, store.idx_to_time(584), skip_wait=True, refresh_store=False,
         active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
@@ -435,26 +480,76 @@ def test_v6_funding_settlement_and_buyback_and_migration_sql(tmp_path: Path):
     # Verify migration and rollback SQL guarantees (Review 3 #1, #2, #3, #4)
     mig = (ROOT / "scripts/migrate_live_picks_v6.sql").read_text(encoding="utf-8")
     rb = (ROOT / "scripts/rollback_live_picks_v6.sql").read_text(encoding="utf-8")
-    # Review 3 #1: old rows stamped DEFAULT 3, then SET DEFAULT 6, guarded by info_schema
+    # Review 3 #1: old rows stamped DEFAULT 3, then SET DEFAULT 6, info_schema guard
     assert "ADD COLUMN rule_version INTEGER NOT NULL DEFAULT 3" in mig
     assert "ALTER COLUMN rule_version SET DEFAULT 6" in mig
     assert "information_schema.columns" in mig
-    # Review 3 #2: NO bn.live_pick_settings table (reads exchange_order_settings.max_orders)
+    # Review 3 #2: NO bn.live_pick_settings (reads exchange_order_settings)
     assert "live_pick_settings" not in mig
     assert "live_pick_settings" not in rb
     for tok in (
         "bn.cycle_report_groups",
         "frozen_base_json",
         "scan_rank",
+        "entry_report_group",
+        "entry_kind_comparisons",
+        "entry_story_facts",
         "post_exit_price_24h",
         "rule_changed",
     ):
         assert tok in mig
-    # Review 3 #4: rollback copies picks & checks into *_v6_backup BEFORE dropping cols
+    # Review 3 #4: rollback copies picks & checks into *_v6_backup before drop
     assert "CREATE TABLE bn.live_picks_v6_backup AS TABLE bn.live_picks" in rb
-    assert "CREATE TABLE bn.live_pick_checks_v6_backup AS TABLE bn.live_pick_checks" in rb
+    assert (
+        "CREATE TABLE bn.live_pick_checks_v6_backup AS TABLE bn.live_pick_checks"
+        in rb
+    )
     assert rb.index("live_picks_v6_backup") < rb.index("DROP COLUMN")
     assert rb.index("live_pick_checks_v6_backup") < rb.index("DROP COLUMN")
+    for tok in (
+        "entry_report_group",
+        "entry_kind_comparisons",
+        "entry_story_facts",
+    ):
+        assert tok in rb
     # Review 3 #3: rollback keeps exit_reason CHECK wide so v6 rows survive rollback
     assert "DROP CONSTRAINT IF EXISTS bn_live_picks_exit_reason_check" not in rb
     assert "DROP TABLE IF EXISTS bn.cycle_report_groups" in rb
+
+
+def test_v6_library_match_boundary_and_cli_helpers(tmp_path: Path):
+    """Hard boundary (R8): zero trading/exchange imports in backend/library_match."""
+    lm_dir = ROOT / "backend/library_match"
+    forbidden = ("backend.trading", "backend.exchange", "ccxt", "httpx")
+    for py_file in sorted(lm_dir.glob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert not any(
+                        alias.name.startswith(f) for f in forbidden
+                    ), f"{py_file.name} imports {alias.name}"
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert not any(
+                    node.module.startswith(f) for f in forbidden
+                ), f"{py_file.name} imports {node.module}"
+
+    # CLI args, next scan wake calculation & heartbeat check
+    args = _parse_args(["--build-library", "--workers", "2", "--no-revision-sweep"])
+    assert args.build_library is True and args.workers == 2
+    assert args.no_revision_sweep is True
+
+    bar_due, wait_s = compute_next_scan_action(10_000.0, last_scanned_bar=9_000)
+    assert bar_due is not None and wait_s == 0.0
+    hb = tmp_path / "hb.json"
+    write_heartbeat(
+        hb,
+        bar_epoch=9_600,
+        decided_at=datetime.fromtimestamp(10_000, tz=UTC),
+        status="ok",
+        library_version="2027-01-01",
+    )
+    ok, msg = check_heartbeat_file(hb, now_epoch=10_100, max_age_seconds=720)
+    assert ok and msg.startswith("ok_")
+    stale, msg2 = check_heartbeat_file(hb, now_epoch=12_000, max_age_seconds=720)
+    assert not stale and "stale" in msg2

@@ -92,7 +92,9 @@ def _compute_story_for_span(
     else:
         # Since-entry window: anchor at entry bar (or last finite up to start_i)
         anc_lo = max(0, start_i - 6)
-        e_start = lambda ch: _last_finite(features[anc_lo : start_i + 1, ch])  # noqa: E731
+
+        def e_start(ch: int) -> float:
+            return _last_finite(features[anc_lo : start_i + 1, ch])
 
     dacc = _diff_finite(e_end(17), e_start(17))
     dtp = _diff_finite(e_end(19), e_start(19))
@@ -134,7 +136,9 @@ def _compute_story_for_span(
     else:
         payer = "unknown"
 
-    handover = bool(math.isfinite(dacc) and math.isfinite(dtp) and dacc > 0.0 and dtp < 0.0)
+    handover = bool(
+        math.isfinite(dacc) and math.isfinite(dtp) and dacc > 0.0 and dtp < 0.0
+    )
     unwind = bool(math.isfinite(doi) and math.isfinite(pdh) and doi < 0.0 and pdh < 0.0)
     spot_dump = bool(
         spot_present
@@ -163,7 +167,14 @@ def _compute_story_for_span(
 
     course = "C4"
     if not bad:
-        c3 = bool(longs_pay and up and math.isfinite(pdh) and pdh > 0.0 and (wl or al) and not spot_dump)
+        c3 = bool(
+            longs_pay
+            and up
+            and math.isfinite(pdh)
+            and pdh > 0.0
+            and (wl or al)
+            and not spot_dump
+        )
         c2 = bool(sb and (not longs_pay or (math.isfinite(bas) and bas <= 0.0)) and up)
         c1 = bool(shorts_pay and (wl or (math.isfinite(acc24) and acc24 < 0.0)) and up)
         if c3:

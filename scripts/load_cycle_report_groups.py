@@ -1,4 +1,4 @@
-"""Idempotent loader for agreed cycle report groups into bn.cycle_report_groups (R9 #5)."""
+"""Idempotent loader for cycle report groups into bn.cycle_report_groups (R9 #5)."""
 
 from __future__ import annotations
 
