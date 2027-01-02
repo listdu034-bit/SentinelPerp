@@ -501,6 +501,8 @@ async def capture_all_balance_snapshots(
     if not connected:
         return {}
 
+    store_lock = asyncio.Lock()
+
     async def _sample_one(spec: BalanceExchangeSpec) -> tuple[str, dict[str, Any]]:
         saved = saved_map[spec.id]
         assert saved is not None
@@ -529,7 +531,8 @@ async def capture_all_balance_snapshots(
             return spec.id, {"status": "error", "error": err}
 
         try:
-            await _store_exchange_snapshot(pool, snap_time, spec.id, snap)
+            async with store_lock:
+                await _store_exchange_snapshot(pool, snap_time, spec.id, snap)
         except Exception as exc:
             err = sanitize_balance_error(exc, saved=saved)
             log.warning(
