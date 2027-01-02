@@ -1,13 +1,11 @@
-"""CLI entrypoint for the live picks service (`bn-picks`).
+"""CLI entrypoint for the live picks service (`bn-picks`, rule version 6).
 
 Modes:
-  - Default: acquire advisory lock, initialize/sync 5m day-file store day-by-day,
-    ensure daily library snapshot exists, and run the 5-minute scan loop forever
-    (exiting immediately if the advisory-lock connection is lost so Docker
-    restarts it cleanly; reconnecting the pool on transient DB disconnects).
-  - ``--build-library``: load consistent store snapshot, sweep older day revisions
-    once a day with pauses, stream daily immutable library to disk, prune old
-    arrays, and exit.
+  - Default: acquire advisory lock, sync 5m store day-by-day, ensure daily v6
+    library snapshot exists, and run the 5-minute scan loop forever.
+  - ``--build-library``: load consistent store snapshot, optional older-day
+    revision sweep, build daily immutable v6 library with per-stage timing &
+    peak RSS printed, atomic swap, prune old big arrays, and exit.
   - ``--check-health``: check heartbeat file age (<= 12 min) for Docker
     HEALTHCHECK without opening any network port.
 """
@@ -39,10 +37,6 @@ from backend.library_match.db import (
     release_service_lock,
     verify_service_lock,
 )
-from backend.library_match.library import (
-    build_daily_library_version,
-    read_current_version_dir,
-)
 from backend.library_match.refs import version_for_decision_time
 from backend.library_match.service import (
     LivePicksService,
@@ -50,6 +44,10 @@ from backend.library_match.service import (
     floor_5m_epoch,
 )
 from backend.library_match.store import MarketStore
+from backend.library_match.v6_library import (
+    build_daily_v6_library_version,
+    read_current_v6_version_dir,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -59,7 +57,7 @@ DEFAULT_CACHE_DIR = Path("/app/cache/library_match")
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m backend.library_match.main",
-        description="Live 5m library-match picks service (picks only, never orders).",
+        description="Live 5m library-match picks service v6 (picks only, never orders).",
     )
     parser.add_argument(
         "--cache-dir",
@@ -74,7 +72,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--build-library",
         action="store_true",
-        help="Build one daily immutable library version and exit.",
+        help="Build one daily immutable v6 library version and exit.",
     )
     parser.add_argument("--version-bj", type=str, default=None)
     parser.add_argument("--version-epoch", type=int, default=None)
@@ -124,7 +122,6 @@ async def _create_pool(database_url: str, *, max_size: int = 4) -> asyncpg.Pool:
 
 
 async def _ensure_pool(pool: asyncpg.Pool | None, database_url: str) -> asyncpg.Pool:
-    """Reconnect the pool if closed or broken (Review 1 #1)."""
     if pool is not None:
         try:
             async with pool.acquire() as conn:
@@ -149,22 +146,25 @@ async def _run_build_library(args: argparse.Namespace) -> int:
     else:
         v_bj, v_ep = version_for_decision_time(now_ep)
 
-    # Consistent store read verified via generation before/after (Review 1 #4)
     store = _load_or_create_store(store_dir, consistent=True)
     pool = await _create_pool(database_url, max_size=2)
     try:
-        out_dir = await build_daily_library_version(
+        rep = await build_daily_v6_library_version(
             pool,
             store,
             library_root=library_root,
             version_bj=v_bj,
             version_epoch=v_ep,
             sweep_older_revisions=not getattr(args, "no_revision_sweep", False),
+            n_threads=max(1, min(4, int(args.workers))),
         )
         log.info(
             "library_match_daily_build_complete",
             library_version=v_bj,
-            output_dir=str(out_dir),
+            output_dir=str(rep.output_dir),
+            total_seconds=rep.total_seconds,
+            peak_rss_mb=rep.peak_rss_mb,
+            n_points=rep.n_points,
         )
     finally:
         await pool.close()
@@ -172,7 +172,6 @@ async def _run_build_library(args: argparse.Namespace) -> int:
 
 
 def _next_target_bar_and_wake(now_epoch: float) -> tuple[int, float]:
-    """Return ``(bar_epoch, wake_epoch)`` for the next 5m scan at close + 295s."""
     latest_ready_bar = floor_5m_epoch(int(now_epoch - DECISION_DELAY_SEC))
     next_bar = latest_ready_bar + BAR_SEC
     return next_bar, float(next_bar + DECISION_DELAY_SEC)
@@ -181,13 +180,6 @@ def _next_target_bar_and_wake(now_epoch: float) -> tuple[int, float]:
 def compute_next_scan_action(
     now_epoch: float, last_scanned_bar: int
 ) -> tuple[int | None, float]:
-    """Decide whether to scan the newest ready bar immediately or sleep.
-
-    When a newer bar became ready while the previous scan was running, returns
-    ``(newest_ready_bar, 0.0)`` so the loop scans it directly after instead of
-    sleeping past it. Otherwise returns ``(None, sleep_seconds)`` until the next
-    bar's ``close + 295s`` wake time.
-    """
     ready_bar = floor_5m_epoch(int(now_epoch - DECISION_DELAY_SEC))
     if ready_bar > last_scanned_bar:
         return ready_bar, 0.0
@@ -243,17 +235,18 @@ async def _run_service(args: argparse.Namespace) -> int:
             database_url=database_url,
         )
 
-        # Ensure an initial library snapshot exists on first start
-        if read_current_version_dir(library_root) is None:
+        # Ensure an initial v6 library snapshot exists on first start
+        if read_current_v6_version_dir(library_root) is None:
             v_bj, v_ep = version_for_decision_time(target_bar + DECISION_DELAY_SEC)
             log.info("library_match_initial_library_build", library_version=v_bj)
-            await build_daily_library_version(
+            await build_daily_v6_library_version(
                 pool,
                 store,
                 library_root=library_root,
                 version_bj=v_bj,
                 version_epoch=v_ep,
                 sweep_older_revisions=False,
+                n_threads=max(1, min(4, int(args.workers))),
             )
         service.load_latest_snapshot_from_disk()
 
@@ -270,7 +263,6 @@ async def _run_service(args: argparse.Namespace) -> int:
 
         last_scanned_bar = -1
         while not stop_event.is_set():
-            # Lost lock connection => stop immediately so Docker restarts cleanly
             if not await verify_service_lock(lock_conn, BN_PICKS_LOCK):
                 log.error("library_match_lock_lost", lock_id=BN_PICKS_LOCK)
                 exit_code = 1
@@ -291,7 +283,6 @@ async def _run_service(args: argparse.Namespace) -> int:
                     skip_wait=bool(getattr(args, "skip_wait", False)),
                 )
                 last_scanned_bar = ready_bar
-                # Check immediately if a newer bar became ready during the scan
                 continue
 
             try:
