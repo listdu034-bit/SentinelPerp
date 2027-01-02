@@ -187,6 +187,7 @@ export type DeskPicksStatus = 'ok' | 'empty' | 'late' | 'failed' | 'stale' | 'ne
 export type V8TradeState = 'pending_entry' | 'open' | 'pending_exit' | 'closed' | 'cancelled';
 export type V8ExitReason = 'take_profit' | 'rebound_broken';
 export type V8CheckpointStatus = 'pending' | 'passed' | 'failed';
+export type V8OkxStatus = 'ok' | 'not_on_okx' | 'unknown';
 
 export interface V8ScanSummary {
   bar_time: string;
@@ -214,6 +215,9 @@ export interface V8NearMissItem {
   failed_conditions: string[];
   primary_reason?: string | null;
   missing_text: string;
+  okx_status?: V8OkxStatus;
+  okx_symbol?: string | null;
+  okx_price_mult?: number | null;
 }
 
 export interface V8FundingSettlementItem {
@@ -247,6 +251,9 @@ export interface V8TradeSummary {
   shadow_rebound_high: number;
   reason_text: string;
   story_words: string[];
+  okx_status?: V8OkxStatus;
+  okx_symbol?: string | null;
+  okx_price_mult?: number | null;
   entry_features: Record<string, unknown>;
   last_checked_bar: string | null;
   last_price: number | null;
@@ -304,6 +311,14 @@ export interface V8CheckpointItem {
   reasons: string[];
 }
 
+export interface V8OkxOnlyScorecard {
+  trades: number;
+  win_rate_pct: number | null;
+  mean_net_pct: number | null;
+  mean_without_best3_pct: number | null;
+  worst_pct: number | null;
+}
+
 export interface V8Scorecard {
   rule_version: number;
   trades: number;
@@ -319,6 +334,7 @@ export interface V8Scorecard {
   checkpoint_failed: boolean;
   verdict_label: string;
   checkpoints: V8CheckpointItem[];
+  okx_only?: V8OkxOnlyScorecard;
 }
 
 export interface DeskPicksResponse {
@@ -399,6 +415,14 @@ export function searchDeskStars(stars: readonly StarCoin[], query: string): Star
     return a.symbol.localeCompare(b.symbol);
   });
   return matched;
+}
+
+export function v8OkxStatusDisplay(
+  status: V8OkxStatus | string | null | undefined,
+): { label: string; tone: 'green' | 'muted' | 'warn' } {
+  if (status === 'ok') return { label: 'OKX 能做', tone: 'green' };
+  if (status === 'not_on_okx') return { label: 'OKX 没有', tone: 'muted' };
+  return { label: 'OKX 未知', tone: 'warn' };
 }
 
 export function v8StateDisplay(

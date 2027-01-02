@@ -12,6 +12,7 @@ import {
   retTone,
   searchDeskStars,
   signedPercent,
+  v8OkxStatusDisplay,
   v8StateDisplay,
   type DeskPicksResponse,
   type StarCoin,
@@ -45,6 +46,7 @@ function TradeRow({
   nowMs: number;
 }) {
   const badge = v8StateDisplay(trade);
+  const okxChip = v8OkxStatusDisplay(trade.okx_status);
   const nowPrice =
     trade.state === 'closed'
       ? trade.exit_price
@@ -80,6 +82,12 @@ function TradeRow({
           <span className="dn-pick-dir is-short">做空</span>
           <span className="dn-pick-sym">{coin(trade.symbol)}</span>
           <span className={`dn-pick-bc-chip is-${badge.tone}`}>{badge.label}</span>
+          <span
+            className={`dn-pick-bc-chip is-${okxChip.tone}`}
+            data-okx-status={trade.okx_status ?? 'unknown'}
+          >
+            {okxChip.label}
+          </span>
         </span>
         <span className={`dn-pick-meta ${retTone(trade.result_pct)}`}>
           {resultText}
@@ -113,30 +121,39 @@ function NearMissList({ items }: { items: readonly V8NearMissItem[] }) {
   return (
     <div className="dn-picks-group" role="region" aria-label="就差哪一条">
       <div className="dn-pick-section-lbl">就差哪一条</div>
-      {items.map(item => (
-        <div
-          key={item.symbol}
-          className="dn-order-card"
-          data-near-miss={item.symbol}
-        >
-          <div className="dn-pick-top">
-            <span className="dn-pick-id">
-              <span className="dn-pick-sym">{coin(item.symbol)}</span>
-              {item.rise_pct != null && (
-                <span className="dn-pick-bc-chip is-muted">
-                  三天 +{Math.round(item.rise_pct)}%
+      {items.map(item => {
+        const okxChip = v8OkxStatusDisplay(item.okx_status);
+        return (
+          <div
+            key={item.symbol}
+            className="dn-order-card"
+            data-near-miss={item.symbol}
+          >
+            <div className="dn-pick-top">
+              <span className="dn-pick-id">
+                <span className="dn-pick-sym">{coin(item.symbol)}</span>
+                <span
+                  className={`dn-pick-bc-chip is-${okxChip.tone}`}
+                  data-okx-status={item.okx_status ?? 'unknown'}
+                >
+                  {okxChip.label}
                 </span>
-              )}
-            </span>
-            <span className="dn-pick-meta dn-muted">
-              {item.close != null ? price(item.close) : '—'}
-            </span>
+                {item.rise_pct != null && (
+                  <span className="dn-pick-bc-chip is-muted">
+                    三天 +{Math.round(item.rise_pct)}%
+                  </span>
+                )}
+              </span>
+              <span className="dn-pick-meta dn-muted">
+                {item.close != null ? price(item.close) : '—'}
+              </span>
+            </div>
+            <div className="dn-order-line">
+              <span>{item.missing_text}</span>
+            </div>
           </div>
-          <div className="dn-order-line">
-            <span>{item.missing_text}</span>
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -147,6 +164,13 @@ function V8ScorecardBox({ scorecard }: { scorecard: V8Scorecard }) {
     : scorecard.trades < 25
       ? 'is-muted'
       : 'is-green';
+  const okxOnly = scorecard.okx_only ?? {
+    trades: 0,
+    win_rate_pct: null,
+    mean_net_pct: null,
+    mean_without_best3_pct: null,
+    worst_pct: null,
+  };
 
   return (
     <div className="dn-picks-scorecard" role="region" aria-label="成绩">
@@ -209,6 +233,28 @@ function V8ScorecardBox({ scorecard }: { scorecard: V8Scorecard }) {
             {scorecard.wins} / {scorecard.losses}
           </span>
         </div>
+      </div>
+
+      <div className="dn-sc-okx-line" role="group" aria-label="只算 OKX 能做的">
+        <span className="dn-sc-okx-lbl">只算 OKX 能做的</span>
+        <span className="dn-sc-okx-stats">
+          <span>{okxOnly.trades} 笔</span>
+          <span>
+            胜率{' '}
+            {okxOnly.win_rate_pct != null
+              ? `${okxOnly.win_rate_pct.toFixed(1)}%`
+              : '—'}
+          </span>
+          <span className={retTone(okxOnly.mean_net_pct)}>
+            平均 {formatPickPct(okxOnly.mean_net_pct, 2)}
+          </span>
+          <span className={retTone(okxOnly.mean_without_best3_pct)}>
+            去前 3 {formatPickPct(okxOnly.mean_without_best3_pct, 2)}
+          </span>
+          <span className="dn-down">
+            最差 {formatPickPct(okxOnly.worst_pct, 1)}
+          </span>
+        </span>
       </div>
 
       <div className="dn-sc-foot" role="group" aria-label="检查点">

@@ -11,6 +11,7 @@ import {
   v8CyclePhaseLabel,
   v8CycleStatusLabel,
   v8ExitReasonLabel,
+  v8OkxStatusDisplay,
   v8ShadowStateLabel,
   v8StateDisplay,
   type DeskPickDetailResponse,
@@ -69,6 +70,7 @@ export default function DeskPickDetail({
   }
 
   const badge = v8StateDisplay(trade);
+  const okxChip = v8OkxStatusDisplay(trade.okx_status);
   const feats = trade.entry_features ?? {};
   const oiVal = asNum(feats.oi);
   const oi24 = asNum(feats.oi_24h_pct);
@@ -86,6 +88,13 @@ export default function DeskPickDetail({
           <span className="dn-pick-dir is-short">做空</span>
           <h2>{coin(trade.symbol)}</h2>
           <span className={`dn-pick-bc-chip is-${badge.tone}`}>{badge.label}</span>
+          <span
+            className={`dn-pick-bc-chip is-${okxChip.tone}`}
+            data-okx-status={trade.okx_status ?? 'unknown'}
+            title={trade.okx_symbol ? `OKX: ${trade.okx_symbol}` : undefined}
+          >
+            {okxChip.label}
+          </span>
           {trade.exit_late && (
             <span className="dn-pick-bc-chip is-warn">重启补判离场</span>
           )}
