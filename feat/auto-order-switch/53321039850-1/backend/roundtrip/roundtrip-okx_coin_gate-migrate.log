@@ -1,0 +1,11 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_okx_coin_gate.sql:9: NOTICE:  column "binance_symbol" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_okx_coin_gate.sql:9: NOTICE:  column "okx_price_mult" of relation "trade_bot_trades" already exists, skipping
+ALTER TABLE
+psql:/task-scripts/migrate_okx_coin_gate.sql:13: NOTICE:  relation "idx_trade_bot_trades_binance_symbol" already exists, skipping
+CREATE INDEX
+DO
+CREATE INDEX
+psql:/task-scripts/migrate_okx_coin_gate.sql:40: NOTICE:  relation "idx_trade_bot_trades_one_active_okx_symbol" already exists, skipping
+COMMIT
