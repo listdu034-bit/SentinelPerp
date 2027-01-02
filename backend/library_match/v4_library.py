@@ -129,6 +129,10 @@ class V4ThresholdCurve:
         rows = self._rows(has_spot)
         return rows[0].t75 if rows else None
 
+    def t50_h0(self, has_spot: bool) -> float | None:
+        rows = self._rows(has_spot)
+        return rows[0].t50 if rows else None
+
     def lookup(
         self, hold_bars: int, has_spot: bool
     ) -> tuple[float | None, float | None]:

@@ -4,8 +4,7 @@ Buy check (Section 4):
   - 289-bar window with unified weights (bars 0..239 weight 1, bars 240..288 weight 4,
     denominator 436), warping shift 12 (1h).
   - Nearest 3 distinct coins across ALL comparison points (excluding own coin):
-    Rank 1 is ``good_rising``, at least 2 of the 3 are ``good_rising``, and
-    ``dist[0] <= T75(0)``. Follow Rank 1 after entry.
+    ALL 3 are ``good_rising`` and ``dist[0] <= T50(0)``. Follow Rank 1 after entry.
 
 Held ledger (Section 5, fixed step order):
   - Step 0: check ``q_post`` for severe outage (> 10% AND > 1 bar on price, oi,
@@ -223,7 +222,7 @@ def evaluate_v4_buy_window(
     thresh = (
         thresh_override
         if thresh_override is not None
-        else snapshot.thresholds.t75_h0(win.has_spot)
+        else snapshot.thresholds.t50_h0(win.has_spot)
     )
     if thresh is None or not math.isfinite(thresh):
         return None, "unclear_no_thresh", [], 0
@@ -265,9 +264,8 @@ def evaluate_v4_buy_window(
         )
         qual = (
             len(top_r) == 3
-            and int(top_k[0]) == V4_PT_GOOD_RISING
             and float(top_d[0]) <= thresh
-            and int(np.sum(top_k == V4_PT_GOOD_RISING)) >= 2
+            and int(np.sum(top_k == V4_PT_GOOD_RISING)) == 3
         )
 
     top3 = [

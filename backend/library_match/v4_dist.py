@@ -1496,7 +1496,7 @@ def eval_v4_buy_top3_fast_numba(
                     top_d, top_r, top_kind, top_coin, top_n, d, r, V4_PT_GOOD_RISING, c
                 )
 
-    if (not full_top3) and (top_n < 2 or top_d[0] > thresh_h0):
+    if (not full_top3) and (top_n < 3 or top_d[0] > thresh_h0):
         return (
             False,
             top_r[:top_n],
@@ -1564,23 +1564,8 @@ def eval_v4_buy_top3_fast_numba(
                     top_d, top_r, top_kind, top_coin, top_n, d, r, k_val, c
                 )
                 if not full_top3:
-                    if top_kind[0] != V4_PT_GOOD_RISING:
-                        return (
-                            False,
-                            top_r[:top_n],
-                            top_d[:top_n],
-                            top_kind[:top_n],
-                            top_coin[:top_n],
-                            best_good_r,
-                            best_good_d,
-                            dtw_cnt,
-                        )
-                    if top_n == 3:
-                        non_rise = 0
-                        for m in range(3):
-                            if top_kind[m] != V4_PT_GOOD_RISING:
-                                non_rise += 1
-                        if non_rise >= 2:
+                    for m in range(top_n):
+                        if top_kind[m] != V4_PT_GOOD_RISING:
                             return (
                                 False,
                                 top_r[:top_n],
@@ -1593,12 +1578,12 @@ def eval_v4_buy_top3_fast_numba(
                             )
 
     qual = False
-    if top_n == 3 and top_kind[0] == V4_PT_GOOD_RISING and top_d[0] <= thresh_h0:
+    if top_n == 3 and top_d[0] <= thresh_h0:
         n_rise = 0
         for m in range(3):
             if top_kind[m] == V4_PT_GOOD_RISING:
                 n_rise += 1
-        if n_rise >= 2:
+        if n_rise == 3:
             qual = True
 
     return (

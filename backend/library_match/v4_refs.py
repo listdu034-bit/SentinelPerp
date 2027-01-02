@@ -55,6 +55,9 @@ from backend.library_match.constants import (
     V4_PT_GOOD_RISING,
     V4_PT_GOOD_TOP,
     V4_PT_NEVER_MOVED,
+    V4_TOP_PRE_BARS,
+    V4_TOP_STEP_BARS,
+    V4_TURNOVER_RECENT_BARS,
 )
 from backend.library_match.db import db_transaction
 from backend.library_match.refs import (
@@ -351,12 +354,13 @@ def compute_5x_trigger_mask_24h_numba(
     return mask
 
 
-# Rise-test status codes (Sec 2 & V4FIX Sec 2)
+# Rise-test status codes (Sec 2, V4FIX Sec 2 & v4-gap)
 V4_RISE_OK = 0
 V4_RISE_INCOMPLETE_48H = 1
 V4_RISE_FAIL_PRICE = 2
 V4_RISE_FAIL_OI = 3
 V4_RISE_FAIL_IGNITION = 4
+V4_RISE_FAIL_TURNOVER = 5
 
 _V4_RISE_REASONS: dict[int, str] = {
     V4_RISE_OK: "ok",
@@ -364,6 +368,7 @@ _V4_RISE_REASONS: dict[int, str] = {
     V4_RISE_FAIL_PRICE: "not_rising:price",
     V4_RISE_FAIL_OI: "not_rising:oi",
     V4_RISE_FAIL_IGNITION: "not_rising:no_ignition",
+    V4_RISE_FAIL_TURNOVER: "not_rising:turnover_4h",
 }
 
 
@@ -382,7 +387,9 @@ def check_v4_rise_test_buffers_numba(
          so the earliest bar ``u = 288`` has a valid 24h baseline (else incomplete).
       1) ``close[576] > open_0`` (first valid open in ``[288..576]``).
       2) ``oi[576] >= oi_0`` (first valid positive OI in ``[288..576]``).
-      3) At least one bar ``u in [288..576]`` passes the 24h ignition check
+      3) Mean 5m turnover over the last 4h ``[529..576]`` > median 5m turnover
+         of the same 24h window ``[288..576]``.
+      4) At least one bar ``u in [288..576]`` passes the 24h ignition check
          (``bp[u] != 0``, ``oi[u] >= oi_0(u)``, ``1h vol >= 5x 24h median``).
     """
     if open_b.shape[0] < V4_HISTORY_BARS:
@@ -423,7 +430,37 @@ def check_v4_rise_test_buffers_numba(
     if not check_oi_non_decreasing_24h(oi_b, end_i):
         return V4_RISE_FAIL_OI
 
-    # 3) At least one bar u in [288..576] passes 24h ignition (scan newest first)
+    # 3) Mean 5m turnover of last 4h > median 5m turnover of same 24h window
+    s_4h = np.float64(0.0)
+    cnt_4h = 0
+    for k in range(end_i - V4_TURNOVER_RECENT_BARS + 1, end_i + 1):
+        v = vol_b[k]
+        if np.isfinite(v) and v >= 0.0:
+            s_4h += float(v)
+            cnt_4h += 1
+    if cnt_4h == 0:
+        return V4_RISE_FAIL_TURNOVER
+    buf = np.empty(V4_WINDOW_BARS, dtype=np.float32)
+    cnt_24h = 0
+    for k in range(win_s, end_i + 1):
+        v = vol_b[k]
+        if np.isfinite(v) and v >= 0.0:
+            buf[cnt_24h] = v
+            cnt_24h += 1
+    if cnt_24h == 0:
+        return V4_RISE_FAIL_TURNOVER
+    sub = buf[:cnt_24h]
+    sub.sort()
+    mid = cnt_24h // 2
+    med_24h = (
+        float(sub[mid])
+        if cnt_24h % 2 == 1
+        else 0.5 * (float(sub[mid - 1]) + float(sub[mid]))
+    )
+    if (s_4h / float(cnt_4h)) <= med_24h:
+        return V4_RISE_FAIL_TURNOVER
+
+    # 4) At least one bar u in [288..576] passes 24h ignition (scan newest first)
     for u in range(end_i, win_s - 1, -1):
         if bp_b[u] == 0:
             continue
@@ -525,19 +562,26 @@ def generate_points_for_ledger(
         top_b = store.time_to_idx(top_ep)
         peak_b = store.time_to_idx(peak_ep)
 
-        # 1) Rising points: 0, 0.5, 1, 2, 3, 4h then every 2h strictly < top_zone_start
+        eff_top_b = top_b - V4_TOP_PRE_BARS
+
+        # 1) Rising points: 0, 0.5, 1, 2, 3, 4h then every 2h strictly < climax - 2h
         for off in GOOD_DENSE_OFFSETS_BARS:
             pb = vis_b + off
-            if pb < top_b:
+            if pb < eff_top_b:
                 _add(pb, V4_PT_GOOD_RISING, f"rise+{off * 5}m", seen_bars)
         off = GOOD_DENSE_OFFSETS_BARS[-1] + GOOD_STEP_AFTER_4H_BARS
-        while vis_b + off < top_b:
+        while vis_b + off < eff_top_b:
             _add(vis_b + off, V4_PT_GOOD_RISING, f"rise+{off * 5}m", seen_bars)
             off += GOOD_STEP_AFTER_4H_BARS
 
-        # 2) Top points: top_zone_start, peak - 30m, peak
-        _add(top_b, V4_PT_GOOD_TOP, "top_start", seen_bars)
-        _add(peak_b - 6, V4_PT_GOOD_TOP, "pre_top_30m", seen_bars)
+        # 2) Top points: every 30 min from climax - 2h to peak (inclusive)
+        top_grid_start = max(ledger.start_bar, eff_top_b)
+        pb = top_grid_start
+        while pb <= peak_b:
+            rel_m = (pb - top_b) * 5
+            tag = "peak" if pb == peak_b else f"top{rel_m:+d}m"
+            _add(pb, V4_PT_GOOD_TOP, tag, seen_bars)
+            pb += V4_TOP_STEP_BARS
         _add(peak_b, V4_PT_GOOD_TOP, "peak", seen_bars)
 
         # 3) Falling points: every 4h for 24h after peak, or post_end if < 4h
@@ -731,8 +775,12 @@ def _sample_never_moved_v4(
             if not _window_passes_gap_check_289(bp_by_coin[c], b):
                 drops["pre_gap_check"] += 1
                 continue
+            lo_chk = max(0, b - (V4_WINDOW_BARS - 1))
             hi_chk = min(b + V4_POST_MAX_BARS, n_bars - 1)
             pref = trig_prefix_by_coin[c]
+            if int(pref[b + 1] - pref[lo_chk]) > 0:
+                drops["triggered_5x_in_pre24h"] += 1
+                continue
             if int(pref[hi_chk + 1] - pref[b]) > 0:
                 drops["triggered_5x_within_120h"] += 1
                 continue

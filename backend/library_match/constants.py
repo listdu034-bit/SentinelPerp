@@ -66,7 +66,9 @@ HEARTBEAT_STALE_SECONDS = 12 * 60
 # v2: per-kind >= 90% validity gate inside extract_window_577_checked.
 # v3: Matching v4 (289-bar window, whole-ledger references, age-dependent T75/T50).
 # v4: Matching v4-fix (causal 24h rise test + symmetric RMS relative distance d_rel).
-LIBRARY_RULE_VERSION = 4
+# v5: Matching v4-gap (3-of-3 good_rising + T50(0), rising ends climax-2h & top every
+#     30m from climax-2h..peak, 4h mean > 24h median turnover, no pre-24h ign in nm).
+LIBRARY_RULE_VERSION = 5
 
 # --- Matching v4 constants (24h pre-window + whole-ledger references) ---
 V4_CLS_GOOD = 0
@@ -112,6 +114,9 @@ V4_HIGH_WEIGHT_PRE_BARS = 49  # last 4 hours + latest bar (weight 4)
 V4_BASE_DENOM = V4_LOW_WEIGHT_BARS + 4 * V4_HIGH_WEIGHT_PRE_BARS  # 436
 V4_REL_NORM_FLOOR = 0.25  # RMS movement normalization floor (V4FIX Sec 3)
 V4_HISTORY_BARS = 577  # 48h + 1 bar needed for causal 24h-before-u ignition test
+V4_TOP_PRE_BARS = 24  # 2h before climax start counts as good_top, not good_rising
+V4_TOP_STEP_BARS = 6  # 30m grid for good_top points from climax-2h to peak
+V4_TURNOVER_RECENT_BARS = 48  # last 4h (48 x 5m) for rise-test turnover check
 
 # Age grid in hours (and 5m bars) for T75 / T50 thresholds (Sec 5)
 V4_AGE_HOURS: tuple[int, ...] = (0, 1, 2, 4, 8, 16, 24, 48, 72, 96, 120)

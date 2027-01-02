@@ -27,6 +27,8 @@ from backend.library_match.constants import (
     V4_PT_GOOD_RISING,
     V4_PT_GOOD_TOP,
     V4_PT_NEVER_MOVED,
+    V4_TOP_PRE_BARS,
+    V4_TOP_STEP_BARS,
 )
 from backend.library_match.dist import FULL_MASK_G6, FULL_MASK_G7
 from backend.library_match.refs import DetectedCycleRecord, HourlyDetectorTimeline
@@ -58,8 +60,12 @@ from backend.library_match.v4_library import (
 )
 from backend.library_match.v4_refs import (
     V4LedgerCatalog,
+    V4LedgerItem,
     V4PointItem,
+    _sample_never_moved_v4,
     check_v4_rise_test,
+    compute_5x_trigger_mask_24h_numba,
+    generate_points_for_ledger,
 )
 from tests.test_library_match_engine import _copy_coin_curve, _make_synthetic_store
 
@@ -766,10 +772,10 @@ def test_v4_step_order_good_before_bad_and_no_return_to_left_cycle(
     assert dec2.action == "sell_like_failed"
 
 
-def test_v4_missing_newest_ratios_still_judged_and_buy_2of3_and_mmap(
+def test_v4_missing_newest_ratios_still_judged_and_buy_3of3_t50_and_mmap(
     tmp_path: Path,
 ) -> None:
-    """Missing newest ratios at H=1..3 still judged; 2-of-3 buy rule; mmap roundtrip."""
+    """Missing newest ratios at H=1..3 judged; 3-of-3 & T50(0) buy; mmap roundtrip."""
     store = _make_synthetic_store(tmp_path, n_coins=8, n_bars=400)
     bar_idx = 340
     bar_ep = store.idx_to_time(bar_idx)
@@ -802,7 +808,30 @@ def test_v4_missing_newest_ratios_still_judged_and_buy_2of3_and_mmap(
             peak_epoch=store.idx_to_time(bar_idx + 3),
         )
 
-    # Case A: 2 of top-3 are good_rising (coins 1 & 2) + 1 failed (coin 3) => BUY!
+    # Case A: ALL 3 of top-3 are good_rising (coins 1, 2, 3) & d0 <= T50(0) => BUY!
+    snap_3of3 = _build_v4_snapshot_from_points(
+        store,
+        [
+            _pt(1, V4_PT_GOOD_RISING, V4_CLS_GOOD),
+            _pt(2, V4_PT_GOOD_RISING, V4_CLS_GOOD),
+            _pt(3, V4_PT_GOOD_RISING, V4_CLS_GOOD),
+        ],
+        t75=0.8,
+        t50=0.4,
+    )
+    ev_a, st_a, top_af, _ = evaluate_v4_buy(
+        store, snap_3of3, 0, bar_idx, dt_ep, use_fast=True, skip_rise_test=True
+    )
+    ev_ab, st_ab, top_ab, _ = evaluate_v4_buy(
+        store, snap_3of3, 0, bar_idx, dt_ep, use_fast=False, skip_rise_test=True
+    )
+    assert ev_a is not None and st_a == "buy"
+    assert ev_ab is not None and st_ab == "buy"
+    assert ev_a.primary.symbol == store.symbols[1]
+    assert ev_a.thresh == pytest.approx(0.4)
+    assert [m.point_idx for m in top_af] == [m.point_idx for m in top_ab]
+
+    # Case B: only 2 of top-3 are good_rising (coins 1 & 2) + 1 failed => NO BUY!
     snap_2of3 = _build_v4_snapshot_from_points(
         store,
         [
@@ -813,27 +842,36 @@ def test_v4_missing_newest_ratios_still_judged_and_buy_2of3_and_mmap(
         t75=0.8,
         t50=0.4,
     )
-    ev_a, st_a, _, _ = evaluate_v4_buy(
-        store, snap_2of3, 0, bar_idx, dt_ep, skip_rise_test=True
+    ev_b, st_b, _, _ = evaluate_v4_buy(
+        store, snap_2of3, 0, bar_idx, dt_ep, use_fast=True, skip_rise_test=True
     )
-    assert ev_a is not None and st_a == "buy"
-    assert ev_a.primary.symbol == store.symbols[1]
+    ev_bb, st_bb, _, _ = evaluate_v4_buy(
+        store, snap_2of3, 0, bar_idx, dt_ep, use_fast=False, skip_rise_test=True
+    )
+    assert ev_b is None and st_b == "no_buy"
+    assert ev_bb is None and st_bb == "no_buy"
 
-    # Case B: only 1 of top-3 is good_rising (coin 1) + 2 failed (coins 2, 3) => NO BUY!
-    snap_1of3 = _build_v4_snapshot_from_points(
+    # Case C: 3-of-3 good_rising, but T50(0) < d0 <= T75(0) => NO BUY!
+    d0_val = float(ev_a.dist)
+    assert d0_val > 0.0
+    snap_t50_gate = _build_v4_snapshot_from_points(
         store,
         [
             _pt(1, V4_PT_GOOD_RISING, V4_CLS_GOOD),
-            _pt(2, V4_PT_FAILED, V4_CLS_FAILED),
-            _pt(3, V4_PT_FAILED, V4_CLS_FAILED),
+            _pt(2, V4_PT_GOOD_RISING, V4_CLS_GOOD),
+            _pt(3, V4_PT_GOOD_RISING, V4_CLS_GOOD),
         ],
-        t75=0.8,
-        t50=0.4,
+        t75=d0_val * 2.0,
+        t50=d0_val * 0.5,
     )
-    ev_b, st_b, _, _ = evaluate_v4_buy(
-        store, snap_1of3, 0, bar_idx, dt_ep, skip_rise_test=True
+    ev_c, st_c, _, _ = evaluate_v4_buy(
+        store, snap_t50_gate, 0, bar_idx, dt_ep, use_fast=True, skip_rise_test=True
     )
-    assert ev_b is None and st_b == "no_buy"
+    ev_cb, st_cb, _, _ = evaluate_v4_buy(
+        store, snap_t50_gate, 0, bar_idx, dt_ep, use_fast=False, skip_rise_test=True
+    )
+    assert ev_c is None and st_c == "no_buy"
+    assert ev_cb is None and st_cb == "no_buy"
 
     # Missing newest ratios at H = 1, 2, 3 on held coin MUST still be judged!
     w0, _ = extract_window_289_checked(store, 0, bar_idx, decision_time=dt_ep)
@@ -846,7 +884,7 @@ def test_v4_missing_newest_ratios_still_judged_and_buy_2of3_and_mmap(
         decision_bar=bar_idx - 1,
         entry_fill_bar=bar_idx,
         entry_price=store.get_close(0, bar_idx),
-        entry_version=snap_2of3.version_bj,
+        entry_version=snap_3of3.version_bj,
         base_24h=w0,
         current_point_idx=0,  # coin 1 (top_zone_start at bar_idx + 2)
         current_cycle_id=201,
@@ -856,7 +894,7 @@ def test_v4_missing_newest_ratios_still_judged_and_buy_2of3_and_mmap(
         chk_dt = store.idx_to_time(chk_b) + DECISION_DELAY_SEC
         for lag_col in ("account_ls_lag", "top_account_ls_lag", "top_position_ls_lag"):
             store.set_coin_slice(lag_col, 0, bar_idx + 1, 99999, chk_b + 1)
-        dec = evaluate_v4_open_position(store, snap_2of3, cache, pos, chk_b, chk_dt)
+        dec = evaluate_v4_open_position(store, snap_3of3, cache, pos, chk_b, chk_dt)
         assert not dec.action.startswith("incomplete_post:")
         assert dec.step_used == 1
 
@@ -864,7 +902,7 @@ def test_v4_missing_newest_ratios_still_judged_and_buy_2of3_and_mmap(
     store.set_coin_slice("oi", 0, bar_idx + 1, np.nan, bar_idx + 3)
     dec_out = evaluate_v4_open_position(
         store,
-        snap_2of3,
+        snap_3of3,
         cache,
         pos,
         bar_idx + 10,
@@ -874,11 +912,12 @@ def test_v4_missing_newest_ratios_still_judged_and_buy_2of3_and_mmap(
 
     # Snapshot mmap save/load roundtrip & rule_version gate
     lib_root = tmp_path / "v4_lib"
-    v_dir = snap_2of3.save_immutable(lib_root)
+    v_dir = snap_3of3.save_immutable(lib_root)
     loaded = V4LibrarySnapshot.load_mmap(v_dir, store.sym_to_idx, store.t0_epoch)
     assert not loaded.pt_raw.flags.writeable
     assert len(loaded.items) == 3
     assert loaded.thresholds.t75_h0(True) == pytest.approx(0.8)
+    assert loaded.thresholds.t50_h0(True) == pytest.approx(0.4)
 
     man_p = v_dir / "manifest.json"
     man = json.loads(man_p.read_text(encoding="utf-8"))
@@ -890,15 +929,14 @@ def test_v4_missing_newest_ratios_still_judged_and_buy_2of3_and_mmap(
 
 
 def test_v4_causal_rise_test_and_48h_history_gate(tmp_path: Path) -> None:
-    """Section 2 causal 24h rise test: 48h history, price, OI, and 5x ignition."""
-    store = _make_synthetic_store(tmp_path, n_coins=5, n_bars=650)
+    """Causal 24h rise test: 48h history, price, OI, 4h turnover, and 5x ignition."""
+    store = _make_synthetic_store(tmp_path, n_coins=7, n_bars=650)
     b = 600
     # 1) < 48h history -> incomplete:no_48h_history
     ok_short, r_short = check_v4_rise_test(store, 0, 400)
     assert not ok_short and r_short == "incomplete:no_48h_history"
 
-    # Build a clean rising coin 0: close[b] > open_0, oi[b] >= oi_0, 5x 1h vol spike
-    for c in range(5):
+    for c in range(7):
         store.set_coin_slice("open", c, 0, 1.0, 650)
         store.set_coin_slice("close", c, 0, 1.0, 650)
         store.set_coin_slice("high", c, 0, 1.01, 650)
@@ -906,7 +944,7 @@ def test_v4_causal_rise_test_and_48h_history_gate(tmp_path: Path) -> None:
         store.set_coin_slice("oi", c, 0, 100.0, 650)
         store.set_coin_slice("volume_usd", c, 0, 10.0, 650)
 
-    # Coin 0: passes all 3 conditions
+    # Coin 0: passes all 4 conditions (recent 5x spike raises 4h mean > 24h median)
     store.set_coin_slice("close", 0, b, 1.15)
     store.set_coin_slice("oi", 0, b - 20, 110.0, b + 1)
     store.set_coin_slice("volume_usd", 0, b - 11, 80.0, b + 1)
@@ -926,9 +964,10 @@ def test_v4_causal_rise_test_and_48h_history_gate(tmp_path: Path) -> None:
     ok2, r2 = check_v4_rise_test(store, 2, b)
     assert not ok2 and r2 == "not_rising:oi"
 
-    # Coin 3: close > open_0, oi >= oi_0, NO 5x spike -> not_rising:no_ignition
+    # Coin 3: close > open_0, oi >= oi_0, 4h vol > med_24h, NO 5x spike -> no_ignition
     store.set_coin_slice("close", 3, b, 1.15)
     store.set_coin_slice("oi", 3, b, 110.0)
+    store.set_coin_slice("volume_usd", 3, b - 47, 15.0, b + 1)
     ok3, r3 = check_v4_rise_test(store, 3, b)
     assert not ok3 and r3 == "not_rising:no_ignition"
 
@@ -939,3 +978,96 @@ def test_v4_causal_rise_test_and_48h_history_gate(tmp_path: Path) -> None:
     store.set_coin_slice("volume_usd", 4, b - 11, 80.0, b + 1)
     ok4, r4 = check_v4_rise_test(store, 4, b)
     assert not ok4 and r4 == "incomplete:no_48h_history"
+
+    # Coin 5 (Change 3): earlier 5x spike at b-120, but last 4h faded <= 24h median!
+    store.set_coin_slice("close", 5, b, 1.15)
+    store.set_coin_slice("oi", 5, b - 130, 110.0, b + 1)
+    store.set_coin_slice("volume_usd", 5, b - 131, 80.0, b - 119)
+    store.set_coin_slice("volume_usd", 5, b - 47, 8.0, b + 1)
+    ok5, r5 = check_v4_rise_test(store, 5, b)
+    assert not ok5 and r5 == "not_rising:turnover_4h"
+
+    # Coin 6 (Change 3): same earlier 5x spike at b-120, last 4h mean > 24h median -> ok
+    store.set_coin_slice("close", 6, b, 1.15)
+    store.set_coin_slice("oi", 6, b - 130, 110.0, b + 1)
+    store.set_coin_slice("volume_usd", 6, b - 131, 80.0, b - 119)
+    store.set_coin_slice("volume_usd", 6, b - 47, 12.0, b + 1)
+    ok6, r6 = check_v4_rise_test(store, 6, b)
+    assert ok6 and r6 == "ok"
+
+
+def test_v4_gap_top_zone_2h_shift_and_never_moved_pre24h_exclusion(
+    tmp_path: Path,
+) -> None:
+    """Changes 2 & 4: rising ends climax-2h, top every 30m, nm forbids pre-24h ign."""
+    store = _make_synthetic_store(tmp_path, n_coins=2, n_bars=900)
+
+    # Change 2: good_rising ends strictly < climax_start - 2h; good_top every 30m
+    # from climax_start - 2h to peak (inclusive); good_falling unchanged.
+    start_b = 300
+    vis_b = 320
+    climax_b = 460  # eff_top_b = 460 - 24 = 436
+    peak_b = 475  # 475 - 436 = 39 bars (not divisible by 6 -> peak still included)
+    post_end_b = 800
+    led = V4LedgerItem(
+        ledger_id=0,
+        cls=V4_CLS_GOOD,
+        symbol=store.symbols[0],
+        coin_idx=0,
+        start_bar=start_b,
+        start_epoch=store.idx_to_time(start_b),
+        post_end_bar=post_end_b,
+        post_end_epoch=store.idx_to_time(post_end_b),
+        known_at=store.idx_to_time(post_end_b) + 3600,
+        cycle_id=99,
+        visible_rise_bar=vis_b,
+        visible_rise_epoch=store.idx_to_time(vis_b),
+        top_zone_start=store.idx_to_time(climax_b),
+        peak_epoch=store.idx_to_time(peak_b),
+    )
+    pts = generate_points_for_ledger(led, store)
+    rising_bars = [p.point_bar for p in pts if p.point_kind == V4_PT_GOOD_RISING]
+    top_bars = [p.point_bar for p in pts if p.point_kind == V4_PT_GOOD_TOP]
+    fall_bars = [p.point_bar for p in pts if p.point_kind == V4_PT_GOOD_FALLING]
+
+    eff_top_b = climax_b - V4_TOP_PRE_BARS
+    assert rising_bars and max(rising_bars) < eff_top_b
+    expected_top = list(range(eff_top_b, peak_b + 1, V4_TOP_STEP_BARS))
+    if peak_b not in expected_top:
+        expected_top.append(peak_b)
+    assert top_bars == expected_top
+    assert fall_bars == [peak_b + off for off in (48, 96, 144, 192, 240, 288)]
+
+    # Change 4: _sample_never_moved_v4 forbids any 5x ignition in [b - 24h .. b]
+    for c in range(2):
+        store.set_coin_slice("open", c, 0, 1.0, 900)
+        store.set_coin_slice("close", c, 0, 1.0, 900)
+        store.set_coin_slice("oi", c, 0, 100.0, 900)
+        store.set_coin_slice("volume_usd", c, 0, 10.0, 900)
+    # Put a 5x ignition bar at b=350 on coin 0 (covers pre-24h for b in 350..638)
+    store.set_coin_slice("oi", 0, 340, 110.0, 360)
+    store.set_coin_slice("volume_usd", 0, 339, 80.0, 351)
+
+    bp_list = [store.get_coin_series("bar_present", c) for c in range(2)]
+    pref_list = []
+    for c in range(2):
+        tm = compute_5x_trigger_mask_24h_numba(
+            store.get_coin_series("volume_usd", c),
+            store.get_coin_series("oi", c),
+            bp_list[c],
+        )
+        pr = np.zeros(901, dtype=np.int32)
+        pr[1:] = np.cumsum(tm, dtype=np.int32)
+        pref_list.append(pr)
+
+    pairs, drops = _sample_never_moved_v4(
+        store, pref_list, bp_list, daily_quota=20
+    )
+    assert drops.get("triggered_5x_in_pre24h", 0) > 0
+    for c, b in pairs:
+        lo_c = max(0, b - (V4_WINDOW_BARS - 1))
+        hi_c = min(b + 1440, 899)
+        assert int(pref_list[c][hi_c + 1] - pref_list[c][lo_c]) == 0
+        if b >= 576:
+            ok_r, _ = check_v4_rise_test(store, c, b)
+            assert not ok_r
