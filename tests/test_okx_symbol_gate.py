@@ -801,7 +801,8 @@ async def test_cooldown_excludes_own_pending_row_and_refuses_older_closed_trade(
         tickers={"OTHER-USDT-SWAP": "10.00"},
         catalog={"OTHER-USDT-SWAP": _inst("OTHER-USDT-SWAP")},
     )
-    ok_bb_mapped = await trader._submit(
+    trader_bb = executor.AutoTrader(SimpleNamespace(is_binance_venue=False))
+    ok_bb_mapped = await trader_bb._submit(
         db_bb,
         client_bb,
         {"long_leverage": 2, "cooldown_hours": 24},
