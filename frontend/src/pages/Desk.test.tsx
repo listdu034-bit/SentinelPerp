@@ -368,6 +368,25 @@ const makeDeskPicksFixture = (
       error: null,
     },
     scan_picks: [scanPick],
+    watching: [
+      {
+        symbol: 'WATCH-USDT-SWAP',
+        mark_bar: '2026-12-15T14:20:00Z',
+        mark_price: 1.25,
+        watch_low: 1.12,
+        mark_oi: 2_000_000,
+        mark_spot_delta: 12000,
+        mark_story: 'NEW_MONEY',
+        dip_seen: false,
+        dip_bar: null,
+        last_checked_bar: '2026-12-15T14:30:00Z',
+        last_state: 'neutral',
+        last_story: null,
+        last_block_reason: 'wait_confirm',
+        last_missing: [],
+        latest_close: 1.23,
+      },
+    ],
     open_picks: [scanPick, holdingPick],
     recent_left: [wrongBuyLeft, sellLeft, splitLeft],
     near_misses: [],
@@ -659,10 +678,13 @@ it('renders 实时选币 panel with state words, accessible 9 pips, coin search,
     const picks = screen.getByRole('region', { name: '实时选币' });
     await within(picks).findByText('看了 512 个币 · 22:34');
 
+    expect(within(picks).getByText('观察中')).toBeTruthy();
+    expect(within(picks).getByText('WATCH')).toBeTruthy();
+    expect(within(picks).getByText(/M 1\.25 · L 1\.12/)).toBeTruthy();
     expect(within(picks).getByText('这一轮选中')).toBeTruthy();
     expect(within(picks).getByText('已经选中，还在跟')).toBeTruthy();
     expect(within(picks).getByText('刚走的')).toBeTruthy();
-    expect(within(picks).getByText('只选币，不下单')).toBeTruthy();
+    expect(within(picks).getAllByText('卖出规则还没验证有效，只记录，不下单').length).toBeGreaterThan(0);
 
     expect(within(picks).getByText('选中')).toBeTruthy();
     expect(within(picks).getByText('拿着')).toBeTruthy();

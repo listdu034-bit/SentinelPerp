@@ -185,6 +185,9 @@ export function linePath(
 export type PipClass = 'rise' | 'failed' | 'top' | 'fall' | 'normal';
 export type PickState = 'pending' | 'holding' | 'left';
 export type ExitReason =
+  | 'back_below'
+  | 'two_weak'
+  | 'cycle_over'
   | 'wrong_buy'
   | 'wrong_buy_failed'
   | 'wrong_buy_never_moved'
@@ -304,8 +307,29 @@ export interface ScorecardStats {
   by_exit_reason: ScorecardBucket[];
   by_worst_kind: ScorecardBucket[];
   by_report_group: ScorecardBucket[];
+  by_route?: ScorecardBucket[];
+  by_tag?: ScorecardBucket[];
   by_story_fact: Record<string, ScorecardBucket[]>;
   post_exit_summary: PostExitSummary;
+}
+
+export interface LivePickWatchItem {
+  symbol: string;
+  mark_bar: string;
+  mark_price: number;
+  watch_low: number;
+  mark_oi: number;
+  mark_spot_delta?: number | null;
+  mark_story: string;
+  dip_seen: boolean;
+  dip_bar?: string | null;
+  last_checked_bar: string;
+  last_state?: string | null;
+  last_story?: string | null;
+  last_block_reason?: string | null;
+  last_missing?: string[];
+  latest_close?: number | null;
+  updated_at?: string | null;
 }
 
 export interface LivePickScorecard {
@@ -433,6 +457,21 @@ export interface LivePickSummary {
   post_exit_1h_pct?: number | null;
   post_exit_4h_pct?: number | null;
   post_exit_24h_pct?: number | null;
+  watch_route?: string | null;
+  watch_tag?: string | null;
+  mark_bar?: string | null;
+  mark_price?: number | null;
+  mark_low?: number | null;
+  entry_low?: number | null;
+  mark_story?: string | null;
+  buy_story?: string | null;
+  dip_seen?: boolean;
+  cycle_over_reached?: boolean;
+  cycle_ended?: boolean;
+  exit_delay_bars?: number;
+  latest_v7_state?: string | null;
+  latest_v7_story?: string | null;
+  latest_v7_missing?: string[];
   has_spot: boolean;
   missing: string[];
   state: PickState;
@@ -459,6 +498,7 @@ export interface DeskPicksResponse {
   scan_age_seconds: number | null;
   scan_age_minutes: number | null;
   latest_scan: LivePickScanSummary | null;
+  watching?: LivePickWatchItem[];
   scan_picks: LivePickSummary[];
   open_picks: LivePickSummary[];
   recent_left: LivePickSummary[];
@@ -494,6 +534,10 @@ export interface LivePickCheckItem {
   lag_e_k?: Record<string, number | null>;
   lag_behind_kinds?: string[];
   story_facts?: StoryFactsSnapshot;
+  v7_state?: string | null;
+  v7_story?: string | null;
+  v7_active?: boolean | null;
+  v7_missing?: string[];
 }
 
 export interface DeskPickDetailResponse {
@@ -557,13 +601,19 @@ export function pickStateDisplay(
   if (pick.state === 'pending') return { label: '选中', tone: 'cyan' };
   if (pick.state === 'holding') return { label: '拿着', tone: 'green' };
   if (
-    pick.exit_reason === 'wrong_buy'
+    pick.exit_reason === 'back_below'
+    || pick.exit_reason === 'two_weak'
+    || pick.exit_reason === 'wrong_buy'
     || pick.exit_reason === 'wrong_buy_failed'
     || pick.exit_reason === 'wrong_buy_never_moved'
   ) {
     return { label: '买错，走', tone: 'red' };
   }
-  if (pick.exit_reason === 'sell_top_fall' || pick.exit_reason === 'extended') {
+  if (
+    pick.exit_reason === 'cycle_over'
+    || pick.exit_reason === 'sell_top_fall'
+    || pick.exit_reason === 'extended'
+  ) {
     return { label: '卖', tone: 'red' };
   }
   if (pick.exit_reason === 'rule_changed') {
@@ -573,6 +623,9 @@ export function pickStateDisplay(
 }
 
 export function pickExitReasonLabel(reason: ExitReason | null | undefined): string {
+  if (reason === 'back_below') return '跌破入场低点';
+  if (reason === 'two_weak') return '连弱破位';
+  if (reason === 'cycle_over') return '周期转顶走弱';
   if (reason === 'wrong_buy') return '更像没涨成的';
   if (reason === 'wrong_buy_failed') return '更像拉升失败';
   if (reason === 'wrong_buy_never_moved') return '更像没动过的';
@@ -583,6 +636,44 @@ export function pickExitReasonLabel(reason: ExitReason | null | undefined): stri
   if (reason === 'entry_missing') return '连续缺数，未成交';
   if (reason === 'rule_changed') return '规则切换自动平仓';
   return '';
+}
+
+export function v7RouteLabel(route: string | null | undefined): string {
+  if (route === 'straight') return '直冲';
+  if (route === 'recovered') return '回踩再上';
+  return route ?? '';
+}
+
+export function v7TagLabel(tag: string | null | undefined): string {
+  if (tag === 'discount') return '负基差负费率';
+  if (tag === 'crowd_short') return '散户偏空';
+  if (tag === 'other') return '普通';
+  return tag ?? '';
+}
+
+export function v7StoryLabel(story: string | null | undefined): string {
+  if (story === 'NEW_MONEY') return '新资金';
+  if (story === 'SQUEEZE') return '逼空';
+  if (story === 'LONGS_LEAVE') return '多头撤';
+  if (story === 'LIQUIDATION') return '强平';
+  return story ?? '';
+}
+
+export function v7StateLabel(state: string | null | undefined): string {
+  if (state === 'demand') return '需求';
+  if (state === 'weakness') return '转弱';
+  if (state === 'neutral') return '无新信号';
+  if (state === 'unknown') return '缺数';
+  return state ?? '';
+}
+
+export function v7WatchBlockLabel(reason: string | null | undefined): string {
+  if (!reason) return '刚标记，等确认';
+  if (reason === 'wait_confirm') return '等站上M且有需求';
+  if (reason === 'oi_below_mark') return '持仓低于标记时';
+  if (reason === 'buyback_cooldown') return '8小时冷却中';
+  if (reason.startsWith('missing:')) return `缺数(${reason.slice(8)})`;
+  return reason;
 }
 
 export const V6_KIND_LABELS: Record<string, string> = {

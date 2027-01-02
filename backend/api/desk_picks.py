@@ -30,11 +30,19 @@ RECENT_LEFT_LIMIT = 10
 NEAR_MISS_LIMIT = 5
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 
-V6_RULE_VERSION = 6
+V7_RULE_VERSION = 7
+V6_RULE_VERSION = V7_RULE_VERSION
 V6_FEE_PER_ROUND_TRIP_PCT = 0.30
 V6_WIN_RATE_TARGET_PCT = 60.0
 WRONG_BUY_REASONS = frozenset(
-    {"wrong_buy", "wrong_buy_failed", "wrong_buy_never_moved", "exit_unlike_all"}
+    {
+        "back_below",
+        "two_weak",
+        "wrong_buy",
+        "wrong_buy_failed",
+        "wrong_buy_never_moved",
+        "exit_unlike_all",
+    }
 )
 EXCLUDED_SCORECARD_REASONS = frozenset({"entry_missing", "rule_changed"})
 
@@ -53,6 +61,17 @@ SELECT to_regclass('bn.live_pick_scans') IS NOT NULL
 
 FEATURES_5M_EXISTS_SQL = "SELECT to_regclass('bn.market_features_5m') IS NOT NULL"
 ORDER_SETTINGS_EXISTS_SQL = "SELECT to_regclass('exchange_order_settings') IS NOT NULL"
+WATCHES_TABLE_EXISTS_SQL = "SELECT to_regclass('bn.live_pick_watches') IS NOT NULL"
+
+FETCH_WATCHES_SQL = """
+SELECT symbol, rule_version, mark_bar, mark_price, watch_low,
+       mark_oi, mark_spot_delta, mark_story, dip_seen, dip_bar,
+       last_checked_bar, last_state, last_story, last_block_reason,
+       last_missing, updated_at
+FROM bn.live_pick_watches
+WHERE rule_version = 7
+ORDER BY mark_bar DESC, symbol ASC
+"""
 
 FETCH_BINANCE_MAX_ORDERS_SQL = """
 SELECT max_orders
@@ -64,7 +83,7 @@ LIMIT 1
 FIRST_V6_SCAN_TIME_SQL = """
 SELECT min(bar_time)
 FROM bn.live_pick_scans
-WHERE rule_version = 6
+WHERE rule_version = 7
 """
 
 LATEST_SCAN_SQL = """
@@ -94,6 +113,9 @@ _PICK_COLUMNS = """
     latest_lag_behind_kinds, latest_lag_e_k,
     hold_minutes, gross_return_pct, funding_rate_sum, net_return_pct,
     post_exit_price_1h, post_exit_price_4h, post_exit_price_24h,
+    watch_route, watch_tag, mark_bar, mark_price, mark_low, entry_low,
+    mark_story, buy_story, dip_seen, cycle_over_reached, cycle_ended,
+    exit_delay_bars, latest_v7_state, latest_v7_story, latest_v7_missing,
     has_spot, missing, neighbours, path, state, counts, last_checked_bar,
     last_price, exit_bar, exit_price, exit_reason, created_at, updated_at
 """
@@ -123,12 +145,13 @@ LIMIT {RECENT_LEFT_LIMIT}
 SCORECARD_V6_PICKS_SQL = """
 SELECT id, symbol, decision_bar, entry_bar, entry_price,
        rule_version, scan_rank, state,
+       watch_route, watch_tag,
        entry_report_group, entry_worst_kind, entry_story_facts,
        exit_bar, exit_price, exit_reason, hold_minutes,
        gross_return_pct, funding_rate_sum, net_return_pct,
        post_exit_price_1h, post_exit_price_4h, post_exit_price_24h
 FROM bn.live_picks
-WHERE rule_version = 6
+WHERE rule_version = 7
   AND (exit_reason IS NULL OR exit_reason NOT IN ('entry_missing', 'rule_changed'))
 ORDER BY decision_bar ASC, scan_rank ASC NULLS LAST, id ASC
 """
@@ -152,7 +175,8 @@ SELECT bar_time, counts, action, price, neighbours,
        matched_phase, d_whole, t75_h, w_eff, c_whole, worst_whole_kind,
        b_value, b_raw, c_line, b_breach_kind,
        post_kind_dists, kind_comparisons, post_breach_kinds,
-       lag_value, lag_tau, lag_e_k, lag_behind_kinds, story_facts
+       lag_value, lag_tau, lag_e_k, lag_behind_kinds, story_facts,
+       v7_state, v7_story, v7_active, v7_missing
 FROM bn.live_pick_checks
 WHERE pick_id = $1
 ORDER BY bar_time ASC
@@ -171,6 +195,9 @@ ORDER BY symbol, time DESC
 PipClass = Literal["rise", "failed", "top", "fall", "normal"]
 PickState = Literal["pending", "holding", "left"]
 ExitReason = Literal[
+    "back_below",
+    "two_weak",
+    "cycle_over",
     "wrong_buy",
     "wrong_buy_failed",
     "wrong_buy_never_moved",
@@ -283,6 +310,21 @@ class LivePickSummary(BaseModel):
     post_exit_1h_pct: float | None = None
     post_exit_4h_pct: float | None = None
     post_exit_24h_pct: float | None = None
+    watch_route: str | None = None
+    watch_tag: str | None = None
+    mark_bar: datetime | None = None
+    mark_price: float | None = None
+    mark_low: float | None = None
+    entry_low: float | None = None
+    mark_story: str | None = None
+    buy_story: str | None = None
+    dip_seen: bool = False
+    cycle_over_reached: bool = False
+    cycle_ended: bool = False
+    exit_delay_bars: int = 0
+    latest_v7_state: str | None = None
+    latest_v7_story: str | None = None
+    latest_v7_missing: list[str] = []
     has_spot: bool = False
     missing: list[Any] = []
     state: PickState
@@ -363,12 +405,33 @@ class ScorecardStats(BaseModel):
     by_exit_reason: list[ScorecardBucket] = []
     by_worst_kind: list[ScorecardBucket] = []
     by_report_group: list[ScorecardBucket] = []
+    by_route: list[ScorecardBucket] = []
+    by_tag: list[ScorecardBucket] = []
     by_story_fact: dict[str, list[ScorecardBucket]] = {}
     post_exit_summary: PostExitSummary = PostExitSummary()
 
 
+class LivePickWatchItem(BaseModel):
+    symbol: str
+    mark_bar: datetime
+    mark_price: float
+    watch_low: float
+    mark_oi: float
+    mark_spot_delta: float | None = None
+    mark_story: str
+    dip_seen: bool = False
+    dip_bar: datetime | None = None
+    last_checked_bar: datetime
+    last_state: str | None = None
+    last_story: str | None = None
+    last_block_reason: str | None = None
+    last_missing: list[str] = []
+    latest_close: float | None = None
+    updated_at: datetime | None = None
+
+
 class LivePickScorecard(BaseModel):
-    rule_version: int = V6_RULE_VERSION
+    rule_version: int = V7_RULE_VERSION
     max_concurrent: int | None = None
     max_concurrent_source: str = "not_set"
     all_picks: ScorecardStats = ScorecardStats()
@@ -382,6 +445,7 @@ class DeskPicksResponse(BaseModel):
     scan_age_seconds: int | None = None
     scan_age_minutes: int | None = None
     latest_scan: LivePickScanSummary | None = None
+    watching: list[LivePickWatchItem] = []
     scan_picks: list[LivePickSummary] = []
     open_picks: list[LivePickSummary] = []
     recent_left: list[LivePickSummary] = []
@@ -417,6 +481,10 @@ class LivePickCheckItem(BaseModel):
     lag_e_k: dict[str, float | None] = {}
     lag_behind_kinds: list[str] = []
     story_facts: dict[str, Any] = {}
+    v7_state: str | None = None
+    v7_story: str | None = None
+    v7_active: bool | None = None
+    v7_missing: list[str] = []
 
 
 class DeskPickDetailResponse(BaseModel):
@@ -578,6 +646,10 @@ def _build_pick_summary(
         else {}
     )
     raw_lag_cnt = _row_get(row, "latest_lag_behind_count")
+    v7_miss_raw = _decode_json(_row_get(row, "latest_v7_missing", []), [])
+    v7_miss = (
+        [str(x) for x in v7_miss_raw if x] if isinstance(v7_miss_raw, list) else []
+    )
 
     summary = LivePickSummary(
         id=pid,
@@ -641,6 +713,21 @@ def _build_pick_summary(
         post_exit_1h_pct=_pct_change(exit_price, p1h),
         post_exit_4h_pct=_pct_change(exit_price, p4h),
         post_exit_24h_pct=_pct_change(exit_price, p24h),
+        watch_route=_row_get(row, "watch_route"),
+        watch_tag=_row_get(row, "watch_tag"),
+        mark_bar=_row_get(row, "mark_bar"),
+        mark_price=_finite(_row_get(row, "mark_price")),
+        mark_low=_finite(_row_get(row, "mark_low")),
+        entry_low=_finite(_row_get(row, "entry_low")),
+        mark_story=_row_get(row, "mark_story"),
+        buy_story=_row_get(row, "buy_story"),
+        dip_seen=bool(_row_get(row, "dip_seen", False)),
+        cycle_over_reached=bool(_row_get(row, "cycle_over_reached", False)),
+        cycle_ended=bool(_row_get(row, "cycle_ended", False)),
+        exit_delay_bars=int(_row_get(row, "exit_delay_bars", 0)),
+        latest_v7_state=_row_get(row, "latest_v7_state"),
+        latest_v7_story=_row_get(row, "latest_v7_story"),
+        latest_v7_missing=v7_miss,
         has_spot=bool(_row_get(row, "has_spot", False)),
         missing=missing,
         state=row["state"],
@@ -952,6 +1039,8 @@ def _compute_stats_for_closed(
     by_reason: dict[str, list[tuple[float, float | None]]] = defaultdict(list)
     by_kind: dict[str, list[tuple[float, float | None]]] = defaultdict(list)
     by_group: dict[str, list[tuple[float, float | None]]] = defaultdict(list)
+    by_route: dict[str, list[tuple[float, float | None]]] = defaultdict(list)
+    by_tag: dict[str, list[tuple[float, float | None]]] = defaultdict(list)
     by_story: dict[str, dict[str, list[tuple[float, float | None]]]] = {
         "course": defaultdict(list),
         "payer": defaultdict(list),
@@ -1009,6 +1098,12 @@ def _compute_stats_for_closed(
         # Review 5 #3: group strictly by write-once buy-time columns!
         rg = str(_row_get(r, "entry_report_group") or "未分组")
         by_group[rg].append((net, hm))
+        wr = _row_get(r, "watch_route")
+        if wr:
+            by_route[str(wr)].append((net, hm))
+        wt = _row_get(r, "watch_tag")
+        if wt:
+            by_tag[str(wt)].append((net, hm))
 
         sf = _decode_json(_row_get(r, "entry_story_facts", {}), {})
         w1 = sf.get("window_1h") if isinstance(sf, dict) else None
@@ -1128,6 +1223,8 @@ def _compute_stats_for_closed(
         by_exit_reason=_bucket_stats(by_reason),
         by_worst_kind=_bucket_stats(by_kind),
         by_report_group=_bucket_stats(by_group),
+        by_route=_bucket_stats(by_route),
+        by_tag=_bucket_stats(by_tag),
         by_story_fact={
             fk: _bucket_stats(fmap) for fk, fmap in by_story.items() if fmap
         },
@@ -1319,7 +1416,47 @@ async def read_desk_picks(
                 as_of=as_of,
             )
 
+            has_watches = await db.fetchval(
+                WATCHES_TABLE_EXISTS_SQL, timeout=PICKS_QUERY_TIMEOUT
+            )
+            watch_rows = (
+                await db.fetch(FETCH_WATCHES_SQL, timeout=PICKS_QUERY_TIMEOUT)
+                if has_watches
+                else []
+            )
+
             if scan_row is None:
+                watch_syms = [str(w["symbol"]) for w in watch_rows]
+                watch_closes = await _fetch_latest_5m_closes(db, watch_syms, now=as_of)
+                watching_items = [
+                    LivePickWatchItem(
+                        symbol=str(w["symbol"]),
+                        mark_bar=w["mark_bar"],
+                        mark_price=float(w["mark_price"]),
+                        watch_low=float(w["watch_low"]),
+                        mark_oi=float(w["mark_oi"]),
+                        mark_spot_delta=_finite(_row_get(w, "mark_spot_delta")),
+                        mark_story=str(w["mark_story"]),
+                        dip_seen=bool(_row_get(w, "dip_seen", False)),
+                        dip_bar=_row_get(w, "dip_bar"),
+                        last_checked_bar=w["last_checked_bar"],
+                        last_state=_row_get(w, "last_state"),
+                        last_story=_row_get(w, "last_story"),
+                        last_block_reason=_row_get(w, "last_block_reason"),
+                        last_missing=[
+                            str(x)
+                            for x in _decode_json(_row_get(w, "last_missing", []), [])
+                            if x
+                        ],
+                        latest_close=(
+                            watch_closes[str(w["symbol"])][0]
+                            if str(w["symbol"]) in watch_closes
+                            else None
+                        ),
+                        updated_at=_row_get(w, "updated_at"),
+                    )
+                    for w in watch_rows
+                ]
                 result = DeskPicksResponse(
                     as_of=as_of,
                     status="never_ran",
@@ -1327,6 +1464,7 @@ async def read_desk_picks(
                     scan_age_seconds=None,
                     scan_age_minutes=None,
                     latest_scan=None,
+                    watching=watching_items,
                     scan_picks=[],
                     open_picks=[],
                     recent_left=[],
@@ -1347,12 +1485,43 @@ async def read_desk_picks(
                 )
 
                 all_rows = (*scan_pick_rows, *open_pick_rows, *left_pick_rows)
-                all_symbols = [str(r["symbol"]) for r in all_rows]
+                all_symbols = [str(r["symbol"]) for r in all_rows] + [
+                    str(w["symbol"]) for w in watch_rows
+                ]
                 latest_closes = await _fetch_latest_5m_closes(
                     db, all_symbols, now=as_of
                 )
                 open_ids = [int(r["id"]) for r in open_pick_rows]
                 latest_actions = await _fetch_latest_check_actions(db, open_ids)
+                watching_items = [
+                    LivePickWatchItem(
+                        symbol=str(w["symbol"]),
+                        mark_bar=w["mark_bar"],
+                        mark_price=float(w["mark_price"]),
+                        watch_low=float(w["watch_low"]),
+                        mark_oi=float(w["mark_oi"]),
+                        mark_spot_delta=_finite(_row_get(w, "mark_spot_delta")),
+                        mark_story=str(w["mark_story"]),
+                        dip_seen=bool(_row_get(w, "dip_seen", False)),
+                        dip_bar=_row_get(w, "dip_bar"),
+                        last_checked_bar=w["last_checked_bar"],
+                        last_state=_row_get(w, "last_state"),
+                        last_story=_row_get(w, "last_story"),
+                        last_block_reason=_row_get(w, "last_block_reason"),
+                        last_missing=[
+                            str(x)
+                            for x in _decode_json(_row_get(w, "last_missing", []), [])
+                            if x
+                        ],
+                        latest_close=(
+                            latest_closes[str(w["symbol"])][0]
+                            if str(w["symbol"]) in latest_closes
+                            else None
+                        ),
+                        updated_at=_row_get(w, "updated_at"),
+                    )
+                    for w in watch_rows
+                ]
 
                 skipped_raw = _decode_json(_row_get(scan_row, "skipped", []), [])
                 skipped = (
@@ -1422,6 +1591,7 @@ async def read_desk_picks(
                     scan_age_seconds=age_seconds,
                     scan_age_minutes=age_minutes,
                     latest_scan=latest_scan,
+                    watching=watching_items,
                     scan_picks=scan_picks,
                     open_picks=open_picks,
                     recent_left=recent_left,
@@ -1499,6 +1669,7 @@ async def read_desk_pick_detail(
         lek_raw = _decode_json(_row_get(chk, "lag_e_k", {}), {})
         lbk_raw = _decode_json(_row_get(chk, "lag_behind_kinds", []), [])
         sf_raw = _decode_json(_row_get(chk, "story_facts", {}), {})
+        v7m_raw = _decode_json(_row_get(chk, "v7_missing", []), [])
         checks.append(
             LivePickCheckItem(
                 bar_time=chk["bar_time"],
@@ -1546,6 +1717,12 @@ async def read_desk_pick_detail(
                     [str(x) for x in lbk_raw] if isinstance(lbk_raw, list) else []
                 ),
                 story_facts=sf_raw if isinstance(sf_raw, dict) else {},
+                v7_state=_row_get(chk, "v7_state"),
+                v7_story=_row_get(chk, "v7_story"),
+                v7_active=_row_get(chk, "v7_active"),
+                v7_missing=(
+                    [str(x) for x in v7m_raw if x] if isinstance(v7m_raw, list) else []
+                ),
             )
         )
 

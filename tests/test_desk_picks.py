@@ -32,6 +32,12 @@ MIGRATE_V6_SQL = (ROOT / "scripts/migrate_live_picks_v6.sql").read_text(
 ROLLBACK_V6_SQL = (ROOT / "scripts/rollback_live_picks_v6.sql").read_text(
     encoding="utf-8"
 )
+MIGRATE_V7_SQL = (ROOT / "scripts/migrate_live_picks_v7.sql").read_text(
+    encoding="utf-8"
+)
+ROLLBACK_V7_SQL = (ROOT / "scripts/rollback_live_picks_v7.sql").read_text(
+    encoding="utf-8"
+)
 
 
 class _MemoryRedis:
@@ -286,8 +292,8 @@ async def test_live_picks_migration_roundtrip_and_api_states_db(tmp_path):
             "AND table_name LIKE 'live\\_picks\\_v6\\_backup\\_%' ESCAPE '\\'"
         )
         assert len(archived_baks) >= 1
-        # Base full rollback MUST refuse to drop a non-empty v6 backup table!
-        with pytest.raises(asyncpg.RaiseError, match="non-empty v6 backup"):
+        # Base full rollback MUST refuse to drop a non-empty backup table!
+        with pytest.raises(asyncpg.RaiseError, match="non-empty backup"):
             await conn.execute(ROLLBACK_SQL)
         # ROLLBACK_SQL opens a BEGIN block; clear the aborted transaction state.
         await conn.execute("ROLLBACK")
@@ -304,6 +310,20 @@ async def test_live_picks_migration_roundtrip_and_api_states_db(tmp_path):
         assert rem_baks == []
         await conn.execute(MIGRATE_SQL)
         await conn.execute(MIGRATE_V6_SQL)
+        await conn.execute(MIGRATE_V7_SQL)
+        await conn.execute(MIGRATE_V7_SQL)  # idempotent V7 migration!
+        # V7 rollback on empty V7 DB leaves no backup tables
+        await conn.execute(ROLLBACK_V7_SQL)
+        assert await conn.fetchval("SELECT to_regclass('bn.live_pick_watches')") is None
+        assert (
+            await conn.fetchval("SELECT to_regclass('bn.live_picks_v7_backup')") is None
+        )
+        await conn.execute(MIGRATE_V7_SQL)
+        assert (
+            await conn.fetchval("SELECT to_regclass('bn.live_pick_watches')")
+            is not None
+        )
+        await conn.execute("DELETE FROM bn.live_pick_watches")
         await conn.execute("DELETE FROM bn.live_pick_checks")
         await conn.execute("DELETE FROM bn.live_picks")
         await conn.execute("DELETE FROM bn.live_pick_scans")
@@ -610,6 +630,8 @@ async def test_live_picks_migration_roundtrip_and_api_states_db(tmp_path):
     finally:
         await conn.execute(MIGRATE_SQL)
         await conn.execute(MIGRATE_V6_SQL)
+        await conn.execute(MIGRATE_V7_SQL)
+        await conn.execute("DELETE FROM bn.live_pick_watches")
         await conn.execute("DELETE FROM bn.live_pick_checks")
         await conn.execute("DELETE FROM bn.live_picks")
         await conn.execute("DELETE FROM bn.live_pick_scans")

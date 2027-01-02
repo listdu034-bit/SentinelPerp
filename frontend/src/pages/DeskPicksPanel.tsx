@@ -18,6 +18,11 @@ import {
   retTone,
   searchDeskStars,
   signedPercent,
+  v7RouteLabel,
+  v7StateLabel,
+  v7StoryLabel,
+  v7TagLabel,
+  v7WatchBlockLabel,
   type DeskPicksResponse,
   type LivePickScorecard,
   type LivePickSummary,
@@ -81,6 +86,27 @@ function MatchedBadge({ pick }: { pick: LivePickSummary }) {
           D/T50 {pick.closeness.toFixed(2)}
         </span>
       ) : null}
+      {pick.watch_route && (
+        <span className="dn-pick-bc-chip is-muted" title="V7 观察路线">
+          {v7RouteLabel(pick.watch_route)}
+          {pick.buy_story ? `·${v7StoryLabel(pick.buy_story)}` : ''}
+        </span>
+      )}
+      {pick.latest_v7_state && (
+        <span
+          className={`dn-pick-bc-chip ${
+            pick.latest_v7_state === 'weakness'
+              ? 'is-red'
+              : pick.latest_v7_state === 'demand'
+                ? 'is-green'
+                : 'is-muted'
+          }`}
+          title="V7 当前状态"
+        >
+          {v7StateLabel(pick.latest_v7_state)}
+          {pick.latest_v7_story ? `·${v7StoryLabel(pick.latest_v7_story)}` : ''}
+        </span>
+      )}
       {(pick.switch_count ?? 0) > 0 && (
         <span className="dn-pick-sw-chip" title="已切换参考周期">
           换仓 {pick.switch_count}/1
@@ -319,6 +345,22 @@ function ScorecardBlock({ scorecard }: { scorecard?: LivePickScorecard }) {
             4h {formatPickPct(stats.post_exit_summary.med_4h_pct)} ({stats.post_exit_summary.count_4h}) ·
             24h {formatPickPct(stats.post_exit_summary.med_24h_pct)} ({stats.post_exit_summary.count_24h})
           </div>
+          {stats.by_route && stats.by_route.length > 0 && (
+            <div className="dn-sc-sub">
+              <strong>按路线：</strong>
+              {stats.by_route
+                .map(b => `${v7RouteLabel(b.key)} ${b.count}笔 胜${b.win_rate_pct ?? 0}% 均${formatPickPct(b.avg_net_pct)}`)
+                .join(' · ')}
+            </div>
+          )}
+          {stats.by_tag && stats.by_tag.length > 0 && (
+            <div className="dn-sc-sub">
+              <strong>按标签：</strong>
+              {stats.by_tag
+                .map(b => `${v7TagLabel(b.key)} ${b.count}笔 胜${b.win_rate_pct ?? 0}% 均${formatPickPct(b.avg_net_pct)}`)
+                .join(' · ')}
+            </div>
+          )}
           {stats.by_report_group.length > 0 && (
             <div className="dn-sc-sub">
               <strong>按报告组：</strong>
@@ -372,6 +414,7 @@ export default function DeskPicksPanel({
         ? '未开始'
         : `看了 ${latestScan.coins_scanned} 个币 · ${beijing(latestScan.decided_at)}`;
 
+  const watching = data?.watching ?? [];
   const scanPicks = data?.scan_picks ?? [];
   const scanPickIds = new Set(scanPicks.map(p => p.id));
   const openPicks = (data?.open_picks ?? []).filter(p => !scanPickIds.has(p.id));
@@ -456,6 +499,10 @@ export default function DeskPicksPanel({
                   </div>
                 )}
 
+                <div className="dn-picks-missing-bar" role="note">
+                  卖出规则还没验证有效，只记录，不下单
+                </div>
+
                 {missingKindsText && (
                   <div className="dn-picks-missing-bar" role="status">
                     缺数据未判断：{missingKindsText}
@@ -463,6 +510,47 @@ export default function DeskPicksPanel({
                 )}
 
                 <ScorecardBlock scorecard={data.scorecard} />
+
+                {watching.length > 0 && (
+                  <div className="dn-picks-group" role="region" aria-label="观察中">
+                    <h3 className="dn-picks-group-head">
+                      <span>观察中</span>
+                      <span>{watching.length}</span>
+                    </h3>
+                    {watching.map(item => {
+                      const isSelected = item.symbol === selectedSymbol;
+                      return (
+                        <button
+                          type="button"
+                          key={item.symbol}
+                          className="dn-pick-card is-watching"
+                          data-watch-symbol={item.symbol}
+                          aria-pressed={isSelected}
+                          onClick={() => onPickSymbol(item.symbol)}
+                        >
+                          <span className="dn-pick-main">
+                            <strong className="dn-pick-coin">{coin(item.symbol)}</strong>
+                            <span className="dn-pick-state is-cyan">
+                              {item.dip_seen ? '回踩过' : '观察'}
+                            </span>
+                          </span>
+                          <span className="dn-pick-v6-meta">
+                            <span className="dn-pick-match-chip">
+                              {v7StoryLabel(item.mark_story)}
+                            </span>
+                            <span className="dn-pick-bc-chip is-muted">
+                              M {price(item.mark_price)} · L {price(item.watch_low)}
+                            </span>
+                          </span>
+                          <small className="dn-pick-line">
+                            {v7WatchBlockLabel(item.last_block_reason)}
+                            {item.latest_close != null ? ` · 现价 ${price(item.latest_close)}` : ''}
+                          </small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {scanPicks.length > 0 ? (
                   <div className="dn-picks-group">
@@ -583,7 +671,7 @@ export default function DeskPicksPanel({
           </div>
         )}
 
-        <p className="dn-picks-foot">只选币，不下单</p>
+        <p className="dn-picks-foot">卖出规则还没验证有效，只记录，不下单</p>
       </div>
     </section>
   );

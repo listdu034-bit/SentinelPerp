@@ -13,7 +13,12 @@ import {
   pickKindLabel,
   pickStageLabel,
   pickStateDisplay,
+  price,
   retTone,
+  v7RouteLabel,
+  v7StateLabel,
+  v7StoryLabel,
+  v7TagLabel,
   type DeskPickDetailResponse,
   type LivePickPath,
   type LivePickSummary,
@@ -220,6 +225,34 @@ export default function DeskPickDetail({
               <OverlaidPathsChart path={detail.path} />
 
               <div className="dn-pick-detail-meta">
+                {detail.pick.watch_route && (
+                  <span>路线：{v7RouteLabel(detail.pick.watch_route)}</span>
+                )}
+                {detail.pick.watch_tag && (
+                  <span>标签：{v7TagLabel(detail.pick.watch_tag)}</span>
+                )}
+                {detail.pick.mark_story && (
+                  <span>
+                    标记 {v7StoryLabel(detail.pick.mark_story)}
+                    {detail.pick.buy_story ? ` → 买 ${v7StoryLabel(detail.pick.buy_story)}` : ''}
+                  </span>
+                )}
+                {detail.pick.mark_price != null && (
+                  <span>
+                    M {price(detail.pick.mark_price)}
+                    {detail.pick.mark_low != null ? ` · L ${price(detail.pick.mark_low)}` : ''}
+                    {detail.pick.entry_low != null ? ` · L买 ${price(detail.pick.entry_low)}` : ''}
+                  </span>
+                )}
+                {detail.pick.latest_v7_state && (
+                  <span>
+                    状态：{v7StateLabel(detail.pick.latest_v7_state)}
+                    {detail.pick.latest_v7_story ? `(${v7StoryLabel(detail.pick.latest_v7_story)})` : ''}
+                  </span>
+                )}
+                {(detail.pick.exit_delay_bars ?? 0) > 0 && (
+                  <span className="dn-amber">离场延迟 {detail.pick.exit_delay_bars} 根</span>
+                )}
                 {detail.pick.closeness != null && (
                   <span>D/T50 {detail.pick.closeness.toFixed(2)}</span>
                 )}

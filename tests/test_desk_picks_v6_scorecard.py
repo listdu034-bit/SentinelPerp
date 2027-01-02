@@ -16,7 +16,9 @@ def _make_pick_row(
     hold_h: float,
     *,
     scan_rank: int = 1,
-    rule_version: int = 6,
+    rule_version: int = 7,
+    watch_route: str | None = "straight",
+    watch_tag: str | None = "other",
     entry_price: float = 100.0,
     exit_price: float = 110.0,
     funding: float = 0.02,
@@ -63,6 +65,8 @@ def _make_pick_row(
         "entry_bar": ent,
         "entry_price": entry_price,
         "rule_version": rule_version,
+        "watch_route": watch_route,
+        "watch_tag": watch_tag,
         "scan_rank": scan_rank,
         "state": "left",
         "entry_report_group": entry_report_group,
@@ -88,17 +92,25 @@ def _make_pick_row(
 
 
 def test_v6_scorecard_counts_version_6_only_and_never_invents_cap():
-    """Review 3 #1-#2: only rule_version=6 counted; unset max_orders -> None."""
+    """Only active rule_version=7 counted (old v3 & v6 excluded); unset cap -> None."""
     rows = [
         _make_pick_row(1, "OLD-USDT-SWAP", 0, 2, rule_version=3, exit_price=150.0),
+        _make_pick_row(11, "OLD6-USDT-SWAP", 0, 2, rule_version=6, exit_price=150.0),
         _make_pick_row(
-            2, "RC-USDT-SWAP", 1, 2, rule_version=6, exit_reason="rule_changed"
+            2, "RC-USDT-SWAP", 1, 2, rule_version=7, exit_reason="rule_changed"
         ),
         _make_pick_row(
-            3, "EM-USDT-SWAP", 1, 2, rule_version=6, exit_reason="entry_missing"
+            3, "EM-USDT-SWAP", 1, 2, rule_version=7, exit_reason="entry_missing"
         ),
         _make_pick_row(
-            4, "A-USDT-SWAP", 2, 4, exit_price=110.0, entry_report_group="D"
+            4,
+            "A-USDT-SWAP",
+            2,
+            4,
+            exit_price=110.0,
+            entry_report_group="D",
+            watch_route="straight",
+            watch_tag="discount",
         ),
         _make_pick_row(
             5,
@@ -107,8 +119,10 @@ def test_v6_scorecard_counts_version_6_only_and_never_invents_cap():
             1,
             scan_rank=2,
             exit_price=97.0,
-            exit_reason="wrong_buy_failed",
+            exit_reason="back_below",
             entry_report_group="C",
+            watch_route="recovered",
+            watch_tag="crowd_short",
             course="C4",
             handover=True,
         ),
@@ -119,6 +133,7 @@ def test_v6_scorecard_counts_version_6_only_and_never_invents_cap():
         first_v6_scan_at=BASE_T,
         as_of=BASE_T + timedelta(days=5),
     )
+    assert sc.rule_version == 7
     assert sc.max_concurrent is None
     assert sc.max_concurrent_source == "not_set"
     assert sc.capped_picks is None  # NEVER invents 3!
@@ -132,6 +147,12 @@ def test_v6_scorecard_counts_version_6_only_and_never_invents_cap():
     assert sc.all_picks.median_minutes_to_wrong_buy == 60.0
     groups = {b.key: b for b in sc.all_picks.by_report_group}
     assert set(groups.keys()) == {"D", "C"}
+    routes = {b.key: b for b in sc.all_picks.by_route}
+    assert set(routes.keys()) == {"straight", "recovered"}
+    assert routes["straight"].win_rate_pct == 100.0
+    assert routes["recovered"].win_rate_pct == 0.0
+    tags = {b.key: b for b in sc.all_picks.by_tag}
+    assert set(tags.keys()) == {"discount", "crowd_short"}
     assert "course" in sc.all_picks.by_story_fact
     assert "handover" in sc.all_picks.by_story_fact
     assert sc.all_picks.post_exit_summary.count_1h == 2
