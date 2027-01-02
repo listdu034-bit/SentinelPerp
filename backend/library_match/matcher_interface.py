@@ -164,6 +164,9 @@ class OpenPickState:
     prev_lag_value: float | None = None
     prev_lag_behind_count: int = 0
     prev_eval_bar_epoch: int | None = None
+    entry_low: float | None = None  # Amendment 2 #5: L_entry (12 bars before dec_bar)
+    cycle_over_reached: bool = False  # Amendment 1 #6: sticky per matched cycle
+    cycle_ended: bool = False  # Amendment 2 #6: matched cycle ended w/o switch
 
 
 @dataclass(frozen=True)
@@ -197,6 +200,12 @@ class OpenPickCheckResult:
     lag_tau: float | None = None
     lag_e_k: dict[str, float | None] = field(default_factory=dict)
     lag_behind_kinds: list[str] = field(default_factory=list)
+    v7_state: str | None = None
+    v7_story: str | None = None
+    v7_active: bool | None = None
+    v7_missing: list[str] = field(default_factory=list)
+    cycle_over_reached: bool = False
+    cycle_ended: bool = False
     eval_bar_epoch: int | None = None
     matched_ref_meta: dict[str, Any] | None = None
     switched_to: SwitchEvent | None = None
@@ -220,6 +229,12 @@ class LibrarySnapshotHandle(Protocol):
     c_whole_nospot: float | None
     tau_spot: float | None
     tau_nospot: float | None
+    activity_t: float | None
+    oi_pull75: float | None
+
+    def activity_threshold_for(self, symbol: str) -> float | None: ...
+
+    def oi_pull75_for(self, symbol: str) -> float | None: ...
 
 
 @runtime_checkable

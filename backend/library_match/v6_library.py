@@ -42,6 +42,7 @@ from backend.library_match.constants import (
     LIBRARY_RULE_VERSION,
     UTC,
     V4_CLS_FAILED,
+    V4_CLS_GOOD,
     V4_CLS_NEVER_MOVED,
     V4_MIN_COINS_AGE,
     V4_MIN_COINS_H0,
@@ -102,6 +103,7 @@ from backend.library_match.v6_engine import (
     eval_pair_trajectory_every_bar_numba,
     eval_whole_and_post_at_l_numba,
 )
+from backend.library_match.v7_states import compute_activity_ratio
 
 log = structlog.get_logger(__name__)
 
@@ -146,6 +148,8 @@ class RebuildReport:
     c_whole_nospot: float | None
     tau_spot: float | None = None
     tau_nospot: float | None = None
+    activity_t: float | None = None
+    oi_pull75: float | None = None
     stage_timings_sec: dict[str, float] = field(default_factory=dict)
     stage_rss_mb: dict[str, float] = field(default_factory=dict)
     total_seconds: float = 0.0
@@ -1123,7 +1127,12 @@ def build_v6_snapshot_streaming_to_disk(
 
     # Stage 1: causal points strictly before version_epoch (known_at < version_epoch)
     t_s = time.perf_counter()
-    _, raw_pts = catalog.points_as_of(version_epoch, store)
+    raw_ledgers, raw_pts = catalog.points_as_of(version_epoch, store)
+    good_ledgers = [
+        lg
+        for lg in raw_ledgers
+        if int(lg.cls) == V4_CLS_GOOD and int(lg.known_at) < int(version_epoch)
+    ]
     pts = [
         it
         for it in raw_pts
@@ -1276,9 +1285,126 @@ def build_v6_snapshot_streaming_to_disk(
             (pt_knd == V4_PT_FAILED) & (pt_bp == 1) & (pt_hs == 1)
         ).astype(np.int32)
 
-        # Stage 3: fixed per-channel scale S_c = P90 - P10 (R10 #2)
+        # Stage 3: fixed per-channel scale S_c (R10 #2), V7 Activity T & OI_pull75
+        # Amendment 2 #7: T from rising points past the rise gate (gr_all_idx).
+        # Amendment 2 #1: OI_pull75 per coin (75th pct of 1h OI drop on down bars
+        # between start and top zone of complete cycles), median over other coins.
         t_s = time.perf_counter()
         s_c = _compute_s_c_channelwise(pt_raw, buy_pool_idx)
+        act_by_sym: dict[str, list[float]] = defaultdict(list)
+        for qi_i in gr_all_idx.tolist():
+            it_g = valid_items[int(qi_i)]
+            act_v = compute_activity_ratio(store, it_g.coin_idx, it_g.point_bar)
+            if act_v is not None and math.isfinite(act_v):
+                act_by_sym[it_g.symbol].append(act_v)
+        activity_coin_medians: dict[str, float] = {
+            sym: round(float(np.median(vals)), 6)
+            for sym, vals in sorted(act_by_sym.items())
+            if vals
+        }
+        activity_t: float | None = (
+            round(float(np.median(list(activity_coin_medians.values()))), 6)
+            if len(activity_coin_medians) >= min_coins_h0
+            else None
+        )
+
+        # Compute OI_pull75 per coin from complete cycles [start_bar .. top_zone)
+        oi_drops_by_sym: dict[str, dict[int, float]] = defaultdict(dict)
+        if good_ledgers:
+            for lg in good_ledgers:
+                c_lg = store.sym_to_idx.get(lg.symbol)
+                if c_lg is None:
+                    continue
+                top_ep = (
+                    lg.top_zone_start
+                    if lg.top_zone_start is not None
+                    else (
+                        lg.peak_epoch
+                        if lg.peak_epoch is not None
+                        else lg.post_end_epoch
+                    )
+                )
+                b_lo = max(12, int(lg.start_bar))
+                b_hi = min(store.n_bars, store.time_to_idx(int(top_ep)))
+                if b_hi <= b_lo:
+                    continue
+                cl_s = store.get_coin_series("close", c_lg, b_lo - 12, b_hi)
+                oi_s = store.get_coin_series("oi", c_lg, b_lo - 12, b_hi)
+                for off in range(b_hi - b_lo):
+                    c1 = float(cl_s[off + 12])
+                    c0 = float(cl_s[off])
+                    o1 = float(oi_s[off + 12])
+                    o0 = float(oi_s[off])
+                    if (
+                        math.isfinite(c1)
+                        and math.isfinite(c0)
+                        and c1 < c0
+                        and math.isfinite(o1)
+                        and math.isfinite(o0)
+                        and o1 > 0.0
+                        and o0 > 0.0
+                    ):
+                        oi_drops_by_sym[lg.symbol][b_lo + off] = max(
+                            0.0, 1.0 - (o1 / o0)
+                        )
+        else:
+            # Fallback when catalog has no separate ledger list (synthetic unit tests)
+            cyc_spans: dict[tuple[str, int], tuple[int, int, int]] = {}
+            for it_g in valid_items:
+                if it_g.point_kind != V4_PT_GOOD_RISING or it_g.coin_idx < 0:
+                    continue
+                top_ep = (
+                    it_g.top_zone_start
+                    if it_g.top_zone_start is not None
+                    else (
+                        it_g.peak_epoch
+                        if it_g.peak_epoch is not None
+                        else it_g.post_end_epoch
+                    )
+                )
+                b_hi = min(store.n_bars, store.time_to_idx(int(top_ep)))
+                key = (it_g.symbol, it_g.ledger_group_id)
+                prev_sp = cyc_spans.get(key)
+                if prev_sp is None:
+                    cyc_spans[key] = (it_g.coin_idx, it_g.point_bar, b_hi)
+                else:
+                    cyc_spans[key] = (
+                        it_g.coin_idx,
+                        min(prev_sp[1], it_g.point_bar),
+                        max(prev_sp[2], b_hi),
+                    )
+            for (sym, _), (c_lg, b_s, b_hi) in cyc_spans.items():
+                b_lo = max(12, b_s)
+                if b_hi <= b_lo:
+                    continue
+                cl_s = store.get_coin_series("close", c_lg, b_lo - 12, b_hi)
+                oi_s = store.get_coin_series("oi", c_lg, b_lo - 12, b_hi)
+                for off in range(b_hi - b_lo):
+                    c1 = float(cl_s[off + 12])
+                    c0 = float(cl_s[off])
+                    o1 = float(oi_s[off + 12])
+                    o0 = float(oi_s[off])
+                    if (
+                        math.isfinite(c1)
+                        and math.isfinite(c0)
+                        and c1 < c0
+                        and math.isfinite(o1)
+                        and math.isfinite(o0)
+                        and o1 > 0.0
+                        and o0 > 0.0
+                    ):
+                        oi_drops_by_sym[sym][b_lo + off] = max(0.0, 1.0 - (o1 / o0))
+
+        oi_pull75_coin_vals: dict[str, float] = {
+            sym: round(float(np.percentile(list(bmap.values()), 75.0)), 6)
+            for sym, bmap in sorted(oi_drops_by_sym.items())
+            if bmap
+        }
+        oi_pull75: float | None = (
+            round(float(np.median(list(oi_pull75_coin_vals.values()))), 6)
+            if len(oi_pull75_coin_vals) >= min_coins_h0
+            else None
+        )
         _mark("scale_s_c", t_s)
 
         # Stage 4 & 5: H=0 T50, 14-point age curves, c/c_whole, & R12 lag curves + tau
@@ -1367,6 +1493,10 @@ def build_v6_snapshot_streaming_to_disk(
             "nospot_curves": nospot_curves.to_dict(),
             "spot_lag_curves": spot_lag_curves.to_dict(),
             "nospot_lag_curves": nospot_lag_curves.to_dict(),
+            "activity_t": activity_t,
+            "activity_coin_medians": activity_coin_medians,
+            "oi_pull75": oi_pull75,
+            "oi_pull75_coin_vals": oi_pull75_coin_vals,
             "stage_timings_sec": stage_timings,
             "stage_rss_mb": stage_rss,
             "total_seconds": total_sec,
@@ -1417,6 +1547,8 @@ def build_v6_snapshot_streaming_to_disk(
         c_whole_nospot=nospot_curves.c_whole,
         tau_spot=spot_lag_curves.tau,
         tau_nospot=nospot_lag_curves.tau,
+        activity_t=activity_t,
+        oi_pull75=oi_pull75,
         stage_timings_sec=stage_timings,
         stage_rss_mb=stage_rss,
         total_seconds=total_sec,
@@ -1442,9 +1574,11 @@ def load_v6_snapshot_mmap(
         man.get("lag_rule") != V6_LAG_RULE_TAG
         or "spot_lag_curves" not in man
         or "nospot_lag_curves" not in man
+        or "activity_coin_medians" not in man
+        or "oi_pull75_coin_vals" not in man
     ):
         raise ValueError(
-            f"Library snapshot missing R12 lag curves in {snapshot_dir}; rebuild"
+            f"Library snapshot missing V7/R12 lines in {snapshot_dir}; rebuild"
         )
     raw_items = json.loads((snapshot_dir / "items.json").read_text(encoding="utf-8"))
     items = [V4PointItem.from_dict(d) for d in raw_items]
@@ -1492,6 +1626,20 @@ def load_v6_snapshot_mmap(
     nospot_lag_curves = V6LagCurves.from_dict(man.get("nospot_lag_curves") or {})
     t50_spot = float(man["t50_spot"]) if man.get("t50_spot") is not None else None
     t50_nospot = float(man["t50_nospot"]) if man.get("t50_nospot") is not None else None
+    act_meds_raw = man.get("activity_coin_medians") or {}
+    activity_coin_medians = {
+        str(k): float(v)
+        for k, v in act_meds_raw.items()
+        if v is not None and math.isfinite(float(v))
+    }
+    activity_t = float(man["activity_t"]) if man.get("activity_t") is not None else None
+    oi_p75_raw = man.get("oi_pull75_coin_vals") or {}
+    oi_pull75_coin_vals = {
+        str(k): float(v)
+        for k, v in oi_p75_raw.items()
+        if v is not None and math.isfinite(float(v))
+    }
+    oi_pull75 = float(man["oi_pull75"]) if man.get("oi_pull75") is not None else None
 
     return V6LibrarySnapshot(
         version_bj=str(man["version_bj"]),
@@ -1517,6 +1665,10 @@ def load_v6_snapshot_mmap(
         nospot_curves=nospot_curves,
         spot_lag_curves=spot_lag_curves,
         nospot_lag_curves=nospot_lag_curves,
+        activity_t=activity_t,
+        activity_coin_medians=activity_coin_medians,
+        oi_pull75=oi_pull75,
+        oi_pull75_coin_vals=oi_pull75_coin_vals,
         rule_version=LIBRARY_RULE_VERSION,
         snapshot_dir=snapshot_dir,
     )

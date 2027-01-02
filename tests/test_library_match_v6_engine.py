@@ -163,6 +163,10 @@ def _make_snapshot_from_store(
     lag_dk_vals: Sequence[float] | None = None,
     lag_mid_val: float = 0.0,
     lag_sig_val: float = 0.25,
+    activity_t: float | None = 2.0,
+    oi_pull75: float | None = 0.05,
+    activity_coin_medians: dict[str, float] | None = None,
+    oi_pull75_coin_vals: dict[str, float] | None = None,
 ) -> V6LibrarySnapshot:
     """Build a V6LibrarySnapshot directly from synthetic store points.
 
@@ -267,6 +271,19 @@ def _make_snapshot_from_store(
         sig=np.full((n_a, V6_LAG_N_KINDS_ALL), lag_sig_val, dtype=np.float32),
         tau=lag_tau,
     )
+    ref_syms = sorted({it.symbol for it in items})
+    act_meds = (
+        dict(activity_coin_medians)
+        if activity_coin_medians is not None
+        else (
+            {s: float(activity_t) for s in ref_syms} if activity_t is not None else {}
+        )
+    )
+    oi_vals = (
+        dict(oi_pull75_coin_vals)
+        if oi_pull75_coin_vals is not None
+        else ({s: float(oi_pull75) for s in ref_syms} if oi_pull75 is not None else {})
+    )
     return V6LibrarySnapshot(
         version_bj="2027-01-01",
         version_epoch=ver_ep,
@@ -291,6 +308,10 @@ def _make_snapshot_from_store(
         nospot_curves=curves,
         spot_lag_curves=lag_curves,
         nospot_lag_curves=lag_curves,
+        activity_t=activity_t,
+        activity_coin_medians=act_meds,
+        oi_pull75=oi_pull75,
+        oi_pull75_coin_vals=oi_vals,
         rule_version=LIBRARY_RULE_VERSION,
     )
 
@@ -563,11 +584,11 @@ def test_v6_post_buy_drift_exits_quickly_while_24h_stays_alike(tmp_path: Path):
     assert r1.lag_value is not None and r1.lag_value > 0.10
     assert {"price", "oi"}.issubset(set(r1.lag_behind_kinds))
 
-    # Bar H=2 (adjacent): behind in price + oi on 2 adjacent bars -> leaves!
+    # Bar H=2 (adjacent): V7 stores Lag for record ONLY; Lag alone NEVER sells!
     r2 = matcher.check_open_pick(
         store, snap, pos, eb + 2, store.idx_to_time(eb + 2) + DECISION_DELAY_SEC
     )
-    assert r2.exit_reason == "exit_unlike_all"
+    assert r2.exit_reason is None
     assert r2.lag_value is not None and r2.lag_value > 0.10
     assert {"price", "oi"}.issubset(set(r2.lag_behind_kinds))
 
@@ -815,7 +836,7 @@ def test_v6_switch_sharp_test_max_one_and_top_sell(tmp_path: Path):
         entry_price=10.0,
         has_spot=True,
         library_version="2027-01-01",
-        rule_version=6,
+        rule_version=LIBRARY_RULE_VERSION,
         frozen_base=fb,
         current_cycle_id=101,
         current_symbol="OLD-USDT-SWAP",
@@ -831,7 +852,7 @@ def test_v6_switch_sharp_test_max_one_and_top_sell(tmp_path: Path):
         store.idx_to_time(dec_bar + 1) + DECISION_DELAY_SEC,
     )
     assert r1_rej.action == "hold"
-    # H=2 (dec_bar+2 = 562): 2 adjacent bars behind; FASTER has Lag > 0 -> leaves!
+    # H=2 (dec_bar+2 = 562): V7 NEVER exits or switches on Lag alone!
     res_rej = matcher.check_open_pick(
         store,
         snap_no_le0,
@@ -839,15 +860,15 @@ def test_v6_switch_sharp_test_max_one_and_top_sell(tmp_path: Path):
         dec_bar + 2,
         store.idx_to_time(dec_bar + 2) + DECISION_DELAY_SEC,
     )
-    # FASTER has Lag > 0 -> rejected for switch -> leaves instead of switching!
-    assert res_rej.action == "exit_unlike_all"
+    assert res_rej.exit_reason is None
     assert pos_rej.switch_count == 0
 
-    # Now include MATCH (coin 3, cid=103, Lag <= 0, hits top at bar 566): switches!
+    # When matched cycle reaches top at +6 (bar 566): V7 sets cycle_over_reached=True
+    # and NEVER sells on cycle alone (requires WEAKNESS)!
     snap = _make_snapshot_from_store(
         store,
         [
-            (1, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 610, "D"),
+            (1, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 566, "D"),
             (2, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 102, 610, "C"),
             (3, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 103, 566, "S1"),
         ],
@@ -863,36 +884,13 @@ def test_v6_switch_sharp_test_max_one_and_top_sell(tmp_path: Path):
         entry_price=10.0,
         has_spot=True,
         library_version="2027-01-01",
-        rule_version=6,
+        rule_version=LIBRARY_RULE_VERSION,
         frozen_base=fb,
-        current_cycle_id=101,
-        current_symbol="OLD-USDT-SWAP",
+        current_cycle_id=103,
+        current_symbol="MATCH-USDT-SWAP",
         current_point_at=pt560_iso,
-        current_point_idx=0,
+        current_point_idx=2,
     )
-    r1 = matcher.check_open_pick(
-        store,
-        snap,
-        pos,
-        dec_bar + 1,
-        store.idx_to_time(dec_bar + 1) + DECISION_DELAY_SEC,
-    )
-    assert r1.action == "hold"
-    r2 = matcher.check_open_pick(
-        store,
-        snap,
-        pos,
-        dec_bar + 2,
-        store.idx_to_time(dec_bar + 2) + DECISION_DELAY_SEC,
-    )
-    assert r2.action == "switch"
-    assert r2.exit_reason is None
-    assert r2.current_cycle_id == 103  # picked MATCH (Lag <= 0), skipped FASTER!
-    assert r2.lag_value is not None and r2.lag_value <= 0.0
-    assert pos.switch_count == 1
-    assert 101 in pos.left_cycle_ids
-
-    # When MATCH (cid=103) reaches top at +6 (bar 566), immediate sell_top_fall!
     r6 = matcher.check_open_pick(
         store,
         snap,
@@ -900,8 +898,9 @@ def test_v6_switch_sharp_test_max_one_and_top_sell(tmp_path: Path):
         dec_bar + 6,
         store.idx_to_time(dec_bar + 6) + DECISION_DELAY_SEC,
     )
-    assert r6.exit_reason == "sell_top_fall"
-    assert r6.action == "sell_top_fall"
+    assert r6.exit_reason is None  # cycle alone never sells in V7!
+    assert r6.cycle_over_reached is True
+    assert pos.cycle_over_reached is True
 
 
 def test_v6_story_facts_neutral_funding_and_since_entry():
@@ -1236,16 +1235,16 @@ def test_v6_review1_adjacent_bars_required_across_missing_gap(tmp_path: Path):
     assert r3.action == "hold"
     assert pos.prev_eval_bar_epoch == store.idx_to_time(eb + 3)
 
-    # H=4: ADJACENT to eb+3 -> Lag > tau on 2 adjacent bars -> EXITS!
+    # H=4: ADJACENT to eb+3 -> V7 keeps computing Lag for record, never exits on Lag!
     r4 = matcher.check_open_pick(
         store, snap, pos, eb + 4, store.idx_to_time(eb + 4) + DECISION_DELAY_SEC
     )
-    assert r4.exit_reason == "exit_unlike_all"
+    assert r4.exit_reason is None
     assert r4.lag_value is not None and r4.lag_value > 0.10
 
 
 def test_v6_review1_missing_exit_line_never_silent(tmp_path: Path):
-    """Review 1 #4 + R12: missing tau holds with action='line_missing'."""
+    """In V7 tau is record-only; missing tau holds cleanly without selling."""
     from datetime import datetime
 
     from backend.library_match.constants import UTC
@@ -1273,7 +1272,7 @@ def test_v6_review1_missing_exit_line_never_silent(tmp_path: Path):
         entry_price=10.0,
         has_spot=True,
         library_version="2027-01-01",
-        rule_version=6,
+        rule_version=LIBRARY_RULE_VERSION,
         frozen_base=fb,
         current_cycle_id=101,
         current_symbol="R1-USDT-SWAP",
@@ -1284,12 +1283,11 @@ def test_v6_review1_missing_exit_line_never_silent(tmp_path: Path):
         store, snap_noline, pos, eb + 2, store.idx_to_time(eb + 2) + DECISION_DELAY_SEC
     )
     assert res.exit_reason is None
-    assert res.action == "line_missing"
-    assert "line_missing:tau" in res.post_breach_kinds
+    assert res.action == "hold"
 
 
 def test_v6_r11_two_bar_gap_does_break(tmp_path: Path):
-    """R12: while 1 bar behind stays, 2 adjacent bars behind in price+oi leaves."""
+    """V7: Lag is record-only; 2 adjacent Lag-behind bars without WEAKNESS hold."""
     from datetime import datetime
 
     from backend.library_match.constants import UTC
@@ -1322,7 +1320,7 @@ def test_v6_r11_two_bar_gap_does_break(tmp_path: Path):
         entry_price=10.0,
         has_spot=True,
         library_version="2027-01-01",
-        rule_version=6,
+        rule_version=LIBRARY_RULE_VERSION,
         frozen_base=fb,
         current_cycle_id=101,
         current_symbol="R1-USDT-SWAP",
@@ -1336,11 +1334,12 @@ def test_v6_r11_two_bar_gap_does_break(tmp_path: Path):
     r2 = matcher.check_open_pick(
         store, snap, pos, eb + 2, store.idx_to_time(eb + 2) + DECISION_DELAY_SEC
     )
-    assert r2.exit_reason is None  # 1 bar behind -> stays!
+    assert r2.exit_reason is None
     r3 = matcher.check_open_pick(
         store, snap, pos, eb + 3, store.idx_to_time(eb + 3) + DECISION_DELAY_SEC
     )
-    assert r3.exit_reason == "exit_unlike_all"  # 2 adjacent bars behind -> leaves!
+    assert r3.exit_reason is None
+    assert r3.lag_value is not None and r3.lag_value > 0.10
 
 
 def test_v6_prefilter_pre_lb_is_strictly_lossless():
@@ -1630,8 +1629,8 @@ def test_v6_review7_4_recomputes_prev_lag_against_current_snap_ignores_stored(
     assert r_hold.exit_reason is None
     assert r_hold.action == "hold"
 
-    # Case B: At H=3 (bars 562 & 563 BOTH behind), even with NO stored prev values
-    # (simulating fresh restart with empty prev_lag_value), recomputes H=2 -> EXITS!
+    # Case B: At H=3 (bars 562 & 563 BOTH behind), V7 recomputes Lag for record
+    # without relying on stored prev values and never exits on Lag alone!
     pos_fresh = OpenPickState(
         pick_id=2,
         symbol="LIVE-USDT-SWAP",
@@ -1641,7 +1640,7 @@ def test_v6_review7_4_recomputes_prev_lag_against_current_snap_ignores_stored(
         entry_price=10.0,
         has_spot=True,
         library_version="2027-01-01",
-        rule_version=6,
+        rule_version=LIBRARY_RULE_VERSION,
         frozen_base=fb,
         current_cycle_id=101,
         current_symbol="R1-USDT-SWAP",
@@ -1651,14 +1650,15 @@ def test_v6_review7_4_recomputes_prev_lag_against_current_snap_ignores_stored(
         prev_lag_behind_count=0,
         prev_eval_bar_epoch=None,
     )
-    r_exit = matcher.check_open_pick(
+    r_chk = matcher.check_open_pick(
         store,
         snap,
         pos_fresh,
         dec_bar + 3,
         store.idx_to_time(dec_bar + 3) + DECISION_DELAY_SEC,
     )
-    assert r_exit.exit_reason == "exit_unlike_all"
+    assert r_chk.exit_reason is None
+    assert r_chk.lag_value is not None and r_chk.lag_value > 0.10
 
 
 def test_v6_review7_5_delisted_coin_idx_minus_one_never_reads_last_coin(tmp_path: Path):
@@ -1798,26 +1798,17 @@ def test_v6_review7_9_scan_bar_abstains_with_named_reason_on_missing_lag_or_spot
     # Baseline qualifies
     assert len(matcher.scan_bar(store, snap_ok, [0], bar, dt).picks) == 1
 
-    # 1) Missing tau -> abstains with named reason unclear_no_thresh:tau
+    # 1) Missing activity_t -> abstains with named reason unclear_no_thresh:activity_t
+    snap_not = replace(snap_ok, activity_t=None, activity_coin_medians={})
+    res_not = matcher.scan_bar(store, snap_not, [0], bar, dt)
+    assert res_not.picks == []
+    assert res_not.statuses[0] == "unclear_no_thresh:activity_t"
+
+    # 2) Missing tau no longer blocks V7 buys (Lag is record-only)
     snap_notau = replace(
         snap_ok, spot_lag_curves=replace(snap_ok.spot_lag_curves, tau=None)
     )
-    res_notau = matcher.scan_bar(store, snap_notau, [0], bar, dt)
-    assert res_notau.picks == []
-    assert res_notau.statuses[0] == "unclear_no_thresh:tau"
-
-    # 2) Missing lag_curves d_k -> abstains with unclear_no_thresh:lag_curves
-    empty_with_tau = V6LagCurves(
-        age_bars=snap_ok.spot_lag_curves.age_bars,
-        d_k=np.full_like(snap_ok.spot_lag_curves.d_k, np.nan),
-        mid=np.full_like(snap_ok.spot_lag_curves.mid, np.nan),
-        sig=np.full_like(snap_ok.spot_lag_curves.sig, np.nan),
-        tau=0.25,
-    )
-    snap_nodk = replace(snap_ok, spot_lag_curves=empty_with_tau)
-    res_nodk = matcher.scan_bar(store, snap_nodk, [0], bar, dt)
-    assert res_nodk.picks == []
-    assert res_nodk.statuses[0] == "unclear_no_thresh:lag_curves"
+    assert len(matcher.scan_bar(store, snap_notau, [0], bar, dt).picks) == 1
 
     # 3) Missing spot s_c[22] -> spot coin abstains with unclear_no_thresh:spot_s_c
     bad_sc = snap_ok.s_c.copy()
@@ -1826,3 +1817,4 @@ def test_v6_review7_9_scan_bar_abstains_with_named_reason_on_missing_lag_or_spot
     res_badspot = matcher.scan_bar(store, snap_badspot, [0], bar, dt)
     assert res_badspot.picks == []
     assert res_badspot.statuses[0] == "unclear_no_thresh:spot_s_c"
+    _ = V6LagCurves

@@ -48,9 +48,7 @@ from backend.library_match.constants import (
     DECISION_DELAY_SEC,
     LIBRARY_RULE_VERSION,
     UTC,
-    V4_CLS_FAILED,
     V4_CLS_GOOD,
-    V4_CLS_NEVER_MOVED,
     V4_LOW_WEIGHT_BARS,
     V4_PHASE_FALLING,
     V4_PHASE_RISING,
@@ -66,7 +64,6 @@ from backend.library_match.constants import (
     V6_LAG_BEHIND_DK_MIN,
     V6_LAG_CLIP,
     V6_LAG_KIND_NAMES,
-    V6_LAG_MIN_BEHIND_KINDS,
     V6_LAG_N_KINDS_ALL,
     V6_LAG_N_KINDS_NO_SPOT,
     V6_LAG_SIG_FLOOR,
@@ -101,6 +98,11 @@ from backend.library_match.v4_refs import V4PointItem, check_v4_rise_test
 from backend.library_match.v6_story import (
     compute_check_story_facts,
     compute_pick_story_facts,
+)
+from backend.library_match.v7_states import (
+    evaluate_v7_state,
+    is_v7_back_below,
+    is_v7_weak_breakdown,
 )
 
 log = structlog.get_logger(__name__)
@@ -1786,8 +1788,26 @@ class V6LibrarySnapshot:
     nospot_curves: V6AgeCurves
     spot_lag_curves: V6LagCurves = field(default_factory=V6LagCurves.empty)
     nospot_lag_curves: V6LagCurves = field(default_factory=V6LagCurves.empty)
+    activity_t: float | None = None
+    activity_coin_medians: dict[str, float] = field(default_factory=dict)
+    oi_pull75: float | None = None
+    oi_pull75_coin_vals: dict[str, float] = field(default_factory=dict)
     rule_version: int = LIBRARY_RULE_VERSION
     snapshot_dir: Path | None = None
+
+    def activity_threshold_for(self, symbol: str) -> float | None:
+        """V7 Amendment 2 #7: median over OTHER coins' rising-point activity medians."""
+        if self.activity_coin_medians:
+            vals = [v for s, v in self.activity_coin_medians.items() if s != symbol]
+            return float(np.median(vals)) if vals else None
+        return self.activity_t
+
+    def oi_pull75_for(self, symbol: str) -> float | None:
+        """V7 Amendment 2 #1: median over OTHER coins' 75th-pct 1h OI drop."""
+        if self.oi_pull75_coin_vals:
+            vals = [v for s, v in self.oi_pull75_coin_vals.items() if s != symbol]
+            return float(np.median(vals)) if vals else None
+        return self.oi_pull75
 
     @property
     def n_points(self) -> int:
@@ -2074,16 +2094,10 @@ class V6Matcher:
                 statuses[cidx] = "unclear_no_thresh:t50"
                 continue
 
-            lag_curves = snap.spot_lag_curves if q_hs else snap.nospot_lag_curves
-            tau = lag_curves.tau
-            if tau is None or not math.isfinite(tau):
-                statuses[cidx] = "unclear_no_thresh:tau"
-                continue
-            n_lag_k = V6_LAG_N_KINDS_ALL if q_hs else V6_LAG_N_KINDS_NO_SPOT
-            if lag_curves.d_k.size == 0 or not bool(
-                np.any(np.isfinite(lag_curves.d_k[:, :n_lag_k]))
-            ):
-                statuses[cidx] = "unclear_no_thresh:lag_curves"
+            # V7 Sec 1 & Amendment 2 #7: No T (own coin excluded) = no new buys.
+            act_t = snap.activity_threshold_for(sym)
+            if act_t is None or not math.isfinite(act_t):
+                statuses[cidx] = "unclear_no_thresh:activity_t"
                 continue
 
             q_m = compute_kind_norms_289_numba(
@@ -2537,12 +2551,14 @@ class V6Matcher:
             else pos.entry_bar_epoch
         )
         base_idx = store.time_to_idx(base_ep)
+        entry_idx = store.time_to_idx(pos.entry_bar_epoch)
         h = bar_idx - base_idx
+        bar_epoch = int(store.idx_to_time(bar_idx))
 
-        def _hold_missing(action_str: str) -> OpenPickCheckResult:
-            # Review 1 #3: NEVER advance prev_eval_bar_epoch on a missing/skipped bar
+        # Missing bar NEVER sells (V7 Sec 5)
+        if h < 1 or store.get_bar_present(cidx, bar_idx) == 0:
             return OpenPickCheckResult(
-                action=action_str,
+                action="missing_bar_alert",
                 exit_reason=None,
                 current_cycle_id=pos.current_cycle_id,
                 current_symbol=pos.current_symbol,
@@ -2565,67 +2581,30 @@ class V6Matcher:
                 kind_comparisons=[],
                 post_breach_kinds=[],
                 story_facts={},
+                v7_state="unknown",
+                v7_story=None,
+                v7_active=None,
+                v7_missing=["missing_bar"],
+                cycle_over_reached=pos.cycle_over_reached,
+                cycle_ended=pos.cycle_ended,
                 eval_bar_epoch=pos.prev_eval_bar_epoch,
                 matched_ref_meta=pos.matched_ref_meta,
             )
 
-        # Missing bar NEVER sells (Sec 4 & R9 #4)
-        if h < 1 or store.get_bar_present(cidx, bar_idx) == 0:
-            return _hold_missing("missing_bar_alert")
-
-        parsed = _deserialize_base_params(pos.frozen_base)
-        if parsed is None:
-            # Fallback rebuild from store at decision_bar without dropping open pick
-            fb = self.freeze_entry_base(
-                store,
-                cidx,
-                base_idx,
-                base_ep + DECISION_DELAY_SEC,
-                enforce_completeness=False,
-            )
-            if fb is None:
-                return _hold_missing("incomplete_post:frozen_base")
-            pos.frozen_base = fb
-            parsed = _deserialize_base_params(fb)
-            if parsed is None:
-                return _hold_missing("incomplete_post:frozen_base")
-        base_params, q_m_frozen = parsed
-
-        # Review 7 #6 & #7: transform [base_idx-288..base_idx] using persisted
-        # base_params (NEVER recomputing w0.base) and post [base_idx+1..bar_idx]
-        w0_pair = extract_window_289_with_base(
+        # 1. Evaluate V7 bar state strictly on its own inputs (Amendment 1 #3 & #7,
+        #    Amendment 2 #2-#5) — independent of matched-cycle or live-post status!
+        act_t = snap.activity_threshold_for(pos.symbol)
+        oi_p75 = snap.oi_pull75_for(pos.symbol)
+        v7_st = evaluate_v7_state(
             store,
             cidx,
-            base_idx,
-            base_params,
-            decision_time=base_ep + DECISION_DELAY_SEC,
-        )
-        if w0_pair is None:
-            return _hold_missing("incomplete_post:base_window")
-        w0_features, _ = w0_pair
-        q_post_raw, q_post_mask = extract_post_segment(
-            store,
-            cidx,
-            base_idx + 1,
             bar_idx,
-            base_params,
-            decision_time=decision_time,
+            decision_time,
+            activity_t=act_t,
+            oi_pull75=oi_p75,
         )
-        # Missing post core kinds NEVER sell (Sec 4 & R9 #4)
-        bad_post_kinds = check_q_post_completeness(q_post_mask)
-        if bad_post_kinds:
-            kind_str = ",".join(bad_post_kinds)
-            log.error(
-                "v6_incomplete_post_hold",
-                pick_id=pos.pick_id,
-                symbol=pos.symbol,
-                bar_idx=bar_idx,
-                missing_kinds=kind_str,
-            )
-            return _hold_missing(f"incomplete_post:{kind_str}")
 
-        q_full = np.concatenate([w0_features, q_post_raw], axis=0)
-        q_anc = _last_valid_pre_anchor_numba(q_full, V4_WINDOW_BARS - 1)
+        # 2. Evaluate matched cycle & Lag for record + cycle_over / history-end switch
         q_hs = bool(pos.has_spot)
         n_kinds = V6_N_KINDS_ALL if q_hs else V6_N_KINDS_NO_SPOT
         n_lag_kinds = V6_LAG_N_KINDS_ALL if q_hs else V6_LAG_N_KINDS_NO_SPOT
@@ -2638,12 +2617,6 @@ class V6Matcher:
         tau = lag_curves.tau
         has_lag_params = bool(np.any(np.isfinite(dk_h[:n_lag_kinds])))
 
-        # Compute story facts (1h & since-entry — NEVER a gate/exit, R9 #1)
-        story = compute_check_story_facts(
-            q_full, entry_idx=V4_WINDOW_BARS - 1, has_spot=q_hs
-        )
-
-        # Resolve matched point inside snapshot by exact point_epoch (Review 1 #1)
         cur_idx = self._resolve_point_idx(snap, pos)
         cur_it: V4PointItem | None = (
             snap.items[cur_idx] if cur_idx is not None else None
@@ -2661,49 +2634,6 @@ class V6Matcher:
         if cur_ref_meta is not None:
             pos.matched_ref_meta = cur_ref_meta
 
-        # --- Step 1: Evaluate current matched cycle ---
-        if cur_idx is not None:
-            cur_eval = self._eval_candidate_post(
-                store, snap, q_full, q_m_frozen, q_anc, h, cur_idx, n_kinds
-            )
-        elif pos.matched_ref_meta is not None:
-            # Review 1 #2: rebuild dropped ref from store; if that fails -> hold!
-            reb_status, reb_it, reb_eval = self._eval_rebuilt_ref_post(
-                store, snap, pos.matched_ref_meta, q_full, q_m_frozen, q_anc, h, n_kinds
-            )
-            if reb_status == "missing":
-                log.error(
-                    "v6_matched_cycle_missing",
-                    pick_id=pos.pick_id,
-                    symbol=pos.symbol,
-                    bar_idx=bar_idx,
-                    matched_symbol=pos.current_symbol,
-                    matched_point_at=pos.current_point_at,
-                )
-                return _hold_missing("matched_cycle_missing")
-            cur_it = reb_it
-            cur_eval = reb_eval
-        else:
-            # Review 1 #2: matched point missing and no meta -> NEVER sell!
-            log.error(
-                "v6_matched_cycle_missing",
-                pick_id=pos.pick_id,
-                symbol=pos.symbol,
-                bar_idx=bar_idx,
-                matched_symbol=pos.current_symbol,
-                matched_point_at=pos.current_point_at,
-            )
-            return _hold_missing("matched_cycle_missing")
-
-        bar_epoch = int(store.idx_to_time(bar_idx))
-        # Review 1 #3: 2-bar min requires strictly adjacent 5m bars (bar_idx - 1)
-        is_adjacent = (
-            pos.prev_eval_bar_epoch is not None
-            and store.time_to_idx(pos.prev_eval_bar_epoch) == bar_idx - 1
-        )
-
-        broken = False
-        breach_kinds: list[str] = []
         dw_cur: float | None = None
         wk_cur_name: str | None = None
         b_raw_cur: float | None = None
@@ -2717,447 +2647,399 @@ class V6Matcher:
         post_detail: dict[str, Any] = {}
         k_comps: list[KindComparison] = []
         path_p: dict[str, Any] | None = None
+        story: dict[str, Any] = {}
         phase_str = pos.current_stage
+        switched_ev: SwitchEvent | None = None
+        cycle_note_action: str | None = None
+        cycle_ref_missing = False
+        cycle_live_incomplete = False
 
-        if cur_eval is None or cur_it is None:
-            # Real "no valid L" of an available reference (continuation ended)
-            broken = True
-            breach_kinds.append("no_valid_continuation")
+        parsed = _deserialize_base_params(pos.frozen_base)
+        if parsed is None:
+            fb = self.freeze_entry_base(
+                store,
+                cidx,
+                base_idx,
+                base_ep + DECISION_DELAY_SEC,
+                enforce_completeness=False,
+            )
+            if fb is not None:
+                pos.frozen_base = fb
+                parsed = _deserialize_base_params(fb)
+
+        q_full: np.ndarray | None = None
+        q_m_frozen: np.ndarray | None = None
+        q_anc: np.ndarray | None = None
+        if parsed is None:
+            cycle_live_incomplete = True
+            cycle_note_action = "incomplete_post:frozen_base"
         else:
-            dw_cur, wk_i, best_l, d_post, wkd, r_full = cur_eval
-            wk_cur_name = V6_KIND_NAMES[wk_i] if 0 <= wk_i < V6_N_KINDS_ALL else None
-            phase_code = cur_it.phase_at_post_len(best_l)
-            phase_str = STAGE_BY_PHASE.get(phase_code, "rising")
-
-            # B_raw, c, W_eff, c_whole still computed & shown (never cause leaving!)
-            b_raw_cur, b_kind_cur, b_ratios, post_detail = self._compute_b_raw(
-                d_post, m_k_h, n_kinds
+            base_params, q_m_frozen = parsed
+            w0_pair = extract_window_289_with_base(
+                store,
+                cidx,
+                base_idx,
+                base_params,
+                decision_time=base_ep + DECISION_DELAY_SEC,
             )
-            if t50_h is not None and t50_h > 0.0:
-                w_raw_cur = dw_cur / t50_h
-                if h >= 2 and is_adjacent and pos.prev_w_raw is not None:
-                    w_eff_cur = min(w_raw_cur, pos.prev_w_raw)
-            if b_raw_cur is not None and h >= 2:
-                b_eff_cur = b_raw_cur
-
-            # R12 #1/#3 + Review 7 #3: compare x_Q(H) vs x_R(min(H, r_last_rising))
-            r_avail_cur = r_full.shape[0] - V4_WINDOW_BARS
-            r_last_rising = cur_it.last_rising_post_bar(r_avail_cur)
-            if has_lag_params and r_last_rising >= 1:
-                u_cur = compute_lag_u_at_h_numba(
-                    q_full,
-                    r_full,
-                    h,
-                    r_last_rising,
-                    snap.s_c,
-                    n_lag_kinds,
-                    LAG_KIND_MAT,
-                    LAG_KIND_LEN,
-                )
-                lag_val_cur, lag_ek_cur, lag_behind_cur = evaluate_lag_from_u(
-                    u_cur, dk_h, mid_h, sig_h, n_lag_kinds
-                )
-
-            k_comps = build_kind_comparisons(
-                q_full[-V4_WINDOW_BARS:],
-                r_full[: V4_WINDOW_BARS + best_l][-V4_WINDOW_BARS:],
-                has_spot=q_hs,
-                entry_kd=wkd,
-                post_kd=d_post,
-                b_ratios=b_ratios,
-            )
-            path_p = build_overlaid_price_path(
-                q_full, r_full, now_index=q_full.shape[0] - 1
-            )
-
-            # Top / falling on current cycle -> immediate sell_top_fall (unchanged)
-            if phase_code in (V4_PHASE_TOP, V4_PHASE_FALLING):
-                return OpenPickCheckResult(
-                    action="sell_top_fall",
-                    exit_reason="sell_top_fall",
-                    current_cycle_id=cur_it.cycle_id,
-                    current_symbol=cur_it.symbol,
-                    current_point_at=datetime.fromtimestamp(
-                        cur_it.point_epoch, tz=UTC
-                    ).isoformat(),
-                    current_point_idx=cur_idx,
-                    current_report_group=cur_rg,
-                    matched_phase=phase_str,
-                    d_whole=round(dw_cur, 5),
-                    t75_h=round(t75_h, 5) if t75_h is not None else None,
-                    t50_h=round(t50_h, 5) if t50_h is not None else None,
-                    w_eff=round(w_eff_cur, 4) if w_eff_cur is not None else None,
-                    w_raw=round(w_raw_cur, 4) if w_raw_cur is not None else None,
-                    c_whole=round(c_whole, 4) if c_whole is not None else None,
-                    worst_whole_kind=wk_cur_name,
-                    b_value=round(b_eff_cur, 4) if b_eff_cur is not None else None,
-                    b_raw=round(b_raw_cur, 4) if b_raw_cur is not None else None,
-                    c_line=round(c_line, 4) if c_line is not None else None,
-                    b_breach_kind=b_kind_cur,
-                    post_kind_dists=post_detail,
-                    kind_comparisons=k_comps,
-                    post_breach_kinds=[],
-                    story_facts=story,
-                    lag_value=(
-                        round(lag_val_cur, 4) if lag_val_cur is not None else None
-                    ),
-                    lag_tau=round(tau, 4) if tau is not None else None,
-                    lag_e_k=lag_ek_cur,
-                    lag_behind_kinds=lag_behind_cur,
-                    eval_bar_epoch=bar_epoch,
-                    matched_ref_meta=cur_ref_meta,
-                    path=path_p,
-                )
-
-            # R12 #4 + Review 7 #4: leave current cycle when BOTH H-1 and H have
-            # Lag > tau AND >= 2 behind kinds. ALWAYS recompute Lag(H-1) from the
-            # data against the CURRENT snapshot and current cycle (never trust
-            # stored prev_lag_value). Missing/incomplete H-1 -> hold.
-            cur_lag_qual = (
-                lag_val_cur is not None
-                and tau is not None
-                and lag_val_cur > tau
-                and len(lag_behind_cur) >= V6_LAG_MIN_BEHIND_KINDS
-            )
-            prev_lag_qual = False
-            if (
-                h >= 2
-                and cur_lag_qual
-                and r_last_rising >= 1
-                and store.get_bar_present(cidx, bar_idx - 1) == 1
-            ):
-                prev_dt = int(store.idx_to_time(bar_idx - 1)) + DECISION_DELAY_SEC
-                q_post_prev, q_mask_prev = extract_post_segment(
+            if w0_pair is None:
+                cycle_live_incomplete = True
+                cycle_note_action = "incomplete_post:base_window"
+            else:
+                w0_features, _ = w0_pair
+                q_post_raw, q_post_mask = extract_post_segment(
                     store,
                     cidx,
                     base_idx + 1,
-                    bar_idx - 1,
+                    bar_idx,
                     base_params,
-                    decision_time=prev_dt,
+                    decision_time=decision_time,
                 )
-                if not check_q_post_completeness(q_mask_prev):
-                    dk_p, mid_p, sig_p = lag_curves.lookup(h - 1)
-                    if bool(np.any(np.isfinite(dk_p[:n_lag_kinds]))):
-                        q_full_prev = np.concatenate([w0_features, q_post_prev], axis=0)
-                        u_prev = compute_lag_u_at_h_numba(
-                            q_full_prev,
-                            r_full,
-                            h - 1,
-                            r_last_rising,
-                            snap.s_c,
-                            n_lag_kinds,
-                            LAG_KIND_MAT,
-                            LAG_KIND_LEN,
-                        )
-                        lag_p, _, beh_p = evaluate_lag_from_u(
-                            u_prev, dk_p, mid_p, sig_p, n_lag_kinds
-                        )
-                        prev_lag_qual = (
-                            lag_p is not None
-                            and tau is not None
-                            and lag_p > tau
-                            and len(beh_p) >= V6_LAG_MIN_BEHIND_KINDS
-                        )
-            if h >= 2 and cur_lag_qual and prev_lag_qual:
-                broken = True
-                breach_kinds = list(lag_behind_cur)
-
-        if not broken:
-            # Review 1 #4 + R12: missing R12 exit line (tau / lag curves) never silent
-            missing_lines: list[str] = []
-            if tau is None:
-                missing_lines.append("tau")
-            if not has_lag_params:
-                missing_lines.append("lag_curves")
-
-            pos.prev_b_raw = b_raw_cur
-            pos.prev_w_raw = w_raw_cur
-            pos.prev_lag_value = lag_val_cur
-            pos.prev_lag_behind_count = len(lag_behind_cur)
-            pos.prev_eval_bar_epoch = bar_epoch
-
-            hold_action = "hold"
-            hold_breach: list[str] = []
-            if missing_lines:
-                hold_action = "line_missing"
-                hold_breach = [f"line_missing:{ml}" for ml in missing_lines]
-                log.error(
-                    "v6_exit_line_missing",
-                    pick_id=pos.pick_id,
-                    symbol=pos.symbol,
-                    bar_idx=bar_idx,
-                    missing_lines=missing_lines,
-                )
-
-            return OpenPickCheckResult(
-                action=hold_action,
-                exit_reason=None,
-                current_cycle_id=pos.current_cycle_id,
-                current_symbol=pos.current_symbol,
-                current_point_at=pos.current_point_at,
-                current_point_idx=cur_idx,
-                current_report_group=cur_rg,
-                matched_phase=phase_str,
-                d_whole=round(dw_cur, 5) if dw_cur is not None else None,
-                t75_h=round(t75_h, 5) if t75_h is not None else None,
-                t50_h=round(t50_h, 5) if t50_h is not None else None,
-                w_eff=round(w_eff_cur, 4) if w_eff_cur is not None else None,
-                w_raw=round(w_raw_cur, 4) if w_raw_cur is not None else None,
-                c_whole=round(c_whole, 4) if c_whole is not None else None,
-                worst_whole_kind=wk_cur_name,
-                b_value=round(b_eff_cur, 4) if b_eff_cur is not None else None,
-                b_raw=round(b_raw_cur, 4) if b_raw_cur is not None else None,
-                c_line=round(c_line, 4) if c_line is not None else None,
-                b_breach_kind=b_kind_cur,
-                post_kind_dists=post_detail,
-                kind_comparisons=k_comps,
-                post_breach_kinds=hold_breach,
-                story_facts=story,
-                lag_value=(round(lag_val_cur, 4) if lag_val_cur is not None else None),
-                lag_tau=round(tau, 4) if tau is not None else None,
-                lag_e_k=lag_ek_cur,
-                lag_behind_kinds=lag_behind_cur,
-                eval_bar_epoch=bar_epoch,
-                matched_ref_meta=cur_ref_meta,
-                path=path_p,
-            )
-
-        # --- Step 2: Switch to another good cycle (R12 #6: D_whole <= T50 & Lag <= 0)
-        banned_cycles = set(pos.left_cycle_ids)
-        if pos.current_cycle_id is not None:
-            banned_cycles.add(int(pos.current_cycle_id))
-
-        if pos.switch_count < V6_MAX_SWITCHES and t50_h is not None and has_lag_params:
-            sw_idx, sw_lb = prefilter_candidates_by_pre_lb_numba(
-                q_full[:V4_WINDOW_BARS],
-                q_m_frozen,
-                cidx,
-                1 if q_hs else 0,
-                h,
-                t50_h,
-                snap.good_rising_indices,
-                snap.pt_raw,
-                snap.pt_m,
-                snap.pt_coins,
-                snap.pt_has_spot,
-                n_kinds,
-                KIND_PATH_MAT,
-                KIND_PATH_LEN,
-            )
-            sw_order = np.argsort(sw_lb)
-            best_sw: tuple[Any, ...] | None = None
-            for oi in sw_order.tolist():
-                if best_sw is not None and float(sw_lb[oi]) > best_sw[0] + 1e-5:
-                    break
-                cand_idx = int(sw_idx[oi])
-                cit = snap.items[cand_idx]
-                if cit.cycle_id is not None and int(cit.cycle_id) in banned_cycles:
-                    continue
-                ev_c = self._eval_candidate_post(
-                    store, snap, q_full, q_m_frozen, q_anc, h, cand_idx, n_kinds
-                )
-                if ev_c is None:
-                    continue
-                dw_c, wk_c, l_c, dp_c, wkd_c, rf_c = ev_c
-                if dw_c > t50_h:
-                    continue
-                r_last_rising_c = cit.last_rising_post_bar(
-                    rf_c.shape[0] - V4_WINDOW_BARS
-                )
-                if r_last_rising_c < 1:
-                    continue
-                u_c = compute_lag_u_at_h_numba(
-                    q_full,
-                    rf_c,
-                    h,
-                    r_last_rising_c,
-                    snap.s_c,
-                    n_lag_kinds,
-                    LAG_KIND_MAT,
-                    LAG_KIND_LEN,
-                )
-                lag_c, ek_c, beh_c = evaluate_lag_from_u(
-                    u_c, dk_h, mid_h, sig_h, n_lag_kinds
-                )
-                if lag_c is None or lag_c > 0.0:
-                    continue
-                br_c, bk_c, brat_c, pdet_c = self._compute_b_raw(dp_c, m_k_h, n_kinds)
-                if best_sw is None or dw_c < best_sw[0]:
-                    best_sw = (
-                        dw_c,
-                        cand_idx,
-                        wk_c,
-                        l_c,
-                        dp_c,
-                        wkd_c,
-                        rf_c,
-                        br_c,
-                        bk_c,
-                        brat_c,
-                        pdet_c,
-                        lag_c,
-                        ek_c,
-                        beh_c,
+                bad_post_kinds = check_q_post_completeness(q_post_mask)
+                if bad_post_kinds:
+                    cycle_live_incomplete = True
+                    cycle_note_action = f"incomplete_post:{','.join(bad_post_kinds)}"
+                else:
+                    q_full = np.concatenate([w0_features, q_post_raw], axis=0)
+                    q_anc = _last_valid_pre_anchor_numba(q_full, V4_WINDOW_BARS - 1)
+                    story = compute_check_story_facts(
+                        q_full, entry_idx=V4_WINDOW_BARS - 1, has_spot=q_hs
                     )
 
-            if best_sw is not None:
-                (
-                    dw_s,
-                    s_idx,
-                    wk_s,
-                    l_s,
-                    dp_s,
-                    wkd_s,
-                    rf_s,
-                    br_s,
-                    bk_s,
-                    brat_s,
-                    pdet_s,
-                    lag_s,
-                    ek_s,
-                    beh_s,
-                ) = best_sw
-                sit = snap.items[s_idx]
-                s_phase = sit.phase_at_post_len(l_s)
-                s_phase_str = STAGE_BY_PHASE.get(s_phase, "rising")
-                s_pt_iso = datetime.fromtimestamp(sit.point_epoch, tz=UTC).isoformat()
-                s_rg = snap.report_groups[s_idx]
-                s_ref_meta = self._make_ref_meta(snap, s_idx)
-                sw_ev = SwitchEvent(
-                    bar_time=datetime.fromtimestamp(
-                        store.idx_to_time(bar_idx), tz=UTC
-                    ).isoformat(),
-                    hold_minutes=h * 5,
-                    from_cycle_id=pos.current_cycle_id,
-                    from_symbol=pos.current_symbol,
-                    to_cycle_id=sit.cycle_id,
-                    to_symbol=sit.symbol,
-                    to_point_at=s_pt_iso,
-                    to_report_group=s_rg,
-                    d_whole=round(dw_s, 5),
-                    t50_h=round(t50_h, 5),
-                    b_raw=round(br_s, 4) if br_s is not None else None,
-                    c_line=round(c_line, 4) if c_line is not None else None,
-                    breach_kind=breach_kinds[0] if breach_kinds else b_kind_cur,
-                    to_ref_meta=s_ref_meta,
+        is_adjacent = (
+            pos.prev_eval_bar_epoch is not None
+            and store.time_to_idx(pos.prev_eval_bar_epoch) == bar_idx - 1
+        )
+
+        if (
+            not cycle_live_incomplete
+            and q_full is not None
+            and q_m_frozen is not None
+            and q_anc is not None
+        ):
+            cur_eval = None
+            if cur_idx is not None:
+                cur_eval = self._eval_candidate_post(
+                    store, snap, q_full, q_m_frozen, q_anc, h, cur_idx, n_kinds
                 )
-                s_comps = build_kind_comparisons(
+            elif pos.matched_ref_meta is not None:
+                reb_status, reb_it, reb_eval = self._eval_rebuilt_ref_post(
+                    store,
+                    snap,
+                    pos.matched_ref_meta,
+                    q_full,
+                    q_m_frozen,
+                    q_anc,
+                    h,
+                    n_kinds,
+                )
+                if reb_status == "missing":
+                    cycle_ref_missing = True
+                    cycle_note_action = "matched_cycle_missing"
+                else:
+                    cur_it = reb_it
+                    cur_eval = reb_eval
+            else:
+                cycle_ref_missing = True
+                cycle_note_action = "matched_cycle_missing"
+
+            if not cycle_ref_missing and cur_eval is not None and cur_it is not None:
+                dw_cur, wk_i, best_l, d_post, wkd, r_full = cur_eval
+                wk_cur_name = (
+                    V6_KIND_NAMES[wk_i] if 0 <= wk_i < V6_N_KINDS_ALL else None
+                )
+                phase_code = cur_it.phase_at_post_len(best_l)
+                phase_str = STAGE_BY_PHASE.get(phase_code, "rising")
+                pos.current_stage = phase_str
+                if phase_code in (V4_PHASE_TOP, V4_PHASE_FALLING):
+                    # Amendment 1 #6: sticky until switched
+                    pos.cycle_over_reached = True
+
+                # Record-only B/W/Lag metrics (never cause sells in V7)
+                b_raw_cur, b_kind_cur, b_ratios, post_detail = self._compute_b_raw(
+                    d_post, m_k_h, n_kinds
+                )
+                if t50_h is not None and t50_h > 0.0:
+                    w_raw_cur = dw_cur / t50_h
+                    if h >= 2 and is_adjacent and pos.prev_w_raw is not None:
+                        w_eff_cur = min(w_raw_cur, pos.prev_w_raw)
+                if b_raw_cur is not None and h >= 2:
+                    b_eff_cur = b_raw_cur
+
+                r_avail_cur = r_full.shape[0] - V4_WINDOW_BARS
+                r_last_rising = cur_it.last_rising_post_bar(r_avail_cur)
+                if has_lag_params and r_last_rising >= 1:
+                    u_cur = compute_lag_u_at_h_numba(
+                        q_full,
+                        r_full,
+                        h,
+                        r_last_rising,
+                        snap.s_c,
+                        n_lag_kinds,
+                        LAG_KIND_MAT,
+                        LAG_KIND_LEN,
+                    )
+                    lag_val_cur, lag_ek_cur, lag_behind_cur = evaluate_lag_from_u(
+                        u_cur, dk_h, mid_h, sig_h, n_lag_kinds
+                    )
+
+                k_comps = build_kind_comparisons(
                     q_full[-V4_WINDOW_BARS:],
-                    rf_s[: V4_WINDOW_BARS + l_s][-V4_WINDOW_BARS:],
+                    r_full[: V4_WINDOW_BARS + best_l][-V4_WINDOW_BARS:],
                     has_spot=q_hs,
-                    entry_kd=wkd_s,
-                    post_kd=dp_s,
-                    b_ratios=brat_s,
+                    entry_kd=wkd,
+                    post_kd=d_post,
+                    b_ratios=b_ratios,
                 )
-                s_path = build_overlaid_price_path(
-                    q_full, rf_s, now_index=q_full.shape[0] - 1
+                path_p = build_overlaid_price_path(
+                    q_full, r_full, now_index=q_full.shape[0] - 1
                 )
+
+            elif not cycle_ref_missing and not pos.cycle_over_reached:
+                # Amendment 2 #6: matched cycle history ended while still rising ->
+                # at most 1 switch to nearest other coin's rising cycle with
+                # D_whole(H) <= T50(H) and rising at that age; else cycle_ended = True.
+                banned_cycles = set(pos.left_cycle_ids)
                 if pos.current_cycle_id is not None:
-                    pos.left_cycle_ids.append(int(pos.current_cycle_id))
-                pos.current_cycle_id = sit.cycle_id
-                pos.current_symbol = sit.symbol
-                pos.current_point_at = s_pt_iso
-                pos.current_point_idx = s_idx
-                pos.current_stage = s_phase_str
-                pos.current_report_group = s_rg
-                pos.matched_ref_meta = s_ref_meta
-                pos.switch_count += 1
-                pos.switch_history.append(sw_ev.to_dict())
-                # Reset 2-bar trackers to the NEW cycle on this bar (R10/R12)
-                pos.prev_b_raw = br_s
-                pos.prev_w_raw = dw_s / t50_h if t50_h > 0 else None
-                pos.prev_lag_value = lag_s
-                pos.prev_lag_behind_count = len(beh_s)
-                pos.prev_eval_bar_epoch = bar_epoch
+                    banned_cycles.add(int(pos.current_cycle_id))
 
-                sw_action = (
-                    "sell_top_fall"
-                    if s_phase in (V4_PHASE_TOP, V4_PHASE_FALLING)
-                    else "switch"
-                )
-                sw_exit = (
-                    "sell_top_fall"
-                    if s_phase in (V4_PHASE_TOP, V4_PHASE_FALLING)
-                    else None
-                )
-                return OpenPickCheckResult(
-                    action=sw_action,
-                    exit_reason=sw_exit,
-                    current_cycle_id=sit.cycle_id,
-                    current_symbol=sit.symbol,
-                    current_point_at=s_pt_iso,
-                    current_point_idx=s_idx,
-                    current_report_group=s_rg,
-                    matched_phase=s_phase_str,
-                    d_whole=round(dw_s, 5),
-                    t75_h=round(t75_h, 5) if t75_h is not None else None,
-                    t50_h=round(t50_h, 5),
-                    w_eff=None,
-                    w_raw=round(dw_s / t50_h, 4) if t50_h > 0 else None,
-                    c_whole=round(c_whole, 4) if c_whole is not None else None,
-                    worst_whole_kind=(
+                best_sw: tuple[Any, ...] | None = None
+                if (
+                    pos.switch_count < V6_MAX_SWITCHES
+                    and t50_h is not None
+                    and math.isfinite(t50_h)
+                ):
+                    sw_idx, sw_lb = prefilter_candidates_by_pre_lb_numba(
+                        q_full[:V4_WINDOW_BARS],
+                        q_m_frozen,
+                        cidx,
+                        1 if q_hs else 0,
+                        h,
+                        t50_h,
+                        snap.good_rising_indices,
+                        snap.pt_raw,
+                        snap.pt_m,
+                        snap.pt_coins,
+                        snap.pt_has_spot,
+                        n_kinds,
+                        KIND_PATH_MAT,
+                        KIND_PATH_LEN,
+                    )
+                    for oi in np.argsort(sw_lb).tolist():
+                        if best_sw is not None and float(sw_lb[oi]) > best_sw[0] + 1e-5:
+                            break
+                        cand_idx = int(sw_idx[oi])
+                        cit = snap.items[cand_idx]
+                        if (
+                            cit.cycle_id is not None
+                            and int(cit.cycle_id) in banned_cycles
+                        ):
+                            continue
+                        ev_c = self._eval_candidate_post(
+                            store, snap, q_full, q_m_frozen, q_anc, h, cand_idx, n_kinds
+                        )
+                        if ev_c is None:
+                            continue
+                        dw_c, wk_c, l_c, dp_c, wkd_c, rf_c = ev_c
+                        if dw_c > t50_h:
+                            continue
+                        if cit.phase_at_post_len(l_c) != V4_PHASE_RISING:
+                            continue
+                        br_c, bk_c, brat_c, pdet_c = self._compute_b_raw(
+                            dp_c, m_k_h, n_kinds
+                        )
+                        lag_c: float | None = None
+                        ek_c: dict[str, float | None] = {}
+                        beh_c: list[str] = []
+                        r_lr_c = cit.last_rising_post_bar(
+                            rf_c.shape[0] - V4_WINDOW_BARS
+                        )
+                        if has_lag_params and r_lr_c >= 1:
+                            u_c = compute_lag_u_at_h_numba(
+                                q_full,
+                                rf_c,
+                                h,
+                                r_lr_c,
+                                snap.s_c,
+                                n_lag_kinds,
+                                LAG_KIND_MAT,
+                                LAG_KIND_LEN,
+                            )
+                            lag_c, ek_c, beh_c = evaluate_lag_from_u(
+                                u_c, dk_h, mid_h, sig_h, n_lag_kinds
+                            )
+                        if best_sw is None or dw_c < best_sw[0]:
+                            best_sw = (
+                                dw_c,
+                                cand_idx,
+                                wk_c,
+                                l_c,
+                                dp_c,
+                                wkd_c,
+                                rf_c,
+                                br_c,
+                                bk_c,
+                                brat_c,
+                                pdet_c,
+                                lag_c,
+                                ek_c,
+                                beh_c,
+                            )
+
+                if best_sw is not None:
+                    (
+                        dw_s,
+                        s_idx,
+                        wk_s,
+                        l_s,
+                        dp_s,
+                        wkd_s,
+                        rf_s,
+                        br_s,
+                        bk_s,
+                        brat_s,
+                        pdet_s,
+                        lag_s,
+                        ek_s,
+                        beh_s,
+                    ) = best_sw
+                    sit = snap.items[s_idx]
+                    s_pt_iso = datetime.fromtimestamp(
+                        sit.point_epoch, tz=UTC
+                    ).isoformat()
+                    s_rg = snap.report_groups[s_idx]
+                    s_ref_meta = self._make_ref_meta(snap, s_idx)
+                    switched_ev = SwitchEvent(
+                        bar_time=datetime.fromtimestamp(bar_epoch, tz=UTC).isoformat(),
+                        hold_minutes=h * 5,
+                        from_cycle_id=pos.current_cycle_id,
+                        from_symbol=pos.current_symbol,
+                        to_cycle_id=sit.cycle_id,
+                        to_symbol=sit.symbol,
+                        to_point_at=s_pt_iso,
+                        to_report_group=s_rg,
+                        d_whole=round(dw_s, 5),
+                        t50_h=round(t50_h, 5) if t50_h is not None else 0.0,
+                        b_raw=round(br_s, 4) if br_s is not None else None,
+                        c_line=round(c_line, 4) if c_line is not None else None,
+                        breach_kind="cycle_history_ended",
+                        to_ref_meta=s_ref_meta,
+                    )
+                    if pos.current_cycle_id is not None:
+                        pos.left_cycle_ids.append(int(pos.current_cycle_id))
+                    pos.current_cycle_id = sit.cycle_id
+                    pos.current_symbol = sit.symbol
+                    pos.current_point_at = s_pt_iso
+                    pos.current_point_idx = s_idx
+                    pos.current_stage = "rising"
+                    pos.current_report_group = s_rg
+                    pos.matched_ref_meta = s_ref_meta
+                    pos.switch_count += 1
+                    pos.switch_history.append(switched_ev.to_dict())
+                    pos.cycle_over_reached = False
+                    pos.cycle_ended = False
+
+                    cur_idx = s_idx
+                    cur_rg = s_rg
+                    cur_ref_meta = s_ref_meta
+                    phase_str = "rising"
+                    dw_cur = dw_s
+                    wk_cur_name = (
                         V6_KIND_NAMES[wk_s] if 0 <= wk_s < V6_N_KINDS_ALL else None
-                    ),
-                    b_value=None,
-                    b_raw=round(br_s, 4) if br_s is not None else None,
-                    c_line=round(c_line, 4) if c_line is not None else None,
-                    b_breach_kind=bk_s,
-                    post_kind_dists=pdet_s,
-                    kind_comparisons=s_comps,
-                    post_breach_kinds=breach_kinds,
-                    story_facts=story,
-                    lag_value=round(lag_s, 4),
-                    lag_tau=round(tau, 4) if tau is not None else None,
-                    lag_e_k=ek_s,
-                    lag_behind_kinds=beh_s,
-                    eval_bar_epoch=bar_epoch,
-                    matched_ref_meta=s_ref_meta,
-                    switched_to=sw_ev,
-                    path=s_path,
-                )
+                    )
+                    b_raw_cur = br_s
+                    b_kind_cur = bk_s
+                    post_detail = pdet_s
+                    lag_val_cur = lag_s
+                    lag_ek_cur = ek_s
+                    lag_behind_cur = beh_s
+                    k_comps = build_kind_comparisons(
+                        q_full[-V4_WINDOW_BARS:],
+                        rf_s[: V4_WINDOW_BARS + l_s][-V4_WINDOW_BARS:],
+                        has_spot=q_hs,
+                        entry_kd=wkd_s,
+                        post_kd=dp_s,
+                        b_ratios=brat_s,
+                    )
+                    path_p = build_overlaid_price_path(
+                        q_full, rf_s, now_index=q_full.shape[0] - 1
+                    )
+                else:
+                    pos.cycle_ended = True
 
-        # --- Step 3: Compare bad points (failed + never_moved) by D_whole <= T75(H) ---
-        exit_reason = "exit_unlike_all"
-        best_bad_dw = float("inf")
-        best_bad_cls = -1
-        if t75_h is not None and math.isfinite(t75_h):
-            bd_idx, bd_lb = prefilter_candidates_by_pre_lb_numba(
-                q_full[:V4_WINDOW_BARS],
-                q_m_frozen,
-                cidx,
-                1 if q_hs else 0,
-                h,
-                t75_h,
-                snap.bad_indices,
-                snap.pt_raw,
-                snap.pt_m,
-                snap.pt_coins,
-                snap.pt_has_spot,
-                n_kinds,
-                KIND_PATH_MAT,
-                KIND_PATH_LEN,
+        # 3. V7 leaving rules (Amendment 1 #3/#5/#6/#7 + Amendment 2 #2/#3/#5/#6)
+        #    H = 0 at entry; exits checked strictly after entry_bar
+        v7_missing: list[str] = list(v7_st.missing_inputs)
+        if cycle_ref_missing and "matched_cycle" not in v7_missing:
+            v7_missing.append("matched_cycle")
+
+        exit_reason: str | None = None
+        if bar_idx > entry_idx:
+            # Rule 1: back_below (Amendment 1 #7 + Amendment 2 #4/#5)
+            bb_ok, bb_miss = is_v7_back_below(v7_st, pos.entry_low)
+            for m in bb_miss:
+                if m not in v7_missing:
+                    v7_missing.append(m)
+            if bb_ok is True:
+                exit_reason = "back_below"
+
+            # Rule 2: cycle_over = (reached top/fall OR cycle_ended) AND WEAKNESS
+            if exit_reason is None:
+                cycle_flag = pos.cycle_over_reached or pos.cycle_ended
+                if cycle_flag and v7_st.weakness_ok is True:
+                    exit_reason = "cycle_over"
+                elif (
+                    (cycle_ref_missing or cycle_live_incomplete)
+                    and not cycle_flag
+                    and "matched_cycle" not in v7_missing
+                ):
+                    v7_missing.append("matched_cycle")
+
+            # Rule 3: two_weak (Amendment 2 #3): WEAKNESS + <prior12_low + >OI_pull75
+            #         on TWO adjacent bars (recomputed directly against bar_idx - 1)
+            if exit_reason is None:
+                tw_cur, tw_miss = is_v7_weak_breakdown(v7_st)
+                for m in tw_miss:
+                    if m not in v7_missing:
+                        v7_missing.append(m)
+                if tw_cur is True and bar_idx - 1 >= entry_idx:
+                    prev_dt = int(store.idx_to_time(bar_idx - 1)) + DECISION_DELAY_SEC
+                    v7_prev = evaluate_v7_state(
+                        store,
+                        cidx,
+                        bar_idx - 1,
+                        prev_dt,
+                        activity_t=act_t,
+                        oi_pull75=oi_p75,
+                    )
+                    tw_prev, tw_prev_miss = is_v7_weak_breakdown(v7_prev)
+                    if tw_prev is True:
+                        exit_reason = "two_weak"
+                    elif tw_prev is None:
+                        for m in tw_prev_miss:
+                            tag_m = f"prev:{m}"
+                            if tag_m not in v7_missing:
+                                v7_missing.append(tag_m)
+
+        # Update record-only trackers on pos
+        pos.prev_b_raw = b_raw_cur
+        pos.prev_w_raw = w_raw_cur
+        pos.prev_lag_value = lag_val_cur
+        pos.prev_lag_behind_count = len(lag_behind_cur)
+        if not cycle_live_incomplete and not cycle_ref_missing:
+            pos.prev_eval_bar_epoch = bar_epoch
+
+        action_str = (
+            exit_reason
+            if exit_reason is not None
+            else (
+                "switch"
+                if switched_ev is not None
+                else (cycle_note_action if cycle_note_action is not None else "hold")
             )
-            bd_order = np.argsort(bd_lb)
-            for oi in bd_order.tolist():
-                if float(bd_lb[oi]) > best_bad_dw + 1e-5:
-                    break
-                bad_idx = int(bd_idx[oi])
-                ev_b = self._eval_candidate_post(
-                    store, snap, q_full, q_m_frozen, q_anc, h, bad_idx, n_kinds
-                )
-                if ev_b is None:
-                    continue
-                dw_b = ev_b[0]
-                if dw_b <= t75_h and dw_b < best_bad_dw:
-                    best_bad_dw = dw_b
-                    best_bad_cls = int(snap.pt_cls[bad_idx])
-            if best_bad_cls == V4_CLS_FAILED:
-                exit_reason = "wrong_buy_failed"
-            elif best_bad_cls == V4_CLS_NEVER_MOVED:
-                exit_reason = "wrong_buy_never_moved"
-
+        )
         return OpenPickCheckResult(
-            action=exit_reason,
+            action=action_str,
             exit_reason=exit_reason,
             current_cycle_id=pos.current_cycle_id,
             current_symbol=pos.current_symbol,
@@ -3178,14 +3060,21 @@ class V6Matcher:
             b_breach_kind=b_kind_cur,
             post_kind_dists=post_detail,
             kind_comparisons=k_comps,
-            post_breach_kinds=breach_kinds,
+            post_breach_kinds=[],
             story_facts=story,
             lag_value=round(lag_val_cur, 4) if lag_val_cur is not None else None,
             lag_tau=round(tau, 4) if tau is not None else None,
             lag_e_k=lag_ek_cur,
             lag_behind_kinds=lag_behind_cur,
+            v7_state=v7_st.state,
+            v7_story=v7_st.story,
+            v7_active=v7_st.active,
+            v7_missing=v7_missing,
+            cycle_over_reached=pos.cycle_over_reached,
+            cycle_ended=pos.cycle_ended,
             eval_bar_epoch=bar_epoch,
             matched_ref_meta=cur_ref_meta,
+            switched_to=switched_ev,
             path=path_p,
         )
 

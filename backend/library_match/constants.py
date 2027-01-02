@@ -71,7 +71,18 @@ HEARTBEAT_STALE_SECONDS = 12 * 60
 # v6: Structure-first matcher (10 kinds incl. whale/crowd split, Scale A buy/whole,
 #     frozen 24h M_k, S_k post-buy B_eff/c & W_eff/c_whole from every 5m bar,
 #     1 switch max, story facts & report group stored as facts).
-LIBRARY_RULE_VERSION = 6
+# v7: Watch-first two-state entry (DEMAND/WEAKNESS, Active>=T from daily library),
+#     straight/recovered confirmation + V6 library gate, leaving only on
+#     back_below / two_weak / cycle_over (Lag & cycle position stored for record).
+LIBRARY_RULE_VERSION = 7
+
+# --- Matching v7 constants (starting settings, frozen for first 60 closed picks) ---
+V7_LOOKBACK_BARS = 12  # 1h = 12 x 5m bars
+V7_WATCH_MAX_BARS = 288  # 24h max watch duration
+V7_ACTIVITY_PRIOR_BARS = 288  # prior 288 bars (24h) median for V and N
+V7_RATIO_WINDOW_BARS = 4  # Amendment 2 #8: u in [t-3..t], prev in [u-15..u-12]
+V7_CROWD_SHORT_LOOKBACK_BARS = 288  # 24h comparison for crowd_short tag
+V7_EXIT_FILL_MAX_WAIT_BARS = 288  # wait for next observed close (flag delay > 1 bar)
 
 # --- Matching v6 constants ---
 V6_KIND_NAMES: tuple[str, ...] = (

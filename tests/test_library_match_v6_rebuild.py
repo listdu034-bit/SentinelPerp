@@ -247,6 +247,18 @@ def test_v6_rebuild_atomic_swap_rule_guard_and_pruning(tmp_path: Path):
     man = json.loads(man_p.read_text(encoding="utf-8"))
     assert man.get("lag_rule") == "R12"
     assert "spot_lag_curves" in man and "nospot_lag_curves" in man
+    assert "activity_coin_medians" in man and "oi_pull75_coin_vals" in man
+
+    # Pre-V7 snapshot (without V7 activity/oi_pull75 maps) MUST be rejected!
+    man_pre_v7 = dict(man)
+    man_pre_v7.pop("activity_coin_medians", None)
+    man_pre_v7.pop("oi_pull75_coin_vals", None)
+    man_p.write_text(json.dumps(man_pre_v7), encoding="utf-8")
+    try:
+        load_v6_snapshot_mmap(reps[2].output_dir, store.sym_to_idx, store.t0_epoch)
+        raise AssertionError("Expected ValueError for pre-V7 snapshot")
+    except ValueError as exc:
+        assert "V7" in str(exc)
 
     # Review 6 #1: pre-R12 snapshot (without R12 lag lines) MUST be rejected!
     man_pre_r12 = dict(man)
