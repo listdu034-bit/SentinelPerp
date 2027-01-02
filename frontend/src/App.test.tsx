@@ -87,15 +87,35 @@ beforeEach(() => {
   });
   authMock.onGet("/api/desk/picks").reply(200, {
     as_of: "2026-12-15T14:35:12Z",
+    rule_version: 8,
     status: "never_ran",
     stale: false,
     scan_age_seconds: null,
     scan_age_minutes: null,
     latest_scan: null,
-    scan_picks: [],
-    open_picks: [],
-    recent_left: [],
+    open_trades: [],
+    recent_closed: [],
     near_misses: [],
+    scorecard: {
+      rule_version: 8,
+      trades: 0,
+      unresolved_funding_count: 0,
+      wins: 0,
+      losses: 0,
+      win_rate_pct: null,
+      mean_net_pct: null,
+      mean_without_best3_pct: null,
+      median_loss_pct: null,
+      worst_pct: null,
+      excess_over_market_pct: null,
+      checkpoint_failed: false,
+      verdict_label: "样本积累中",
+      checkpoints: [
+        { target: 25, status: "pending", label: "0/25", sample_count: 0, reasons: [] },
+        { target: 50, status: "pending", label: "0/50", sample_count: 0, reasons: [] },
+        { target: 100, status: "pending", label: "0/100", sample_count: 0, reasons: [] },
+      ],
+    },
   });
   authMock.onGet("/api/exchanges/okx/bot/live-auto").reply(200, {
     armed: false, allow_long: false, allow_short: false,

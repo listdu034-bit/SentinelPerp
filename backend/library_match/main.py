@@ -1,13 +1,14 @@
-"""CLI entrypoint for the live picks service (`bn-picks`, rule version 6).
+"""CLI entrypoint for the live picks service (`bn-picks`, V8 failed-rebound short).
+
+RECORD ONLY — no orders. Replaces V7 on every ready 5m bar (V7 makes no new
+watches or picks; its rows stay intact; daily library build is no longer started).
 
 Modes:
-  - Default: acquire advisory lock, sync 5m store day-by-day, ensure daily v6
-    library snapshot exists, and run the 5-minute scan loop forever.
-  - ``--build-library``: load consistent store snapshot, optional older-day
-    revision sweep, build daily immutable v6 library with per-stage timing &
-    peak RSS printed, atomic swap, prune old big arrays, and exit.
+  - Default: acquire advisory lock, sync 5m store day-by-day, and run the
+    5-minute V8 short scan loop forever.
   - ``--check-health``: check heartbeat file age (<= 12 min) for Docker
     HEALTHCHECK without opening any network port.
+  - ``--once``: run a single scan for the latest closed bar (or ``--bar-epoch``).
 """
 
 from __future__ import annotations
@@ -31,23 +32,19 @@ from backend.library_match.constants import (
     DECISION_DELAY_SEC,
     HEARTBEAT_STALE_SECONDS,
     UTC,
+    V8_RULE_VERSION,
 )
 from backend.library_match.db import (
     acquire_service_lock,
     release_service_lock,
     verify_service_lock,
 )
-from backend.library_match.refs import version_for_decision_time
 from backend.library_match.service import (
-    LivePicksService,
     check_heartbeat_file,
     floor_5m_epoch,
 )
 from backend.library_match.store import MarketStore
-from backend.library_match.v6_library import (
-    build_daily_v6_library_version,
-    read_current_v6_version_dir,
-)
+from backend.library_match.v8_service import V8ShortService
 
 log = structlog.get_logger(__name__)
 
@@ -58,7 +55,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m backend.library_match.main",
         description=(
-            "Live 5m library-match picks service v6 (picks only, never orders)."
+            "Live 5m V8 failed-rebound short service (record only, never orders)."
         ),
     )
     parser.add_argument(
@@ -74,14 +71,14 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--build-library",
         action="store_true",
-        help="Build one daily immutable v6 library version and exit.",
+        help="No-op under V8 (daily library build is no longer started).",
     )
     parser.add_argument("--version-bj", type=str, default=None)
     parser.add_argument("--version-epoch", type=int, default=None)
     parser.add_argument(
         "--no-revision-sweep",
         action="store_true",
-        help="Skip daily older-day revision sweep before library build.",
+        help="Retained for CLI compatibility; unused under V8.",
     )
     parser.add_argument(
         "--check-health",
@@ -138,41 +135,6 @@ async def _ensure_pool(pool: asyncpg.Pool | None, database_url: str) -> asyncpg.
     return await _create_pool(database_url, max_size=4)
 
 
-async def _run_build_library(args: argparse.Namespace) -> int:
-    database_url = os.environ["DATABASE_URL"]
-    store_dir = args.cache_dir / "market_5m"
-    library_root = args.cache_dir / "library"
-    now_ep = int(time.time())
-    if args.version_bj and args.version_epoch is not None:
-        v_bj, v_ep = args.version_bj, int(args.version_epoch)
-    else:
-        v_bj, v_ep = version_for_decision_time(now_ep)
-
-    store = _load_or_create_store(store_dir, consistent=True)
-    pool = await _create_pool(database_url, max_size=2)
-    try:
-        rep = await build_daily_v6_library_version(
-            pool,
-            store,
-            library_root=library_root,
-            version_bj=v_bj,
-            version_epoch=v_ep,
-            sweep_older_revisions=not getattr(args, "no_revision_sweep", False),
-            n_threads=max(1, min(4, int(args.workers))),
-        )
-        log.info(
-            "library_match_daily_build_complete",
-            library_version=v_bj,
-            output_dir=str(rep.output_dir),
-            total_seconds=rep.total_seconds,
-            peak_rss_mb=rep.peak_rss_mb,
-            n_points=rep.n_points,
-        )
-    finally:
-        await pool.close()
-    return 0
-
-
 def _next_target_bar_and_wake(now_epoch: float) -> tuple[int, float]:
     latest_ready_bar = floor_5m_epoch(int(now_epoch - DECISION_DELAY_SEC))
     next_bar = latest_ready_bar + BAR_SEC
@@ -197,7 +159,6 @@ async def _run_service(args: argparse.Namespace) -> int:
 
     database_url = os.environ["DATABASE_URL"]
     store_dir = args.cache_dir / "market_5m"
-    library_root = args.cache_dir / "library"
     hb_path = _heartbeat_path(args.cache_dir)
 
     lock_conn = await asyncpg.connect(database_url)
@@ -216,7 +177,7 @@ async def _run_service(args: argparse.Namespace) -> int:
         except NotImplementedError:
             pass
 
-    service: LivePicksService | None = None
+    service: V8ShortService | None = None
     exit_code = 0
     try:
         store = _load_or_create_store(store_dir)
@@ -229,28 +190,15 @@ async def _run_service(args: argparse.Namespace) -> int:
         await store.sync_initial_day_by_day(pool, end_epoch=target_bar)
         store.reload_mmap()
 
-        service = LivePicksService(
+        service = V8ShortService(
             store=store,
-            library_root=library_root,
             heartbeat_path=hb_path,
-            n_procs=args.workers,
-            database_url=database_url,
         )
-
-        # Ensure an initial v6 library snapshot exists on first start
-        if read_current_v6_version_dir(library_root) is None:
-            v_bj, v_ep = version_for_decision_time(target_bar + DECISION_DELAY_SEC)
-            log.info("library_match_initial_library_build", library_version=v_bj)
-            await build_daily_v6_library_version(
-                pool,
-                store,
-                library_root=library_root,
-                version_bj=v_bj,
-                version_epoch=v_ep,
-                sweep_older_revisions=False,
-                n_threads=max(1, min(4, int(args.workers))),
-            )
-        service.load_latest_snapshot_from_disk()
+        log.info(
+            "v8_short_service_started",
+            rule_version=V8_RULE_VERSION,
+            target_bar=target_bar,
+        )
 
         if args.once:
             if not await verify_service_lock(lock_conn, BN_PICKS_LOCK):
@@ -273,11 +221,6 @@ async def _run_service(args: argparse.Namespace) -> int:
             ready_bar, sleep_s = compute_next_scan_action(time.time(), last_scanned_bar)
             if ready_bar is not None:
                 pool = await _ensure_pool(pool, database_url)
-                await service.maybe_trigger_or_collect_daily_build(
-                    decision_epoch=ready_bar + DECISION_DELAY_SEC,
-                    database_url=database_url,
-                    use_subprocess=True,
-                )
                 await service.run_scan(
                     pool,
                     ready_bar,
@@ -312,7 +255,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(msg)
         return 0 if ok else 1
     if args.build_library:
-        return asyncio.run(_run_build_library(args))
+        log.info("v8_build_library_noop", rule_version=V8_RULE_VERSION)
+        return 0
     return asyncio.run(_run_service(args))
 
 

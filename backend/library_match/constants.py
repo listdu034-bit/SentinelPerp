@@ -84,6 +84,21 @@ V7_RATIO_WINDOW_BARS = 4  # Amendment 2 #8: u in [t-3..t], prev in [u-15..u-12]
 V7_CROWD_SHORT_LOOKBACK_BARS = 288  # 24h comparison for crowd_short tag
 V7_EXIT_FILL_MAX_WAIT_BARS = 288  # wait for next observed close (flag delay > 1 bar)
 
+# --- V8 "failed rebound, short" frozen constants (RECORD ONLY, no orders) ---
+V8_RULE_VERSION = 8
+V8_MIN_PUMP_RATIO = 1.90  # H / Lw >= 1.90
+V8_OFF_HIGH_MULT = 0.95  # close(b) < 0.95 * H
+V8_OI_DROP_1H_THRESH = -0.0053  # OI(t)/OI(t-12) - 1 < -0.0053
+V8_TAKE_PROFIT_MULT = 0.995  # close(t) < 0.995 * fill
+V8_FEE_ROUND_TRIP_PCT = 0.20  # 0.20% round-trip fee
+V8_SHORT_WIN = 12  # 1h
+V8_TP_HIGH_WIN = 36  # 3h
+V8_NO_NEW_HIGH_WIN = 144  # 12h
+V8_LOOKBACK_24H = 288  # 24h
+V8_HIGH_WIN = 576  # 48h
+V8_LOW_WIN = 864  # 72h (first possible decision bar index = 863)
+V8_FIRST_DECISION_BAR = V8_LOW_WIN - 1  # 863
+
 # --- Matching v6 constants ---
 V6_KIND_NAMES: tuple[str, ...] = (
     "price",

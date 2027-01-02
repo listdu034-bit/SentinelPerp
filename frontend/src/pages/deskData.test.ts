@@ -4,15 +4,16 @@ import {
   botChipState, bpsPercent, compactCoins,
   deskLivePositions, deskLiveState,
   formatAge, formatFreshStartNotice, formatMonthDay,
-  formatPickDuration, formatPickMissing, formatPickPct,
+  formatPickDuration, formatPickPct,
   FRESH_START_FULL_HOURS,
   fundingPercent, heatCellColor, isFreshStartAccumulating,
+  isValidDeskPicksResponse,
   lagClock, lagSource, lagTone, linePath, mergeLiveCoin,
-  nearMissPips, neighbourClassDisplay, parseCoinTag, parseCoinTags,
-  pickExitReasonLabel, pickStateDisplay, pipVisualTone,
+  parseCoinTag, parseCoinTags,
   price, resolveCoin, retTone, searchDeskStars,
-  signedPercent, summarizePips,
-  type DeskData, type LiveCoinData, type StarCoin,
+  signedPercent, v8CyclePhaseLabel, v8CycleStatusLabel,
+  v8ExitReasonLabel, v8ShadowStateLabel, v8StateDisplay,
+  type DeskData, type DeskPicksResponse, type LiveCoinData, type StarCoin,
 } from './deskData';
 import { elapsedMinutesSince, formatHeldMinutes, formatUsdtSigned } from './orderProgress';
 import type { LiveAutoStatusResponse } from '../types';
@@ -291,7 +292,7 @@ describe('desk neon data helpers', () => {
     expect(deskLiveState(okxLive)).toBe(okxLive);
   });
 
-  it('parses cycle state tags (ignoring old r1/r2/r3 tags) and formats live pick helpers', () => {
+  it('parses cycle state tags (ignoring old r1/r2/r3 tags) and formats V8 pick helpers', () => {
     expect(parseCoinTag('r1')).toBeNull();
     expect(parseCoinTag('r2')).toBeNull();
     expect(parseCoinTag('r3')).toBeNull();
@@ -305,73 +306,81 @@ describe('desk neon data helpers', () => {
     expect(parseCoinTag('unknown')).toBeNull();
     expect(parseCoinTags(['cycle:起涨', 'r1', 'r2', 'r3', 'bad'])).toHaveLength(1);
 
-    expect(pickStateDisplay({ state: 'pending', exit_reason: null })).toEqual({ label: '选中', tone: 'cyan' });
-    expect(pickStateDisplay({ state: 'holding', exit_reason: null })).toEqual({ label: '拿着', tone: 'green' });
-    expect(pickStateDisplay({ state: 'left', exit_reason: 'wrong_buy' })).toEqual({ label: '买错，走', tone: 'red' });
-    expect(pickStateDisplay({ state: 'left', exit_reason: 'sell_top_fall' })).toEqual({ label: '卖', tone: 'red' });
-    expect(pickStateDisplay({ state: 'left', exit_reason: 'extended' })).toEqual({ label: '卖', tone: 'red' });
-    expect(pickStateDisplay({ state: 'left', exit_reason: 'split' })).toEqual({ label: '走', tone: 'muted' });
-    expect(pickExitReasonLabel('wrong_buy')).toBe('更像没涨成的');
-    expect(pickExitReasonLabel('sell_top_fall')).toBe('更像到顶或下跌的');
-    expect(pickExitReasonLabel('split')).toBe('说法不一');
+    expect(v8StateDisplay({ state: 'pending_entry', exit_reason: null })).toEqual({ label: '待成交', tone: 'cyan' });
+    expect(v8StateDisplay({ state: 'open', exit_reason: null })).toEqual({ label: '持仓中', tone: 'green' });
+    expect(v8StateDisplay({ state: 'pending_exit', exit_reason: 'take_profit' })).toEqual({ label: '待平仓', tone: 'warn' });
+    expect(v8StateDisplay({ state: 'cancelled', exit_reason: null })).toEqual({ label: '已取消', tone: 'muted' });
+    expect(v8StateDisplay({ state: 'closed', exit_reason: 'take_profit' })).toEqual({ label: '已止盈', tone: 'green' });
+    expect(v8StateDisplay({ state: 'closed', exit_reason: 'rebound_broken' })).toEqual({ label: '破认错线', tone: 'red' });
+    expect(v8StateDisplay({ state: 'closed', exit_reason: null })).toEqual({ label: '已平仓', tone: 'muted' });
+
+    expect(v8ExitReasonLabel('take_profit')).toBe('止盈（出现买盘创 3 小时新高）');
+    expect(v8ExitReasonLabel('rebound_broken')).toBe('破认错线');
+    expect(v8ExitReasonLabel(null, 'entry_missing')).toBe('下一根缺数据，未成交');
+    expect(v8ExitReasonLabel(null, null)).toBe('—');
+
+    expect(v8ShadowStateLabel('open')).toBe('跟踪中');
+    expect(v8ShadowStateLabel('pending_exit')).toBe('待平仓');
+    expect(v8ShadowStateLabel('closed')).toBe('已平仓');
+    expect(v8ShadowStateLabel('cancelled')).toBe('已取消');
+    expect(v8ShadowStateLabel('pending')).toBe('待成交');
+
+    expect(v8CycleStatusLabel('complete')).toBe('已完成');
+    expect(v8CycleStatusLabel('open')).toBe('进行中');
+    expect(v8CycleStatusLabel('rejected')).toBe('已放弃');
+    expect(v8CycleStatusLabel(null)).toBe('未归入周期');
+    expect(v8CyclePhaseLabel('rising')).toBe('拉升期');
+    expect(v8CyclePhaseLabel('falling')).toBe('回落期');
+    expect(v8CyclePhaseLabel(null)).toBe('—');
 
     expect(formatPickPct(6.4)).toBe('+6.4%');
     expect(formatPickPct(-2.1)).toBe('−2.1%');
     expect(formatPickPct(null)).toBe('—');
     expect(formatPickDuration('2026-12-15T11:25:00Z', Date.parse('2026-12-15T14:35:00Z'))).toBe('3 小时 10 分');
     expect(formatPickDuration('2026-12-15T13:45:00Z', Date.parse('2026-12-15T14:35:00Z'))).toBe('50 分钟');
+    expect(formatPickDuration('2026-12-15T14:34:40Z', Date.parse('2026-12-15T14:35:00Z'))).toBe('不到 1 分钟');
     expect(formatMonthDay('2026-11-30T12:00:00Z')).toBe('11-30');
-    expect(pipVisualTone('rise')).toBe('rise');
-    expect(pipVisualTone('top')).toBe('top-fall');
-    expect(pipVisualTone('fall')).toBe('top-fall');
-    expect(pipVisualTone('failed')).toBe('grey');
-    expect(pipVisualTone('normal')).toBe('grey');
-    expect(summarizePips(['rise', 'rise', 'top', 'failed', 'normal'])).toBe(
-      '最像 5 段：2 段接着涨，2 段没成或平常，1 段到顶或下跌',
-    );
-    expect(nearMissPips({ symbol: 'ME-USDT-SWAP', n_rise: 5, closeness: 0.9, missing: '只有 5 段' })).toHaveLength(9);
-    expect(neighbourClassDisplay('rise')).toEqual({ label: '接着涨', tone: 'up' });
-    expect(neighbourClassDisplay('top')).toEqual({ label: '快到顶', tone: 'down' });
-    expect(neighbourClassDisplay('fall')).toEqual({ label: '已在跌', tone: 'down' });
-    expect(neighbourClassDisplay('failed')).toEqual({ label: '没成', tone: 'muted' });
-    expect(neighbourClassDisplay('normal')).toEqual({ label: '平常', tone: 'muted' });
   });
 
-  it('translates live pick missing codes into plain Chinese and collapses matching ratios', () => {
-    expect(formatPickMissing([])).toEqual([]);
-    expect(formatPickMissing(null)).toEqual([]);
-    expect(formatPickMissing(['spot'])).toEqual(['没有现货']);
-    expect(formatPickMissing(['basis'])).toEqual(['最新一根没有基差']);
-    expect(formatPickMissing(['account_ls:1bars'])).toEqual(['账户多空比最近 1 根还没公布']);
-    expect(formatPickMissing(['top_account_ls:2bars'])).toEqual(['大户账户多空比最近 2 根还没公布']);
-    expect(formatPickMissing(['top_position_ls:3bars'])).toEqual(['大户持仓多空比最近 3 根还没公布']);
+  it('validates V8 desk picks payloads and rejects missing or legacy shapes', () => {
+    expect(isValidDeskPicksResponse(null)).toBe(false);
+    expect(isValidDeskPicksResponse(undefined)).toBe(false);
     expect(
-      formatPickMissing(['account_ls:1bars', 'top_account_ls:1bars', 'top_position_ls:1bars']),
-    ).toEqual(['三种多空比最近 1 根还没公布']);
+      isValidDeskPicksResponse({
+        as_of: '2026-12-15T14:35:12Z',
+        status: 'never_ran',
+        stale: false,
+      } as unknown as DeskPicksResponse),
+    ).toBe(false);
     expect(
-      formatPickMissing([
-        'spot',
-        'account_ls:2bars',
-        'top_account_ls:2bars',
-        'top_position_ls:2bars',
-        'basis',
-      ]),
-    ).toEqual(['没有现货', '三种多空比最近 2 根还没公布', '最新一根没有基差']);
-    expect(
-      formatPickMissing(['account_ls:1bars', 'top_account_ls:2bars', 'top_position_ls:1bars']),
-    ).toEqual([
-      '账户多空比最近 1 根还没公布',
-      '大户账户多空比最近 2 根还没公布',
-      '大户持仓多空比最近 1 根还没公布',
-    ]);
-    expect(formatPickMissing(['account_ls:1bars', 'top_account_ls:1bars'])).toEqual([
-      '账户多空比最近 1 根还没公布',
-      '大户账户多空比最近 1 根还没公布',
-    ]);
-    expect(formatPickMissing(['spot', 'unknown_field:x', 'account_ls:bad'])).toEqual([
-      '没有现货',
-      'unknown_field:x',
-      'account_ls:bad',
-    ]);
+      isValidDeskPicksResponse({
+        as_of: '2026-12-15T14:35:12Z',
+        rule_version: 8,
+        status: 'never_ran',
+        stale: false,
+        scan_age_seconds: null,
+        scan_age_minutes: null,
+        latest_scan: null,
+        open_trades: [],
+        recent_closed: [],
+        near_misses: [],
+        scorecard: {
+          rule_version: 8,
+          trades: 0,
+          unresolved_funding_count: 0,
+          wins: 0,
+          losses: 0,
+          win_rate_pct: null,
+          mean_net_pct: null,
+          mean_without_best3_pct: null,
+          median_loss_pct: null,
+          worst_pct: null,
+          excess_over_market_pct: null,
+          checkpoint_failed: false,
+          verdict_label: '样本积累中',
+          checkpoints: [],
+        },
+      }),
+    ).toBe(true);
   });
 });

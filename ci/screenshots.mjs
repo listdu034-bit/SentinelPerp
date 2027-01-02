@@ -431,15 +431,17 @@ try {
         const picksRegion = desk.getByRole('region', { name: '实时选币', exact: true });
         await picksRegion.getByRole('heading', { level: 2, name: '◆ 实时选币', exact: true }).waitFor();
         await picksRegion.getByText('看了 512 个币 · 22:35', { exact: true }).waitFor();
-        await picksRegion.getByText('这一轮选中', { exact: true }).waitFor();
-        await picksRegion.getByText('已经选中，还在跟', { exact: true }).waitFor();
-        await picksRegion.getByText('盯住中 2 个，还没买', { exact: true }).waitFor();
-        await picksRegion.getByText('站上 1.16 才确认 · 跌破 1.08 就丢掉', { exact: true }).waitFor();
-        await picksRegion.getByText('刚走的', { exact: true }).waitFor();
-        await picksRegion.getByText('卖出规则还没验证有效，只记录，不下单', { exact: true }).waitFor();
-        if (await picksRegion.getByText('卖出规则还没验证有效，只记录，不下单', { exact: true }).count() !== 1) {
-          throw new Error(`Expected single V7 notice in 实时选币 at ${width}px`);
+        await picksRegion.getByText('只记录，不下单', { exact: true }).waitFor();
+        if (await picksRegion.getByText('只记录，不下单', { exact: true }).count() !== 1) {
+          throw new Error(`Expected single V8 notice in 实时选币 at ${width}px`);
         }
+        await picksRegion.getByText('进行中空单（2）', { exact: true }).waitFor();
+        await picksRegion.getByText('最近平仓', { exact: true }).waitFor();
+        await picksRegion.getByText('就差哪一条', { exact: true }).waitFor();
+        await picksRegion.getByText('三天涨了 120%，反弹没过前高，持仓比昨天少 8%，又在净卖', { exact: true }).waitFor();
+        await picksRegion.getByText('认错线 9.18', { exact: true }).waitFor();
+        await picksRegion.getByText('成绩', { exact: true }).waitFor();
+        await picksRegion.getByText('25 笔：14/25', { exact: true }).waitFor();
 
         const heroRegion = desk.getByRole('region', { name: '实盘绩效', exact: true });
         await heroRegion.getByText('◆ 实盘', { exact: true }).waitFor();
@@ -832,11 +834,9 @@ try {
           const firstPickBtn = picksRegion.locator('[data-pick-id="201"]');
           await firstPickBtn.click();
           const detailRegion = desk.getByRole('region', { name: '选币详情', exact: true });
-          await detailRegion.getByRole('img', { name: '现在的走势和最像的一段叠在一起', exact: true }).waitFor();
-          await detailRegion.getByText('EUL 11-30', { exact: true }).waitFor();
-          await detailRegion.getByText('路线：直冲', { exact: true }).waitFor();
-          await detailRegion.getByText('标签：负基差负费率', { exact: true }).waitFor();
-          await detailRegion.getByText('站上 8.75 才确认 · 跌破 8.32 就丢掉 · 买入前低点 8.48', { exact: true }).waitFor();
+          await detailRegion.getByText('入场与关键线', { exact: true }).waitFor();
+          await detailRegion.getByText('另一条认错线（12 小时最高，只作对比）', { exact: true }).waitFor();
+          await detailRegion.getByText('三天涨了 120%，反弹没过前高，持仓比昨天少 8%，又在净卖', { exact: true }).waitFor();
           if (width === 1440) {
             const picksBox = await picksRegion.boundingBox();
             const detailBox = await detailRegion.boundingBox();
@@ -863,8 +863,9 @@ try {
           evidence.stage = 'desk-picks-empty';
           await page.reload({ waitUntil: 'domcontentloaded' });
           const emptyPicks = desk.getByRole('region', { name: '实时选币', exact: true });
-          await emptyPicks.getByText('这一轮没有合格的', { exact: true }).waitFor();
-          await emptyPicks.getByText('最接近的，还不能买', { exact: true }).waitFor();
+          await emptyPicks.getByText('当前没有进行中的空单', { exact: true }).waitFor();
+          await emptyPicks.getByText('就差哪一条', { exact: true }).waitFor();
+          await emptyPicks.getByText('差：持仓还没低于昨天', { exact: true }).waitFor();
           await paint(page);
           if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
             throw new Error(`Desk empty picks caused horizontal overflow at ${width}px`);
