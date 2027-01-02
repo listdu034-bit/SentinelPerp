@@ -4,6 +4,7 @@
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 
+DROP INDEX IF EXISTS idx_trade_bot_trades_v8_stop_cleanup;
 DROP INDEX IF EXISTS idx_trade_bot_trades_v8_recent;
 DROP INDEX IF EXISTS idx_trade_bot_trades_v8_active_symbol;
 DROP INDEX IF EXISTS idx_trade_bot_trades_v8_trade_id;
@@ -29,6 +30,7 @@ ALTER TABLE trade_bot_trades
     CHECK (status IN ('skipped', 'pending', 'open', 'closed', 'failed'));
 
 ALTER TABLE trade_bot_trades
+    DROP COLUMN IF EXISTS stop_cleanup_pending,
     DROP COLUMN IF EXISTS close_attempts,
     DROP COLUMN IF EXISTS closed_sz,
     DROP COLUMN IF EXISTS close_unknown_since,

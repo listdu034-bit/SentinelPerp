@@ -54,6 +54,7 @@ LOOP_INTERVAL_SECONDS = 5.0
 BACKOFF_SCHEDULE_SECONDS = (5.0, 10.0, 20.0, 40.0, 60.0)
 CATALOG_TTL_SECONDS = 3600.0
 ENTRY_MAX_AGE_SECONDS = 90
+ENTRY_CANCEL_AFTER_SECONDS = 15
 BAR_DURATION_SECONDS = 300
 STOP_MISSING_GRACE_SECONDS = 15
 POSITION_ABSENT_GRACE_SECONDS = 15
@@ -78,8 +79,10 @@ TRANSIENT_SKIP_REASONS = frozenset(
 
 SKIP_REASON_LABELS: dict[str, str] = {
     "slots_full": "已满仓，未开新单",
+    "already_above_R": "现价已突破反弹高点 R",
     "already_above_stop": "现价已超过止损位",
     "stop_too_far_for_1x": "止损距离过大，1 倍杠杆也无法承受",
+    "exceeds_max_tier": "仓位超过该币最高档位上限",
     "symbol_occupied_manual": "该币已有手动持仓或挂单，已跳过",
     "symbol_already_active": "该币已有进行中的自动单",
     "insufficient_balance": "可用余额不足",
@@ -205,19 +208,59 @@ def compute_v8_disaster_stop_okx(
     return (raw_okx / tick_sz).to_integral_value(rounding=ROUND_CEILING) * tick_sz
 
 
+def _order_created_time(order: Mapping[str, Any], fallback: datetime) -> datetime:
+    """Return OKX order cTime as UTC datetime, falling back to ``fallback``."""
+    raw = order.get("cTime")
+    if raw not in (None, ""):
+        try:
+            ms = int(raw)
+            if ms > 0:
+                return datetime.fromtimestamp(ms / 1000, UTC)
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return fallback
+
+
+def _extract_confirmed_leverage(
+    rows: Any, inst_id: str, pos_side: str | None
+) -> Decimal | None:
+    """Extract confirmed leverage from OKX set-leverage response (fail closed)."""
+    if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
+        return None
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        row_inst = row.get("instId")
+        if row_inst is not None and row_inst != inst_id:
+            continue
+        row_pos_side = row.get("posSide")
+        if (
+            pos_side is not None
+            and row_pos_side not in (None, "")
+            and row_pos_side != pos_side
+        ):
+            continue
+        lev = _pos_dec(row.get("lever"))
+        if lev is not None:
+            return lev
+    return None
+
+
 def select_position_tier(
     tiers: Sequence[Mapping[str, Any]] | None,
     contracts_at_user_lev: Decimal,
-) -> tuple[Decimal, int | None]:
+) -> tuple[Decimal, int | None, bool]:
     """Select OKX position tier MMR and maxLever for a contract count.
 
+    Returns ``(mmr, max_lever, exceeds_max_tier)``.
     OKX tier rows use contract counts in ``minSz`` / ``maxSz``, ``mmr``, and
     ``maxLever``. Uses conservative size at user's requested leverage.
-    If tiers are unreadable/empty or size exceeds the last tier, returns
-    ``(Decimal('0.05'), None)``.
+    If tiers are unreadable/empty, returns ``(Decimal('0.05'), None, False)``.
+    If tiers are readable and ``contracts_at_user_lev`` exceeds the last tier's
+    ``maxSz``, returns ``(DEFAULT_MMR, None, True)`` so the caller skips.
     """
     if not tiers or contracts_at_user_lev <= 0:
-        return DEFAULT_MMR, None
+        return DEFAULT_MMR, None, False
     parsed: list[tuple[Decimal, Decimal, Decimal, int | None]] = []
     for row in tiers:
         if not isinstance(row, Mapping):
@@ -230,12 +273,12 @@ def select_position_tier(
             continue
         parsed.append((min_sz, max_sz, mmr, max_lev))
     if not parsed:
-        return DEFAULT_MMR, None
+        return DEFAULT_MMR, None, False
     parsed.sort(key=lambda item: (item[0], item[1]))
     for _min_sz, max_sz, mmr, max_lev in parsed:
         if contracts_at_user_lev <= max_sz:
-            return mmr, max_lev
-    return DEFAULT_MMR, None
+            return mmr, max_lev, False
+    return DEFAULT_MMR, None, True
 
 
 def compute_v8_effective_leverage(
@@ -311,23 +354,38 @@ def find_covering_stop_algo(
     stop_cl_ord_id: str | None,
     stop_algo_id: str | None,
     filled_sz: Decimal,
+    *,
+    liq_px: Decimal | None = None,
 ) -> Mapping[str, Any] | None:
-    """Find our live stop algo on ``inst_id`` covering at least ``filled_sz``."""
+    """Find our live market buy stop on ``inst_id`` covering ``filled_sz``.
+
+    Requires:
+      - matches our own stop (``algoId`` or ``algoClOrdId``/``attachAlgoClOrdId``)
+      - ``state == 'live'`` strictly
+      - ``side == 'buy'`` (closing a short)
+      - ``slOrdPx == '-1'`` (market stop)
+      - ``closeFraction == '1'`` or numeric ``sz >= filled_sz``
+      - positive ``slTriggerPx`` strictly below ``liq_px`` when ``liq_px > 0``
+        (accepts user-adjusted trigger on OKX while still live, market, and < liqPx).
+    """
     for algo in pending_algos:
         if not _algo_matches_ours(algo, inst_id, stop_cl_ord_id, stop_algo_id):
             continue
-        state = str(algo.get("state") or "live").lower()
-        if state not in {"live", "effective", ""}:
+        if str(algo.get("state") or "").strip().lower() != "live":
             continue
-        if _pos_dec(algo.get("slTriggerPx")) is None:
+        if str(algo.get("side") or "").strip().lower() != "buy":
+            continue
+        if str(algo.get("slOrdPx") or "").strip() != "-1":
+            continue
+        sl_trig = _pos_dec(algo.get("slTriggerPx"))
+        if sl_trig is None:
+            continue
+        if liq_px is not None and liq_px > 0 and sl_trig >= liq_px:
             continue
         close_fraction = str(algo.get("closeFraction") or "").strip()
         if close_fraction == "1":
             return algo
-        raw_sz = algo.get("sz")
-        if raw_sz in (None, ""):
-            return algo
-        algo_sz = _pos_dec(raw_sz)
+        algo_sz = _pos_dec(algo.get("sz"))
         if algo_sz is not None and algo_sz >= filled_sz:
             return algo
     return None
@@ -435,6 +493,16 @@ WHERE exchange = 'okx' AND env = 'live'
 ORDER BY closed_at ASC, id ASC
 """
 
+_SELECT_STOP_CLEANUP_PENDING_SQL = """
+SELECT *
+FROM trade_bot_trades
+WHERE exchange = 'okx' AND env = 'live'
+  AND source = 'v8'
+  AND status = 'closed'
+  AND stop_cleanup_pending = TRUE
+ORDER BY closed_at ASC, id ASC
+"""
+
 _SELECT_V8_TRADES_BY_ID_SQL = """
 SELECT id, symbol, state, decision_bar, decided_at, entry_bar, entry_price,
        high_48h, rebound_high
@@ -447,7 +515,7 @@ SELECT v.id, v.symbol, v.state, v.decision_bar, v.decided_at,
        v.entry_bar, v.entry_price, v.high_48h, v.rebound_high
 FROM bn.v8_trades v
 WHERE v.state IN ('pending_entry', 'open')
-  AND (v.decision_bar + INTERVAL '5 minutes') >= $1
+  AND v.decided_at >= $1
   AND v.decided_at >= $2
   AND NOT EXISTS (
       SELECT 1 FROM trade_bot_trades t
@@ -739,23 +807,28 @@ class V8OrderRunner:
         stop_cl_ord_id: str | None,
         stop_algo_id: str | None,
         pending_algos: Sequence[Mapping[str, Any]] | None,
-    ) -> None:
+    ) -> bool:
+        """Cancel own leftover stops; return True ONLY when confirmed none remain."""
         if pending_algos is not None:
             leftover = find_own_leftover_stops(
                 pending_algos, symbol, stop_cl_ord_id, stop_algo_id
             )
+            if not leftover:
+                return True
         elif stop_algo_id:
             leftover = [{"algoId": stop_algo_id, "instId": symbol}]
         else:
-            leftover = []
-        if not leftover:
-            return
+            # pending_algos is None and no stop_algo_id -> cannot confirm none remain
+            return False
         try:
             await client.cancel_algos(leftover)
         except (OkxError, OkxUnavailable) as exc:
             log.warning(
                 "v8_orders cancel leftover stop failed symbol=%s err=%s", symbol, exc
             )
+            return False
+        # Require a subsequent pending_algos snapshot to confirm zero own stops remain.
+        return False
 
     async def _inspect_own_stop_history(
         self,
@@ -928,7 +1001,7 @@ class V8OrderRunner:
         remaining = filled_sz - closed_sz
         if remaining <= 0:
             # Our entire filled size is closed, whatever manual position remains!
-            await self._cancel_own_stops(
+            stop_confirmed_clear = await self._cancel_own_stops(
                 client,
                 symbol=symbol,
                 stop_cl_ord_id=row.get("stop_cl_ord_id"),
@@ -946,6 +1019,7 @@ class V8OrderRunner:
                 close_unknown_since=None,
                 stop_missing_since=None,
                 missing_since=None,
+                stop_cleanup_pending=not stop_confirmed_clear,
             )
             return
 
@@ -1026,6 +1100,9 @@ class V8OrderRunner:
                 dict(r)
                 for r in await db.fetch(_SELECT_UNSETTLED_CLOSED_V8_SQL, history_cutoff)
             ]
+            cleanup_pending = [
+                dict(r) for r in await db.fetch(_SELECT_STOP_CLEANUP_PENDING_SQL)
+            ]
         report.db_ok = True
 
         saved = ExchangeKeyStore(self.settings.ai_store()).load("okx", "live")
@@ -1037,8 +1114,13 @@ class V8OrderRunner:
         # Flush any transient skips whose 90 s entry window expired.
         await self._flush_expired_deferred_skips(pool, now=as_of, report=report)
 
-        # Switch OFF and no active/unsettled V8 rows -> zero OKX calls!
-        if not switch_on and not active_rows and not unsettled_closed:
+        # Switch OFF and no active/unsettled/cleanup rows -> zero OKX calls!
+        if (
+            not switch_on
+            and not active_rows
+            and not unsettled_closed
+            and not cleanup_pending
+        ):
             self._reset_backoff()
             return report
 
@@ -1066,6 +1148,12 @@ class V8OrderRunner:
             self._reset_backoff()
         open_positions = [p for p in positions if _pos_dec(p.get("size")) is not None]
 
+        # Post-close orphan stop cleanup retry (Audit #5).
+        if cleanup_pending and pending_algos is not None:
+            await self._retry_pending_stop_cleanups(
+                pool, client, cleanup_rows=cleanup_pending, pending_algos=pending_algos
+            )
+
         # Backfill exit_px/pnl/reason for recently closed rows (up to 10 min, Point 3)
         if unsettled_closed:
             await self._poll_closed_history(
@@ -1082,7 +1170,9 @@ class V8OrderRunner:
             if any(not r.get("pos_mode") for r in active_rows):
                 try:
                     cfg = await client.account_config()
-                    fallback_pos_mode = str(cfg.get("pos_mode") or "") or None
+                    cand_mode = str(cfg.get("pos_mode") or "")
+                    if cand_mode in {"long_short_mode", "net_mode"}:
+                        fallback_pos_mode = cand_mode
                 except (OkxUnavailable, OkxError):
                     fallback_pos_mode = None
 
@@ -1139,9 +1229,10 @@ class V8OrderRunner:
         if not candidates:
             return report
 
-        # Entry-only reads (Point 6): account_config, pending_orders, catalog, balance.
+        # Entry-only reads (Point 6 & Audit #4: re-fetch fresh positions & algos!).
         try:
             acct_cfg = await client.account_config()
+            positions = await client.positions()
             raw_pending_orders = await client.raw_pending_orders()
             balance = await client.balance()
         except (OkxUnavailable, OkxError) as exc:
@@ -1149,6 +1240,14 @@ class V8OrderRunner:
             self._bump_backoff()
             report.exchange_outage = True
             return report
+
+        fresh_algos = await self._fetch_pending_algos(client)
+        if fresh_algos is None:
+            self._bump_backoff()
+            report.exchange_outage = True
+            return report
+        pending_algos = fresh_algos
+        open_positions = [p for p in positions if _pos_dec(p.get("size")) is not None]
 
         try:
             catalog = await self._ensure_catalog(client)
@@ -1264,6 +1363,34 @@ class V8OrderRunner:
             )
             report.history_backfilled += 1
 
+    async def _retry_pending_stop_cleanups(
+        self,
+        pool: Any,
+        client: OkxAdapter,
+        *,
+        cleanup_rows: Sequence[dict[str, Any]],
+        pending_algos: Sequence[Mapping[str, Any]],
+    ) -> None:
+        """Retry orphan stop cancellation until pending_algos confirms none remain."""
+        for row in cleanup_rows:
+            trade_id = int(row["id"])
+            symbol = str(row["symbol"])
+            leftover = find_own_leftover_stops(
+                pending_algos,
+                symbol,
+                row.get("stop_cl_ord_id"),
+                row.get("stop_algo_id"),
+            )
+            if not leftover:
+                await _update_trade(pool, trade_id, stop_cleanup_pending=False)
+                continue
+            try:
+                await client.cancel_algos(leftover)
+            except (OkxError, OkxUnavailable) as exc:
+                log.warning(
+                    "v8_orders retry stop cleanup failed symbol=%s err=%s", symbol, exc
+                )
+
     async def _reconcile_active_rows(
         self,
         pool: Any,
@@ -1282,11 +1409,27 @@ class V8OrderRunner:
             v8_id = int(row["v8_trade_id"])
             symbol = str(row["symbol"])
             status = str(row["status"])
-            row_pos_mode = str(
-                row.get("pos_mode") or fallback_pos_mode or "long_short_mode"
+            raw_row_mode = row.get("pos_mode")
+            row_pos_mode: str | None = (
+                str(raw_row_mode)
+                if raw_row_mode in {"long_short_mode", "net_mode"}
+                else (
+                    fallback_pos_mode
+                    if fallback_pos_mode in {"long_short_mode", "net_mode"}
+                    else None
+                )
             )
+            if raw_row_mode is None and row_pos_mode is not None:
+                await _update_trade(pool, trade_id, pos_mode=row_pos_mode)
+                row["pos_mode"] = row_pos_mode
+
             v8_trade = v8_by_id.get(v8_id)
             v8_state = str(v8_trade["state"]) if v8_trade else "open"
+            v8_decided_at = (
+                _to_utc(v8_trade["decided_at"])
+                if v8_trade and isinstance(v8_trade.get("decided_at"), datetime)
+                else None
+            )
             v8_wants_exit = v8_state in {"pending_exit", "closed", "cancelled"}
             exit_reason_for_v8 = "cancelled" if v8_state == "cancelled" else "signal"
             pos = self._find_short_position(open_positions, symbol)
@@ -1300,6 +1443,7 @@ class V8OrderRunner:
                     pos=pos,
                     pending_algos=pending_algos,
                     v8_wants_exit=v8_wants_exit,
+                    v8_decided_at=v8_decided_at,
                     exit_reason_for_v8=exit_reason_for_v8,
                     pos_mode=row_pos_mode,
                     now=now,
@@ -1327,7 +1471,7 @@ class V8OrderRunner:
                         continue
 
                 # Confirmed gone: cancel ONLY our own leftover stop(s).
-                await self._cancel_own_stops(
+                stop_confirmed_clear = await self._cancel_own_stops(
                     client,
                     symbol=symbol,
                     stop_cl_ord_id=row.get("stop_cl_ord_id"),
@@ -1373,6 +1517,7 @@ class V8OrderRunner:
                     missing_since=None,
                     close_cl_ord_id=None,
                     close_unknown_since=None,
+                    stop_cleanup_pending=not stop_confirmed_clear,
                 )
                 continue
 
@@ -1382,7 +1527,16 @@ class V8OrderRunner:
                 row["missing_since"] = None
 
             pos_size = _pos_dec(pos.get("size")) or Decimal("0")
-            filled_sz = _pos_dec(row.get("filled_sz")) or pos_size
+            # Audit #8b: bound filled_sz fallback to min(pos_size, row['size'])
+            row_filled = _pos_dec(row.get("filled_sz"))
+            row_ordered = _pos_dec(row.get("size"))
+            if row_filled is not None:
+                filled_sz = row_filled
+            elif row_ordered is not None:
+                filled_sz = min(pos_size, row_ordered)
+            else:
+                filled_sz = pos_size
+
             liq_px = _dec(pos.get("liq_px"))
             if liq_px is not None and row.get("liq_px") != liq_px:
                 await _update_trade(pool, trade_id, liq_px=liq_px)
@@ -1391,6 +1545,13 @@ class V8OrderRunner:
             if row.get("close_requested_at") is None and not is_liq_beyond_stop_short(
                 liq_px, sl_px
             ):
+                if row_pos_mode is None:
+                    log.error(
+                        "v8_orders pos_mode unknown; deferring close symbol=%s id=%s",
+                        symbol,
+                        trade_id,
+                    )
+                    continue
                 await self._execute_tracked_close(
                     pool,
                     client,
@@ -1407,6 +1568,13 @@ class V8OrderRunner:
 
             # Check V8 rule exit or pending retry close (Point 4)
             if v8_wants_exit or row.get("close_requested_at") is not None:
+                if row_pos_mode is None:
+                    log.error(
+                        "v8_orders pos_mode unknown; deferring close symbol=%s id=%s",
+                        symbol,
+                        trade_id,
+                    )
+                    continue
                 await self._execute_tracked_close(
                     pool,
                     client,
@@ -1421,7 +1589,7 @@ class V8OrderRunner:
                 )
                 continue
 
-            # Stop watchdog (Point 2 & B_OK Point 5):
+            # Stop watchdog (Point 2 & B_OK Point 5 & Audit #2):
             # If pending_algos failed to load, stop state is unknown -> no action.
             if pending_algos is None:
                 continue
@@ -1432,6 +1600,7 @@ class V8OrderRunner:
                 row.get("stop_cl_ord_id"),
                 row.get("stop_algo_id"),
                 filled_sz,
+                liq_px=liq_px,
             )
             if covering is not None:
                 updates: dict[str, Any] = {}
@@ -1494,6 +1663,13 @@ class V8OrderRunner:
                 elif now - _to_utc(missing_since) > timedelta(
                     seconds=STOP_MISSING_GRACE_SECONDS
                 ):
+                    if row_pos_mode is None:
+                        log.error(
+                            "v8_orders pos_mode unknown; deferring stop_missing close"
+                        )
+                        await self._disable_switch(pool, "stop_missing")
+                        report.stop_missing_triggered += 1
+                        continue
                     await self._execute_tracked_close(
                         pool,
                         client,
@@ -1518,8 +1694,9 @@ class V8OrderRunner:
         pos: Mapping[str, Any] | None,
         pending_algos: Sequence[Mapping[str, Any]] | None,
         v8_wants_exit: bool,
+        v8_decided_at: datetime | None,
         exit_reason_for_v8: str,
-        pos_mode: str,
+        pos_mode: str | None,
         now: datetime,
         report: TickReport,
     ) -> None:
@@ -1603,6 +1780,12 @@ class V8OrderRunner:
                 )
                 row["status"] = "open"
                 row["filled_sz"] = filled
+                if pos_mode is None:
+                    log.error(
+                        "v8_orders pos_mode unknown; deferring unresolved close id=%s",
+                        trade_id,
+                    )
+                    return
                 pos_size = _pos_dec(pos.get("size")) if pos is not None else None
                 await self._execute_tracked_close(
                     pool,
@@ -1639,7 +1822,48 @@ class V8OrderRunner:
                 )
             return
 
-        # V8 still wants position open -> adopt ONLY through the found order!
+        # Audit #1: cancel live/partially_filled after 15s (or >90s window) and promote.
+        if ord_state in {"live", "partially_filled"}:
+            row_created = (
+                _to_utc(row["created_at"])
+                if isinstance(row.get("created_at"), datetime)
+                else now
+            )
+            ord_created = min(row_created, _order_created_time(order, row_created))
+            stale_15s = now - ord_created >= timedelta(
+                seconds=ENTRY_CANCEL_AFTER_SECONDS
+            )
+            stale_90s = v8_decided_at is not None and (
+                now - v8_decided_at > timedelta(seconds=ENTRY_MAX_AGE_SECONDS)
+            )
+            if stale_15s or stale_90s:
+                try:
+                    await client.cancel_order(
+                        symbol,
+                        ord_id=str(ord_id) if ord_id else None,
+                        cl_ord_id=None if ord_id else cl_ord_id,
+                    )
+                except (OkxError, OkxUnavailable) as exc:
+                    log.warning(
+                        "v8_orders stale entry cancel failed symbol=%s err=%s",
+                        symbol,
+                        exc,
+                    )
+                try:
+                    refreshed = await client.order(
+                        symbol,
+                        ord_id=str(ord_id) if ord_id else None,
+                        cl_ord_id=None if ord_id else cl_ord_id,
+                    )
+                    if refreshed is not None:
+                        order = refreshed
+                        ord_state = str(order.get("state") or "").lower()
+                        filled = _dec(order.get("accFillSz")) or Decimal("0")
+                        avg_px = _pos_dec(order.get("avgPx")) or avg_px
+                except (OkxError, OkxUnavailable):
+                    pass
+
+        # V8 wants position open -> promote filled or partially-filled-after-cancel.
         if ord_state == "filled" or (ord_state == "canceled" and filled > 0):
             liq_px = _dec(pos.get("liq_px")) if pos is not None else None
             stop_algo_id = row.get("stop_algo_id")
@@ -1663,9 +1887,14 @@ class V8OrderRunner:
             row["status"] = "open"
             row["filled_sz"] = filled
             row["stop_algo_id"] = stop_algo_id
-            if row.get("status") == "open":
-                report.adopted += 1
+            report.adopted += 1
             if not is_liq_beyond_stop_short(liq_px, sl_px):
+                if pos_mode is None:
+                    log.error(
+                        "v8_orders pos_mode unknown; deferring liq close id=%s",
+                        trade_id,
+                    )
+                    return
                 pos_size = _pos_dec(pos.get("size")) if pos is not None else None
                 await self._execute_tracked_close(
                     pool,
@@ -1761,11 +1990,9 @@ class V8OrderRunner:
         for cand in candidates:
             v8_id = int(cand["id"])
             bn_symbol = str(cand["symbol"])
-            decision_close = _to_utc(cand["decision_bar"]) + timedelta(
-                seconds=BAR_DURATION_SECONDS
-            )
             decided_at = _to_utc(cand["decided_at"])
-            if decision_close < auto_enabled_at:
+            # Audit #9: gate strictly on decided_at >= auto_enabled_at.
+            if decided_at < auto_enabled_at:
                 continue
             if now - decided_at > timedelta(seconds=ENTRY_MAX_AGE_SECONDS):
                 continue
@@ -1840,13 +2067,26 @@ class V8OrderRunner:
                 report.entries_skipped += 1
                 continue
 
-            # 3) Instrument specs, mark price & disaster stop
+            # 3) Strict instrument specs (Audit #7b), mark price & disaster stop
             ct_val = _pos_dec(inst.get("ctVal"))
             lot_sz = _pos_dec(inst.get("lotSz"))
             min_sz = _pos_dec(inst.get("minSz"))
             tick_sz = _pos_dec(inst.get("tickSz"))
-            coin_max_lev = _pos_int(inst.get("lever")) or user_leverage
-            if ct_val is None or lot_sz is None or min_sz is None or tick_sz is None:
+            coin_max_lev = _pos_int(inst.get("lever"))
+            ct_type = str(inst.get("ctType") or "").strip().lower()
+            settle_ccy = str(inst.get("settleCcy") or "").strip().upper()
+            ct_val_ccy = str(inst.get("ctValCcy") or "").strip().upper()
+            if (
+                ct_val is None
+                or lot_sz is None
+                or min_sz is None
+                or tick_sz is None
+                or coin_max_lev is None
+                or ct_type != "linear"
+                or settle_ccy != "USDT"
+                or not ct_val_ccy
+                or ct_val_ccy == "USDT"
+            ):
                 await self._insert_skip(
                     pool,
                     cand,
@@ -1898,6 +2138,21 @@ class V8OrderRunner:
                 report.entries_skipped += 1
                 continue
 
+            # Audit #3: never short after price has already broken above R!
+            r_okx = r_bn / Decimal(price_mult)
+            if okx_last >= r_okx or okx_mark >= r_okx:
+                await self._insert_skip(
+                    pool,
+                    cand,
+                    okx_symbol=okx_symbol,
+                    price_mult=price_mult,
+                    skip_reason="already_above_R",
+                    margin_usdt=user_order_usdt,
+                    requested_leverage=user_leverage,
+                )
+                report.entries_skipped += 1
+                continue
+
             stop_okx = compute_v8_disaster_stop_okx(
                 h_bn, r_bn, planned_fill_bn, price_mult, tick_sz
             )
@@ -1922,7 +2177,21 @@ class V8OrderRunner:
                 tiers = await client.position_tiers(okx_symbol, td_mode="isolated")
             except (OkxUnavailable, OkxError):
                 tiers = []
-            mmr, tier_max_lev = select_position_tier(tiers, contracts_at_user_lev)
+            mmr, tier_max_lev, exceeds_max_tier = select_position_tier(
+                tiers, contracts_at_user_lev
+            )
+            if exceeds_max_tier:
+                await self._insert_skip(
+                    pool,
+                    cand,
+                    okx_symbol=okx_symbol,
+                    price_mult=price_mult,
+                    skip_reason="exceeds_max_tier",
+                    margin_usdt=user_order_usdt,
+                    requested_leverage=user_leverage,
+                )
+                report.entries_skipped += 1
+                continue
 
             used_lev, lev_reason = compute_v8_effective_leverage(
                 user_leverage,
@@ -2033,7 +2302,7 @@ class V8OrderRunner:
                         tx_enabled_at = tx_settings["auto_enabled_at"]
                         if not isinstance(
                             tx_enabled_at, datetime
-                        ) or decision_close < _to_utc(tx_enabled_at):
+                        ) or decided_at < _to_utc(tx_enabled_at):
                             tx_action = "skip_silent"
                         elif (
                             Decimal(str(tx_settings["order_usdt"])) != user_order_usdt
@@ -2134,11 +2403,13 @@ class V8OrderRunner:
                 report.entries_skipped += 1
                 break
 
-            # 9) set_leverage FIRST — Point 10: even ambiguous timeout means
-            #    place_order was NEVER sent, so mark row 'failed' at once!
+            # 9) set_leverage FIRST — Point 10 & Audit #7c: verify returned leverage
+            #    is readable and <= used_lev; failure/mismatch -> fail at once!
             pos_side = "short" if pos_mode == "long_short_mode" else None
             try:
-                await client.set_leverage(okx_symbol, pos_side, lever=used_lev)
+                lev_resp = await client.set_leverage(
+                    okx_symbol, pos_side, lever=used_lev
+                )
             except (OkxUnavailable, OkxError) as exc:
                 log.warning(
                     "v8_orders set_leverage failed symbol=%s lev=%s err=%s",
@@ -2159,7 +2430,29 @@ class V8OrderRunner:
                     break
                 continue
 
+            confirmed_lev = _extract_confirmed_leverage(lev_resp, okx_symbol, pos_side)
+            if confirmed_lev is None or confirmed_lev > Decimal(used_lev):
+                log.warning(
+                    "v8_orders set_leverage mismatch sym=%s got=%s want<=%s",
+                    okx_symbol,
+                    confirmed_lev,
+                    used_lev,
+                )
+                await _update_trade(
+                    pool,
+                    int(trade_id),
+                    status="failed",
+                    error=(
+                        f"set_leverage_mismatch: got={confirmed_lev} want<={used_lev}"
+                    ),
+                )
+                tripped = await self._record_order_error(pool)
+                if tripped:
+                    break
+                continue
+
             # 10) Send place_order to OKX (NO DB tx open!)
+            reserved_usdt = user_order_usdt * BALANCE_HEADROOM_MULT
             try:
                 resp = await client.place_order(
                     okx_symbol,
@@ -2173,7 +2466,7 @@ class V8OrderRunner:
                     attach_algo_cl_ord_id=stop_cl_id,
                 )
             except OkxUnavailable as exc:
-                # Unknown outcome: KEEP 'submitting' row (holds slot, NEVER resend!)
+                # Unknown outcome: KEEP 'submitting' row, reserve balance (Audit #8a)!
                 log.warning(
                     "v8_orders place_order ambiguous/timeout symbol=%s cl=%s err=%s",
                     okx_symbol,
@@ -2181,6 +2474,7 @@ class V8OrderRunner:
                     exc,
                 )
                 local_open_insts.add(okx_symbol)
+                local_avail = max(Decimal("0"), local_avail - reserved_usdt)
                 self._bump_backoff()
                 tripped = await self._record_order_error(pool)
                 if tripped:
@@ -2216,7 +2510,7 @@ class V8OrderRunner:
             )
             report.entries_submitted += 1
             local_open_insts.add(okx_symbol)
-            local_avail = max(Decimal("0"), local_avail - user_order_usdt)
+            local_avail = max(Decimal("0"), local_avail - reserved_usdt)
 
             await self._post_submit_check(
                 pool,
@@ -2228,7 +2522,6 @@ class V8OrderRunner:
                 stop_cl_ord_id=stop_cl_id,
                 sl_px=stop_okx,
                 pos_mode=pos_mode,
-                pending_algos=pending_algos,
                 now=now,
                 report=report,
             )
@@ -2245,7 +2538,6 @@ class V8OrderRunner:
         stop_cl_ord_id: str,
         sl_px: Decimal,
         pos_mode: str,
-        pending_algos: Sequence[Mapping[str, Any]],
         now: datetime,
         report: TickReport,
     ) -> None:
@@ -2288,6 +2580,8 @@ class V8OrderRunner:
             opened_at=opened_at,
         )
         if not is_liq_beyond_stop_short(liq_px, sl_px):
+            # Audit #4: re-fetch pending_algos so newly attached stop is visible!
+            fresh_algos = await self._fetch_pending_algos(client)
             row_stub = {
                 "id": trade_id,
                 "v8_trade_id": v8_id,
@@ -2297,6 +2591,7 @@ class V8OrderRunner:
                 "closed_sz": Decimal("0"),
                 "close_attempts": 0,
                 "close_cl_ord_id": None,
+                "close_unknown_since": None,
                 "close_requested_at": None,
                 "exit_reason": None,
             }
@@ -2308,7 +2603,7 @@ class V8OrderRunner:
                 pos_mode=pos_mode,
                 filled_sz=filled,
                 exit_reason="liq_inside_stop",
-                pending_algos=pending_algos,
+                pending_algos=fresh_algos,
                 now=now,
                 report=report,
             )

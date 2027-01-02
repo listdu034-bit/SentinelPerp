@@ -22,6 +22,7 @@ from backend.trading.v8_orders import (
     V8OrderRunner,
     compute_v8_disaster_stop_okx,
     compute_v8_effective_leverage,
+    find_covering_stop_algo,
     is_liq_beyond_stop_short,
     select_position_tier,
     v8_close_cl_ord_id,
@@ -92,6 +93,9 @@ class _FakeOkx:
             {
                 "instId": "SOL-USDT-SWAP",
                 "state": "live",
+                "ctType": "linear",
+                "settleCcy": "USDT",
+                "ctValCcy": "SOL",
                 "ctVal": "1",
                 "lotSz": "1",
                 "minSz": "1",
@@ -101,6 +105,9 @@ class _FakeOkx:
             {
                 "instId": "PEPE-USDT-SWAP",
                 "state": "live",
+                "ctType": "linear",
+                "settleCcy": "USDT",
+                "ctValCcy": "PEPE",
                 "ctVal": "10000000",
                 "lotSz": "1",
                 "minSz": "1",
@@ -110,6 +117,9 @@ class _FakeOkx:
             {
                 "instId": "DOGE-USDT-SWAP",
                 "state": "live",
+                "ctType": "linear",
+                "settleCcy": "USDT",
+                "ctValCcy": "DOGE",
                 "ctVal": "100",
                 "lotSz": "1",
                 "minSz": "1",
@@ -184,6 +194,8 @@ class _FakeOkx:
         self.account_config_exc: Exception | None = None
         self.books_exc: Exception | None = None
         self.set_leverage_exc: Exception | None = None
+        self.set_leverage_response_override: Any = None
+        self.cancel_algos_exc: Exception | None = None
         self.place_order_exc: Exception | None = None
         self.close_order_exc: Exception | None = None
         self.auto_fill_on_place: bool = True
@@ -274,7 +286,12 @@ class _FakeOkx:
         self._record("set_leverage", (inst_id, pos_side, lever))
         if self.set_leverage_exc is not None:
             raise self.set_leverage_exc
-        return [{"instId": inst_id, "lever": str(lever)}]
+        if self.set_leverage_response_override is not None:
+            return self.set_leverage_response_override
+        row: dict[str, Any] = {"instId": inst_id, "lever": str(lever)}
+        if pos_side is not None:
+            row["posSide"] = pos_side
+        return [row]
 
     async def place_order(
         self,
@@ -339,6 +356,8 @@ class _FakeOkx:
                     "algoId": algo_id,
                     "algoClOrdId": attach_algo_cl_ord_id,
                     "instId": inst_id,
+                    "side": "buy",
+                    "slOrdPx": "-1",
                     "slTriggerPx": str(sl),
                     "sz": str(size),
                     "state": "live",
@@ -434,6 +453,8 @@ class _FakeOkx:
 
     async def cancel_algos(self, algos: list[dict[str, str]]) -> list[dict[str, Any]]:
         self._record("cancel_algos", list(algos))
+        if self.cancel_algos_exc is not None:
+            raise self.cancel_algos_exc
         drop = {a["algoId"] for a in algos}
         self.algos = [a for a in self.algos if a.get("algoId") not in drop]
         return [{"algoId": aid} for aid in drop]
@@ -624,6 +645,7 @@ class _FakePool:
                         "close_unknown_since": None,
                         "closed_sz": Decimal("0"),
                         "close_attempts": 0,
+                        "stop_cleanup_pending": False,
                         "close_requested_at": None,
                         "exit_reason": None,
                         "exit_px": None,
@@ -653,6 +675,17 @@ class _FakePool:
 
             async def fetch(self, sql: str, *args):
                 pool._assert_read_only_v8(sql)
+                if (
+                    "FROM trade_bot_trades" in sql
+                    and "stop_cleanup_pending = TRUE" in sql
+                ):
+                    return [
+                        dict(r)
+                        for r in pool.bot_trades
+                        if r["source"] == "v8"
+                        and r["status"] == "closed"
+                        and bool(r.get("stop_cleanup_pending"))
+                    ]
                 if (
                     "FROM trade_bot_trades" in sql
                     and "source = 'v8'" in sql
@@ -691,9 +724,8 @@ class _FakePool:
                             continue
                         if v["id"] in existing_v8_ids:
                             continue
-                        dec_close = v["decision_bar"] + timedelta(minutes=5)
                         if (
-                            dec_close >= enabled_at
+                            v["decided_at"] >= enabled_at
                             and v["decided_at"] >= cutoff_decided
                         ):
                             out.append(dict(v))
@@ -798,6 +830,7 @@ def test_v8_orders_migration_verbatim_in_init_db_ci_and_rollback_note():
     assert "close_unknown_since" in migration
     assert "closed_sz" in migration
     assert "close_attempts" in migration
+    assert "stop_cleanup_pending" in migration
     assert "auto_consecutive_errors" in migration
     assert "migrate_v8_orders" in ci_backend
     assert "roll back the code only" in rollback
@@ -834,10 +867,22 @@ def test_disaster_stop_formula_including_multiplier_1000_and_leverage_math():
             "maxLever": "8",
         },
     ]
-    assert select_position_tier(tiers, Decimal("1000")) == (Decimal("0.02"), 10)
-    assert select_position_tier(tiers, Decimal("20000")) == (Decimal("0.04"), 8)
-    assert select_position_tier(tiers, Decimal("40000")) == (DEFAULT_MMR, None)
-    assert select_position_tier([], Decimal("100")) == (DEFAULT_MMR, None)
+    assert select_position_tier(tiers, Decimal("1000")) == (
+        Decimal("0.02"),
+        10,
+        False,
+    )
+    assert select_position_tier(tiers, Decimal("20000")) == (
+        Decimal("0.04"),
+        8,
+        False,
+    )
+    assert select_position_tier(tiers, Decimal("40000")) == (
+        DEFAULT_MMR,
+        None,
+        True,
+    )
+    assert select_position_tier([], Decimal("100")) == (DEFAULT_MMR, None, False)
 
     assert compute_v8_effective_leverage(
         5, 20, 10, Decimal("100"), Decimal("110"), Decimal("0.02")
@@ -1771,3 +1816,518 @@ async def test_b3_point4_adopted_order_uses_okx_fill_time_to_match_history(tmp_p
     assert pool.bot_trades[0]["exit_reason"] == "sl"
     assert pool.bot_trades[0]["exit_px"] == Decimal("110.0")
     assert pool.bot_trades[0]["pnl_usdt"] == Decimal("-100.0")
+
+
+async def test_audit1_stale_live_and_partial_fill_canceled_after_15s_and_promoted(
+    tmp_path,
+):
+    """Audit #1: cancel live/partially_filled after 15s (or >90s); promote filled>0."""
+    ks = _save_okx_live_key(tmp_path)
+    fake_okx = _FakeOkx()
+    fake_okx.auto_fill_on_place = False
+    pool = _FakePool()
+    pool.settings["auto_enabled"] = True
+    pool.v8_trades.append(_make_v8_trade(9501, decided_at=T0 - timedelta(seconds=5)))
+
+    runner = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx
+    )
+    await runner.tick(pool, now=T0)
+    cl_id = v8_entry_cl_ord_id(9501)
+    fake_okx.orders_by_cl[cl_id] = {
+        "ordId": "95001",
+        "clOrdId": cl_id,
+        "instId": "SOL-USDT-SWAP",
+        "state": "partially_filled",
+        "sz": "10",
+        "accFillSz": "6",
+        "avgPx": "100.0",
+        "cTime": str(int(T0.timestamp() * 1000)),
+    }
+    fake_okx.orders_by_id["95001"] = fake_okx.orders_by_cl[cl_id]
+    fake_okx.positions_list.append(
+        {
+            "inst_id": "SOL-USDT-SWAP",
+            "side": "short",
+            "margin_mode": "isolated",
+            "size": 6.0,
+            "avg_px": 100.0,
+            "liq_px": 108.0,  # inside stop 110 -> triggers liq_inside_stop on promote!
+        }
+    )
+
+    # At +10s (< 15s) -> still pending, not canceled yet
+    fake_okx.calls.clear()
+    await runner.tick(pool, now=T0 + timedelta(seconds=10))
+    assert pool.bot_trades[0]["status"] == "pending"
+    assert not any(c[0] == "cancel_order" for c in fake_okx.calls)
+
+    # At +16s (>= 15s) -> canceled, promoted to open (filled=6), liqPx triggers close!
+    rep = await runner.tick(pool, now=T0 + timedelta(seconds=16))
+    assert any(c[0] == "cancel_order" for c in fake_okx.calls)
+    assert pool.bot_trades[0]["status"] == "open"
+    assert pool.bot_trades[0]["filled_sz"] == Decimal("6")
+    assert rep.closes_sent == 1
+    assert pool.bot_trades[0]["exit_reason"] == "liq_inside_stop"
+
+    # Unfilled live order past 15s -> canceled & marked failed (never fills hours later)
+    fake_okx2 = _FakeOkx()
+    fake_okx2.auto_fill_on_place = False
+    pool2 = _FakePool()
+    pool2.settings["auto_enabled"] = True
+    pool2.v8_trades.append(_make_v8_trade(9502, decided_at=T0 - timedelta(seconds=5)))
+    runner2 = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx2
+    )
+    await runner2.tick(pool2, now=T0)
+    cl_id2 = v8_entry_cl_ord_id(9502)
+    fake_okx2.orders_by_cl[cl_id2] = {
+        "ordId": "95002",
+        "clOrdId": cl_id2,
+        "instId": "SOL-USDT-SWAP",
+        "state": "live",
+        "sz": "10",
+        "accFillSz": "0",
+        "cTime": str(int(T0.timestamp() * 1000)),
+    }
+    fake_okx2.orders_by_id["95002"] = fake_okx2.orders_by_cl[cl_id2]
+    await runner2.tick(pool2, now=T0 + timedelta(seconds=16))
+    assert pool2.bot_trades[0]["status"] == "failed"
+
+
+def test_audit2_strict_stop_coverage_and_user_edited_trigger_below_liq_px():
+    """Audit #2 (+ Lead ruling): strict live/buy/market/sz, accept user edit < liqPx."""
+    base = {
+        "algoId": "a1",
+        "algoClOrdId": "spv8s1",
+        "instId": "SOL-USDT-SWAP",
+        "state": "live",
+        "side": "buy",
+        "slOrdPx": "-1",
+        "slTriggerPx": "110",
+        "sz": "10",
+    }
+    # Valid own stop -> accepted
+    assert (
+        find_covering_stop_algo(
+            [base],
+            "SOL-USDT-SWAP",
+            "spv8s1",
+            "a1",
+            Decimal("10"),
+            liq_px=Decimal("140"),
+        )
+        is not None
+    )
+    # User raised trigger on OKX to 125 (still < liq_px 140, live, market, buy) -> OK!
+    user_edited = {**base, "slTriggerPx": "125"}
+    assert (
+        find_covering_stop_algo(
+            [user_edited],
+            "SOL-USDT-SWAP",
+            "spv8s1",
+            "a1",
+            Decimal("10"),
+            liq_px=Decimal("140"),
+        )
+        is not None
+    )
+    # Trigger >= liq_px -> rejected!
+    above_liq = {**base, "slTriggerPx": "140"}
+    assert (
+        find_covering_stop_algo(
+            [above_liq],
+            "SOL-USDT-SWAP",
+            "spv8s1",
+            "a1",
+            Decimal("10"),
+            liq_px=Decimal("140"),
+        )
+        is None
+    )
+    # Reject effective, wrong side, limit stop, empty sz (no closeFraction), small sz.
+    for bad in (
+        {**base, "state": "effective"},
+        {**base, "state": ""},
+        {**base, "side": "sell"},
+        {**base, "slOrdPx": "110"},
+        {**base, "sz": ""},
+        {**base, "sz": "5"},
+    ):
+        assert (
+            find_covering_stop_algo(
+                [bad],
+                "SOL-USDT-SWAP",
+                "spv8s1",
+                "a1",
+                Decimal("10"),
+                liq_px=Decimal("140"),
+            )
+            is None
+        )
+    # closeFraction='1' covers any filled_sz even when sz is empty
+    frac_stop = {**base, "sz": "", "closeFraction": "1"}
+    assert (
+        find_covering_stop_algo(
+            [frac_stop],
+            "SOL-USDT-SWAP",
+            "spv8s1",
+            "a1",
+            Decimal("10"),
+            liq_px=Decimal("140"),
+        )
+        is not None
+    )
+
+
+async def test_audit3_entry_skipped_already_above_r_even_on_open_state(tmp_path):
+    """Audit #3: state='open' with live price >= R/mult skips 'already_above_R'."""
+    ks = _save_okx_live_key(tmp_path)
+    fake_okx = _FakeOkx()
+    fake_okx.tickers["SOL-USDT-SWAP"] = {"last": "115.0"}
+    fake_okx.marks["SOL-USDT-SWAP"] = {"markPx": "115.0"}
+    fake_okx.books_map["SOL-USDT-SWAP"] = _healthy_book(Decimal("115.0"))
+    pool = _FakePool()
+    pool.settings["auto_enabled"] = True
+    pool.bn_kline_1m["SOL-USDT-SWAP"] = {
+        "close": Decimal("115.0"),
+        "time": T0 - timedelta(seconds=10),
+    }
+    # entry_price=100, R=110, H=130 -> stop_bn=120 > 115, but live 115 >= R=110!
+    pool.v8_trades.append(
+        _make_v8_trade(
+            9503,
+            state="open",
+            entry_bar=T0 - timedelta(minutes=5),
+            entry_price=100.0,
+            rebound_high=110.0,
+            high_48h=130.0,
+        )
+    )
+    runner = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx
+    )
+    rep = await runner.tick(pool, now=T0)
+    assert rep.entries_submitted == 0
+    assert pool.bot_trades[0]["skip_reason"] == "already_above_R"
+
+
+async def test_audit4_phase2_refetches_fresh_positions_preventing_stale_entry(tmp_path):
+    """Audit #4: manual position opened between Phase 1 & Phase 2 blocks entry."""
+    ks = _save_okx_live_key(tmp_path)
+    fake_okx = _FakeOkx()
+    pool = _FakePool()
+    pool.settings["auto_enabled"] = True
+    pool.v8_trades.append(_make_v8_trade(9504, symbol="SOL-USDT-SWAP"))
+
+    # Inject manual SOL position on the 2nd positions() call (Phase 2 refresh!)
+    orig_positions = fake_okx.positions
+    pos_calls = 0
+
+    async def _positions_with_mid_tick_manual():
+        nonlocal pos_calls
+        pos_calls += 1
+        if pos_calls >= 2:
+            return [
+                {
+                    "inst_id": "SOL-USDT-SWAP",
+                    "side": "long",
+                    "margin_mode": "isolated",
+                    "size": 5.0,
+                }
+            ]
+        return await orig_positions()
+
+    fake_okx.positions = _positions_with_mid_tick_manual  # type: ignore[method-assign]
+    runner = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx
+    )
+    rep = await runner.tick(pool, now=T0)
+    assert pos_calls >= 2
+    assert rep.entries_submitted == 0
+    assert pool.bot_trades[0]["skip_reason"] == "symbol_occupied_manual"
+
+
+async def test_audit5_stop_cleanup_pending_retries_until_confirmed_gone(tmp_path):
+    """Audit #5: failed cancel_algos sets stop_cleanup_pending & retries next loop."""
+    ks = _save_okx_live_key(tmp_path)
+    fake_okx = _FakeOkx()
+    pool = _FakePool()
+    pool.settings["auto_enabled"] = True
+    pool.v8_trades.append(_make_v8_trade(9505))
+    runner = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx
+    )
+    await runner.tick(pool, now=T0)
+
+    # Position closes, but cancel_algos transiently fails!
+    fake_okx.positions_list.clear()
+    fake_okx.history.append(
+        {
+            "instId": "SOL-USDT-SWAP",
+            "direction": "short",
+            "mgnMode": "isolated",
+            "type": "2",
+            "closeAvgPx": "98.0",
+            "realizedPnl": "20.0",
+            "uTime": str(int((T0 + timedelta(seconds=3)).timestamp() * 1000)),
+        }
+    )
+    fake_okx.cancel_algos_exc = OkxUnavailable("cancel timeout")
+    pool.settings["auto_enabled"] = False
+    await runner.tick(pool, now=T0 + timedelta(seconds=5))
+    assert pool.bot_trades[0]["status"] == "closed"
+    assert pool.bot_trades[0]["stop_cleanup_pending"] is True
+    assert len(fake_okx.algos) == 1
+
+    # Next tick (switch OFF): cancel_algos succeeds; following tick confirms 0!
+    fake_okx.cancel_algos_exc = None
+    await runner.tick(pool, now=T0 + timedelta(seconds=10))
+    assert fake_okx.algos == []
+    await runner.tick(pool, now=T0 + timedelta(seconds=15))
+    assert pool.bot_trades[0]["stop_cleanup_pending"] is False
+
+
+async def test_audit6_null_pos_mode_with_account_config_error_never_guesses(tmp_path):
+    """Audit #6: null pos_mode + account_config error defers close (no guess)."""
+    ks = _save_okx_live_key(tmp_path)
+    fake_okx = _FakeOkx(pos_mode="net_mode")
+    pool = _FakePool()
+    pool.bot_trades.append(
+        {
+            "id": 96,
+            "exchange": "okx",
+            "env": "live",
+            "symbol": "SOL-USDT-SWAP",
+            "side": "short",
+            "cl_ord_id": v8_entry_cl_ord_id(9506),
+            "stop_cl_ord_id": v8_stop_cl_ord_id(9506),
+            "source": "v8",
+            "v8_trade_id": 9506,
+            "status": "open",
+            "size": Decimal("10"),
+            "filled_sz": Decimal("10"),
+            "sl_px": Decimal("110.0"),
+            "pos_mode": None,  # missing!
+            "closed_sz": Decimal("0"),
+            "close_attempts": 0,
+            "close_cl_ord_id": None,
+            "close_unknown_since": None,
+            "close_requested_at": None,
+            "stop_missing_since": None,
+            "missing_since": None,
+            "exit_reason": None,
+            "created_at": T0,
+        }
+    )
+    pool.v8_trades.append(_make_v8_trade(9506, state="pending_exit"))
+    fake_okx.positions_list.append(
+        {
+            "inst_id": "SOL-USDT-SWAP",
+            "side": "short",
+            "margin_mode": "isolated",
+            "size": 10.0,
+            "avg_px": 100.0,
+            "liq_px": 150.0,
+        }
+    )
+    fake_okx.account_config_exc = OkxUnavailable("config down")
+
+    runner = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx
+    )
+    rep1 = await runner.tick(pool, now=T0)
+    assert rep1.closes_sent == 0  # did NOT guess long_short_mode!
+
+    # Once account_config recovers -> persists net_mode & closes with reduce_only=True!
+    fake_okx.account_config_exc = None
+    rep2 = await runner.tick(pool, now=T0 + timedelta(seconds=5))
+    assert rep2.closes_sent == 1
+    assert pool.bot_trades[0]["pos_mode"] == "net_mode"
+    cc = next(c[1] for c in fake_okx.calls if c[0] == "place_market_close")
+    assert cc["pos_side"] is None
+    assert cc["reduce_only"] is True
+
+
+async def test_audit7_exceeds_max_tier_bad_instrument_and_leverage_mismatch(tmp_path):
+    """Audit #7 (+ Lead ruling): exceeds_max_tier, strict specs, set_leverage check."""
+    ks = _save_okx_live_key(tmp_path)
+
+    # 7a) Exceeds last tier maxSz -> skipped 'exceeds_max_tier'
+    fake_okx1 = _FakeOkx()
+    fake_okx1.tiers["SOL-USDT-SWAP"] = [
+        {"tier": "1", "minSz": "0", "maxSz": "5", "mmr": "0.02", "maxLever": "10"}
+    ]
+    pool1 = _FakePool()
+    pool1.settings["auto_enabled"] = True
+    pool1.v8_trades.append(_make_v8_trade(9507))
+    runner1 = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx1
+    )
+    await runner1.tick(pool1, now=T0)
+    assert pool1.bot_trades[0]["skip_reason"] == "exceeds_max_tier"
+
+    # 7b) Non-linear / missing lever / ctValCcy=='USDT' -> skipped 'invalid_instrument'
+    for bad_patch in (
+        {"lever": ""},
+        {"ctType": "inverse"},
+        {"settleCcy": "BTC"},
+        {"ctValCcy": "USDT"},
+    ):
+        fake_okx_b = _FakeOkx()
+        fake_okx_b.catalog[0] = {**fake_okx_b.catalog[0], **bad_patch}
+        pool_b = _FakePool()
+        pool_b.settings["auto_enabled"] = True
+        pool_b.v8_trades.append(_make_v8_trade(9508))
+        runner_b = V8OrderRunner(
+            _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx_b
+        )
+        await runner_b.tick(pool_b, now=T0)
+        assert pool_b.bot_trades[0]["skip_reason"] == "invalid_instrument"
+
+    # 7c) set_leverage returns higher lever or unreadable -> NO place_order!
+    for bad_resp in (
+        [{"instId": "SOL-USDT-SWAP", "posSide": "short", "lever": "20"}],
+        [],
+    ):
+        fake_okx_c = _FakeOkx()
+        fake_okx_c.set_leverage_response_override = bad_resp
+        pool_c = _FakePool()
+        pool_c.settings["auto_enabled"] = True
+        pool_c.v8_trades.append(_make_v8_trade(9509))
+        runner_c = V8OrderRunner(
+            _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx_c
+        )
+        await runner_c.tick(pool_c, now=T0)
+        assert pool_c.bot_trades[0]["status"] == "failed"
+        assert not any(c[0] == "place_order" for c in fake_okx_c.calls)
+
+
+async def test_audit8_balance_reservation_on_timeout_and_bounded_filled_sz_fallback(
+    tmp_path,
+):
+    """Audit #8: timeout/success reserve 1.02x margin; null filled_sz bounded."""
+    ks = _save_okx_live_key(tmp_path)
+
+    # 8a) Two candidates in same tick; avail=350, order_usdt=200 (1.02x=204).
+    # Cand 1 times out -> reserves 204 (leaving 146 < 204) -> Cand 2 skipped!
+    fake_okx = _FakeOkx()
+    fake_okx.avail_usdt = 350.0
+    fake_okx.place_order_exc = OkxUnavailable("timeout")
+    pool = _FakePool()
+    pool.settings["auto_enabled"] = True
+    pool.settings["max_orders"] = 5
+    pool.v8_trades.extend(
+        [
+            _make_v8_trade(9510, symbol="SOL-USDT-SWAP"),
+            _make_v8_trade(
+                9511, symbol="DOGE-USDT-SWAP", rebound_high=0.21, high_48h=0.25
+            ),
+        ]
+    )
+    runner = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx
+    )
+    await runner.tick(pool, now=T0)
+    doge_row = next(r for r in pool.bot_trades if r["v8_trade_id"] == 9511)
+    assert doge_row["skip_reason"] == "insufficient_balance"
+
+    # 8b) Open row with filled_sz=None, size=10, account pos=15 -> closes ONLY 10!
+    fake_okx2 = _FakeOkx()
+    pool2 = _FakePool()
+    pool2.bot_trades.append(
+        {
+            "id": 98,
+            "exchange": "okx",
+            "env": "live",
+            "symbol": "SOL-USDT-SWAP",
+            "side": "short",
+            "cl_ord_id": v8_entry_cl_ord_id(9512),
+            "stop_cl_ord_id": v8_stop_cl_ord_id(9512),
+            "source": "v8",
+            "v8_trade_id": 9512,
+            "status": "open",
+            "size": Decimal("10"),
+            "filled_sz": None,  # null fallback!
+            "sl_px": Decimal("110.0"),
+            "pos_mode": "long_short_mode",
+            "closed_sz": Decimal("0"),
+            "close_attempts": 0,
+            "close_cl_ord_id": None,
+            "close_unknown_since": None,
+            "close_requested_at": None,
+            "stop_missing_since": None,
+            "missing_since": None,
+            "exit_reason": None,
+            "created_at": T0,
+        }
+    )
+    pool2.v8_trades.append(_make_v8_trade(9512, state="pending_exit"))
+    fake_okx2.positions_list.append(
+        {
+            "inst_id": "SOL-USDT-SWAP",
+            "side": "short",
+            "margin_mode": "isolated",
+            "size": 15.0,
+            "avg_px": 100.0,
+            "liq_px": 150.0,
+        }
+    )
+    runner2 = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx2
+    )
+    await runner2.tick(pool2, now=T0)
+    cc = next(c[1] for c in fake_okx2.calls if c[0] == "place_market_close")
+    assert cc["size"] == Decimal("10")
+    assert fake_okx2.positions_list[0]["size"] == 5.0
+
+
+async def test_audit9_switch_time_gate_uses_decided_at_not_decision_bar(tmp_path):
+    """Audit #9: gate strictly on decided_at >= auto_enabled_at."""
+    ks = _save_okx_live_key(tmp_path)
+    bar_close = T0
+    decision_bar = bar_close - timedelta(minutes=5)
+    # Switch turned ON at T+100s (AFTER bar_close, BEFORE decided_at=T+295s!) -> ENTERS!
+    pool1 = _FakePool()
+    pool1.settings["auto_enabled"] = True
+    pool1.settings["auto_enabled_at"] = bar_close + timedelta(seconds=100)
+    pool1.bn_symbols["SOL-USDT-SWAP"]["okx_checked_at"] = bar_close + timedelta(
+        seconds=290
+    )
+    pool1.bn_kline_1m["SOL-USDT-SWAP"]["time"] = bar_close + timedelta(seconds=290)
+    pool1.v8_trades.append(
+        _make_v8_trade(
+            9513,
+            decision_bar=decision_bar,
+            decided_at=bar_close + timedelta(seconds=295),
+        )
+    )
+    fake_okx1 = _FakeOkx()
+    runner1 = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx1
+    )
+    rep1 = await runner1.tick(pool1, now=bar_close + timedelta(seconds=297))
+    assert rep1.entries_submitted == 1
+
+    # Switch turned ON at T+296s (1s AFTER decided_at=T+295s) -> DOES NOT ENTER!
+    pool2 = _FakePool()
+    pool2.settings["auto_enabled"] = True
+    pool2.settings["auto_enabled_at"] = bar_close + timedelta(seconds=296)
+    pool2.bn_symbols["SOL-USDT-SWAP"]["okx_checked_at"] = bar_close + timedelta(
+        seconds=290
+    )
+    pool2.bn_kline_1m["SOL-USDT-SWAP"]["time"] = bar_close + timedelta(seconds=290)
+    pool2.v8_trades.append(
+        _make_v8_trade(
+            9514,
+            decision_bar=decision_bar,
+            decided_at=bar_close + timedelta(seconds=295),
+        )
+    )
+    fake_okx2 = _FakeOkx()
+    runner2 = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx2
+    )
+    rep2 = await runner2.tick(pool2, now=bar_close + timedelta(seconds=297))
+    assert rep2.entries_submitted == 0
+    assert not any(c[0] == "place_order" for c in fake_okx2.calls)

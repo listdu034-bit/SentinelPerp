@@ -2363,7 +2363,8 @@ ALTER TABLE trade_bot_trades
     ADD COLUMN IF NOT EXISTS close_cl_ord_id TEXT,
     ADD COLUMN IF NOT EXISTS close_unknown_since TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS closed_sz NUMERIC NOT NULL DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS close_attempts INTEGER NOT NULL DEFAULT 0;
+    ADD COLUMN IF NOT EXISTS close_attempts INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS stop_cleanup_pending BOOLEAN NOT NULL DEFAULT FALSE;
 
 ALTER TABLE trade_bot_trades
     DROP CONSTRAINT IF EXISTS trade_bot_trades_status_check;
@@ -2397,5 +2398,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_trade_bot_trades_v8_active_symbol
 CREATE INDEX IF NOT EXISTS idx_trade_bot_trades_v8_recent
     ON trade_bot_trades (exchange, env, source, status, created_at DESC)
     WHERE source = 'v8';
+
+CREATE INDEX IF NOT EXISTS idx_trade_bot_trades_v8_stop_cleanup
+    ON trade_bot_trades (exchange, env, closed_at ASC)
+    WHERE source = 'v8' AND status = 'closed' AND stop_cleanup_pending = TRUE;
 
 COMMIT;
