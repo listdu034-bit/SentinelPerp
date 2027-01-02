@@ -832,7 +832,7 @@ class V8ShortService:
         eligible = [
             s
             for s in active
-            if mode_at(by_sym_modes.get(s, ()), bar_dt) != "candles_only"
+            if mode_at(by_sym_modes, s, bar_dt) not in ("candles_only", "reference")
         ]
         return eligible, iv_map
 
