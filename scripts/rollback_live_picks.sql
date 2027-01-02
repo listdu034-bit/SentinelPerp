@@ -16,8 +16,8 @@ BEGIN
         FROM information_schema.tables
         WHERE table_schema = 'bn'
           AND (
-              table_name LIKE 'live_picks_v6_backup%'
-              OR table_name LIKE 'live_pick_checks_v6_backup%'
+              table_name LIKE 'live\_picks\_v6\_backup%' ESCAPE '\'
+              OR table_name LIKE 'live\_pick\_checks\_v6\_backup%' ESCAPE '\'
           )
         ORDER BY table_name
     LOOP

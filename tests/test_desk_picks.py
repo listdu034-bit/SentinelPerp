@@ -244,8 +244,7 @@ async def test_live_picks_migration_roundtrip_and_api_states_db(tmp_path):
         # Review 6 CI fix: NO v6 rows -> rollback creates NO backup tables!
         await conn.execute(ROLLBACK_V6_SQL)
         assert (
-            await conn.fetchval("SELECT to_regclass('bn.live_picks_v6_backup')")
-            is None
+            await conn.fetchval("SELECT to_regclass('bn.live_picks_v6_backup')") is None
         )
         assert (
             await conn.fetchval("SELECT to_regclass('bn.live_pick_checks_v6_backup')")
@@ -268,9 +267,7 @@ async def test_live_picks_migration_roundtrip_and_api_states_db(tmp_path):
             old_bar + timedelta(minutes=5),
         )
         await conn.execute(ROLLBACK_V6_SQL)
-        assert (
-            await conn.fetchval("SELECT count(*) FROM bn.live_picks_v6_backup") >= 2
-        )
+        assert await conn.fetchval("SELECT count(*) FROM bn.live_picks_v6_backup") >= 2
         assert (
             await conn.fetchval("SELECT to_regclass('bn.live_pick_checks_v6_backup')")
             is not None
@@ -285,12 +282,15 @@ async def test_live_picks_migration_roundtrip_and_api_states_db(tmp_path):
         await conn.execute(ROLLBACK_V6_SQL)
         archived_baks = await conn.fetch(
             "SELECT table_name FROM information_schema.tables "
-            "WHERE table_schema = 'bn' AND table_name LIKE 'live_picks_v6_backup_%'"
+            "WHERE table_schema = 'bn' "
+            "AND table_name LIKE 'live\\_picks\\_v6\\_backup\\_%' ESCAPE '\\'"
         )
         assert len(archived_baks) >= 1
         # Base full rollback MUST refuse to drop a non-empty v6 backup table!
         with pytest.raises(asyncpg.RaiseError, match="non-empty v6 backup"):
             await conn.execute(ROLLBACK_SQL)
+        # ROLLBACK_SQL opens a BEGIN block; clear the aborted transaction state.
+        await conn.execute("ROLLBACK")
         # Empty backup tables ARE cleanly dropped by full rollback
         for row in archived_baks:
             await conn.execute(f"DROP TABLE IF EXISTS bn.{row['table_name']}")
@@ -298,7 +298,8 @@ async def test_live_picks_migration_roundtrip_and_api_states_db(tmp_path):
         await conn.execute(ROLLBACK_SQL)
         rem_baks = await conn.fetch(
             "SELECT table_name FROM information_schema.tables "
-            "WHERE table_schema = 'bn' AND table_name LIKE 'live_pick%v6_backup%'"
+            "WHERE table_schema = 'bn' "
+            "AND table_name LIKE 'live\\_pick%v6\\_backup%' ESCAPE '\\'"
         )
         assert rem_baks == []
         await conn.execute(MIGRATE_SQL)

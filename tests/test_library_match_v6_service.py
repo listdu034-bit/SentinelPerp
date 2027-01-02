@@ -298,6 +298,7 @@ class _InMemoryPicksDB:
         if "INSERT INTO bn.live_pick_scans" in s:
             self.scans[args[0]] = {
                 "bar_time": args[0],
+                "library_version": args[2],
                 "status": args[12] if len(args) > 12 else "not_scanned",
                 "qualified": args[9] if len(args) > 9 else 0,
             }
@@ -402,8 +403,12 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
     )
     # Bar 580: BUY recorded with scan_rank=1 & matched_ref_meta & matched_report_group
     s0 = await svc1.run_scan(
-        db, store.idx_to_time(580), skip_wait=True, refresh_store=False,
-        active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
+        db,
+        store.idx_to_time(580),
+        skip_wait=True,
+        refresh_store=False,
+        active_symbols_override=["LIVE-USDT-SWAP"],
+        collection_modes_override=[],
     )
     assert s0.qualified == 1
     p = db.picks[1]
@@ -420,8 +425,12 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
 
     # Bar 581: entry fills & freezes frozen_base_json to DB!
     await svc1.run_scan(
-        db, store.idx_to_time(581), skip_wait=True, refresh_store=False,
-        active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
+        db,
+        store.idx_to_time(581),
+        skip_wait=True,
+        refresh_store=False,
+        active_symbols_override=["LIVE-USDT-SWAP"],
+        collection_modes_override=[],
     )
     assert p["state"] == "holding"
     assert p["frozen_base_json"] is not None
@@ -436,8 +445,12 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
     )
     # Bar 582 (H=1): holds on 1st behind bar, persists latest_lag_value & count!
     await svc2.run_scan(
-        db, store.idx_to_time(582), skip_wait=True, refresh_store=False,
-        active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
+        db,
+        store.idx_to_time(582),
+        skip_wait=True,
+        refresh_store=False,
+        active_symbols_override=["LIVE-USDT-SWAP"],
+        collection_modes_override=[],
     )
     assert p["state"] == "holding"
     assert p["latest_eval_bar"] is not None
@@ -453,8 +466,12 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
         snapshot=snap,
     )
     await svc3.run_scan(
-        db, store.idx_to_time(583), skip_wait=True, refresh_store=False,
-        active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
+        db,
+        store.idx_to_time(583),
+        skip_wait=True,
+        refresh_store=False,
+        active_symbols_override=["LIVE-USDT-SWAP"],
+        collection_modes_override=[],
     )
     assert p["state"] == "left"
     assert p["exit_reason"] == "exit_unlike_all"
@@ -471,8 +488,12 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
 
     # Bar 584: exit fills -> gross_return_pct, funding_rate_sum, net_return_pct!
     await svc3.run_scan(
-        db, store.idx_to_time(584), skip_wait=True, refresh_store=False,
-        active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
+        db,
+        store.idx_to_time(584),
+        skip_wait=True,
+        refresh_store=False,
+        active_symbols_override=["LIVE-USDT-SWAP"],
+        collection_modes_override=[],
     )
     assert p["exit_bar"] == datetime.fromtimestamp(store.idx_to_time(584), tz=UTC)
     assert p["exit_price"] is not None
@@ -481,8 +502,12 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
 
     # Bar 596 (exit_bar + 12 = +1h): backfills post_exit_price_1h!
     await svc3.run_scan(
-        db, store.idx_to_time(596), skip_wait=True, refresh_store=False,
-        active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
+        db,
+        store.idx_to_time(596),
+        skip_wait=True,
+        refresh_store=False,
+        active_symbols_override=["LIVE-USDT-SWAP"],
+        collection_modes_override=[],
     )
     assert p["post_exit_price_1h"] is not None
     assert p["post_exit_price_4h"] is None
@@ -555,7 +580,7 @@ def test_v6_funding_settlement_and_buyback_and_migration_sql(tmp_path: Path):
     ):
         assert tok in rb
     # Review 6 CI fix: base rollback drops empty backup tables, refuses non-empty
-    assert "live_picks_v6_backup%" in rb_base
+    assert "live\\_picks\\_v6\\_backup%" in rb_base
     assert "RAISE EXCEPTION" in rb_base
     # Review 3 #3: rollback keeps exit_reason CHECK wide so v6 rows survive rollback
     assert "DROP CONSTRAINT IF EXISTS bn_live_picks_exit_reason_check" not in rb
@@ -571,13 +596,13 @@ def test_v6_library_match_boundary_and_cli_helpers(tmp_path: Path):
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    assert not any(
-                        alias.name.startswith(f) for f in forbidden
-                    ), f"{py_file.name} imports {alias.name}"
+                    assert not any(alias.name.startswith(f) for f in forbidden), (
+                        f"{py_file.name} imports {alias.name}"
+                    )
             elif isinstance(node, ast.ImportFrom) and node.module:
-                assert not any(
-                    node.module.startswith(f) for f in forbidden
-                ), f"{py_file.name} imports {node.module}"
+                assert not any(node.module.startswith(f) for f in forbidden), (
+                    f"{py_file.name} imports {node.module}"
+                )
 
     # CLI args, next scan wake calculation & heartbeat check
     args = _parse_args(["--build-library", "--workers", "2", "--no-revision-sweep"])
@@ -598,3 +623,217 @@ def test_v6_library_match_boundary_and_cli_helpers(tmp_path: Path):
     assert ok and msg.startswith("ok_")
     stale, msg2 = check_heartbeat_file(hb, now_epoch=12_000, max_age_seconds=720)
     assert not stale and "stale" in msg2
+
+
+async def test_v6_review7_6_8_10_service_freeze_dec_bar_no_prescan_and_swap_safety(
+    tmp_path: Path,
+):
+    """Review 7 #6, #8, #10: dec_bar freeze, no pre-exit scan, in_use & swap lock."""
+    from dataclasses import replace
+
+    from backend.library_match.v4_refs import V4PointItem
+    from backend.library_match.v6_library import (
+        build_v6_snapshot_streaming_to_disk,
+        prune_old_v6_library_versions,
+    )
+
+    syms = [
+        "LIVE-USDT-SWAP",
+        "R1-USDT-SWAP",
+        "R2-USDT-SWAP",
+        "R3-USDT-SWAP",
+        *[f"X{k}-USDT-SWAP" for k in range(10)],
+    ]
+    store = _build_synthetic_store(tmp_path / "st", syms, n_bars=680)
+    dec_bar = 580
+    entry_bar = 581
+    # Make bar dec_bar-288 have distinct open=10.0 and bar entry_bar-288 open=12.5
+    # so freezing at decision_bar vs entry_bar yields different frozen_base["open_0"]!
+    first_dec = dec_bar - 288
+    _set_field_val(store, "open", 0, first_dec, first_dec + 1, 10.0)
+    _set_field_val(store, "open", 0, first_dec + 1, first_dec + 2, 12.5)
+    # Distinct close at entry_bar so we verify pick price stays entry_bar's!
+    _set_field_val(store, "close", 0, entry_bar, entry_bar + 1, 17.77)
+
+    # Drop coin 0 in price + oi at bars 582 & 583 -> exits on bar 583!
+    for fn in ("open", "high", "low", "close"):
+        _scale_field(store, fn, 0, 582, 585, 0.70)
+    _scale_field(store, "oi", 0, 582, 585, 0.75)
+
+    # Build a real on-disk snapshot dir so we can verify #10 mark_v6_version_in_use!
+    lib_root = tmp_path / "lib"
+
+    class _Cat:
+        def points_as_of(self, ver_ep: int, st: Any):
+            return [], [
+                V4PointItem(
+                    point_id=i,
+                    ledger_id=100 + i,
+                    cls=V4_CLS_GOOD,
+                    point_kind=V4_PT_GOOD_RISING,
+                    symbol=syms[i],
+                    coin_idx=i,
+                    point_bar=dec_bar,
+                    point_epoch=st.idx_to_time(dec_bar),
+                    post_end_bar=640,
+                    post_end_epoch=st.idx_to_time(640),
+                    known_at=st.idx_to_time(650),
+                    cycle_id=100 + i,
+                    top_zone_start=st.idx_to_time(630),
+                    peak_epoch=st.idx_to_time(636),
+                )
+                for i in (1, 2, 3)
+            ]
+
+    rep1 = build_v6_snapshot_streaming_to_disk(
+        "2027-01-01", store.idx_to_time(670), _Cat(), store, lib_root, n_threads=1
+    )
+    snap_disk = _make_snapshot_from_store(
+        store,
+        [
+            (1, dec_bar, 640, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 630, "D"),
+            (2, dec_bar, 640, V4_CLS_GOOD, V4_PT_GOOD_RISING, 102, 630, "C"),
+            (3, dec_bar, 640, V4_CLS_GOOD, V4_PT_GOOD_RISING, 103, 630, "S1"),
+        ],
+        t50_spot=1.5,
+        t50_nospot=1.5,
+        lag_tau=0.10,
+    )
+    snap_v1 = replace(snap_disk, version_bj="2027-01-01", snapshot_dir=rep1.output_dir)
+    db = _InMemoryPicksDB()
+    svc = LivePicksService(
+        store=store,
+        library_root=lib_root,
+        heartbeat_path=tmp_path / "hb.json",
+        snapshot=snap_v1,
+    )
+    # #10a: __init__ MUST write in_use.json protecting rep1.output_dir from pruning!
+    in_use_path = lib_root / "in_use.json"
+    assert in_use_path.exists()
+    assert json.loads(in_use_path.read_text("utf-8"))["dir"] == rep1.output_dir.name
+    # Build two newer versions and prune -> rep1's pt_raw.npy MUST still survive!
+    build_v6_snapshot_streaming_to_disk(
+        "2027-01-02", store.idx_to_time(670), _Cat(), store, lib_root, n_threads=1
+    )
+    build_v6_snapshot_streaming_to_disk(
+        "2027-01-03", store.idx_to_time(670), _Cat(), store, lib_root, n_threads=1
+    )
+    prune_old_v6_library_versions(lib_root, keep_newest=2)
+    assert (rep1.output_dir / "pt_raw.npy").exists()
+
+    # Spy on which coin indices scan_bar sees on each bar (for #8)
+    scanned_by_bar: dict[int, list[int]] = {}
+    orig_scan = svc.matcher.scan_bar
+
+    def _spy_scan(st, sn, cids, bidx, dt, **kw):
+        scanned_by_bar[bidx] = list(cids)
+        return orig_scan(st, sn, cids, bidx, dt, **kw)
+
+    svc.matcher.scan_bar = _spy_scan  # type: ignore[method-assign]
+
+    # Bar 580: buy LIVE -> pending
+    s0 = await svc.run_scan(
+        db,
+        store.idx_to_time(dec_bar),
+        skip_wait=True,
+        refresh_store=False,
+        active_symbols_override=["LIVE-USDT-SWAP"],
+        collection_modes_override=[],
+    )
+    assert s0.buy_symbols == ["LIVE-USDT-SWAP"]
+
+    # Bar 581: pending fills -> entry_price is bar 581's close (17.77),
+    # while frozen_base_json["open_0"] is bar 580-288's open (10.0, NOT 12.5)! (#6)
+    await svc.run_scan(
+        db,
+        store.idx_to_time(entry_bar),
+        skip_wait=True,
+        refresh_store=False,
+        active_symbols_override=["LIVE-USDT-SWAP"],
+        collection_modes_override=[],
+    )
+    pick = db.picks[1]
+    assert pick["state"] == "holding"
+    assert math.isclose(pick["entry_price"], 17.77, rel_tol=1e-4)
+    assert math.isclose(pick["frozen_base_json"]["base_params"][0], 10.0, rel_tol=1e-4)
+
+    # Bar 582 (H=2): 1st bar behind -> holds
+    await svc.run_scan(
+        db,
+        store.idx_to_time(582),
+        skip_wait=True,
+        refresh_store=False,
+        active_symbols_override=["LIVE-USDT-SWAP"],
+        collection_modes_override=[],
+    )
+    assert db.picks[1]["state"] == "holding"
+
+    # Bar 583 (H=3): 2nd adjacent bar behind -> exit_signal!
+    # #8: LIVE MUST NOT be scanned on bar 583, and record_exit MUST NOT fire yet!
+    s3 = await svc.run_scan(
+        db,
+        store.idx_to_time(583),
+        skip_wait=True,
+        refresh_store=False,
+        active_symbols_override=["LIVE-USDT-SWAP"],
+        collection_modes_override=[],
+    )
+    assert s3.exit_symbols == ["LIVE-USDT-SWAP"]
+    assert 0 not in scanned_by_bar[583]
+    assert "LIVE-USDT-SWAP" not in db.symbol_state
+
+    # Bar 584: make bar 584 missing for LIVE (while 10 other coins keep >=90% cov)
+    # so exit_bar stays NULL (pending exit fill) AND Step 8 actually runs.
+    # #8: LIVE MUST STILL NOT be scanned while state=='left' & exit_bar is None!
+    _set_field_val(store, "bar_present", 0, 584, 585, 0)
+    await svc.run_scan(
+        db,
+        store.idx_to_time(584),
+        skip_wait=True,
+        refresh_store=False,
+        active_symbols_override=[
+            "LIVE-USDT-SWAP",
+            *[f"X{k}-USDT-SWAP" for k in range(10)],
+        ],
+        collection_modes_override=[],
+    )
+    assert 0 not in scanned_by_bar[584]
+    assert db.picks[1]["exit_bar"] is None
+    assert "LIVE-USDT-SWAP" not in db.symbol_state
+
+    # Bar 585: exit fills! record_exit runs with seen_not_buy_since_exit == False,
+    # and LIVE is NOT scanned on the exit-fill bar itself!
+    await svc.run_scan(
+        db,
+        store.idx_to_time(585),
+        skip_wait=True,
+        refresh_store=False,
+        active_symbols_override=["LIVE-USDT-SWAP"],
+        collection_modes_override=[],
+    )
+    assert db.picks[1]["exit_bar"] is not None
+    assert 0 not in scanned_by_bar[585]
+    assert db.symbol_state["LIVE-USDT-SWAP"]["seen_not_buy_since_exit"] is False
+
+    # #10b: Concurrent snapshot swap during wait_for_bar_ready -> scan MUST write
+    # the NEW library_version ("2027-01-02"), never the stale pre-wait "2027-01-01"!
+    snap_v2 = replace(snap_v1, version_bj="2027-01-02")
+
+    async def _wait_and_swap(*args: Any, **kwargs: Any):
+        async with svc._snapshot_lock:
+            svc.snapshot = snap_v2
+        return 1.0, 1
+
+    svc.wait_for_bar_ready = _wait_and_swap  # type: ignore[method-assign]
+    s6 = await svc.run_scan(
+        db,
+        store.idx_to_time(586),
+        skip_wait=False,
+        refresh_store=False,
+        active_symbols_override=["LIVE-USDT-SWAP"],
+        collection_modes_override=[],
+    )
+    assert s6.library_version == "2027-01-02"
+    scan_row = db.scans[datetime.fromtimestamp(store.idx_to_time(586), tz=UTC)]
+    assert scan_row["library_version"] == "2027-01-02"
+    _ = DECISION_DELAY_SEC

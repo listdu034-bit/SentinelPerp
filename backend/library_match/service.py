@@ -433,7 +433,7 @@ class SymbolBuybackState:
             "heavy_gaps",
             "late",
             "unclear_no_thresh",
-        ) or status_str.startswith("incomplete:"):
+        ) or status_str.startswith(("incomplete:", "unclear_no_thresh:")):
             return False
         self.seen_not_buy_since_exit = True
         return True
@@ -618,10 +618,14 @@ class LivePicksService:
         env_commit = (os.getenv("GIT_COMMIT") or "").strip() or None
         self.code_commit = code_commit if code_commit is not None else env_commit
         self.database_url = database_url
+        self._snapshot_lock = asyncio.Lock()
         self._bg_build_proc: asyncio.subprocess.Process | None = None
         self._bg_build_version: str | None = None
         self._build_attempts: dict[str, int] = {}
         self._build_next_retry_at: dict[str, float] = {}
+        # Review 7 #10: protect initial snapshot from pruning before first swap
+        if self.snapshot is not None and self.snapshot.snapshot_dir is not None:
+            mark_v6_version_in_use(self.library_root, self.snapshot.snapshot_dir)
 
     def close(self) -> None:
         self.matcher.close()
@@ -704,7 +708,8 @@ class LivePicksService:
             if rc == 0:
                 self._build_attempts.pop(built_v, None)
                 self._build_next_retry_at.pop(built_v, None)
-                self.load_latest_snapshot_from_disk()
+                async with self._snapshot_lock:
+                    self.load_latest_snapshot_from_disk()
                 return True
             self._record_build_failure(built_v, now_ep, f"returncode={rc}")
 
@@ -717,7 +722,8 @@ class LivePicksService:
             self.library_root, required_rule_version=self.matcher.rule_version
         )
         if found is not None and found[0] == target_bj:
-            self.load_latest_snapshot_from_disk()
+            async with self._snapshot_lock:
+                self.load_latest_snapshot_from_disk()
             return True
 
         attempts = self._build_attempts.get(target_bj, 0)
@@ -753,7 +759,8 @@ class LivePicksService:
                 )
                 self._build_attempts.pop(target_bj, None)
                 self._build_next_retry_at.pop(target_bj, None)
-                self.load_latest_snapshot_from_disk()
+                async with self._snapshot_lock:
+                    self.load_latest_snapshot_from_disk()
                 return True
             except Exception as exc:
                 self._record_build_failure(
@@ -857,14 +864,10 @@ class LivePicksService:
             switch_history=sw_hist,
             left_cycle_ids=left_cids,
             prev_b_raw=(
-                float(r["latest_b_raw"])
-                if r.get("latest_b_raw") is not None
-                else None
+                float(r["latest_b_raw"]) if r.get("latest_b_raw") is not None else None
             ),
             prev_w_raw=(
-                float(r["latest_w_raw"])
-                if r.get("latest_w_raw") is not None
-                else None
+                float(r["latest_w_raw"]) if r.get("latest_w_raw") is not None else None
             ),
             prev_lag_value=(
                 float(r["latest_lag_value"])
@@ -933,7 +936,6 @@ class LivePicksService:
         bar_epoch = floor_5m_epoch(bar_epoch)
         bar_dt = datetime.fromtimestamp(bar_epoch, tz=UTC)
         decided_at = (now or datetime.now(tz=UTC)).astimezone(UTC)
-        lib_ver = self.snapshot.version_bj if self.snapshot is not None else None
         try:
             return await self._run_scan_inner(
                 db,
@@ -948,6 +950,7 @@ class LivePicksService:
             )
         except Exception as exc:
             dur_ms = int((time.perf_counter() - t0) * 1000)
+            lib_ver = self.snapshot.version_bj if self.snapshot is not None else None
             err_msg = f"{type(exc).__name__}: {str(exc)[:200]}"
             log.exception(
                 "library_match_scan_failed",
@@ -988,7 +991,6 @@ class LivePicksService:
         collection_modes_override: Sequence[Mapping[str, Any]] | None,
     ) -> ScanSummary:
         decision_time = bar_epoch + DECISION_DELAY_SEC
-        lib_ver = self.snapshot.version_bj if self.snapshot is not None else None
         rule_v = self.matcher.rule_version
 
         # 1. Active symbols & collection modes
@@ -1049,14 +1051,16 @@ class LivePicksService:
         if refresh_store:
             changed_disk_days = self.store.sync_from_disk_if_changed()
             upd = await self.store.refresh_before_scan(db, bar_epoch)
-            if (upd.new_symbols or changed_disk_days) and self.snapshot is not None:
-                self.matcher.close()
-                if self.snapshot.snapshot_dir is not None:
-                    self.snapshot = self.matcher.load_snapshot(
-                        self.snapshot.snapshot_dir,
-                        self.store.sym_to_idx,
-                        self.store.t0_epoch,
-                    )
+            if upd.new_symbols or changed_disk_days:
+                async with self._snapshot_lock:
+                    if self.snapshot is not None:
+                        self.matcher.close()
+                        if self.snapshot.snapshot_dir is not None:
+                            self.snapshot = self.matcher.load_snapshot(
+                                self.snapshot.snapshot_dir,
+                                self.store.sym_to_idx,
+                                self.store.t0_epoch,
+                            )
 
         bar_idx = self.store.time_to_idx(bar_epoch)
         if skip_wait and eligible_symbols:
@@ -1070,6 +1074,9 @@ class LivePicksService:
 
         # 5. Late scan gate (< 90% coverage)
         if eligible_symbols and cov < MIN_BAR_COVERAGE_RATIO:
+            late_lib_ver = (
+                self.snapshot.version_bj if self.snapshot is not None else None
+            )
             err_msg = (
                 f"5m price coverage {n_present}/{len(eligible_symbols)} "
                 f"({cov * 100:.1f}%) < 90%"
@@ -1081,7 +1088,7 @@ class LivePicksService:
                         INSERT_MISSED_SCAN_SQL,
                         datetime.fromtimestamp(mb, tz=UTC),
                         decided_at,
-                        lib_ver,
+                        late_lib_ver,
                         self.code_commit,
                         rule_v,
                         "downtime_missed_bar",
@@ -1090,7 +1097,7 @@ class LivePicksService:
                     UPSERT_SCAN_SQL,
                     bar_dt,
                     decided_at,
-                    lib_ver,
+                    late_lib_ver,
                     self.code_commit,
                     rule_v,
                     0,
@@ -1109,7 +1116,7 @@ class LivePicksService:
                 bar_epoch=bar_epoch,
                 decided_at=decided_at,
                 status="late",
-                library_version=lib_ver,
+                library_version=late_lib_ver,
             )
             return ScanSummary(
                 bar_epoch=bar_epoch,
@@ -1119,14 +1126,11 @@ class LivePicksService:
                 skipped_count=len(skipped),
                 duration_ms=dur_ms,
                 rss_mb=rss,
-                library_version=lib_ver,
+                library_version=late_lib_ver,
                 missed_bars_recorded=len(missed_bars),
                 missing_kinds=["price"],
                 error=err_msg,
             )
-
-        if self.snapshot is None:
-            raise RuntimeError("no_library_snapshot_available")
 
         # 6. Load open picks, pending post-exit follow-up rows & buy-back state
         async with db_transaction(db, readonly=True) as conn:
@@ -1241,8 +1245,9 @@ class LivePicksService:
                 )
                 continue
 
-            # A) Pending exit fill (R10 #5: exit_bar = exit_signal_bar + 1 or next)
+            # A) Pending exit fill (R10 #5 + Rev 7 #8: keep active until exit_bar fills)
             if st == "left":
+                active_syms_now.add(sym)
                 sig_ep = _to_epoch(r.get("exit_signal_bar"))
                 entry_ep = _to_epoch(r.get("entry_bar"))
                 entry_px = (
@@ -1341,11 +1346,13 @@ class LivePicksService:
                     if fill_b is not None and fill_px is not None and cidx is not None:
                         fill_ep = self.store.idx_to_time(fill_b)
                         fill_dt = datetime.fromtimestamp(fill_ep, tz=UTC)
+                        # Review 7 #6: freeze at decision_bar (0-bar shift vs library),
+                        # while pick entry_bar / entry_price stay at entry fill_b.
                         fb = self.matcher.freeze_entry_base(
                             self.store,
                             cidx,
-                            fill_b,
-                            fill_ep + DECISION_DELAY_SEC,
+                            dec_bar,
+                            dec_ep + DECISION_DELAY_SEC,
                             enforce_completeness=True,
                         )
                         if fb is None:
@@ -1393,66 +1400,74 @@ class LivePicksService:
                 if entry_ep is not None and bar_epoch > entry_ep:
                     holding_to_check.append(dict(r))
 
-        # 7. Check all holding picks through MatcherProtocol
-        for r in holding_to_check:
-            pid = int(r["id"])
-            sym = str(r["symbol"])
-            pos = self._build_open_pick_state_from_row(r)
-            if pos is None:
-                log.error(
-                    "v6_open_pick_reconstruct_failed", pick_id=pid, symbol=sym
+        # 7 & 8. Guard snapshot & matcher against concurrent daily swap (Rev 7 #10)
+        # Capture `snap` and `lib_ver` ONCE after all waits & DB fetches.
+        async with self._snapshot_lock:
+            snap = self.snapshot
+            if snap is None:
+                raise RuntimeError("no_library_snapshot_available")
+            lib_ver = snap.version_bj
+
+            for r in holding_to_check:
+                pid = int(r["id"])
+                sym = str(r["symbol"])
+                pos = self._build_open_pick_state_from_row(r)
+                if pos is None:
+                    log.error(
+                        "v6_open_pick_reconstruct_failed", pick_id=pid, symbol=sym
+                    )
+                    continue
+                cidx = pos.coin_idx
+                has_bar = self.store.get_bar_present(cidx, bar_idx) == 1
+                cur_px = self.store.get_close(cidx, bar_idx) if has_bar else None
+                if cur_px is not None and not (math.isfinite(cur_px) and cur_px > 0.0):
+                    cur_px = None
+                hold_m = max(0, (bar_epoch - pos.entry_bar_epoch) // 60)
+                fund_so_far = compute_funding_rate_sum_pct(
+                    self.store,
+                    cidx,
+                    self.store.time_to_idx(pos.entry_bar_epoch),
+                    bar_idx,
                 )
-                continue
-            cidx = pos.coin_idx
-            has_bar = self.store.get_bar_present(cidx, bar_idx) == 1
-            cur_px = self.store.get_close(cidx, bar_idx) if has_bar else None
-            if cur_px is not None and not (math.isfinite(cur_px) and cur_px > 0.0):
-                cur_px = None
-            hold_m = max(0, (bar_epoch - pos.entry_bar_epoch) // 60)
-            fund_so_far = compute_funding_rate_sum_pct(
-                self.store, cidx, self.store.time_to_idx(pos.entry_bar_epoch), bar_idx
+
+                chk = self.matcher.check_open_pick(
+                    self.store, snap, pos, bar_idx, decision_time
+                )
+                payload = {
+                    "pick_id": pid,
+                    "symbol": sym,
+                    "price": cur_px,
+                    "hold_minutes": hold_m,
+                    "funding_rate_sum": fund_so_far,
+                    "chk": chk,
+                    "pos": pos,
+                }
+                if chk.exit_reason is not None:
+                    # Review 7 #8: keep sym in active_syms_now on exit_signal bar;
+                    # record_exit runs only when exit_bar fills/drops.
+                    exit_signals.append(payload)
+                else:
+                    hold_checks.append(payload)
+
+            # 8. Scan non-active eligible coins through MatcherProtocol
+            scan_coin_ids: list[int] = []
+            for sym in eligible_symbols:
+                if sym in active_syms_now:
+                    continue
+                cidx = self.store.sym_to_idx.get(sym)
+                if cidx is None:
+                    skipped.append({"symbol": sym, "reason": "no_history"})
+                    continue
+                scan_coin_ids.append(cidx)
+
+            scan_res = self.matcher.scan_bar(
+                self.store,
+                snap,
+                scan_coin_ids,
+                bar_idx,
+                decision_time,
+                n_procs=self.n_procs,
             )
-
-            chk = self.matcher.check_open_pick(
-                self.store, self.snapshot, pos, bar_idx, decision_time
-            )
-            payload = {
-                "pick_id": pid,
-                "symbol": sym,
-                "price": cur_px,
-                "hold_minutes": hold_m,
-                "funding_rate_sum": fund_so_far,
-                "chk": chk,
-                "pos": pos,
-            }
-            if chk.exit_reason is not None:
-                exit_signals.append(payload)
-                active_syms_now.discard(sym)
-                s_st = buyback_state.setdefault(sym, SymbolBuybackState())
-                s_st.record_exit(bar_epoch + BAR_SEC)
-                dirty_buyback_syms.add(sym)
-            else:
-                hold_checks.append(payload)
-
-        # 8. Scan non-active eligible coins through MatcherProtocol
-        scan_coin_ids: list[int] = []
-        for sym in eligible_symbols:
-            if sym in active_syms_now:
-                continue
-            cidx = self.store.sym_to_idx.get(sym)
-            if cidx is None:
-                skipped.append({"symbol": sym, "reason": "no_history"})
-                continue
-            scan_coin_ids.append(cidx)
-
-        scan_res = self.matcher.scan_bar(
-            self.store,
-            self.snapshot,
-            scan_coin_ids,
-            bar_idx,
-            decision_time,
-            n_procs=self.n_procs,
-        )
 
         for cidx, st in scan_res.statuses.items():
             sym = self.store.symbols[cidx]
@@ -1461,7 +1476,7 @@ class LivePicksService:
                 "no_history",
                 "heavy_gaps",
                 "unclear_no_thresh",
-            ) or st.startswith("incomplete:"):
+            ) or st.startswith(("incomplete:", "unclear_no_thresh:")):
                 skipped.append({"symbol": sym, "reason": st})
             s_st = buyback_state.get(sym)
             if s_st is not None and s_st.observe_status(st):
