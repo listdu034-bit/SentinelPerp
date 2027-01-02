@@ -820,6 +820,7 @@ class _FakeV8DB:
     def __init__(self, symbols: list[str]) -> None:
         self.symbols = list(symbols)
         self.features_5m: dict[tuple[str, int], dict[str, Any]] = {}
+        self.collection_modes: list[dict[str, Any]] = []
         self.bn_funding: list[dict[str, Any]] = []
         self.library_cycles: list[dict[str, Any]] = []
         self.v8_scans: dict[datetime, dict[str, Any]] = {}
@@ -1209,7 +1210,12 @@ class _FakeV8DB:
         if "FROM public.bn_symbols" in s:
             return [{"symbol": sy} for sy in self.symbols]
         if "FROM public.collection_modes" in s:
-            return []
+            cutoff = args[0]
+            return [
+                dict(r)
+                for r in self.collection_modes
+                if r.get("valid_to") is None or r["valid_to"] > cutoff
+            ]
         if "FROM bn.market_features_5m" in s and "updated_at > $3" in s:
             t_lo, t_hi, upd_since = args[0], args[1], args[2]
             self.updated_queries.append((t_lo, t_hi, upd_since))
@@ -1737,5 +1743,52 @@ def test_service_funding_sign_negative_and_unresolved_retry(tmp_path: Path):
         assert _approx(tr["funding_pct"], -0.30)
         # gross=0.0, fee=0.20, funding=-0.30 -> net = -0.50%
         assert _approx(tr["net_return_pct"], -0.50)
+
+    asyncio.run(_run())
+
+
+def test_service_excludes_candles_only_and_reference_modes_via_real_mode_at(
+    tmp_path: Path,
+):
+    """Review 3 #2: real collection_modes.mode_at excludes both candles_only
+    and reference symbols from scanning and entries.
+    """
+    b = 900
+    n_bars = 920
+    syms = ["NORMAL-USDT-SWAP", "CO-USDT-SWAP", "REF-USDT-SWAP"]
+    db = _FakeV8DB(syms)
+    for sym in syms:
+        c, d, o, p = _make_baseline_entry_arrays(n_bars=n_bars, b=b)
+        db.load_arrays(sym, T0_EPOCH, c, d, o, p)
+
+    bar_dt = _dt(T0_EPOCH + b * BAR_SEC)
+    db.collection_modes = [
+        {
+            "symbol": "CO-USDT-SWAP",
+            "mode": "candles_only",
+            "valid_from": bar_dt - timedelta(days=2),
+            "valid_to": None,
+        },
+        {
+            "symbol": "REF-USDT-SWAP",
+            "mode": "reference",
+            "valid_from": bar_dt - timedelta(days=2),
+            "valid_to": None,
+        },
+    ]
+
+    async def _run() -> None:
+        store = await _init_store_from_db(
+            tmp_path, db, end_ep=T0_EPOCH + (b - 1) * BAR_SEC
+        )
+        svc = V8ShortService(store=store, heartbeat_path=tmp_path / "hb.json")
+        summary = await svc.run_scan(db, T0_EPOCH + b * BAR_SEC, skip_wait=True)
+
+        assert summary.coins_scanned == 1
+        assert summary.entry_symbols == ["NORMAL-USDT-SWAP"]
+        assert [t["symbol"] for t in db.v8_trades.values()] == ["NORMAL-USDT-SWAP"]
+        scan_row = db.v8_scans[bar_dt]
+        assert scan_row["coins"] == 1
+        assert scan_row["entries"] == 1
 
     asyncio.run(_run())
