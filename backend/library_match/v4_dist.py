@@ -316,62 +316,235 @@ def best_ledger_gap_v4_numba(
         if n_chk == 9:
             pref[k + 1, 8] = pref[k, 8] + (1 if (rm & m_spot) != 0 else 0)
 
-    # Order L by |L - hold| ascending so best L tightens cap_cost earliest
-    n_l = hi - lo + 1
-    l_order = np.empty(n_l, dtype=np.int32)
-    center = hold
-    if center < lo:
-        center = lo
-    elif center > hi:
-        center = hi
-    idx = 0
-    l_order[idx] = center
-    idx += 1
-    step = 1
-    while idx < n_l:
-        if center - step >= lo:
-            l_order[idx] = center - step
-            idx += 1
-        if center + step <= hi:
-            l_order[idx] = center + step
-            idx += 1
-        step += 1
-
-    shift = v4_shift_for_hold(hold)
-    denom = np.float32(float(V4_BASE_DENOM) + float(V4_POST_WEIGHT) * float(hold))
-    best_d = np.float32(np.inf)
-    best_l = -1
-    cur_cap = cap_gap
-
-    for p in range(n_l):
-        seg_l = int(l_order[p])
+    # Collect valid L in [lo, hi] passing 90% per-core-kind completeness
+    n_l_span = hi - lo + 1
+    valid_ls = np.empty(n_l_span, dtype=np.int32)
+    n_valid = 0
+    for seg_l in range(lo, hi + 1):
         req_10 = 9 * seg_l
         ok = True
         for g in range(n_chk):
             if pref[seg_l, g] * 10 < req_10:
                 ok = False
                 break
-        if not ok:
+        if ok:
+            valid_ls[n_valid] = seg_l
+            n_valid += 1
+    if n_valid == 0:
+        return np.float32(np.inf), -1
+
+    lo_eff = int(valid_ls[0])
+    hi_eff = int(valid_ls[n_valid - 1])
+    shift = v4_shift_for_hold(hold)
+    denom = np.float32(float(V4_BASE_DENOM) + float(V4_POST_WEIGHT) * float(hold))
+
+    # Single-pass wide-band DP computes cell costs ONCE + exact lower bound per L.
+    max_r = V4_WINDOW_BARS + hi_eff
+    max_elo = (hi_eff - hold if hi_eff > hold else 0) + shift
+    max_ehi = (hold - lo_eff if hold > lo_eff else 0) + shift
+    band_w = max_elo + max_ehi + 1
+
+    n_feat = N_FEATURES_ALL if n_groups == 7 else N_FEATURES_NO_SPOT
+    sq_scale = np.float32(1.0) if n_groups == 7 else SCALE_SQ_G6
+    full_mask = FULL_MASK_G7 if n_groups == 7 else FULL_MASK_G6
+    no_bm_mask = NO_BMINMAX_G7 if n_groups == 7 else NO_BMINMAX_G6
+
+    all_full = True
+    for i in range(len_q):
+        if (q_mask[i] & full_mask) != full_mask:
+            all_full = False
+            break
+    if all_full:
+        for j in range(max_r):
+            if (r_mask[j] & full_mask) != full_mask:
+                all_full = False
+                break
+
+    inf = np.float32(1e30)
+    prev = np.full(len_q, inf, dtype=np.float32)
+    curr = np.full(len_q, inf, dtype=np.float32)
+    cost_buf = np.empty((max_r, band_w), dtype=np.float32)
+    wide_end = np.full(max_r, inf, dtype=np.float32)
+
+    cur_cap = cap_gap
+    has_cap = np.isfinite(cur_cap) and cur_cap < np.float32(1e29)
+    if has_cap:
+        c_pad = cur_cap * (np.float32(1.0) + _PRUNE_REL_EPS) + _PRUNE_ABS_EPS
+        wide_cap_cost = c_pad * c_pad * denom
+    else:
+        wide_cap_cost = inf
+
+    j_stop = max_r - 1
+    for j in range(max_r):
+        i_lo = j - max_elo
+        if i_lo < 0:
+            i_lo = 0
+        i_hi = j + max_ehi
+        if i_hi >= len_q:
+            i_hi = len_q - 1
+
+        if i_lo > 0:
+            curr[i_lo - 1] = inf
+        min_row = inf
+        bm = r_mask[j] & full_mask
+        b_j = r_raw[j]
+        base_off = max_elo - j
+
+        if all_full:
+            for i in range(i_lo, i_hi + 1):
+                base_c = _bar_sq_dist_raw_fast(q_raw[i], b_j, n_feat, sq_scale)
+                cost = base_c * V4_POST_WEIGHT if i >= V4_LOW_WEIGHT_BARS else base_c
+                cost_buf[j, i + base_off] = cost
+                if i == 0 and j == 0:
+                    val = cost
+                else:
+                    best = prev[i]
+                    if i > 0:
+                        if curr[i - 1] < best:
+                            best = curr[i - 1]
+                        if prev[i - 1] < best:
+                            best = prev[i - 1]
+                    val = cost + best
+                curr[i] = val
+                if val < min_row:
+                    min_row = val
+        else:
+            for i in range(i_lo, i_hi + 1):
+                both = q_mask[i] & bm
+                if both == full_mask:
+                    base_c = _bar_sq_dist_raw_fast(q_raw[i], b_j, n_feat, sq_scale)
+                elif both == no_bm_mask:
+                    base_c = _bar_sq_dist_raw_no_bminmax(
+                        q_raw[i], b_j, n_feat, sq_scale
+                    )
+                else:
+                    base_c = _bar_sq_dist_masked(q_raw[i], b_j, both, n_groups)
+                cost = base_c * V4_POST_WEIGHT if i >= V4_LOW_WEIGHT_BARS else base_c
+                cost_buf[j, i + base_off] = cost
+                if i == 0 and j == 0:
+                    val = cost
+                else:
+                    best = prev[i]
+                    if i > 0:
+                        if curr[i - 1] < best:
+                            best = curr[i - 1]
+                        if prev[i - 1] < best:
+                            best = prev[i - 1]
+                    val = cost + best
+                curr[i] = val
+                if val < min_row:
+                    min_row = val
+
+        if has_cap and min_row > wide_cap_cost:
+            j_stop = j - 1
+            break
+
+        if i_hi == len_q - 1:
+            wide_end[j] = curr[len_q - 1]
+        if i_hi + 1 < len_q:
+            curr[i_hi + 1] = inf
+        tmp = prev
+        prev = curr
+        curr = tmp
+        if i_lo > 0:
+            prev[i_lo - 1] = inf
+
+    # Gather surviving valid L values whose wide lower bound <= wide_cap_cost
+    surv_l = np.empty(n_valid, dtype=np.int32)
+    surv_lb = np.empty(n_valid, dtype=np.float32)
+    n_surv = 0
+    for k in range(n_valid):
+        seg_l = int(valid_ls[k])
+        end_j = V4_WINDOW_BARS + seg_l - 1
+        if end_j > j_stop:
+            break
+        lb_val = wide_end[end_j]
+        if lb_val >= np.float32(1e29):
             continue
+        if has_cap and lb_val > wide_cap_cost:
+            continue
+        surv_l[n_surv] = seg_l
+        surv_lb[n_surv] = lb_val
+        n_surv += 1
+
+    if n_surv == 0:
+        return np.float32(np.inf), -1
+
+    # Sort surviving L by ascending lower bound so exact cap tightens immediately
+    order = np.argsort(surv_lb[:n_surv])
+    best_d = np.float32(np.inf)
+    best_l = -1
+
+    for p in range(n_surv):
+        o = int(order[p])
+        seg_l = int(surv_l[o])
+        lb_val = surv_lb[o]
 
         if np.isfinite(cur_cap) and cur_cap < np.float32(1e29):
             c_pad = cur_cap * (np.float32(1.0) + _PRUNE_REL_EPS) + _PRUNE_ABS_EPS
             cap_cost = c_pad * c_pad * denom
+            if lb_val > cap_cost:
+                break
+            use_cap = True
         else:
-            cap_cost = np.float32(1e30)
+            cap_cost = inf
+            use_cap = False
 
+        # Exact DP for seg_l reading cached cell costs from cost_buf (O(1) lookup)
+        extra_lo_s = (seg_l - hold if seg_l > hold else 0) + shift
+        extra_hi_s = (hold - seg_l if hold > seg_l else 0) + shift
         r_end = V4_WINDOW_BARS + seg_l
-        d = dtw_weighted_v4_numba(
-            q_raw,
-            q_mask,
-            r_raw[:r_end],
-            r_mask[:r_end],
-            n_groups,
-            shift,
-            V4_LOW_WEIGHT_BARS,
-            V4_POST_WEIGHT,
-            cap_cost,
-        )
+
+        if extra_lo_s == max_elo and extra_hi_s == max_ehi:
+            ans = lb_val
+        else:
+            for ii in range(len_q):
+                prev[ii] = inf
+                curr[ii] = inf
+            pruned = False
+            for j in range(r_end):
+                i_lo = j - extra_lo_s
+                if i_lo < 0:
+                    i_lo = 0
+                i_hi = j + extra_hi_s
+                if i_hi >= len_q:
+                    i_hi = len_q - 1
+                if i_lo > 0:
+                    curr[i_lo - 1] = inf
+                min_row = inf
+                base_off = max_elo - j
+                for i in range(i_lo, i_hi + 1):
+                    cost = cost_buf[j, i + base_off]
+                    if i == 0 and j == 0:
+                        val = cost
+                    else:
+                        best = prev[i]
+                        if i > 0:
+                            if curr[i - 1] < best:
+                                best = curr[i - 1]
+                            if prev[i - 1] < best:
+                                best = prev[i - 1]
+                        val = cost + best
+                    curr[i] = val
+                    if val < min_row:
+                        min_row = val
+                if use_cap and min_row > cap_cost:
+                    pruned = True
+                    break
+                if i_hi + 1 < len_q:
+                    curr[i_hi + 1] = inf
+                tmp = prev
+                prev = curr
+                curr = tmp
+                if i_lo > 0:
+                    prev[i_lo - 1] = inf
+            if pruned:
+                continue
+            ans = prev[len_q - 1]
+
+        if ans >= np.float32(1e29):
+            continue
+        d = np.float32(np.sqrt(ans / denom))
         if np.isfinite(d):
             if d < best_d or (d == best_d and (best_l < 0 or seg_l < best_l)):
                 best_d = d
@@ -579,9 +752,7 @@ def eval_v4_buy_top3_brute_numba(
         if c == own_coin or c < 0 or c >= n_coins:
             continue
         ng = 7 if (q_has_spot and (pt_has_spot[r] != 0)) else 6
-        d = v4_gap_h0_numba(
-            q_raw, q_mask, pt_raw[r], pt_mask[r], ng, np.float32(1e30)
-        )
+        d = v4_gap_h0_numba(q_raw, q_mask, pt_raw[r], pt_mask[r], ng, np.float32(1e30))
         dtw_cnt += 1
         if not np.isfinite(d):
             continue

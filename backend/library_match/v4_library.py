@@ -477,9 +477,7 @@ class V4LibrarySnapshot:
             "1": Counter(),
             "2": Counter(),
         }
-        _, raw_pts = catalog.points_as_of(
-            version_epoch, store, drop_counter=cat_drops
-        )
+        _, raw_pts = catalog.points_as_of(version_epoch, store, drop_counter=cat_drops)
         win_drops: dict[str, Counter[str]] = {
             "0": Counter(),
             "1": Counter(),
@@ -620,9 +618,7 @@ class V4LibrarySnapshot:
             "1": Counter(),
             "2": Counter(),
         }
-        _, raw_pts = catalog.points_as_of(
-            version_epoch, store, drop_counter=cat_drops
-        )
+        _, raw_pts = catalog.points_as_of(version_epoch, store, drop_counter=cat_drops)
         max_n = len(raw_pts)
 
         mm_raw = np.lib.format.open_memmap(
@@ -727,9 +723,7 @@ class V4LibrarySnapshot:
         )
         del ro_raw, ro_mask, ro_hspot, ro_kinds
 
-        _atomic_write_json(
-            stage_dir / "items.json", [pt.to_dict() for pt in valid_pts]
-        )
+        _atomic_write_json(stage_dir / "items.json", [pt.to_dict() for pt in valid_pts])
         manifest = {
             "created_by": MANIFEST_CREATOR,
             "format": "v4_ledgers_v1",

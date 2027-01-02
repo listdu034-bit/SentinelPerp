@@ -198,9 +198,7 @@ class V4PointItem:
         peak_ep = (
             self.peak_epoch if self.peak_epoch is not None else self.post_end_epoch
         )
-        top_start = (
-            self.top_zone_start if self.top_zone_start is not None else peak_ep
-        )
+        top_start = self.top_zone_start if self.top_zone_start is not None else peak_ep
         if t_bar < top_start:
             return V4_PHASE_RISING
         if t_bar <= peak_ep:
@@ -407,9 +405,7 @@ def generate_points_for_ledger(
             if ledger.peak_epoch is not None
             else ledger.post_end_epoch
         )
-        top_ep = (
-            ledger.top_zone_start if ledger.top_zone_start is not None else peak_ep
-        )
+        top_ep = ledger.top_zone_start if ledger.top_zone_start is not None else peak_ep
         top_b = store.time_to_idx(top_ep)
         peak_b = store.time_to_idx(peak_ep)
 
