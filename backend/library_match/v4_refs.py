@@ -208,6 +208,19 @@ class V4PointItem:
             return V4_PHASE_TOP
         return V4_PHASE_FALLING
 
+    def last_rising_post_bar(self, r_avail: int) -> int:
+        """Largest post bar `l` in `0..r_avail` where phase is still RISING."""
+        if self.cls != V4_CLS_GOOD or r_avail < 1:
+            return 0
+        peak_ep = (
+            self.peak_epoch if self.peak_epoch is not None else self.post_end_epoch
+        )
+        top_start = self.top_zone_start if self.top_zone_start is not None else peak_ep
+        diff = int(top_start) - int(self.point_epoch)
+        if diff <= BAR_SEC:
+            return 0
+        return min(int(r_avail), (diff - 1) // BAR_SEC)
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
@@ -983,9 +996,7 @@ class V4LedgerCatalog:
         sampling_log_path: Path | None = None,
     ) -> V4LedgerCatalog:
         """Build causal v4 catalog directly from TimescaleDB as of ``version_epoch``."""
-        timeline = await HourlyDetectorTimeline.from_db(
-            db, version_epoch=version_epoch
-        )
+        timeline = await HourlyDetectorTimeline.from_db(db, version_epoch=version_epoch)
         async with db_transaction(db, readonly=True) as conn:
             await conn.execute(DEFAULT_STATEMENT_TIMEOUT_SQL)
             cyc_rows = await conn.fetch(FETCH_CYCLE_REPORTS_SQL)

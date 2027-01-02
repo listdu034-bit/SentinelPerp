@@ -258,6 +258,7 @@ def _transform_slice_numba(
     e: int,
     t0_epoch: int,
     decision_time: int,
+    per_bar_delay_sec: int,
     base: np.ndarray,
     init_cum_delta: float,
     init_cum_sdelta: float,
@@ -442,17 +443,18 @@ def _transform_slice_numba(
             feat[k, 16] = np.float32(float(b3) * 0.01)
             m |= np.uint32(1 << 16)
 
-        # Group 5: Ratios (17..21) with known_at <= decision_time mask
+        # Group 5: Ratios (17..21) with known_at <= eff_dt mask
+        eff_dt = decision_time
+        if per_bar_delay_sec >= 0:
+            bar_cap = bar_t + per_bar_delay_sec
+            if bar_cap < eff_dt:
+                eff_dt = bar_cap
         r_acc = np.nan
         r_tacc = np.nan
         r_tpos = np.nan
         if has_acc0:
             va = acc_a[idx]
-            if (
-                np.isfinite(va)
-                and va > 0.0
-                and (bar_t + int(acc_lag[idx]) <= decision_time)
-            ):
+            if np.isfinite(va) and va > 0.0 and (bar_t + int(acc_lag[idx]) <= eff_dt):
                 r_acc = np.log(float(va) / acc_0) * 10.0
                 feat[k, 17] = np.float32(r_acc)
                 m |= np.uint32(1 << 17)
@@ -461,7 +463,7 @@ def _transform_slice_numba(
             if (
                 np.isfinite(vta)
                 and vta > 0.0
-                and (bar_t + int(tacc_lag[idx]) <= decision_time)
+                and (bar_t + int(tacc_lag[idx]) <= eff_dt)
             ):
                 r_tacc = np.log(float(vta) / tacc_0) * 10.0
                 feat[k, 18] = np.float32(r_tacc)
@@ -471,7 +473,7 @@ def _transform_slice_numba(
             if (
                 np.isfinite(vtp)
                 and vtp > 0.0
-                and (bar_t + int(tpos_lag[idx]) <= decision_time)
+                and (bar_t + int(tpos_lag[idx]) <= eff_dt)
             ):
                 r_tpos = np.log(float(vtp) / tpos_0) * 10.0
                 feat[k, 19] = np.float32(r_tpos)
@@ -610,6 +612,7 @@ def extract_window_577_checked(
         WINDOW_BARS,
         t0_slice_epoch,
         decision_time,
+        -1,
         base_arr,
         0.0,
         0.0,
@@ -701,6 +704,77 @@ def check_q_post_completeness(q_post_mask: np.ndarray) -> list[str]:
     return bad
 
 
+def post_completeness_valid_prefix(post_mask: np.ndarray) -> np.ndarray:
+    """Return bool[n]: `out[h-1]` iff `check_q_post_completeness(post_mask[:h])` ok."""
+    n = int(post_mask.shape[0])
+    ok = np.ones(n, dtype=np.bool_)
+    if n <= 1:
+        return ok
+    hs = np.arange(1, n + 1, dtype=np.int32)
+    max_miss = np.maximum(1, hs // 10)
+    for _, gmask in POST_HELD_CORE_MASKS:
+        valid_cum = np.cumsum((post_mask & gmask) != 0, dtype=np.int32)
+        ok &= (hs - valid_cum) <= max_miss
+    ok[0] = True
+    return ok
+
+
+def extract_window_289_with_base(
+    store: Any,
+    coin_idx: int,
+    end_bar: int,
+    base: BaseParams,
+    decision_time: int | None = None,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Transform 289-bar window `[end_bar - 288 .. end_bar]` with persisted base."""
+    if end_bar < V4_WINDOW_BARS - 1 or end_bar >= store.n_bars:
+        return None
+    s = end_bar - (V4_WINDOW_BARS - 1)
+    e = end_bar + 1
+    t0_slice_epoch = store.idx_to_time(s)
+    if decision_time is None:
+        decision_time = store.idx_to_time(end_bar) + DECISION_DELAY_SEC
+    f32, lag, _ = store.extract_coin_window_buffers(coin_idx, s, e)
+    base_arr = base.to_array()
+    feat, mask, _, _ = _transform_slice_numba(
+        0,
+        V4_WINDOW_BARS,
+        t0_slice_epoch,
+        decision_time,
+        -1,
+        base_arr,
+        0.0,
+        0.0,
+        f32[:, 0],
+        f32[:, 1],
+        f32[:, 2],
+        f32[:, 3],
+        f32[:, 4],
+        f32[:, 5],
+        f32[:, 6],
+        f32[:, 7],
+        f32[:, 8],
+        f32[:, 9],
+        f32[:, 10],
+        f32[:, 11],
+        f32[:, 12],
+        f32[:, 13],
+        f32[:, 14],
+        f32[:, 15],
+        lag[:, 0],
+        f32[:, 17],
+        lag[:, 2],
+        f32[:, 16],
+        lag[:, 1],
+        f32[:, 18],
+        f32[:, 19],
+        f32[:, 20],
+        f32[:, 21],
+        f32[:, 22],
+    )
+    return feat, mask
+
+
 def extract_window_289_checked(
     store: Any,
     coin_idx: int,
@@ -769,6 +843,7 @@ def extract_window_289_checked(
         V4_WINDOW_BARS,
         t0_slice_epoch,
         decision_time,
+        -1,
         base_arr,
         0.0,
         0.0,
@@ -913,11 +988,18 @@ def extract_post_segment(
     end_bar: int,
     base: BaseParams,
     decision_time: int | None = None,
+    *,
+    per_bar_decision_delay: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Transform bars [start_bar .. end_bar] inclusive using frozen BaseParams."""
+    """Transform bars [start_bar .. end_bar] inclusive using frozen BaseParams.
+
+    When `per_bar_decision_delay` is set (e.g. `DECISION_DELAY_SEC`), each bar `k`
+    only sees ratios whose `known_at <= min(decision_time, bar_t + delay)`.
+    """
     t0_slice_epoch = store.idx_to_time(start_bar)
     if decision_time is None:
         decision_time = store.idx_to_time(end_bar) + DECISION_DELAY_SEC
+    delay_sec = -1 if per_bar_decision_delay is None else int(per_bar_decision_delay)
     f32, lag, _ = store.extract_coin_window_buffers(coin_idx, start_bar, end_bar + 1)
     base_arr = base.to_array()
     feat, mask, _, _ = _transform_slice_numba(
@@ -925,6 +1007,7 @@ def extract_post_segment(
         end_bar - start_bar + 1,
         t0_slice_epoch,
         decision_time,
+        delay_sec,
         base_arr,
         base.end_cum_delta,
         base.end_cum_sdelta,

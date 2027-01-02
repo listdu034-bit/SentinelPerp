@@ -337,12 +337,20 @@ def test_v6_causality_future_bars_change_nothing(tmp_path: Path):
     )
     assert fb is not None
     pos1 = OpenPickState(
-        pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
         decision_bar_epoch=store2.idx_to_time(bar_idx),
-        entry_bar_epoch=store2.idx_to_time(eb), entry_price=10.0,
-        has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
-        current_point_at=pt580_iso, current_point_idx=0,
+        entry_bar_epoch=store2.idx_to_time(eb),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt580_iso,
+        current_point_idx=0,
     )
     pos2 = OpenPickState(**{**pos1.__dict__, "frozen_base": dict(fb)})
     chk_bar = eb + 3
@@ -434,12 +442,20 @@ def test_v6_missing_data_never_sells(tmp_path: Path):
 
     pt560_iso = datetime.fromtimestamp(store.idx_to_time(560), tz=UTC).isoformat()
     pos = OpenPickState(
-        pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
         decision_bar_epoch=store.idx_to_time(560),
-        entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
-        has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
-        current_point_at=pt560_iso, current_point_idx=0,
+        entry_bar_epoch=store.idx_to_time(eb),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt560_iso,
+        current_point_idx=0,
     )
 
     # 1. Missing bar -> holds with missing_bar_alert
@@ -469,12 +485,20 @@ def test_v6_missing_data_never_sells(tmp_path: Path):
         c_line=2.0,
     )
     pos_ok = OpenPickState(
-        pick_id=2, symbol="LIVE-USDT-SWAP", coin_idx=0,
+        pick_id=2,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
         decision_bar_epoch=store2.idx_to_time(560),
-        entry_bar_epoch=store2.idx_to_time(eb), entry_price=10.0,
-        has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
-        current_point_at=pt560_iso, current_point_idx=0,
+        entry_bar_epoch=store2.idx_to_time(eb),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt560_iso,
+        current_point_idx=0,
     )
     c_unpub = matcher.check_open_pick(
         store2, snap_ok, pos_ok, eb + 2, store2.idx_to_time(eb + 2) + DECISION_DELAY_SEC
@@ -516,12 +540,20 @@ def test_v6_post_buy_drift_exits_quickly_while_24h_stays_alike(tmp_path: Path):
 
     pt560_iso = datetime.fromtimestamp(store.idx_to_time(560), tz=UTC).isoformat()
     pos = OpenPickState(
-        pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
         decision_bar_epoch=store.idx_to_time(560),
-        entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
-        has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
-        current_point_at=pt560_iso, current_point_idx=0,
+        entry_bar_epoch=store.idx_to_time(eb),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt560_iso,
+        current_point_idx=0,
     )
     # Bar H=1: behind in price + oi -> stays on 1 bar, records prev_lag_value
     r1 = matcher.check_open_pick(
@@ -569,12 +601,20 @@ def test_v6_r12_coin_ahead_of_cycle_never_leaves(tmp_path: Path):
     assert fb is not None
     pt560_iso = datetime.fromtimestamp(store.idx_to_time(560), tz=UTC).isoformat()
     pos = OpenPickState(
-        pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
         decision_bar_epoch=store.idx_to_time(560),
-        entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
-        has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
-        current_point_at=pt560_iso, current_point_idx=0,
+        entry_bar_epoch=store.idx_to_time(eb),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt560_iso,
+        current_point_idx=0,
     )
     for h in range(1, 6):
         res = matcher.check_open_pick(
@@ -613,12 +653,20 @@ def test_v6_r12_behind_price_only_never_leaves(tmp_path: Path):
     assert fb is not None
     pt560_iso = datetime.fromtimestamp(store.idx_to_time(560), tz=UTC).isoformat()
     pos = OpenPickState(
-        pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
         decision_bar_epoch=store.idx_to_time(560),
-        entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
-        has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
-        current_point_at=pt560_iso, current_point_idx=0,
+        entry_bar_epoch=store.idx_to_time(eb),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt560_iso,
+        current_point_idx=0,
     )
     for h in range(1, 6):
         res = matcher.check_open_pick(
@@ -656,12 +704,20 @@ def test_v6_right_pair_not_thrown_out_by_one_shaken_bar(tmp_path: Path):
 
     pt560_iso = datetime.fromtimestamp(store.idx_to_time(560), tz=UTC).isoformat()
     pos = OpenPickState(
-        pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
         decision_bar_epoch=store.idx_to_time(560),
-        entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
-        has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
-        current_point_at=pt560_iso, current_point_idx=0,
+        entry_bar_epoch=store.idx_to_time(eb),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt560_iso,
+        current_point_idx=0,
     )
     for h in (1, 2, 3, 4):
         res = matcher.check_open_pick(
@@ -669,6 +725,51 @@ def test_v6_right_pair_not_thrown_out_by_one_shaken_bar(tmp_path: Path):
         )
         assert res.exit_reason is None, f"Shaken bar exited right pair at H={h}"
         assert res.action == "hold"
+
+    # R14 extension: ONE shaken bar at EVERY H from 2 to 12 MUST NEVER leave!
+    dec_bar = 560
+    for shake_h in range(2, 13):
+        st_s = _build_synthetic_store(tmp_path / f"sh_{shake_h}", syms, n_bars=650)
+        sb = dec_bar + shake_h
+        for fn in ("open", "high", "low", "close"):
+            _scale_field(st_s, fn, 0, sb, sb + 1, 0.70)
+        _scale_field(st_s, "oi", 0, sb, sb + 1, 0.75)
+        sn_s = _make_snapshot_from_store(
+            st_s,
+            [(1, dec_bar, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 610, "D")],
+            lag_tau=0.10,
+        )
+        fb_s = matcher.freeze_entry_base(
+            st_s, 0, dec_bar, st_s.idx_to_time(dec_bar) + DECISION_DELAY_SEC
+        )
+        assert fb_s is not None
+        p_s = OpenPickState(
+            pick_id=100 + shake_h,
+            symbol="LIVE-USDT-SWAP",
+            coin_idx=0,
+            decision_bar_epoch=st_s.idx_to_time(dec_bar),
+            entry_bar_epoch=st_s.idx_to_time(dec_bar + 1),
+            entry_price=10.0,
+            has_spot=True,
+            library_version="2027-01-01",
+            rule_version=6,
+            frozen_base=fb_s,
+            current_cycle_id=101,
+            current_symbol="R1-USDT-SWAP",
+            current_point_at=pt560_iso,
+            current_point_idx=0,
+        )
+        for h_chk in range(1, shake_h + 4):
+            r_s = matcher.check_open_pick(
+                st_s,
+                sn_s,
+                p_s,
+                dec_bar + h_chk,
+                st_s.idx_to_time(dec_bar + h_chk) + DECISION_DELAY_SEC,
+            )
+            assert r_s.exit_reason is None, (
+                f"Single shaken bar at H={shake_h} exited at H={h_chk}"
+            )
 
 
 def test_v6_switch_sharp_test_max_one_and_top_sell(tmp_path: Path):
@@ -695,8 +796,9 @@ def test_v6_switch_sharp_test_max_one_and_top_sell(tmp_path: Path):
         lag_tau=0.10,
     )
     matcher = V6Matcher()
+    dec_bar = 560
     fb = matcher.freeze_entry_base(
-        store, 0, eb, store.idx_to_time(eb) + DECISION_DELAY_SEC
+        store, 0, dec_bar, store.idx_to_time(dec_bar) + DECISION_DELAY_SEC
     )
     assert fb is not None
     from datetime import datetime
@@ -705,26 +807,37 @@ def test_v6_switch_sharp_test_max_one_and_top_sell(tmp_path: Path):
 
     pt560_iso = datetime.fromtimestamp(store.idx_to_time(560), tz=UTC).isoformat()
     pos_rej = OpenPickState(
-        pick_id=10, symbol="LIVE-USDT-SWAP", coin_idx=0,
-        decision_bar_epoch=store.idx_to_time(560),
-        entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
-        has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base=fb, current_cycle_id=101, current_symbol="OLD-USDT-SWAP",
-        current_point_at=pt560_iso, current_point_idx=0,
+        pick_id=10,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
+        decision_bar_epoch=store.idx_to_time(dec_bar),
+        entry_bar_epoch=store.idx_to_time(eb),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="OLD-USDT-SWAP",
+        current_point_at=pt560_iso,
+        current_point_idx=0,
     )
-    matcher.check_open_pick(
+    # H=1 (dec_bar+1 = 561): single bar behind -> holds
+    r1_rej = matcher.check_open_pick(
         store,
         snap_no_le0,
         pos_rej,
-        eb + 1,
-        store.idx_to_time(eb + 1) + DECISION_DELAY_SEC,
+        dec_bar + 1,
+        store.idx_to_time(dec_bar + 1) + DECISION_DELAY_SEC,
     )
+    assert r1_rej.action == "hold"
+    # H=2 (dec_bar+2 = 562): 2 adjacent bars behind; FASTER has Lag > 0 -> leaves!
     res_rej = matcher.check_open_pick(
         store,
         snap_no_le0,
         pos_rej,
-        eb + 2,
-        store.idx_to_time(eb + 2) + DECISION_DELAY_SEC,
+        dec_bar + 2,
+        store.idx_to_time(dec_bar + 2) + DECISION_DELAY_SEC,
     )
     # FASTER has Lag > 0 -> rejected for switch -> leaves instead of switching!
     assert res_rej.action == "exit_unlike_all"
@@ -742,19 +855,35 @@ def test_v6_switch_sharp_test_max_one_and_top_sell(tmp_path: Path):
         lag_tau=0.10,
     )
     pos = OpenPickState(
-        pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
-        decision_bar_epoch=store.idx_to_time(560),
-        entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
-        has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base=fb, current_cycle_id=101, current_symbol="OLD-USDT-SWAP",
-        current_point_at=pt560_iso, current_point_idx=0,
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
+        decision_bar_epoch=store.idx_to_time(dec_bar),
+        entry_bar_epoch=store.idx_to_time(eb),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="OLD-USDT-SWAP",
+        current_point_at=pt560_iso,
+        current_point_idx=0,
     )
     r1 = matcher.check_open_pick(
-        store, snap, pos, eb + 1, store.idx_to_time(eb + 1) + DECISION_DELAY_SEC
+        store,
+        snap,
+        pos,
+        dec_bar + 1,
+        store.idx_to_time(dec_bar + 1) + DECISION_DELAY_SEC,
     )
     assert r1.action == "hold"
     r2 = matcher.check_open_pick(
-        store, snap, pos, eb + 2, store.idx_to_time(eb + 2) + DECISION_DELAY_SEC
+        store,
+        snap,
+        pos,
+        dec_bar + 2,
+        store.idx_to_time(dec_bar + 2) + DECISION_DELAY_SEC,
     )
     assert r2.action == "switch"
     assert r2.exit_reason is None
@@ -765,7 +894,11 @@ def test_v6_switch_sharp_test_max_one_and_top_sell(tmp_path: Path):
 
     # When MATCH (cid=103) reaches top at +6 (bar 566), immediate sell_top_fall!
     r6 = matcher.check_open_pick(
-        store, snap, pos, eb + 6, store.idx_to_time(eb + 6) + DECISION_DELAY_SEC
+        store,
+        snap,
+        pos,
+        dec_bar + 6,
+        store.idx_to_time(dec_bar + 6) + DECISION_DELAY_SEC,
     )
     assert r6.exit_reason == "sell_top_fall"
     assert r6.action == "sell_top_fall"
@@ -822,9 +955,23 @@ def test_v6_trajectory_prefix_sum_matches_direct_eval(tmp_path: Path):
     out_dw = np.full(max_h, np.nan, dtype=np.float32)
     out_dp = np.full((max_h, V6_N_KINDS_ALL), np.nan, dtype=np.float32)
     eval_pair_trajectory_every_bar_numba(
-        qf, qm, rf, rm_n, rm, max_h, s_c, V6_N_KINDS_ALL,
-        KIND_PATH_MAT, KIND_PATH_LEN, KIND_FINAL_MAT, KIND_FINAL_LEN,
-        KIND_POST_MAT, KIND_POST_LEN, _REANCHOR_CH_ARR, out_dw, out_dp,
+        qf,
+        qm,
+        rf,
+        rm_n,
+        rm,
+        max_h,
+        s_c,
+        V6_N_KINDS_ALL,
+        KIND_PATH_MAT,
+        KIND_PATH_LEN,
+        KIND_FINAL_MAT,
+        KIND_FINAL_LEN,
+        KIND_POST_MAT,
+        KIND_POST_LEN,
+        _REANCHOR_CH_ARR,
+        out_dw,
+        out_dp,
     )
 
     q_anc = _last_valid_pre_anchor_numba(qf, V4_WINDOW_BARS - 1)
@@ -839,9 +986,25 @@ def test_v6_trajectory_prefix_sum_matches_direct_eval(tmp_path: Path):
         best_p = None
         for lv in candidate_ls_for_hold(h, 20):
             dw, _ = eval_whole_and_post_at_l_numba(
-                qf, qm, q_anc, rf, rm_n, r_anc, h, lv, s_c, V6_N_KINDS_ALL,
-                KIND_PATH_MAT, KIND_PATH_LEN, KIND_FINAL_MAT, KIND_FINAL_LEN,
-                KIND_POST_MAT, KIND_POST_LEN, _REANCHOR_CH_ARR, dp_buf, wkd_buf,
+                qf,
+                qm,
+                q_anc,
+                rf,
+                rm_n,
+                r_anc,
+                h,
+                lv,
+                s_c,
+                V6_N_KINDS_ALL,
+                KIND_PATH_MAT,
+                KIND_PATH_LEN,
+                KIND_FINAL_MAT,
+                KIND_FINAL_LEN,
+                KIND_POST_MAT,
+                KIND_POST_LEN,
+                _REANCHOR_CH_ARR,
+                dp_buf,
+                wkd_buf,
             )
             if float(dw) < best_d:
                 best_d = float(dw)
@@ -884,12 +1047,20 @@ def test_v6_review1_resolve_point_idx_requires_exact_epoch(tmp_path: Path):
     matcher = V6Matcher()
     pt560_iso = datetime.fromtimestamp(store.idx_to_time(560), tz=UTC).isoformat()
     pos = OpenPickState(
-        pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
         decision_bar_epoch=store.idx_to_time(560),
-        entry_bar_epoch=store.idx_to_time(561), entry_price=10.0,
-        has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base={}, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
-        current_point_at=pt560_iso, current_point_idx=0,
+        entry_bar_epoch=store.idx_to_time(561),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base={},
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt560_iso,
+        current_point_idx=0,
     )
     # Index 0 is same cycle/symbol but bar 555 != 560 -> MUST return None!
     assert matcher._resolve_point_idx(snap_reloaded, pos) is None
@@ -932,11 +1103,20 @@ def test_v6_review1_missing_library_point_rebuilds_or_holds_never_sells(tmp_path
 
     # Case A: persisted matched_ref_meta rebuilds R1 from store -> evaluates & holds!
     pos_reb = OpenPickState(
-        pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
-        decision_bar_epoch=pt560_ep, entry_bar_epoch=store.idx_to_time(eb),
-        entry_price=10.0, has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
-        current_point_at=pt560_iso, current_point_idx=None,
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
+        decision_bar_epoch=pt560_ep,
+        entry_bar_epoch=store.idx_to_time(eb),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt560_iso,
+        current_point_idx=None,
         matched_ref_meta={
             "symbol": "R1-USDT-SWAP",
             "point_epoch": pt560_ep,
@@ -961,11 +1141,20 @@ def test_v6_review1_missing_library_point_rebuilds_or_holds_never_sells(tmp_path
 
     # Case B: matched point cannot be rebuilt -> hold matched_cycle_missing!
     pos_gone = OpenPickState(
-        pick_id=2, symbol="LIVE-USDT-SWAP", coin_idx=0,
-        decision_bar_epoch=pt560_ep, entry_bar_epoch=store.idx_to_time(eb),
-        entry_price=10.0, has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base=fb, current_cycle_id=999, current_symbol="GONE-USDT-SWAP",
-        current_point_at=pt560_iso, current_point_idx=None,
+        pick_id=2,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
+        decision_bar_epoch=pt560_ep,
+        entry_bar_epoch=store.idx_to_time(eb),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=999,
+        current_symbol="GONE-USDT-SWAP",
+        current_point_at=pt560_iso,
+        current_point_idx=None,
         matched_ref_meta={
             "symbol": "GONE-USDT-SWAP",
             "point_epoch": pt560_ep,
@@ -1010,12 +1199,20 @@ def test_v6_review1_adjacent_bars_required_across_missing_gap(tmp_path: Path):
     assert fb is not None
     pt560_iso = datetime.fromtimestamp(store.idx_to_time(560), tz=UTC).isoformat()
     pos = OpenPickState(
-        pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
         decision_bar_epoch=store.idx_to_time(560),
         entry_bar_epoch=store.idx_to_time(eb),
-        entry_price=10.0, has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
-        current_point_at=pt560_iso, current_point_idx=0,
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt560_iso,
+        current_point_idx=0,
     )
     # H=1: single bar records prev_lag_value & prev_eval_bar_epoch = eb+1, holds
     r1 = matcher.check_open_pick(
@@ -1068,12 +1265,20 @@ def test_v6_review1_missing_exit_line_never_silent(tmp_path: Path):
     assert fb is not None
     pt560_iso = datetime.fromtimestamp(store.idx_to_time(560), tz=UTC).isoformat()
     pos = OpenPickState(
-        pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
         decision_bar_epoch=store.idx_to_time(560),
         entry_bar_epoch=store.idx_to_time(eb),
-        entry_price=10.0, has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
-        current_point_at=pt560_iso, current_point_idx=0,
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt560_iso,
+        current_point_idx=0,
     )
     res = matcher.check_open_pick(
         store, snap_noline, pos, eb + 2, store.idx_to_time(eb + 2) + DECISION_DELAY_SEC
@@ -1109,12 +1314,20 @@ def test_v6_r11_two_bar_gap_does_break(tmp_path: Path):
     assert fb is not None
     pt560_iso = datetime.fromtimestamp(store.idx_to_time(560), tz=UTC).isoformat()
     pos = OpenPickState(
-        pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
         decision_bar_epoch=store.idx_to_time(560),
         entry_bar_epoch=store.idx_to_time(eb),
-        entry_price=10.0, has_spot=True, library_version="2027-01-01", rule_version=6,
-        frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
-        current_point_at=pt560_iso, current_point_idx=0,
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt560_iso,
+        current_point_idx=0,
     )
     r1 = matcher.check_open_pick(
         store, snap, pos, eb + 1, store.idx_to_time(eb + 1) + DECISION_DELAY_SEC
@@ -1143,9 +1356,7 @@ def test_v6_prefilter_pre_lb_is_strictly_lossless():
     qf = rng.normal(0.0, 1.0, size=(V4_WINDOW_BARS + h, N_FEATURES_ALL)).astype(
         np.float32
     )
-    qm = compute_kind_norms_289_numba(
-        qf[:V4_WINDOW_BARS], KIND_PATH_MAT, KIND_PATH_LEN
-    )
+    qm = compute_kind_norms_289_numba(qf[:V4_WINDOW_BARS], KIND_PATH_MAT, KIND_PATH_LEN)
     q_anc = _last_valid_pre_anchor_numba(qf, V4_WINDOW_BARS - 1)
     s_c = np.full(N_FEATURES_ALL, 1.0, dtype=np.float32)
 
@@ -1173,10 +1384,25 @@ def test_v6_prefilter_pre_lb_is_strictly_lossless():
         best_d = float("inf")
         for lv in candidate_ls_for_hold(h, h):
             dw, _ = eval_whole_and_post_at_l_numba(
-                qf, qm, q_anc, r_fulls[i], pt_m[i], r_anc, h, lv, s_c,
-                V6_N_KINDS_ALL, KIND_PATH_MAT, KIND_PATH_LEN,
-                KIND_FINAL_MAT, KIND_FINAL_LEN, KIND_POST_MAT, KIND_POST_LEN,
-                _REANCHOR_CH_ARR, dp_buf, wkd_buf,
+                qf,
+                qm,
+                q_anc,
+                r_fulls[i],
+                pt_m[i],
+                r_anc,
+                h,
+                lv,
+                s_c,
+                V6_N_KINDS_ALL,
+                KIND_PATH_MAT,
+                KIND_PATH_LEN,
+                KIND_FINAL_MAT,
+                KIND_FINAL_LEN,
+                KIND_POST_MAT,
+                KIND_POST_LEN,
+                _REANCHOR_CH_ARR,
+                dp_buf,
+                wkd_buf,
             )
             if float(dw) < best_d:
                 best_d = float(dw)
@@ -1184,8 +1410,20 @@ def test_v6_prefilter_pre_lb_is_strictly_lossless():
 
     cutoff = float(np.median(exact_dw))
     kept_idx, kept_lb = prefilter_candidates_by_pre_lb_numba(
-        qf[:V4_WINDOW_BARS], qm, 0, 1, h, cutoff, cands, pt_raw, pt_m,
-        pt_coins, pt_hs, V6_N_KINDS_ALL, KIND_PATH_MAT, KIND_PATH_LEN,
+        qf[:V4_WINDOW_BARS],
+        qm,
+        0,
+        1,
+        h,
+        cutoff,
+        cands,
+        pt_raw,
+        pt_m,
+        pt_coins,
+        pt_hs,
+        V6_N_KINDS_ALL,
+        KIND_PATH_MAT,
+        KIND_PATH_LEN,
     )
     kept_set = set(kept_idx.tolist())
     for i, dw in enumerate(exact_dw):
@@ -1193,3 +1431,398 @@ def test_v6_prefilter_pre_lb_is_strictly_lossless():
             assert i in kept_set
     for ci, lb in zip(kept_idx.tolist(), kept_lb.tolist()):
         assert lb <= exact_dw[ci] + 1e-4
+
+
+def test_v6_review7_1_ratio_delay_enforced_per_bar_in_post_and_live_ref(tmp_path: Path):
+    """Review 7 #1: post bars of R in live & lines mask ratios unknown at bar + 595s."""
+    from backend.library_match.transform import extract_post_segment
+    from backend.library_match.v6_engine import V6PostCache
+
+    syms = ["R1-USDT-SWAP"]
+    store = _build_synthetic_store(tmp_path, syms, n_bars=640)
+    pt_bar = 560
+    # Bar pt_bar+1 ratio known at +300s (<=595s); pt_bar+2 ratio delayed +900s (>595s)!
+    _set_field_val(store, "account_ls_lag", 0, pt_bar + 1, pt_bar + 2, 300)
+    _set_field_val(store, "account_ls_lag", 0, pt_bar + 2, pt_bar + 3, 900)
+
+    snap = _make_snapshot_from_store(
+        store,
+        [(0, pt_bar, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 610, "D")],
+    )
+    # 1) Direct extract_post_segment with per_bar_decision_delay=595s
+    p_raw, _ = extract_post_segment(
+        store,
+        0,
+        pt_bar + 1,
+        pt_bar + 3,
+        snap.pt_bases[0],
+        decision_time=snap.version_epoch,
+        per_bar_decision_delay=DECISION_DELAY_SEC,
+    )
+    assert math.isfinite(float(p_raw[0, 17]))  # lag=300 <= 595 -> visible
+    assert not math.isfinite(float(p_raw[1, 17]))  # lag=900 > 595 -> masked!
+
+    # 2) Live V6PostCache.get_full_ledger enforces the same per-bar 595s delay
+    pc = V6PostCache(store)
+    r_full, _ = pc.get_full_ledger(
+        0,
+        snap.items[0],
+        snap.pt_raw[0],
+        snap.pt_mask[0],
+        snap.pt_bases[0],
+        max_post_bars=5,
+        version_epoch=snap.version_epoch,
+    )
+    assert math.isfinite(float(r_full[V4_WINDOW_BARS + 0, 17]))
+    assert not math.isfinite(float(r_full[V4_WINDOW_BARS + 1, 17]))
+
+
+def test_v6_review7_3_lag_clamps_r_at_last_rising_never_crashed_or_none(tmp_path: Path):
+    """Review 7 #3: Lag compares x_Q(H) vs x_R(min(H, r_last_rising)), never crashed."""
+    from datetime import datetime
+
+    from backend.library_match.constants import UTC
+
+    syms = ["LIVE-USDT-SWAP", "CRASHR-USDT-SWAP", "SHORTR-USDT-SWAP"]
+    store = _build_synthetic_store(tmp_path, syms, n_bars=660)
+    dec_bar = 560
+    # CRASHR rises +30% price & +25% OI on bars 561..564 (r_last_rising=4),
+    # then CRASHES -50% at bars 565..575 (top_zone_start = bar 565).
+    for fn in ("open", "high", "low", "close"):
+        _scale_field(store, fn, 1, 561, 565, 1.30)
+        _scale_field(store, fn, 1, 565, 575, 0.50)
+    _scale_field(store, "oi", 1, 561, 565, 1.25)
+    _scale_field(store, "oi", 1, 565, 575, 0.55)
+    # SHORTR rises +30% price & +25% OI up to post_end_bar = 564 (r_avail=4).
+    for fn in ("open", "high", "low", "close"):
+        _scale_field(store, fn, 2, 561, 565, 1.30)
+    _scale_field(store, "oi", 2, 561, 565, 1.25)
+    # LIVE stays flat (0%) -> behind R's +30% peak, though ABOVE CRASHR's -50% crash!
+
+    snap = _make_snapshot_from_store(
+        store,
+        [
+            (1, dec_bar, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 565, "D"),
+            (2, dec_bar, 564, V4_CLS_GOOD, V4_PT_GOOD_RISING, 102, 565, "C"),
+        ],
+        t50_h_val=5.0,
+        lag_tau=0.10,
+    )
+    matcher = V6Matcher()
+    fb = matcher.freeze_entry_base(
+        store, 0, dec_bar, store.idx_to_time(dec_bar) + DECISION_DELAY_SEC
+    )
+    assert fb is not None
+    pt_iso = datetime.fromtimestamp(store.idx_to_time(dec_bar), tz=UTC).isoformat()
+
+    # Case A: CRASHR at H=6 (L* can be 0.75*6=4 still rising -> no sell_top_fall).
+    # Lag MUST compare x_Q(6) vs x_R(4) (peak rising), NOT x_R(6) (crashed)!
+    pos_crash = OpenPickState(
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
+        decision_bar_epoch=store.idx_to_time(dec_bar),
+        entry_bar_epoch=store.idx_to_time(dec_bar + 1),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="CRASHR-USDT-SWAP",
+        current_point_at=pt_iso,
+        current_point_idx=0,
+    )
+    res_crash = matcher.check_open_pick(
+        store,
+        snap,
+        pos_crash,
+        dec_bar + 6,
+        store.idx_to_time(dec_bar + 6) + DECISION_DELAY_SEC,
+    )
+    # Even if L* picks 4 (rising), Lag > 0 (behind R's bar-4 peak) -> NEVER < 0!
+    assert res_crash.lag_value is not None and res_crash.lag_value > 0.10
+    assert {"price", "oi"}.issubset(set(res_crash.lag_behind_kinds))
+
+    # Case B: SHORTR has r_avail=4 < H=6; Lag MUST NOT be None (clamped at 4)!
+    pos_short = OpenPickState(
+        pick_id=2,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
+        decision_bar_epoch=store.idx_to_time(dec_bar),
+        entry_bar_epoch=store.idx_to_time(dec_bar + 1),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=102,
+        current_symbol="SHORTR-USDT-SWAP",
+        current_point_at=pt_iso,
+        current_point_idx=1,
+    )
+    res_short = matcher.check_open_pick(
+        store,
+        snap,
+        pos_short,
+        dec_bar + 6,
+        store.idx_to_time(dec_bar + 6) + DECISION_DELAY_SEC,
+    )
+    assert res_short.lag_value is not None and res_short.lag_value > 0.10
+
+
+def test_v6_review7_4_recomputes_prev_lag_against_current_snap_ignores_stored(
+    tmp_path: Path,
+):
+    """Review 7 #4: recompute Lag(H-1) against CURRENT snap; ignore stored prev."""
+    from datetime import datetime
+
+    from backend.library_match.constants import UTC
+
+    syms = ["LIVE-USDT-SWAP", "R1-USDT-SWAP"]
+    store = _build_synthetic_store(tmp_path, syms, n_bars=650)
+    dec_bar = 560
+    # Bar 561 (H=1) matches R1; bar 562 (H=2) drops in price + oi.
+    for fn in ("open", "high", "low", "close"):
+        _scale_field(store, fn, 0, dec_bar + 2, dec_bar + 5, 0.70)
+    _scale_field(store, "oi", 0, dec_bar + 2, dec_bar + 5, 0.75)
+
+    snap = _make_snapshot_from_store(
+        store,
+        [(1, dec_bar, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 610, "D")],
+        lag_tau=0.10,
+    )
+    matcher = V6Matcher()
+    fb = matcher.freeze_entry_base(
+        store, 0, dec_bar, store.idx_to_time(dec_bar) + DECISION_DELAY_SEC
+    )
+    assert fb is not None
+    pt_iso = datetime.fromtimestamp(store.idx_to_time(dec_bar), tz=UTC).isoformat()
+
+    # Case A: Inject bogus huge stored prev_lag_value from "yesterday's snapshot"!
+    # Actual bar H=1 is NOT behind -> MUST HOLD (old code falsely exited!).
+    pos_stale = OpenPickState(
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
+        decision_bar_epoch=store.idx_to_time(dec_bar),
+        entry_bar_epoch=store.idx_to_time(dec_bar + 1),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt_iso,
+        current_point_idx=0,
+        prev_lag_value=9.99,
+        prev_lag_behind_count=5,
+        prev_eval_bar_epoch=store.idx_to_time(dec_bar + 1),
+    )
+    r_hold = matcher.check_open_pick(
+        store,
+        snap,
+        pos_stale,
+        dec_bar + 2,
+        store.idx_to_time(dec_bar + 2) + DECISION_DELAY_SEC,
+    )
+    assert r_hold.exit_reason is None
+    assert r_hold.action == "hold"
+
+    # Case B: At H=3 (bars 562 & 563 BOTH behind), even with NO stored prev values
+    # (simulating fresh restart with empty prev_lag_value), recomputes H=2 -> EXITS!
+    pos_fresh = OpenPickState(
+        pick_id=2,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
+        decision_bar_epoch=store.idx_to_time(dec_bar),
+        entry_bar_epoch=store.idx_to_time(dec_bar + 1),
+        entry_price=10.0,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt_iso,
+        current_point_idx=0,
+        prev_lag_value=None,
+        prev_lag_behind_count=0,
+        prev_eval_bar_epoch=None,
+    )
+    r_exit = matcher.check_open_pick(
+        store,
+        snap,
+        pos_fresh,
+        dec_bar + 3,
+        store.idx_to_time(dec_bar + 3) + DECISION_DELAY_SEC,
+    )
+    assert r_exit.exit_reason == "exit_unlike_all"
+
+
+def test_v6_review7_5_delisted_coin_idx_minus_one_never_reads_last_coin(tmp_path: Path):
+    """Review 7 #5: coin_idx == -1 is rejected by prefilter & _eval_candidate_post."""
+    from backend.library_match.v6_engine import prefilter_candidates_by_pre_lb_numba
+
+    syms = ["LIVE-USDT-SWAP", "LAST-USDT-SWAP"]
+    store = _build_synthetic_store(tmp_path, syms, n_bars=640)
+    snap = _make_snapshot_from_store(
+        store,
+        [(1, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 610, "D")],
+    )
+    # Mark reference 0 as delisted / absent from store (coin_idx = -1)!
+    snap.pt_coins[0] = -1
+    snap.items[0].coin_idx = -1
+
+    q_pre = snap.pt_raw[0]
+    q_m = snap.pt_m[0]
+    kept_idx, _ = prefilter_candidates_by_pre_lb_numba(
+        q_pre,
+        q_m,
+        0,
+        1,
+        6,
+        10.0,
+        np.array([0], dtype=np.int32),
+        snap.pt_raw,
+        snap.pt_m,
+        snap.pt_coins,
+        snap.pt_has_spot,
+        V6_N_KINDS_ALL,
+        KIND_PATH_MAT,
+        KIND_PATH_LEN,
+    )
+    assert kept_idx.size == 0
+
+    matcher = V6Matcher()
+    q_full = np.concatenate([q_pre, np.zeros((6, N_FEATURES_ALL), np.float32)], axis=0)
+    q_anc = _last_valid_pre_anchor_numba(q_full, V4_WINDOW_BARS - 1)
+    assert (
+        matcher._eval_candidate_post(
+            store, snap, q_full, q_m, q_anc, 6, 0, V6_N_KINDS_ALL
+        )
+        is None
+    )
+
+
+def test_v6_review7_6_and_7_aligns_decision_bar_and_uses_persisted_frozen_base(
+    tmp_path: Path,
+):
+    """Review 7 #6 & #7: align H to decision_bar; w0 uses persisted frozen_base."""
+    from datetime import datetime
+
+    from backend.library_match.constants import UTC
+
+    syms = ["LIVE-USDT-SWAP", "R1-USDT-SWAP"]
+    store = _build_synthetic_store(tmp_path, syms, n_bars=650)
+    dec_bar = 560
+    entry_bar = 561
+    snap = _make_snapshot_from_store(
+        store,
+        [(1, dec_bar, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 610, "D")],
+        lag_tau=0.25,
+    )
+    matcher = V6Matcher()
+    fb = matcher.freeze_entry_base(
+        store, 0, dec_bar, store.idx_to_time(dec_bar) + DECISION_DELAY_SEC
+    )
+    assert fb is not None
+    pt_iso = datetime.fromtimestamp(store.idx_to_time(dec_bar), tz=UTC).isoformat()
+    pos = OpenPickState(
+        pick_id=1,
+        symbol="LIVE-USDT-SWAP",
+        coin_idx=0,
+        decision_bar_epoch=store.idx_to_time(dec_bar),
+        entry_bar_epoch=store.idx_to_time(entry_bar),
+        entry_price=10.5,
+        has_spot=True,
+        library_version="2027-01-01",
+        rule_version=6,
+        frozen_base=fb,
+        current_cycle_id=101,
+        current_symbol="R1-USDT-SWAP",
+        current_point_at=pt_iso,
+        current_point_idx=0,
+    )
+    # Check at bar 562 (H = 2 after dec_bar) before any DB revision
+    r_before = matcher.check_open_pick(
+        store,
+        snap,
+        pos,
+        dec_bar + 2,
+        store.idx_to_time(dec_bar + 2) + DECISION_DELAY_SEC,
+    )
+    assert r_before.lag_value is not None
+
+    # Simulate a late revision to open[dec_bar - 288] (would double w0.base.open_0
+    # if w0 recomputed its own base instead of using persisted frozen_base!).
+    first_pre_bar = dec_bar - (V4_WINDOW_BARS - 1)
+    _scale_field(store, "open", 0, first_pre_bar, first_pre_bar + 1, 2.0)
+    r_after = matcher.check_open_pick(
+        store,
+        snap,
+        pos,
+        dec_bar + 2,
+        store.idx_to_time(dec_bar + 2) + DECISION_DELAY_SEC,
+    )
+    # Lag and price e_k MUST be unchanged (persisted open_0 used for BOTH pre & post!)
+    assert r_after.lag_value == r_before.lag_value
+    assert r_after.lag_e_k["price"] == r_before.lag_e_k["price"]
+
+
+def test_v6_review7_9_scan_bar_abstains_with_named_reason_on_missing_lag_or_spot_sc(
+    tmp_path: Path,
+):
+    """Review 7 #9: scan_bar abstains with named reason if tau/lag/spot s_c missing."""
+    from dataclasses import replace
+
+    from backend.library_match.v6_engine import V6LagCurves
+
+    syms = ["LIVE-USDT-SWAP", "R1-USDT-SWAP", "R2-USDT-SWAP", "R3-USDT-SWAP"]
+    store = _build_synthetic_store(tmp_path, syms, n_bars=680)
+    bar = 580
+    snap_ok = _make_snapshot_from_store(
+        store,
+        [
+            (1, bar, 640, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 630, "D"),
+            (2, bar, 640, V4_CLS_GOOD, V4_PT_GOOD_RISING, 102, 630, "C"),
+            (3, bar, 640, V4_CLS_GOOD, V4_PT_GOOD_RISING, 103, 630, "S1"),
+        ],
+        t50_spot=1.5,
+        t50_nospot=1.5,
+        lag_tau=0.25,
+    )
+    matcher = V6Matcher()
+    dt = store.idx_to_time(bar) + DECISION_DELAY_SEC
+    # Baseline qualifies
+    assert len(matcher.scan_bar(store, snap_ok, [0], bar, dt).picks) == 1
+
+    # 1) Missing tau -> abstains with named reason unclear_no_thresh:tau
+    snap_notau = replace(
+        snap_ok, spot_lag_curves=replace(snap_ok.spot_lag_curves, tau=None)
+    )
+    res_notau = matcher.scan_bar(store, snap_notau, [0], bar, dt)
+    assert res_notau.picks == []
+    assert res_notau.statuses[0] == "unclear_no_thresh:tau"
+
+    # 2) Missing lag_curves d_k -> abstains with unclear_no_thresh:lag_curves
+    empty_with_tau = V6LagCurves(
+        age_bars=snap_ok.spot_lag_curves.age_bars,
+        d_k=np.full_like(snap_ok.spot_lag_curves.d_k, np.nan),
+        mid=np.full_like(snap_ok.spot_lag_curves.mid, np.nan),
+        sig=np.full_like(snap_ok.spot_lag_curves.sig, np.nan),
+        tau=0.25,
+    )
+    snap_nodk = replace(snap_ok, spot_lag_curves=empty_with_tau)
+    res_nodk = matcher.scan_bar(store, snap_nodk, [0], bar, dt)
+    assert res_nodk.picks == []
+    assert res_nodk.statuses[0] == "unclear_no_thresh:lag_curves"
+
+    # 3) Missing spot s_c[22] -> spot coin abstains with unclear_no_thresh:spot_s_c
+    bad_sc = snap_ok.s_c.copy()
+    bad_sc[22] = np.nan
+    snap_badspot = replace(snap_ok, s_c=bad_sc)
+    res_badspot = matcher.scan_bar(store, snap_badspot, [0], bar, dt)
+    assert res_badspot.picks == []
+    assert res_badspot.statuses[0] == "unclear_no_thresh:spot_s_c"

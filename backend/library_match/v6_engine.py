@@ -95,6 +95,7 @@ from backend.library_match.transform import (
     check_q_post_completeness,
     extract_post_segment,
     extract_window_289_checked,
+    extract_window_289_with_base,
 )
 from backend.library_match.v4_refs import V4PointItem, check_v4_rise_test
 from backend.library_match.v6_story import (
@@ -483,7 +484,8 @@ def compute_h0_nearest_good_peers_chunk_numba(
         best_idx = np.int32(-1)
         for p_pos in range(m_peers):
             pi = int(peer_indices[p_pos])
-            if int(pt_coins[pi]) == qc:
+            rc = int(pt_coins[pi])
+            if rc < 0 or rc == qc:
                 continue
             d, _ = buy_pair_dist_v6_numba(
                 pt_raw[qi],
@@ -540,26 +542,55 @@ def _median_last6_pre_numba(raw_full: np.ndarray) -> np.ndarray:
 
 
 @numba.njit(cache=True, nogil=True)
+def _lag_window_len_r14(h: int) -> int:
+    """R14: w = 1 for H < 6; w = min(6, H // 2) for H >= 6 (never 2)."""
+    if h < 6:
+        return 1
+    w = h // 2
+    return 6 if w > 6 else w
+
+
+@numba.njit(cache=True, nogil=True)
+def _median_small_buf(buf: np.ndarray, cnt: int) -> float:
+    """Exact median of `buf[:cnt]` for small `cnt` (<= 6) via insertion sort."""
+    for i in range(1, cnt):
+        val = buf[i]
+        j = i - 1
+        while j >= 0 and buf[j] > val:
+            buf[j + 1] = buf[j]
+            j -= 1
+        buf[j + 1] = val
+    mid = cnt // 2
+    if (cnt & 1) == 1:
+        return float(buf[mid])
+    return 0.5 * (float(buf[mid - 1]) + float(buf[mid]))
+
+
+@numba.njit(cache=True, nogil=True)
 def _compute_lag_u_one_h_numba(
     q_full: np.ndarray,
     r_full: np.ndarray,
     anc_q: np.ndarray,
     anc_r: np.ndarray,
-    h: int,
+    h_q: int,
+    h_r: int,
     s_c: np.ndarray,
     n_lag_kinds: int,
     lag_mat: np.ndarray,
     lag_len: np.ndarray,
     out_row: np.ndarray,
 ) -> None:
-    """R12 #1 inner loop for ONE elapsed bar H (shared by all 3 lag-u entrypoints)."""
-    w = h // 2
-    if w < 1:
-        w = 1
-    elif w > 6:
-        w = 6
-    p1 = V4_WINDOW_BARS + h
-    p0 = p1 - w
+    """R12 #1 + R14 inner loop: per-channel MEDIAN of last w bars (w=1 for H<6)."""
+    w_q = _lag_window_len_r14(h_q)
+    p1_q = V4_WINDOW_BARS + h_q
+    p0_q = p1_q - w_q
+
+    w_r = _lag_window_len_r14(h_r)
+    p1_r = V4_WINDOW_BARS + h_r
+    p0_r = p1_r - w_r
+
+    q_buf = np.empty(6, dtype=np.float64)
+    r_buf = np.empty(6, dtype=np.float64)
 
     for k in range(n_lag_kinds):
         nc = int(lag_len[k])
@@ -574,22 +605,21 @@ def _compute_lag_u_one_h_numba(
             ar = anc_r[c]
             if not (np.isfinite(aq) and np.isfinite(ar)):
                 continue
-            qs = 0.0
             qc = 0
-            rs = 0.0
-            rc = 0
-            for i in range(p0, p1):
+            for i in range(p0_q, p1_q):
                 vq = q_full[i, c]
                 if np.isfinite(vq):
-                    qs += float(vq)
+                    q_buf[qc] = float(vq)
                     qc += 1
+            rc = 0
+            for i in range(p0_r, p1_r):
                 vr = r_full[i, c]
                 if np.isfinite(vr):
-                    rs += float(vr)
+                    r_buf[rc] = float(vr)
                     rc += 1
             if qc > 0 and rc > 0:
-                xq = (qs / float(qc)) - float(aq)
-                xr = (rs / float(rc)) - float(ar)
+                xq = _median_small_buf(q_buf, qc) - float(aq)
+                xr = _median_small_buf(r_buf, rc) - float(ar)
                 u_sum += (xq - xr) / sc
                 u_cnt += 1
         if u_cnt > 0:
@@ -601,21 +631,24 @@ def compute_lag_u_at_h_numba(
     q_full: np.ndarray,
     r_full: np.ndarray,
     h: int,
+    r_last_rising: int,
     s_c: np.ndarray,
     n_lag_kinds: int,
     lag_mat: np.ndarray,
     lag_len: np.ndarray,
 ) -> np.ndarray:
-    """R12 #1: u_k(H) = mean_c((x_Q(H) - x_R(H)) / S_c) at SAME elapsed bars H."""
+    """R12 #1 + Rev 7 #3: compare x_Q(H) vs x_R(min(H, r_last_rising))."""
     out = np.full(V6_LAG_N_KINDS_ALL, np.nan, dtype=np.float32)
-    if h < 1 or q_full.shape[0] < V4_WINDOW_BARS + h:
+    q_avail = q_full.shape[0] - V4_WINDOW_BARS
+    r_avail = r_full.shape[0] - V4_WINDOW_BARS
+    r_cap = r_last_rising if r_last_rising < r_avail else r_avail
+    if h < 1 or h > q_avail or r_cap < 1:
         return out
-    if r_full.shape[0] < V4_WINDOW_BARS + h:
-        return out
+    h_r = h if h <= r_cap else r_cap
     anc_q = _median_last6_pre_numba(q_full)
     anc_r = _median_last6_pre_numba(r_full)
     _compute_lag_u_one_h_numba(
-        q_full, r_full, anc_q, anc_r, h, s_c, n_lag_kinds, lag_mat, lag_len, out
+        q_full, r_full, anc_q, anc_r, h, h_r, s_c, n_lag_kinds, lag_mat, lag_len, out
     )
     return out
 
@@ -625,33 +658,35 @@ def compute_lag_u_for_ages_numba(
     q_full: np.ndarray,
     r_full: np.ndarray,
     ages: np.ndarray,
-    max_h: int,
+    max_h_q: int,
+    r_last_rising: int,
     s_c: np.ndarray,
     n_lag_kinds: int,
     lag_mat: np.ndarray,
     lag_len: np.ndarray,
     out_u: np.ndarray,  # (len(ages), V6_LAG_N_KINDS_ALL)
 ) -> None:
-    """Compute R12 u_k(H) for a list of ages (reusing 6-bar anchors once)."""
+    """Compute R12 u_k(H) for a list of ages comparing x_Q(H) vs x_R(min(H, r_cap))."""
+    q_avail = q_full.shape[0] - V4_WINDOW_BARS
+    r_avail = r_full.shape[0] - V4_WINDOW_BARS
+    lim_q = max_h_q if max_h_q < q_avail else q_avail
+    r_cap = r_last_rising if r_last_rising < r_avail else r_avail
+    if lim_q < 1 or r_cap < 1:
+        return
     anc_q = _median_last6_pre_numba(q_full)
     anc_r = _median_last6_pre_numba(r_full)
-    q_cap = q_full.shape[0] - V4_WINDOW_BARS
-    r_cap = r_full.shape[0] - V4_WINDOW_BARS
-    lim = max_h
-    if q_cap < lim:
-        lim = q_cap
-    if r_cap < lim:
-        lim = r_cap
 
     for ai in range(ages.shape[0]):
         h = int(ages[ai])
-        if 1 <= h <= lim:
+        if 1 <= h <= lim_q:
+            h_r = h if h <= r_cap else r_cap
             _compute_lag_u_one_h_numba(
                 q_full,
                 r_full,
                 anc_q,
                 anc_r,
                 h,
+                h_r,
                 s_c,
                 n_lag_kinds,
                 lag_mat,
@@ -664,31 +699,33 @@ def compute_lag_u_for_ages_numba(
 def compute_lag_u_traj_numba(
     q_full: np.ndarray,
     r_full: np.ndarray,
-    max_h: int,
+    max_h_q: int,
+    r_last_rising: int,
     s_c: np.ndarray,
     n_lag_kinds: int,
     lag_mat: np.ndarray,
     lag_len: np.ndarray,
-    out_u: np.ndarray,  # (max_h, V6_LAG_N_KINDS_ALL)
+    out_u: np.ndarray,  # (max_h_q, V6_LAG_N_KINDS_ALL)
 ) -> None:
-    """Compute R12 u_k(H) for EVERY 5m bar H=1..max_h in one fast pass."""
+    """Compute R12 u_k(H) for EVERY 5m bar H=1..max_h_q vs x_R(min(H, r_cap))."""
+    q_avail = q_full.shape[0] - V4_WINDOW_BARS
+    r_avail = r_full.shape[0] - V4_WINDOW_BARS
+    lim_q = max_h_q if max_h_q < q_avail else q_avail
+    r_cap = r_last_rising if r_last_rising < r_avail else r_avail
+    if lim_q < 1 or r_cap < 1:
+        return
     anc_q = _median_last6_pre_numba(q_full)
     anc_r = _median_last6_pre_numba(r_full)
-    q_cap = q_full.shape[0] - V4_WINDOW_BARS
-    r_cap = r_full.shape[0] - V4_WINDOW_BARS
-    lim = max_h
-    if q_cap < lim:
-        lim = q_cap
-    if r_cap < lim:
-        lim = r_cap
 
-    for h in range(1, lim + 1):
+    for h in range(1, lim_q + 1):
+        h_r = h if h <= r_cap else r_cap
         _compute_lag_u_one_h_numba(
             q_full,
             r_full,
             anc_q,
             anc_r,
             h,
+            h_r,
             s_c,
             n_lag_kinds,
             lag_mat,
@@ -730,7 +767,8 @@ def prefilter_candidates_by_pre_lb_numba(
 
     for p in range(n_c):
         ci = int(cand_indices[p])
-        if int(pt_coins[ci]) == q_coin:
+        rc = int(pt_coins[ci])
+        if rc < 0 or rc == q_coin:
             continue
         if require_spot != 0 and pt_has_spot[ci] == 0:
             continue
@@ -1683,9 +1721,7 @@ def compute_lag_scores_matrix(
     lag_val = np.where(n_val > 0, e_sum / np.maximum(n_val, 1), np.nan)
     abs_d = np.abs(dk_a)
     signed_z = np.where(dk_a >= 0.0, z_raw, -z_raw)
-    behind_mask = (
-        valid & (abs_d >= V6_LAG_BEHIND_DK_MIN) & (signed_z >= 0.5 * abs_d)
-    )
+    behind_mask = valid & (abs_d >= V6_LAG_BEHIND_DK_MIN) & (signed_z >= 0.5 * abs_d)
     return e_mat, lag_val, behind_mask
 
 
@@ -1822,6 +1858,7 @@ class V6PostCache:
             avail_end,
             base,
             decision_time=version_epoch,
+            per_bar_decision_delay=DECISION_DELAY_SEC,
         )
         full_raw = np.concatenate([pt_raw, post_raw], axis=0)
         full_mask = np.concatenate([pt_mask, post_mask], axis=0)
@@ -1915,9 +1952,7 @@ class V6Matcher:
         m_k = compute_kind_norms_289_numba(win.features, KIND_PATH_MAT, KIND_PATH_LEN)
         return _serialize_frozen_base(win, m_k)
 
-    def _make_ref_meta(
-        self, snap: V6LibrarySnapshot, pt_idx: int
-    ) -> dict[str, Any]:
+    def _make_ref_meta(self, snap: V6LibrarySnapshot, pt_idx: int) -> dict[str, Any]:
         it = snap.items[pt_idx]
         return {
             "symbol": it.symbol,
@@ -1929,9 +1964,7 @@ class V6Matcher:
             "known_at": int(it.known_at),
             "has_spot": bool(snap.pt_has_spot[pt_idx] != 0),
             "report_group": (
-                snap.report_groups[pt_idx]
-                if pt_idx < len(snap.report_groups)
-                else None
+                snap.report_groups[pt_idx] if pt_idx < len(snap.report_groups) else None
             ),
         }
 
@@ -1980,11 +2013,16 @@ class V6Matcher:
         rise_gate_syms: list[str] = []
         missing_kinds_set: set[str] = set()
 
-        # Check S_c validity across non-spot channels (excluding settlement ch 11)
+        # Check S_c validity across non-spot channels (excl. settlement ch 11)
+        # and spot channels [22..27] (Review 7 #9)
         sk_invalid = any(
             (not math.isfinite(float(snap.s_c[c])) or float(snap.s_c[c]) <= 1e-6)
             for c in range(22)
             if c != 11
+        )
+        sk_spot_invalid = any(
+            (not math.isfinite(float(snap.s_c[c])) or float(snap.s_c[c]) <= 1e-6)
+            for c in range(22, N_FEATURES_ALL)
         )
 
         kd_buf = np.empty(V6_N_KINDS_ALL, dtype=np.float32)
@@ -2023,14 +2061,29 @@ class V6Matcher:
                 continue
             rise_gate_syms.append(sym)
 
+            q_hs = bool(win.has_spot)
             if sk_invalid:
-                statuses[cidx] = "unclear_no_thresh"
+                statuses[cidx] = "unclear_no_thresh:s_c"
+                continue
+            if q_hs and sk_spot_invalid:
+                statuses[cidx] = "unclear_no_thresh:spot_s_c"
                 continue
 
-            q_hs = bool(win.has_spot)
             t50 = snap.t50_spot if q_hs else snap.t50_nospot
             if t50 is None or not math.isfinite(t50) or t50 <= 0.0:
-                statuses[cidx] = "unclear_no_thresh"
+                statuses[cidx] = "unclear_no_thresh:t50"
+                continue
+
+            lag_curves = snap.spot_lag_curves if q_hs else snap.nospot_lag_curves
+            tau = lag_curves.tau
+            if tau is None or not math.isfinite(tau):
+                statuses[cidx] = "unclear_no_thresh:tau"
+                continue
+            n_lag_k = V6_LAG_N_KINDS_ALL if q_hs else V6_LAG_N_KINDS_NO_SPOT
+            if lag_curves.d_k.size == 0 or not bool(
+                np.any(np.isfinite(lag_curves.d_k[:, :n_lag_k]))
+            ):
+                statuses[cidx] = "unclear_no_thresh:lag_curves"
                 continue
 
             q_m = compute_kind_norms_289_numba(
@@ -2221,6 +2274,8 @@ class V6Matcher:
     ) -> tuple[float, int, int, np.ndarray, np.ndarray, np.ndarray] | None:
         """Evaluate one candidate across 3 speed ratios; returns best L*."""
         it = snap.items[pt_idx]
+        if it.coin_idx < 0 or it.coin_idx >= store.n_coins:
+            return None
         pc = self._get_post_cache(store)
         max_l = max(6, round(1.33 * h) + 2)
         r_full, r_mask = pc.get_full_ledger(
@@ -2324,7 +2379,7 @@ class V6Matcher:
             store,
             rc,
             pt_bar,
-            decision_time=dec_cap,
+            decision_time=min(pt_ep_i + DECISION_DELAY_SEC, dec_cap),
             allow_zero_spot_fallback=True,
             enforce_completeness=False,
         )
@@ -2338,7 +2393,13 @@ class V6Matcher:
         avail_end = min(pe_bar, pt_bar + max_l, store.n_bars - 1)
         if avail_end > pt_bar:
             post_raw, post_mask = extract_post_segment(
-                store, rc, pt_bar + 1, avail_end, r_win.base, decision_time=dec_cap
+                store,
+                rc,
+                pt_bar + 1,
+                avail_end,
+                r_win.base,
+                decision_time=dec_cap,
+                per_bar_decision_delay=DECISION_DELAY_SEC,
             )
             r_full = np.concatenate([r_win.features, post_raw], axis=0)
             r_mask = np.concatenate([r_win.valid_mask, post_mask], axis=0)
@@ -2469,8 +2530,14 @@ class V6Matcher:
         assert isinstance(snapshot, V6LibrarySnapshot)
         snap = snapshot
         cidx = pos.coin_idx
-        eb_idx = store.time_to_idx(pos.entry_bar_epoch)
-        h = bar_idx - eb_idx
+        # Review 7 #6: align frozen base & H to decision_bar (0-bar shift vs library)
+        base_ep = (
+            pos.decision_bar_epoch
+            if pos.decision_bar_epoch > 0
+            else pos.entry_bar_epoch
+        )
+        base_idx = store.time_to_idx(base_ep)
+        h = bar_idx - base_idx
 
         def _hold_missing(action_str: str) -> OpenPickCheckResult:
             # Review 1 #3: NEVER advance prev_eval_bar_epoch on a missing/skipped bar
@@ -2508,12 +2575,12 @@ class V6Matcher:
 
         parsed = _deserialize_base_params(pos.frozen_base)
         if parsed is None:
-            # Fallback rebuild from store without dropping open pick
+            # Fallback rebuild from store at decision_bar without dropping open pick
             fb = self.freeze_entry_base(
                 store,
                 cidx,
-                eb_idx,
-                pos.entry_bar_epoch + DECISION_DELAY_SEC,
+                base_idx,
+                base_ep + DECISION_DELAY_SEC,
                 enforce_completeness=False,
             )
             if fb is None:
@@ -2524,21 +2591,22 @@ class V6Matcher:
                 return _hold_missing("incomplete_post:frozen_base")
         base_params, q_m_frozen = parsed
 
-        # Extract 289-bar entry window using frozen base & post segment [eb+1..bar_idx]
-        w0, _ = extract_window_289_checked(
+        # Review 7 #6 & #7: transform [base_idx-288..base_idx] using persisted
+        # base_params (NEVER recomputing w0.base) and post [base_idx+1..bar_idx]
+        w0_pair = extract_window_289_with_base(
             store,
             cidx,
-            eb_idx,
-            decision_time=pos.entry_bar_epoch + DECISION_DELAY_SEC,
-            allow_zero_spot_fallback=True,
-            enforce_completeness=False,
+            base_idx,
+            base_params,
+            decision_time=base_ep + DECISION_DELAY_SEC,
         )
-        if w0 is None:
+        if w0_pair is None:
             return _hold_missing("incomplete_post:base_window")
+        w0_features, _ = w0_pair
         q_post_raw, q_post_mask = extract_post_segment(
             store,
             cidx,
-            eb_idx + 1,
+            base_idx + 1,
             bar_idx,
             base_params,
             decision_time=decision_time,
@@ -2556,7 +2624,7 @@ class V6Matcher:
             )
             return _hold_missing(f"incomplete_post:{kind_str}")
 
-        q_full = np.concatenate([w0.features, q_post_raw], axis=0)
+        q_full = np.concatenate([w0_features, q_post_raw], axis=0)
         q_anc = _last_valid_pre_anchor_numba(q_full, V4_WINDOW_BARS - 1)
         q_hs = bool(pos.has_spot)
         n_kinds = V6_N_KINDS_ALL if q_hs else V6_N_KINDS_NO_SPOT
@@ -2672,12 +2740,15 @@ class V6Matcher:
             if b_raw_cur is not None and h >= 2:
                 b_eff_cur = b_raw_cur
 
-            # R12 #1 & #3: compute Lag at SAME elapsed bars H (no stretching)
-            if has_lag_params and r_full.shape[0] >= V4_WINDOW_BARS + h:
+            # R12 #1/#3 + Review 7 #3: compare x_Q(H) vs x_R(min(H, r_last_rising))
+            r_avail_cur = r_full.shape[0] - V4_WINDOW_BARS
+            r_last_rising = cur_it.last_rising_post_bar(r_avail_cur)
+            if has_lag_params and r_last_rising >= 1:
                 u_cur = compute_lag_u_at_h_numba(
                     q_full,
                     r_full,
                     h,
+                    r_last_rising,
                     snap.s_c,
                     n_lag_kinds,
                     LAG_KIND_MAT,
@@ -2738,21 +2809,55 @@ class V6Matcher:
                     path=path_p,
                 )
 
-            # R12 #4: leave current cycle when at H-1 and H (adjacent, same cycle)
-            # Lag > tau AND >= 2 kinds with |d_k| >= 0.15 have e_k > 0.
+            # R12 #4 + Review 7 #4: leave current cycle when BOTH H-1 and H have
+            # Lag > tau AND >= 2 behind kinds. ALWAYS recompute Lag(H-1) from the
+            # data against the CURRENT snapshot and current cycle (never trust
+            # stored prev_lag_value). Missing/incomplete H-1 -> hold.
             cur_lag_qual = (
                 lag_val_cur is not None
                 and tau is not None
                 and lag_val_cur > tau
                 and len(lag_behind_cur) >= V6_LAG_MIN_BEHIND_KINDS
             )
-            prev_lag_qual = (
-                is_adjacent
-                and pos.prev_lag_value is not None
-                and tau is not None
-                and pos.prev_lag_value > tau
-                and pos.prev_lag_behind_count >= V6_LAG_MIN_BEHIND_KINDS
-            )
+            prev_lag_qual = False
+            if (
+                h >= 2
+                and cur_lag_qual
+                and r_last_rising >= 1
+                and store.get_bar_present(cidx, bar_idx - 1) == 1
+            ):
+                prev_dt = int(store.idx_to_time(bar_idx - 1)) + DECISION_DELAY_SEC
+                q_post_prev, q_mask_prev = extract_post_segment(
+                    store,
+                    cidx,
+                    base_idx + 1,
+                    bar_idx - 1,
+                    base_params,
+                    decision_time=prev_dt,
+                )
+                if not check_q_post_completeness(q_mask_prev):
+                    dk_p, mid_p, sig_p = lag_curves.lookup(h - 1)
+                    if bool(np.any(np.isfinite(dk_p[:n_lag_kinds]))):
+                        q_full_prev = np.concatenate([w0_features, q_post_prev], axis=0)
+                        u_prev = compute_lag_u_at_h_numba(
+                            q_full_prev,
+                            r_full,
+                            h - 1,
+                            r_last_rising,
+                            snap.s_c,
+                            n_lag_kinds,
+                            LAG_KIND_MAT,
+                            LAG_KIND_LEN,
+                        )
+                        lag_p, _, beh_p = evaluate_lag_from_u(
+                            u_prev, dk_p, mid_p, sig_p, n_lag_kinds
+                        )
+                        prev_lag_qual = (
+                            lag_p is not None
+                            and tau is not None
+                            and lag_p > tau
+                            and len(beh_p) >= V6_LAG_MIN_BEHIND_KINDS
+                        )
             if h >= 2 and cur_lag_qual and prev_lag_qual:
                 broken = True
                 breach_kinds = list(lag_behind_cur)
@@ -2808,9 +2913,7 @@ class V6Matcher:
                 kind_comparisons=k_comps,
                 post_breach_kinds=hold_breach,
                 story_facts=story,
-                lag_value=(
-                    round(lag_val_cur, 4) if lag_val_cur is not None else None
-                ),
+                lag_value=(round(lag_val_cur, 4) if lag_val_cur is not None else None),
                 lag_tau=round(tau, 4) if tau is not None else None,
                 lag_e_k=lag_ek_cur,
                 lag_behind_kinds=lag_behind_cur,
@@ -2824,11 +2927,7 @@ class V6Matcher:
         if pos.current_cycle_id is not None:
             banned_cycles.add(int(pos.current_cycle_id))
 
-        if (
-            pos.switch_count < V6_MAX_SWITCHES
-            and t50_h is not None
-            and has_lag_params
-        ):
+        if pos.switch_count < V6_MAX_SWITCHES and t50_h is not None and has_lag_params:
             sw_idx, sw_lb = prefilter_candidates_by_pre_lb_numba(
                 q_full[:V4_WINDOW_BARS],
                 q_m_frozen,
@@ -2862,12 +2961,16 @@ class V6Matcher:
                 dw_c, wk_c, l_c, dp_c, wkd_c, rf_c = ev_c
                 if dw_c > t50_h:
                     continue
-                if rf_c.shape[0] < V4_WINDOW_BARS + h:
+                r_last_rising_c = cit.last_rising_post_bar(
+                    rf_c.shape[0] - V4_WINDOW_BARS
+                )
+                if r_last_rising_c < 1:
                     continue
                 u_c = compute_lag_u_at_h_numba(
                     q_full,
                     rf_c,
                     h,
+                    r_last_rising_c,
                     snap.s_c,
                     n_lag_kinds,
                     LAG_KIND_MAT,
@@ -3106,9 +3209,8 @@ class V6Matcher:
         if target_ep is None:
             return None
 
-        if (
-            pos.current_point_idx is not None
-            and 0 <= pos.current_point_idx < len(snap.items)
+        if pos.current_point_idx is not None and 0 <= pos.current_point_idx < len(
+            snap.items
         ):
             it = snap.items[pos.current_point_idx]
             if (

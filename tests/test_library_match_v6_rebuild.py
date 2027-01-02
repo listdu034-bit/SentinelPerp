@@ -19,12 +19,14 @@ from backend.library_match.constants import (
     UTC,
     V4_CLS_FAILED,
     V4_CLS_GOOD,
+    V4_PT_FAILED,
+    V4_PT_GOOD_RISING,
     V6_AGE_BARS,
     V6_LAG_N_KINDS_ALL,
     V6_N_KINDS_ALL,
 )
 from backend.library_match.refs import HourlyDetectorTimeline
-from backend.library_match.v4_refs import V4LedgerCatalog, V4LedgerItem
+from backend.library_match.v4_refs import V4LedgerCatalog, V4LedgerItem, V4PointItem
 from backend.library_match.v6_engine import (
     _REANCHOR_CH_ARR,
     KIND_FINAL_LEN,
@@ -44,7 +46,11 @@ from backend.library_match.v6_library import (
     prune_old_v6_library_versions,
     read_current_v6_version_dir,
 )
-from tests.test_library_match_v6_engine import _build_synthetic_store, _scale_field
+from tests.test_library_match_v6_engine import (
+    _build_synthetic_store,
+    _scale_field,
+    _set_field_val,
+)
 
 
 def _make_multi_coin_catalog(
@@ -115,9 +121,7 @@ def test_v6_rebuild_causality_known_at_strictly_before_version(tmp_path: Path):
     # Cycle 105 had known_at == ver_ep (not strictly before!) -> MUST be excluded!
     assert 105 not in cids
     # Report groups loaded cleanly; unmapped cycle has None
-    rg_by_cid = {
-        it.cycle_id: rg for it, rg in zip(snap.items, snap.report_groups)
-    }
+    rg_by_cid = {it.cycle_id: rg for it, rg in zip(snap.items, snap.report_groups)}
     assert rg_by_cid[100] == "D"
     assert rg_by_cid[101] == "C"
     assert rg_by_cid[102] is None
@@ -169,12 +173,20 @@ def test_v6_rebuild_daily_lines_exact_match_and_r11_no_2bar_min_on_b(tmp_path: P
     i1 = int(snap.good_rising_indices[1])
     it0, it1 = snap.items[i0], snap.items[i1]
     p0, _ = extract_post_segment(
-        store, it0.coin_idx, it0.point_bar + 1, it0.point_bar + 6,
-        snap.pt_bases[i0], decision_time=ver_ep,
+        store,
+        it0.coin_idx,
+        it0.point_bar + 1,
+        it0.point_bar + 6,
+        snap.pt_bases[i0],
+        decision_time=ver_ep,
     )
     p1, m1 = extract_post_segment(
-        store, it1.coin_idx, it1.point_bar + 1, it1.point_bar + 6,
-        snap.pt_bases[i1], decision_time=ver_ep,
+        store,
+        it1.coin_idx,
+        it1.point_bar + 1,
+        it1.point_bar + 6,
+        snap.pt_bases[i1],
+        decision_time=ver_ep,
     )
     qf = np.concatenate([snap.pt_raw[i0], p0], axis=0)
     rf = np.concatenate([snap.pt_raw[i1], p1], axis=0)
@@ -182,9 +194,23 @@ def test_v6_rebuild_daily_lines_exact_match_and_r11_no_2bar_min_on_b(tmp_path: P
     odw = np.full(6, np.nan, dtype=np.float32)
     odp = np.full((6, V6_N_KINDS_ALL), np.nan, dtype=np.float32)
     eval_pair_trajectory_every_bar_numba(
-        qf, snap.pt_m[i0], rf, snap.pt_m[i1], rm, 6, snap.s_c, V6_N_KINDS_ALL,
-        KIND_PATH_MAT, KIND_PATH_LEN, KIND_FINAL_MAT, KIND_FINAL_LEN,
-        KIND_POST_MAT, KIND_POST_LEN, _REANCHOR_CH_ARR, odw, odp,
+        qf,
+        snap.pt_m[i0],
+        rf,
+        snap.pt_m[i1],
+        rm,
+        6,
+        snap.s_c,
+        V6_N_KINDS_ALL,
+        KIND_PATH_MAT,
+        KIND_PATH_LEN,
+        KIND_FINAL_MAT,
+        KIND_FINAL_LEN,
+        KIND_POST_MAT,
+        KIND_POST_LEN,
+        _REANCHOR_CH_ARR,
+        odw,
+        odp,
     )
     assert np.all(np.isfinite(odw))
     assert np.all(np.isfinite(odp[:, 0]))
@@ -293,9 +319,7 @@ def test_v6_rebuild_builds_r12_lag_curves_and_tau_from_good_and_failed(
                 trigger_epoch=store.idx_to_time(576),
             )
         )
-    cat = V4LedgerCatalog(
-        ledgers=ledgers, timeline=HourlyDetectorTimeline({}, ver_ep)
-    )
+    cat = V4LedgerCatalog(ledgers=ledgers, timeline=HourlyDetectorTimeline({}, ver_ep))
     rep = build_v6_snapshot_streaming_to_disk(
         "2027-01-01",
         ver_ep,
@@ -533,3 +557,147 @@ async def test_v6_build_from_db_and_daily_rebuild_with_real_schema_fake_db(
     assert rg_by_cid[1001] == "C"
     assert rg_by_cid[1002] is None
     _ = BAR_SEC
+
+
+def test_v6_review7_1_2_11_rebuild_delay_rise_gate_and_post_completeness(
+    tmp_path: Path,
+):
+    """Review 7 #1, #2 & #11: pt_raw delay, rise-gate T50/tau, & post completeness."""
+
+    class _PtCatalog:
+        def __init__(self, pts: list[V4PointItem]):
+            self._pts = pts
+
+        def points_as_of(self, ver_ep: int, st: Any):
+            return [], list(self._pts)
+
+    def _mk(
+        st: Any,
+        c: int,
+        pb: int,
+        pe: int,
+        cls: int,
+        pk: int,
+        cid: int,
+        top_b: int | None,
+    ) -> V4PointItem:
+        return V4PointItem(
+            point_id=cid,
+            ledger_id=cid,
+            cls=cls,
+            point_kind=pk,
+            symbol=st.symbols[c],
+            coin_idx=c,
+            point_bar=pb,
+            point_epoch=st.idx_to_time(pb),
+            post_end_bar=pe,
+            post_end_epoch=st.idx_to_time(pe),
+            known_at=st.idx_to_time(pe + 5),
+            cycle_id=cid if cls == V4_CLS_GOOD else None,
+            top_zone_start=st.idx_to_time(top_b) if top_b is not None else None,
+            peak_epoch=st.idx_to_time(top_b + 6) if top_b is not None else None,
+        )
+
+    syms = [f"R7C{i}-USDT-SWAP" for i in range(6)]
+    store = _build_synthetic_store(tmp_path / "st", syms, n_bars=680)
+    pt_bar = 580
+    ver_ep = store.idx_to_time(670)
+
+    # #1: Mark ratio lag=900s (>595s) on point_bar for all coins!
+    # Old code used decision_time=min(known_at, version_epoch) so ch 17 was finite;
+    # new code uses point_epoch + 595s so ch 17 at point_bar MUST be NaN!
+    for c in range(len(syms)):
+        _set_field_val(store, "account_ls_lag", c, pt_bar, pt_bar + 1, 900)
+
+    # #11: Corrupt OI in post bars pt_bar+2..pt_bar+8 for coin 0 (good) & coin 4 (fail)
+    # so horizon 12 fails check_q_post_completeness while horizon 1 stays valid!
+    _set_field_val(store, "oi", 0, pt_bar + 2, pt_bar + 9, float("nan"))
+    _set_field_val(store, "oi", 4, pt_bar + 2, pt_bar + 9, float("nan"))
+    # Diverge failed coins (3..5) on post bars pt_bar+1..pt_bar+35 so d_k is non-zero
+    for fc in (3, 4, 5):
+        for fn in ("open", "high", "low", "close"):
+            _scale_field(store, fn, fc, pt_bar + 1, pt_bar + 35, 0.72)
+        _scale_field(store, "oi", fc, pt_bar + 1, pt_bar + 35, 0.75)
+
+    pts = [
+        _mk(store, i, pt_bar, 640, V4_CLS_GOOD, V4_PT_GOOD_RISING, 100 + i, 620)
+        for i in range(3)
+    ] + [
+        _mk(store, i, pt_bar, 640, V4_CLS_FAILED, V4_PT_FAILED, 200 + i, None)
+        for i in range(3, 6)
+    ]
+    lib_root = tmp_path / "lib1"
+    rep = build_v6_snapshot_streaming_to_disk(
+        "2027-01-01",
+        ver_ep,
+        _PtCatalog(pts),
+        store,
+        lib_root,
+        n_threads=1,
+        min_coins_h0=2,
+        min_coins_age=2,
+        min_coins_lag=2,
+    )
+    snap = load_v6_snapshot_mmap(rep.output_dir, store.sym_to_idx, store.t0_epoch)
+    # #1 check: ch 17 on point_bar (index -1) is NaN due to 900s > 595s delay!
+    assert np.all(np.isnan(snap.pt_raw[:, -1, 17]))
+    # #11 check: coin 0 & coin 4 have incomplete OI on post bars +2..+8 (>10% missing
+    # at h=12), so h=12 MUST be masked out of lag calibration! Mutating coin 0's price
+    # at h=12 while its OI is incomplete must produce ZERO change in d_k[4, 0] / mid!
+    snap_a = load_v6_snapshot_mmap(rep.output_dir, store.sym_to_idx, store.t0_epoch)
+    for fn in ("open", "high", "low", "close"):
+        _scale_field(store, fn, 0, pt_bar + 9, pt_bar + 14, 0.40)
+    rep_b = build_v6_snapshot_streaming_to_disk(
+        "2027-01-01",
+        ver_ep,
+        _PtCatalog(pts),
+        store,
+        tmp_path / "lib_b",
+        n_threads=1,
+        min_coins_h0=2,
+        min_coins_age=2,
+        min_coins_lag=2,
+    )
+    snap_b = load_v6_snapshot_mmap(rep_b.output_dir, store.sym_to_idx, store.t0_epoch)
+    assert math.isfinite(float(snap_a.nospot_lag_curves.d_k[4, 0]))
+    assert math.isclose(
+        float(snap_a.nospot_lag_curves.d_k[4, 0]),
+        float(snap_b.nospot_lag_curves.d_k[4, 0]),
+        rel_tol=1e-6,
+        abs_tol=1e-6,
+    )
+    assert math.isclose(
+        float(snap_a.nospot_lag_curves.mid[4, 0]),
+        float(snap_b.nospot_lag_curves.mid[4, 0]),
+        rel_tol=1e-6,
+        abs_tol=1e-6,
+    )
+
+    # #2 check: when good coins fail the 24h rise gate (flat price -> pt_bp==0),
+    # T50(0) and tau MUST be None, yet good_rising_indices still keeps them!
+    store_flat = _build_synthetic_store(tmp_path / "st_flat", syms[:3], n_bars=680)
+    for c in range(3):
+        for fn in ("open", "high", "low", "close"):
+            _set_field_val(store_flat, fn, c, 0, 680, 10.0)
+    pts_flat = [
+        _mk(store_flat, i, pt_bar, 640, V4_CLS_GOOD, V4_PT_GOOD_RISING, 300 + i, 620)
+        for i in range(3)
+    ]
+    rep_flat = build_v6_snapshot_streaming_to_disk(
+        "2027-01-01",
+        ver_ep,
+        _PtCatalog(pts_flat),
+        store_flat,
+        tmp_path / "lib_flat",
+        n_threads=1,
+        min_coins_h0=2,
+        min_coins_age=2,
+        min_coins_lag=2,
+    )
+    assert rep_flat.n_buy_pool == 0
+    assert rep_flat.t50_nospot is None
+    assert rep_flat.tau_nospot is None
+    snap_flat = load_v6_snapshot_mmap(
+        rep_flat.output_dir, store_flat.sym_to_idx, store_flat.t0_epoch
+    )
+    assert snap_flat.good_rising_indices.size == 3  # still available for switching!

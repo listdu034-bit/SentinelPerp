@@ -71,6 +71,7 @@ from backend.library_match.transform import (
     check_q_post_completeness,
     extract_post_segment,
     extract_window_289_checked,
+    post_completeness_valid_prefix,
 )
 from backend.library_match.v4_refs import (
     V4LedgerCatalog,
@@ -470,9 +471,7 @@ def fit_v6_lag_curves_from_u(
 
     raw_tau = _cycle_percentile(max_le_by_cyc, 75.0, coins_tau, min_coins_tau)
     tau = max(V6_LAG_TAU_FLOOR, raw_tau) if raw_tau is not None else None
-    return V6LagCurves(
-        age_bars=age_arr, d_k=dk_arr, mid=mid_arr, sig=sig_arr, tau=tau
-    )
+    return V6LagCurves(age_bars=age_arr, d_k=dk_arr, mid=mid_arr, sig=sig_arr, tau=tau)
 
 
 def _compute_group_h0_and_curves(
@@ -624,6 +623,7 @@ def _compute_group_h0_and_curves(
             it_q.point_bar + max_q_rising,
             pt_bases[qi],
             decision_time=version_epoch,
+            per_bar_decision_delay=DECISION_DELAY_SEC,
         )
         r_cap = min(r_avail, max(6, round(1.33 * max_q_rising) + 2))
         r_post_r, r_post_m = extract_post_segment(
@@ -633,6 +633,7 @@ def _compute_group_h0_and_curves(
             it_r.point_bar + r_cap,
             pt_bases[pi],
             decision_time=version_epoch,
+            per_bar_decision_delay=DECISION_DELAY_SEC,
         )
         q_full = np.concatenate([pt_raw[qi], q_post_r], axis=0)
         r_full = np.concatenate([pt_raw[pi], r_post_r], axis=0)
@@ -665,10 +666,9 @@ def _compute_group_h0_and_curves(
         # Mask bars where q_post[:h] fails core completeness or peer not rising at h
         valid_h_max = 0
         for h_s in range(1, h_traj + 1):
-            if (
-                it_r.phase_at_post_len(min(h_s, r_cap)) != V4_PHASE_RISING
-                or check_q_post_completeness(q_post_m[:h_s])
-            ):
+            if it_r.phase_at_post_len(
+                min(h_s, r_cap)
+            ) != V4_PHASE_RISING or check_q_post_completeness(q_post_m[:h_s]):
                 out_dw[h_s - 1] = np.nan
                 out_dp[h_s - 1, :] = np.nan
             elif math.isfinite(float(out_dw[h_s - 1])):
@@ -676,15 +676,14 @@ def _compute_group_h0_and_curves(
 
         qc = int(pt_coins[qi])
         q_cid = it_q.ledger_group_id
-        # R12 #2 & #5: reuse already-found good peer (D <= T50(0)) while rising
+        # R12 #2/#5 + Rev 7 #3/#11: reuse good peer (D <= T50(0)), compare x_Q(H) vs
+        # x_R(min(H, r_last_rising)), masking incomplete post horizons on both sides.
         if t50_0 is not None and float(d1[pos]) <= t50_0:
-            lag_h_cap = min(max_q_rising, r_cap)
-            while lag_h_cap > 0 and (
-                it_r.phase_at_post_len(lag_h_cap) != V4_PHASE_RISING
-            ):
-                lag_h_cap -= 1
-            if lag_h_cap >= 1:
-                h_u_traj = min(lag_h_cap, V6_MAX_AGE_BARS)
+            r_last_rising = it_r.last_rising_post_bar(r_cap)
+            if r_last_rising >= 1:
+                q_ok = post_completeness_valid_prefix(q_post_m)
+                r_ok = post_completeness_valid_prefix(r_post_m[:r_last_rising])
+                h_u_traj = min(max_q_rising, V6_MAX_AGE_BARS)
                 u_traj = np.full(
                     (h_u_traj, V6_LAG_N_KINDS_ALL), np.nan, dtype=np.float32
                 )
@@ -692,12 +691,17 @@ def _compute_group_h0_and_curves(
                     q_full,
                     r_full,
                     h_u_traj,
+                    r_last_rising,
                     s_c,
                     n_lag_kinds,
                     LAG_KIND_MAT,
                     LAG_KIND_LEN,
                     u_traj,
                 )
+                for h_s in range(1, h_u_traj + 1):
+                    hr = h_s if h_s <= r_last_rising else r_last_rising
+                    if (not q_ok[h_s - 1]) or (not r_ok[hr - 1]):
+                        u_traj[h_s - 1, :] = np.nan
                 if h_u_traj >= 2:
                     good_u_trajs.append((qc, q_cid, u_traj))
                 for h_g in V6_AGE_BARS:
@@ -709,7 +713,7 @@ def _compute_group_h0_and_curves(
                         if math.isfinite(uv):
                             good_grid_coins[gp][k].add(qc)
                             good_grid_u[gp][k][q_cid].append(uv)
-                if extra_age_arr.size > 0 and lag_h_cap >= int(extra_age_arr[0]):
+                if extra_age_arr.size > 0 and max_q_rising >= int(extra_age_arr[0]):
                     u_ex = np.full(
                         (extra_age_arr.size, V6_LAG_N_KINDS_ALL),
                         np.nan,
@@ -719,7 +723,8 @@ def _compute_group_h0_and_curves(
                         q_full,
                         r_full,
                         extra_age_arr,
-                        lag_h_cap,
+                        max_q_rising,
+                        r_last_rising,
                         s_c,
                         n_lag_kinds,
                         LAG_KIND_MAT,
@@ -727,8 +732,11 @@ def _compute_group_h0_and_curves(
                         u_ex,
                     )
                     for ei, h_e in enumerate(extra_grid):
-                        if h_e > lag_h_cap:
+                        if h_e > max_q_rising:
                             break
+                        hr = h_e if h_e <= r_last_rising else r_last_rising
+                        if (not q_ok[h_e - 1]) or (not r_ok[hr - 1]):
+                            continue
                         gp = grid_to_pos[h_e]
                         for k in range(n_lag_kinds):
                             uv = float(u_ex[ei, k])
@@ -981,9 +989,7 @@ def _compute_group_h0_and_curves(
         ]
         with ThreadPoolExecutor(max_workers=n_threads) as ex:
             list(
-                ex.map(
-                    lambda a: compute_h0_nearest_good_peers_chunk_numba(*a), f_tasks
-                )
+                ex.map(lambda a: compute_h0_nearest_good_peers_chunk_numba(*a), f_tasks)
             )
 
         u_f_buf = np.full((n_ages, V6_LAG_N_KINDS_ALL), np.nan, dtype=np.float32)
@@ -1004,27 +1010,29 @@ def _compute_group_h0_and_curves(
                 store.n_bars - 1 - it_r.point_bar,
                 int(V6_AGE_BARS[-1]),
             )
-            lim_f = min(q_av, r_av)
-            while lim_f > 0 and it_r.phase_at_post_len(lim_f) != V4_PHASE_RISING:
-                lim_f -= 1
-            if lim_f < 1:
+            r_last_rising = it_r.last_rising_post_bar(r_av)
+            if q_av < 1 or r_last_rising < 1:
                 continue
-            q_pr, _ = extract_post_segment(
+            q_pr, q_pm = extract_post_segment(
                 store,
                 it_q.coin_idx,
                 it_q.point_bar + 1,
-                it_q.point_bar + lim_f,
+                it_q.point_bar + q_av,
                 pt_bases[qi],
                 decision_time=version_epoch,
+                per_bar_decision_delay=DECISION_DELAY_SEC,
             )
-            r_pr, _ = extract_post_segment(
+            r_pr, r_pm = extract_post_segment(
                 store,
                 it_r.coin_idx,
                 it_r.point_bar + 1,
-                it_r.point_bar + lim_f,
+                it_r.point_bar + r_last_rising,
                 pt_bases[pi],
                 decision_time=version_epoch,
+                per_bar_decision_delay=DECISION_DELAY_SEC,
             )
+            q_ok_f = post_completeness_valid_prefix(q_pm)
+            r_ok_f = post_completeness_valid_prefix(r_pm)
             qf_f = np.concatenate([pt_raw[qi], q_pr], axis=0)
             rf_f = np.concatenate([pt_raw[pi], r_pr], axis=0)
             u_f_buf.fill(np.nan)
@@ -1032,7 +1040,8 @@ def _compute_group_h0_and_curves(
                 qf_f,
                 rf_f,
                 age_arr,
-                lim_f,
+                q_av,
+                r_last_rising,
                 s_c,
                 n_lag_kinds,
                 LAG_KIND_MAT,
@@ -1042,8 +1051,12 @@ def _compute_group_h0_and_curves(
             fc = int(pt_coins[qi])
             f_ev = it_q.ledger_group_id
             for gp in range(n_ages):
-                if int(age_arr[gp]) > lim_f:
+                h_g = int(age_arr[gp])
+                if h_g > q_av:
                     break
+                hr = h_g if h_g <= r_last_rising else r_last_rising
+                if (not q_ok_f[h_g - 1]) or (not r_ok_f[hr - 1]):
+                    continue
                 for k in range(n_lag_kinds):
                     uv = float(u_f_buf[gp, k])
                     if math.isfinite(uv):
@@ -1183,7 +1196,9 @@ def build_v6_snapshot_streaming_to_disk(
                 store,
                 cidx,
                 it.point_bar,
-                decision_time=min(int(it.known_at), int(version_epoch)),
+                decision_time=min(
+                    int(it.point_epoch) + DECISION_DELAY_SEC, int(version_epoch)
+                ),
                 allow_zero_spot_fallback=True,
                 enforce_completeness=True,
             )
@@ -1246,13 +1261,17 @@ def build_v6_snapshot_streaming_to_disk(
         pt_coins = np.array(valid_coins, dtype=np.int32)
 
         buy_pool_idx = np.flatnonzero(pt_bp == 1).astype(np.int32)
-        gr_all_idx = np.flatnonzero(pt_knd == V4_PT_GOOD_RISING).astype(np.int32)
+        # Review 7 #2: T50(0), lines & tau use rise-passing (pt_bp == 1) good points
+        # (switching in live still uses all good_rising_indices).
+        gr_all_idx = np.flatnonzero(
+            (pt_knd == V4_PT_GOOD_RISING) & (pt_bp == 1)
+        ).astype(np.int32)
         gr_spot_idx = np.flatnonzero(
-            (pt_knd == V4_PT_GOOD_RISING) & (pt_hs == 1)
+            (pt_knd == V4_PT_GOOD_RISING) & (pt_bp == 1) & (pt_hs == 1)
         ).astype(np.int32)
-        fail_all_idx = np.flatnonzero(
-            (pt_knd == V4_PT_FAILED) & (pt_bp == 1)
-        ).astype(np.int32)
+        fail_all_idx = np.flatnonzero((pt_knd == V4_PT_FAILED) & (pt_bp == 1)).astype(
+            np.int32
+        )
         fail_spot_idx = np.flatnonzero(
             (pt_knd == V4_PT_FAILED) & (pt_bp == 1) & (pt_hs == 1)
         ).astype(np.int32)
@@ -1321,6 +1340,10 @@ def build_v6_snapshot_streaming_to_disk(
         )
         _atomic_write_json(staging_dir / "report_groups.json", valid_rgs)
         total_sec = round(time.perf_counter() - t_total0, 2)
+        total_gr_all = int(np.count_nonzero(pt_knd == V4_PT_GOOD_RISING))
+        total_gr_spot = int(
+            np.count_nonzero((pt_knd == V4_PT_GOOD_RISING) & (pt_hs == 1))
+        )
         manifest = {
             "created_by": MANIFEST_CREATOR,
             "rule_version": LIBRARY_RULE_VERSION,
@@ -1330,8 +1353,10 @@ def build_v6_snapshot_streaming_to_disk(
             "built_at": datetime.now(tz=UTC).isoformat(),
             "n_points": n_valid,
             "n_buy_pool": int(buy_pool_idx.size),
-            "n_good_rising": int(gr_all_idx.size),
-            "n_good_rising_spot": int(gr_spot_idx.size),
+            "n_good_rising": total_gr_all,
+            "n_good_rising_spot": total_gr_spot,
+            "n_good_rising_buy_pool": int(gr_all_idx.size),
+            "n_good_rising_buy_pool_spot": int(gr_spot_idx.size),
             "s_c": [
                 round(float(x), 6) if math.isfinite(float(x)) else None
                 for x in s_c.tolist()
@@ -1383,7 +1408,7 @@ def build_v6_snapshot_streaming_to_disk(
         output_dir=final_dir,
         n_points=n_valid,
         n_buy_pool=int(buy_pool_idx.size),
-        n_good_rising=int(gr_all_idx.size),
+        n_good_rising=total_gr_all,
         t50_spot=t50_spot,
         t50_nospot=t50_nospot,
         c_spot=spot_curves.c_line,
@@ -1439,9 +1464,7 @@ def load_v6_snapshot_mmap(
     pt_bases_arr = np.load(snapshot_dir / "pt_bases.npy")
     pt_bp = np.load(snapshot_dir / "pt_in_buy_pool.npy")
 
-    pt_coins = np.array(
-        [sym_to_idx.get(it.symbol, -1) for it in items], dtype=np.int32
-    )
+    pt_coins = np.array([sym_to_idx.get(it.symbol, -1) for it in items], dtype=np.int32)
     pt_bases = [BaseParams.from_array(pt_bases_arr[i]) for i in range(len(items))]
 
     # Sync item coin_idx and bar indices with current store t0_epoch
