@@ -2230,7 +2230,10 @@ async def test_audit8_balance_reservation_on_timeout_and_bounded_filled_sz_fallb
     )
     await runner.tick(pool, now=T0)
     doge_row = next(r for r in pool.bot_trades if r["v8_trade_id"] == 9511)
-    assert doge_row["skip_reason"] == "insufficient_balance"
+    sol_row = next(r for r in pool.bot_trades if r["v8_trade_id"] == 9510)
+    assert doge_row["status"] == "submitting"
+    assert sol_row["skip_reason"] == "insufficient_balance"
+    assert sum(1 for c in fake_okx.calls if c[0] == "place_order") == 1
 
     # 8b) Open row with filled_sz=None, size=10, account pos=15 -> closes ONLY 10!
     fake_okx2 = _FakeOkx()
