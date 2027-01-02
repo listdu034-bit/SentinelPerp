@@ -339,6 +339,20 @@ export interface DeskPickDetailResponse {
   trade: V8TradeSummary;
 }
 
+export function isValidDeskPicksResponse(
+  data: DeskPicksResponse | null | undefined,
+): data is DeskPicksResponse {
+  if (!data || typeof data !== 'object') return false;
+  return (
+    Array.isArray(data.open_trades)
+    && Array.isArray(data.recent_closed)
+    && Array.isArray(data.near_misses)
+    && data.scorecard != null
+    && typeof data.scorecard === 'object'
+    && Array.isArray(data.scorecard.checkpoints)
+  );
+}
+
 export type CoinTagKind = 'cycle';
 
 export interface ParsedCoinTag {

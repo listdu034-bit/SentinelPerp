@@ -19,6 +19,7 @@ import {
   deskLivePositions, deskLiveState, formatAge,
   formatFreshStartNotice, FRESH_START_FULL_HOURS,
   heatCellColor, isDeskTradingDisabled, isFreshStartAccumulating,
+  isValidDeskPicksResponse,
   lagClock, lagSource, lagTone, price,
   resolveCoin, retTone, signedPercent, utcClock,
   type DeskData, type HeatRow, type V8TradeSummary,
@@ -537,7 +538,7 @@ export default function Desk() {
   const selected = resolveCoin(data, selection);
   const symbol = selected?.symbol;
   const selectedPickSummary = useMemo(() => {
-    if (selectedPickId == null || !picksQuery.data) return undefined;
+    if (selectedPickId == null || !isValidDeskPicksResponse(picksQuery.data)) return undefined;
     const all = [
       ...picksQuery.data.open_trades,
       ...picksQuery.data.recent_closed,

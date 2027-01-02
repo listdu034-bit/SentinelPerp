@@ -221,6 +221,9 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
         f5m_rb = SCRIPTS / "rollback_bn_features_5m.sql"
         if f5m_rb.exists():
             await conn.execute(f5m_rb.read_text())
+        short_v8_rb = SCRIPTS / "rollback_short_v8.sql"
+        if short_v8_rb.exists():
+            await conn.execute(short_v8_rb.read_text())
         picks_rb = SCRIPTS / "rollback_live_picks.sql"
         if picks_rb.exists():
             await conn.execute(picks_rb.read_text())
@@ -285,4 +288,7 @@ async def test_bn_features_schema_migration_policies_and_safe_rollback():
         picks_mig = SCRIPTS / "migrate_live_picks.sql"
         if picks_mig.exists():
             await conn.execute(picks_mig.read_text())
+        short_v8_mig = SCRIPTS / "migrate_short_v8.sql"
+        if short_v8_mig.exists():
+            await conn.execute(short_v8_mig.read_text())
         await conn.close()

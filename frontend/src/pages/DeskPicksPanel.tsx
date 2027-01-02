@@ -7,6 +7,7 @@ import {
   coin,
   formatPickDuration,
   formatPickPct,
+  isValidDeskPicksResponse,
   price,
   retTone,
   searchDeskStars,
@@ -263,7 +264,9 @@ export default function DeskPicksPanel({
   const [search, setSearch] = useState('');
   const searchResults = useMemo(() => searchDeskStars(stars, search), [stars, search]);
   const isSearching = search.trim().length > 0;
-  const data = query.data;
+  const rawData = query.data;
+  const data = isValidDeskPicksResponse(rawData) ? rawData : null;
+  const invalidPayload = !query.isError && rawData != null && data == null;
   const scan = data?.latest_scan ?? null;
 
   const headerSub = scan
@@ -324,7 +327,7 @@ export default function DeskPicksPanel({
           <div className="dn-picks-scroll">
             <div className="dn-picks-missing-bar">只记录，不下单</div>
 
-            {query.isError ? (
+            {query.isError || invalidPayload ? (
               <p className="dn-empty" role="alert">
                 读取失败
               </p>

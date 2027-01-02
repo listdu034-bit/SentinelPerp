@@ -816,6 +816,21 @@ it('renders honest 实时选币 V8 states: empty with near misses, failed checkp
   const picksErr = screen.getByRole('region', { name: '实时选币' });
   await within(picksErr).findByRole('alert');
   expect(within(picksErr).getByRole('alert').textContent).toBe('读取失败');
+
+  // 7) Malformed or legacy payload missing V8 fields -> 读取失败 in panel only, Desk stays rendered
+  cleanup();
+  mock.onGet('/api/desk/picks').reply(200, {
+    as_of: nowIso,
+    status: 'never_ran',
+    stale: false,
+    latest_scan: null,
+  });
+  renderDesk();
+  const picksMalformed = screen.getByRole('region', { name: '实时选币' });
+  await within(picksMalformed).findByRole('alert');
+  expect(within(picksMalformed).getByRole('alert').textContent).toBe('读取失败');
+  expect(screen.getByRole('heading', { name: '交易台', level: 1 })).toBeTruthy();
+  expect(screen.getByRole('region', { name: '全市场星图' })).toBeTruthy();
 });
 
 it('disables motion classes under prefers-reduced-motion and locks 7-panel desktop/tablet/mobile layout in CSS', async () => {
