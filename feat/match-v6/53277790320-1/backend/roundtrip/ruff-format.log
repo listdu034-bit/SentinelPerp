@@ -1,0 +1,820 @@
+unformatted: File would be reformatted
+    --> backend/api/desk_picks.py:55:29
+     |
+54   | FEATURES_5M_EXISTS_SQL = "SELECT to_regclass('bn.market_features_5m') IS NOT NULL"
+     - ORDER_SETTINGS_EXISTS_SQL = (
+     -     "SELECT to_regclass('exchange_order_settings') IS NOT NULL"
+     - )
+55   + ORDER_SETTINGS_EXISTS_SQL = "SELECT to_regclass('exchange_order_settings') IS NOT NULL"
+56   |
+--------------------------------------------------------------------------------
+592  |         scan_rank=(
+     -             int(row["scan_rank"])
+     -             if _row_get(row, "scan_rank") is not None
+     -             else None
+593  +             int(row["scan_rank"]) if _row_get(row, "scan_rank") is not None else None
+594  |         ),
+--------------------------------------------------------------------------------
+625  |         latest_lag_tau=_finite(_row_get(row, "latest_lag_tau")),
+     -         latest_lag_behind_count=(
+     -             int(raw_lag_cnt) if raw_lag_cnt is not None else None
+     -         ),
+626  +         latest_lag_behind_count=(int(raw_lag_cnt) if raw_lag_cnt is not None else None),
+627  |         latest_lag_behind_kinds=lag_beh,
+--------------------------------------------------------------------------------
+932  |                 win_rate_pct=round(mv["win_rate"], 1),
+     -                 profit_factor=(
+     -                     round(mv["pf"], 2) if mv["pf"] is not None else None
+     -                 ),
+933  +                 profit_factor=(round(mv["pf"], 2) if mv["pf"] is not None else None),
+934  |                 total_net_return_pct=round(mv["total_net"], 2),
+--------------------------------------------------------------------------------
+1100 |         win_rate_target_pct=V6_WIN_RATE_TARGET_PCT,
+     -         profit_factor=(
+     -             round(m_all["pf"], 2) if m_all["pf"] is not None else None
+     -         ),
+1101 +         profit_factor=(round(m_all["pf"], 2) if m_all["pf"] is not None else None),
+1102 |         fee_per_round_trip_pct=V6_FEE_PER_ROUND_TRIP_PCT,
+--------------------------------------------------------------------------------
+1107 |         net_without_best_pct=(
+     -             round(m_all["net_wo_best"], 2)
+     -             if m_all["net_wo_best"] is not None
+     -             else None
+1108 +             round(m_all["net_wo_best"], 2) if m_all["net_wo_best"] is not None else None
+1109 |         ),
+--------------------------------------------------------------------------------
+1116 |         avg_loss_wrong_buy_pct=(
+     -             round(m_all["avg_loss_wb"], 2)
+     -             if m_all["avg_loss_wb"] is not None
+     -             else None
+1117 +             round(m_all["avg_loss_wb"], 2) if m_all["avg_loss_wb"] is not None else None
+1118 |         ),
+1119 |         median_minutes_to_wrong_buy=(
+     -             round(m_all["med_min_wb"], 1)
+     -             if m_all["med_min_wb"] is not None
+     -             else None
+1120 +             round(m_all["med_min_wb"], 1) if m_all["med_min_wb"] is not None else None
+1121 |         ),
+--------------------------------------------------------------------------------
+1188 |             dec_t = r["decision_bar"]
+     -             active_exits = [
+     -                 ex for ex in active_exits if ex is None or ex > dec_t
+     -             ]
+1189 +             active_exits = [ex for ex in active_exits if ex is None or ex > dec_t]
+1190 |             if len(active_exits) >= max_concurrent:
+--------------------------------------------------------------------------------
+1260 |         return {}
+     -     rows = await db.fetch(
+     -         LATEST_CHECK_ACTIONS_SQL, ids, timeout=PICKS_QUERY_TIMEOUT
+     -     )
+1261 +     rows = await db.fetch(LATEST_CHECK_ACTIONS_SQL, ids, timeout=PICKS_QUERY_TIMEOUT)
+1262 |     return {int(r["pick_id"]): str(r["action"]) for r in rows}
+--------------------------------------------------------------------------------
+1364 |                 missing_kinds = (
+     -                     [str(x) for x in mk_raw if x]
+     -                     if isinstance(mk_raw, list)
+     -                     else []
+1365 +                     [str(x) for x in mk_raw if x] if isinstance(mk_raw, list) else []
+1366 |                 )
+     |
+
+unformatted: File would be reformatted
+    --> backend/library_match/service.py:860:41
+     |
+859  |             prev_b_raw=(
+     -                 float(r["latest_b_raw"])
+     -                 if r.get("latest_b_raw") is not None
+     -                 else None
+860  +                 float(r["latest_b_raw"]) if r.get("latest_b_raw") is not None else None
+861  |             ),
+862  |             prev_w_raw=(
+     -                 float(r["latest_w_raw"])
+     -                 if r.get("latest_w_raw") is not None
+     -                 else None
+863  +                 float(r["latest_w_raw"]) if r.get("latest_w_raw") is not None else None
+864  |             ),
+--------------------------------------------------------------------------------
+1397 |             if pos is None:
+     -                 log.error(
+     -                     "v6_open_pick_reconstruct_failed", pick_id=pid, symbol=sym
+     -                 )
+1398 +                 log.error("v6_open_pick_reconstruct_failed", pick_id=pid, symbol=sym)
+1399 |                 continue
+     |
+
+unformatted: File would be reformatted
+   --> backend/library_match/v4_refs.py:986:57
+    |
+985 |         """Build causal v4 catalog directly from TimescaleDB as of ``version_epoch``."""
+    -         timeline = await HourlyDetectorTimeline.from_db(
+    -             db, version_epoch=version_epoch
+    -         )
+986 +         timeline = await HourlyDetectorTimeline.from_db(db, version_epoch=version_epoch)
+987 |         async with db_transaction(db, readonly=True) as conn:
+    |
+
+unformatted: File would be reformatted
+    --> backend/library_match/v6_engine.py:1686:19
+     |
+1685 |     signed_z = np.where(dk_a >= 0.0, z_raw, -z_raw)
+     -     behind_mask = (
+     -         valid & (abs_d >= V6_LAG_BEHIND_DK_MIN) & (signed_z >= 0.5 * abs_d)
+     -     )
+1686 +     behind_mask = valid & (abs_d >= V6_LAG_BEHIND_DK_MIN) & (signed_z >= 0.5 * abs_d)
+1687 |     return e_mat, lag_val, behind_mask
+--------------------------------------------------------------------------------
+1915 |
+     -     def _make_ref_meta(
+     -         self, snap: V6LibrarySnapshot, pt_idx: int
+     -     ) -> dict[str, Any]:
+1916 +     def _make_ref_meta(self, snap: V6LibrarySnapshot, pt_idx: int) -> dict[str, Any]:
+1917 |         it = snap.items[pt_idx]
+--------------------------------------------------------------------------------
+1927 |             "report_group": (
+     -                 snap.report_groups[pt_idx]
+     -                 if pt_idx < len(snap.report_groups)
+     -                 else None
+1928 +                 snap.report_groups[pt_idx] if pt_idx < len(snap.report_groups) else None
+1929 |             ),
+--------------------------------------------------------------------------------
+2804 |                 story_facts=story,
+     -                 lag_value=(
+     -                     round(lag_val_cur, 4) if lag_val_cur is not None else None
+     -                 ),
+2805 +                 lag_value=(round(lag_val_cur, 4) if lag_val_cur is not None else None),
+2806 |                 lag_tau=round(tau, 4) if tau is not None else None,
+--------------------------------------------------------------------------------
+2818 |
+     -         if (
+     -             pos.switch_count < V6_MAX_SWITCHES
+     -             and t50_h is not None
+     -             and has_lag_params
+     -         ):
+2819 +         if pos.switch_count < V6_MAX_SWITCHES and t50_h is not None and has_lag_params:
+2820 |             sw_idx, sw_lb = prefilter_candidates_by_pre_lb_numba(
+--------------------------------------------------------------------------------
+3096 |
+     -         if (
+     -             pos.current_point_idx is not None
+     -             and 0 <= pos.current_point_idx < len(snap.items)
+3097 +         if pos.current_point_idx is not None and 0 <= pos.current_point_idx < len(
+3098 +             snap.items
+3099 |         ):
+     |
+
+unformatted: File would be reformatted
+    --> backend/library_match/v6_library.py:473:24
+     |
+472  |     tau = max(V6_LAG_TAU_FLOOR, raw_tau) if raw_tau is not None else None
+     -     return V6LagCurves(
+     -         age_bars=age_arr, d_k=dk_arr, mid=mid_arr, sig=sig_arr, tau=tau
+     -     )
+473  +     return V6LagCurves(age_bars=age_arr, d_k=dk_arr, mid=mid_arr, sig=sig_arr, tau=tau)
+474  |
+--------------------------------------------------------------------------------
+665  |         for h_s in range(1, h_traj + 1):
+     -             if (
+     -                 it_r.phase_at_post_len(min(h_s, r_cap)) != V4_PHASE_RISING
+     -                 or check_q_post_completeness(q_post_m[:h_s])
+     -             ):
+666  +             if it_r.phase_at_post_len(
+667  +                 min(h_s, r_cap)
+668  +             ) != V4_PHASE_RISING or check_q_post_completeness(q_post_m[:h_s]):
+669  |                 out_dw[h_s - 1] = np.nan
+--------------------------------------------------------------------------------
+980  |             list(
+     -                 ex.map(
+     -                     lambda a: compute_h0_nearest_good_peers_chunk_numba(*a), f_tasks
+     -                 )
+981  +                 ex.map(lambda a: compute_h0_nearest_good_peers_chunk_numba(*a), f_tasks)
+982  |             )
+--------------------------------------------------------------------------------
+1246 |             (pt_knd == V4_PT_GOOD_RISING) & (pt_hs == 1)
+     -         ).astype(np.int32)
+     -         fail_all_idx = np.flatnonzero(
+     -             (pt_knd == V4_PT_FAILED) & (pt_bp == 1)
+1247 |         ).astype(np.int32)
+1248 +         fail_all_idx = np.flatnonzero((pt_knd == V4_PT_FAILED) & (pt_bp == 1)).astype(
+1249 +             np.int32
+1250 +         )
+1251 |         fail_spot_idx = np.flatnonzero(
+--------------------------------------------------------------------------------
+1436 |
+     -     pt_coins = np.array(
+     -         [sym_to_idx.get(it.symbol, -1) for it in items], dtype=np.int32
+     -     )
+1437 +     pt_coins = np.array([sym_to_idx.get(it.symbol, -1) for it in items], dtype=np.int32)
+1438 |     pt_bases = [BaseParams.from_array(pt_bases_arr[i]) for i in range(len(items))]
+     |
+
+unformatted: File would be reformatted
+   --> backend/library_match/v6_story.py:162:16
+    |
+161 |     up = bool(math.isfinite(oi0) and math.isfinite(px) and oi0 >= 0.0 and px > 0.0)
+    -     bad = bool(
+    -         handover
+    -         or (spot_dump and unwind)
+    -         or (math.isfinite(oi0) and oi0 < 0.0)
+    -     )
+162 +     bad = bool(handover or (spot_dump and unwind) or (math.isfinite(oi0) and oi0 < 0.0))
+163 |
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_desk_picks.py:247:81
+    |
+246 |         assert (
+    -             await conn.fetchval("SELECT to_regclass('bn.live_picks_v6_backup')")
+    -             is None
+247 +             await conn.fetchval("SELECT to_regclass('bn.live_picks_v6_backup')") is None
+248 |         )
+--------------------------------------------------------------------------------
+269 |         await conn.execute(ROLLBACK_V6_SQL)
+    -         assert (
+    -             await conn.fetchval("SELECT count(*) FROM bn.live_picks_v6_backup") >= 2
+    -         )
+270 +         assert await conn.fetchval("SELECT count(*) FROM bn.live_picks_v6_backup") >= 2
+271 |         assert (
+    |
+
+unformatted: File would be reformatted
+    --> tests/test_library_match_v6_engine.py:340:19
+     |
+339  |     pos1 = OpenPickState(
+     -         pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+340  +         pick_id=1,
+341  +         symbol="LIVE-USDT-SWAP",
+342  +         coin_idx=0,
+343  |         decision_bar_epoch=store2.idx_to_time(bar_idx),
+     -         entry_bar_epoch=store2.idx_to_time(eb), entry_price=10.0,
+     -         has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
+     -         current_point_at=pt580_iso, current_point_idx=0,
+344  +         entry_bar_epoch=store2.idx_to_time(eb),
+345  +         entry_price=10.0,
+346  +         has_spot=True,
+347  +         library_version="2027-01-01",
+348  +         rule_version=6,
+349  +         frozen_base=fb,
+350  +         current_cycle_id=101,
+351  +         current_symbol="R1-USDT-SWAP",
+352  +         current_point_at=pt580_iso,
+353  +         current_point_idx=0,
+354  |     )
+--------------------------------------------------------------------------------
+444  |     pos = OpenPickState(
+     -         pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+445  +         pick_id=1,
+446  +         symbol="LIVE-USDT-SWAP",
+447  +         coin_idx=0,
+448  |         decision_bar_epoch=store.idx_to_time(560),
+     -         entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
+     -         has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
+     -         current_point_at=pt560_iso, current_point_idx=0,
+449  +         entry_bar_epoch=store.idx_to_time(eb),
+450  +         entry_price=10.0,
+451  +         has_spot=True,
+452  +         library_version="2027-01-01",
+453  +         rule_version=6,
+454  +         frozen_base=fb,
+455  +         current_cycle_id=101,
+456  +         current_symbol="R1-USDT-SWAP",
+457  +         current_point_at=pt560_iso,
+458  +         current_point_idx=0,
+459  |     )
+--------------------------------------------------------------------------------
+487  |     pos_ok = OpenPickState(
+     -         pick_id=2, symbol="LIVE-USDT-SWAP", coin_idx=0,
+488  +         pick_id=2,
+489  +         symbol="LIVE-USDT-SWAP",
+490  +         coin_idx=0,
+491  |         decision_bar_epoch=store2.idx_to_time(560),
+     -         entry_bar_epoch=store2.idx_to_time(eb), entry_price=10.0,
+     -         has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
+     -         current_point_at=pt560_iso, current_point_idx=0,
+492  +         entry_bar_epoch=store2.idx_to_time(eb),
+493  +         entry_price=10.0,
+494  +         has_spot=True,
+495  +         library_version="2027-01-01",
+496  +         rule_version=6,
+497  +         frozen_base=fb,
+498  +         current_cycle_id=101,
+499  +         current_symbol="R1-USDT-SWAP",
+500  +         current_point_at=pt560_iso,
+501  +         current_point_idx=0,
+502  |     )
+--------------------------------------------------------------------------------
+542  |     pos = OpenPickState(
+     -         pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+543  +         pick_id=1,
+544  +         symbol="LIVE-USDT-SWAP",
+545  +         coin_idx=0,
+546  |         decision_bar_epoch=store.idx_to_time(560),
+     -         entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
+     -         has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
+     -         current_point_at=pt560_iso, current_point_idx=0,
+547  +         entry_bar_epoch=store.idx_to_time(eb),
+548  +         entry_price=10.0,
+549  +         has_spot=True,
+550  +         library_version="2027-01-01",
+551  +         rule_version=6,
+552  +         frozen_base=fb,
+553  +         current_cycle_id=101,
+554  +         current_symbol="R1-USDT-SWAP",
+555  +         current_point_at=pt560_iso,
+556  +         current_point_idx=0,
+557  |     )
+--------------------------------------------------------------------------------
+603  |     pos = OpenPickState(
+     -         pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+604  +         pick_id=1,
+605  +         symbol="LIVE-USDT-SWAP",
+606  +         coin_idx=0,
+607  |         decision_bar_epoch=store.idx_to_time(560),
+     -         entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
+     -         has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
+     -         current_point_at=pt560_iso, current_point_idx=0,
+608  +         entry_bar_epoch=store.idx_to_time(eb),
+609  +         entry_price=10.0,
+610  +         has_spot=True,
+611  +         library_version="2027-01-01",
+612  +         rule_version=6,
+613  +         frozen_base=fb,
+614  +         current_cycle_id=101,
+615  +         current_symbol="R1-USDT-SWAP",
+616  +         current_point_at=pt560_iso,
+617  +         current_point_idx=0,
+618  |     )
+--------------------------------------------------------------------------------
+655  |     pos = OpenPickState(
+     -         pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+656  +         pick_id=1,
+657  +         symbol="LIVE-USDT-SWAP",
+658  +         coin_idx=0,
+659  |         decision_bar_epoch=store.idx_to_time(560),
+     -         entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
+     -         has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
+     -         current_point_at=pt560_iso, current_point_idx=0,
+660  +         entry_bar_epoch=store.idx_to_time(eb),
+661  +         entry_price=10.0,
+662  +         has_spot=True,
+663  +         library_version="2027-01-01",
+664  +         rule_version=6,
+665  +         frozen_base=fb,
+666  +         current_cycle_id=101,
+667  +         current_symbol="R1-USDT-SWAP",
+668  +         current_point_at=pt560_iso,
+669  +         current_point_idx=0,
+670  |     )
+--------------------------------------------------------------------------------
+706  |     pos = OpenPickState(
+     -         pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+707  +         pick_id=1,
+708  +         symbol="LIVE-USDT-SWAP",
+709  +         coin_idx=0,
+710  |         decision_bar_epoch=store.idx_to_time(560),
+     -         entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
+     -         has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
+     -         current_point_at=pt560_iso, current_point_idx=0,
+711  +         entry_bar_epoch=store.idx_to_time(eb),
+712  +         entry_price=10.0,
+713  +         has_spot=True,
+714  +         library_version="2027-01-01",
+715  +         rule_version=6,
+716  +         frozen_base=fb,
+717  +         current_cycle_id=101,
+718  +         current_symbol="R1-USDT-SWAP",
+719  +         current_point_at=pt560_iso,
+720  +         current_point_idx=0,
+721  |     )
+--------------------------------------------------------------------------------
+763  |     pos_rej = OpenPickState(
+     -         pick_id=10, symbol="LIVE-USDT-SWAP", coin_idx=0,
+764  +         pick_id=10,
+765  +         symbol="LIVE-USDT-SWAP",
+766  +         coin_idx=0,
+767  |         decision_bar_epoch=store.idx_to_time(560),
+     -         entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
+     -         has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base=fb, current_cycle_id=101, current_symbol="OLD-USDT-SWAP",
+     -         current_point_at=pt560_iso, current_point_idx=0,
+768  +         entry_bar_epoch=store.idx_to_time(eb),
+769  +         entry_price=10.0,
+770  +         has_spot=True,
+771  +         library_version="2027-01-01",
+772  +         rule_version=6,
+773  +         frozen_base=fb,
+774  +         current_cycle_id=101,
+775  +         current_symbol="OLD-USDT-SWAP",
+776  +         current_point_at=pt560_iso,
+777  +         current_point_idx=0,
+778  |     )
+--------------------------------------------------------------------------------
+808  |     pos = OpenPickState(
+     -         pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+809  +         pick_id=1,
+810  +         symbol="LIVE-USDT-SWAP",
+811  +         coin_idx=0,
+812  |         decision_bar_epoch=store.idx_to_time(560),
+     -         entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
+     -         has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base=fb, current_cycle_id=101, current_symbol="OLD-USDT-SWAP",
+     -         current_point_at=pt560_iso, current_point_idx=0,
+813  +         entry_bar_epoch=store.idx_to_time(eb),
+814  +         entry_price=10.0,
+815  +         has_spot=True,
+816  +         library_version="2027-01-01",
+817  +         rule_version=6,
+818  +         frozen_base=fb,
+819  +         current_cycle_id=101,
+820  +         current_symbol="OLD-USDT-SWAP",
+821  +         current_point_at=pt560_iso,
+822  +         current_point_idx=0,
+823  |     )
+--------------------------------------------------------------------------------
+896  |     eval_pair_trajectory_every_bar_numba(
+     -         qf, qm, rf, rm_n, rm, max_h, s_c, V6_N_KINDS_ALL,
+     -         KIND_PATH_MAT, KIND_PATH_LEN, KIND_FINAL_MAT, KIND_FINAL_LEN,
+     -         KIND_POST_MAT, KIND_POST_LEN, _REANCHOR_CH_ARR, out_dw, out_dp,
+897  +         qf,
+898  +         qm,
+899  +         rf,
+900  +         rm_n,
+901  +         rm,
+902  +         max_h,
+903  +         s_c,
+904  +         V6_N_KINDS_ALL,
+905  +         KIND_PATH_MAT,
+906  +         KIND_PATH_LEN,
+907  +         KIND_FINAL_MAT,
+908  +         KIND_FINAL_LEN,
+909  +         KIND_POST_MAT,
+910  +         KIND_POST_LEN,
+911  +         _REANCHOR_CH_ARR,
+912  +         out_dw,
+913  +         out_dp,
+914  |     )
+--------------------------------------------------------------------------------
+927  |             dw, _ = eval_whole_and_post_at_l_numba(
+     -                 qf, qm, q_anc, rf, rm_n, r_anc, h, lv, s_c, V6_N_KINDS_ALL,
+     -                 KIND_PATH_MAT, KIND_PATH_LEN, KIND_FINAL_MAT, KIND_FINAL_LEN,
+     -                 KIND_POST_MAT, KIND_POST_LEN, _REANCHOR_CH_ARR, dp_buf, wkd_buf,
+928  +                 qf,
+929  +                 qm,
+930  +                 q_anc,
+931  +                 rf,
+932  +                 rm_n,
+933  +                 r_anc,
+934  +                 h,
+935  +                 lv,
+936  +                 s_c,
+937  +                 V6_N_KINDS_ALL,
+938  +                 KIND_PATH_MAT,
+939  +                 KIND_PATH_LEN,
+940  +                 KIND_FINAL_MAT,
+941  +                 KIND_FINAL_LEN,
+942  +                 KIND_POST_MAT,
+943  +                 KIND_POST_LEN,
+944  +                 _REANCHOR_CH_ARR,
+945  +                 dp_buf,
+946  +                 wkd_buf,
+947  |             )
+--------------------------------------------------------------------------------
+988  |     pos = OpenPickState(
+     -         pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+989  +         pick_id=1,
+990  +         symbol="LIVE-USDT-SWAP",
+991  +         coin_idx=0,
+992  |         decision_bar_epoch=store.idx_to_time(560),
+     -         entry_bar_epoch=store.idx_to_time(561), entry_price=10.0,
+     -         has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base={}, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
+     -         current_point_at=pt560_iso, current_point_idx=0,
+993  +         entry_bar_epoch=store.idx_to_time(561),
+994  +         entry_price=10.0,
+995  +         has_spot=True,
+996  +         library_version="2027-01-01",
+997  +         rule_version=6,
+998  +         frozen_base={},
+999  +         current_cycle_id=101,
+1000 +         current_symbol="R1-USDT-SWAP",
+1001 +         current_point_at=pt560_iso,
+1002 +         current_point_idx=0,
+1003 |     )
+--------------------------------------------------------------------------------
+1044 |     pos_reb = OpenPickState(
+     -         pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+     -         decision_bar_epoch=pt560_ep, entry_bar_epoch=store.idx_to_time(eb),
+     -         entry_price=10.0, has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
+     -         current_point_at=pt560_iso, current_point_idx=None,
+1045 +         pick_id=1,
+1046 +         symbol="LIVE-USDT-SWAP",
+1047 +         coin_idx=0,
+1048 +         decision_bar_epoch=pt560_ep,
+1049 +         entry_bar_epoch=store.idx_to_time(eb),
+1050 +         entry_price=10.0,
+1051 +         has_spot=True,
+1052 +         library_version="2027-01-01",
+1053 +         rule_version=6,
+1054 +         frozen_base=fb,
+1055 +         current_cycle_id=101,
+1056 +         current_symbol="R1-USDT-SWAP",
+1057 +         current_point_at=pt560_iso,
+1058 +         current_point_idx=None,
+1059 |         matched_ref_meta={
+--------------------------------------------------------------------------------
+1082 |     pos_gone = OpenPickState(
+     -         pick_id=2, symbol="LIVE-USDT-SWAP", coin_idx=0,
+     -         decision_bar_epoch=pt560_ep, entry_bar_epoch=store.idx_to_time(eb),
+     -         entry_price=10.0, has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base=fb, current_cycle_id=999, current_symbol="GONE-USDT-SWAP",
+     -         current_point_at=pt560_iso, current_point_idx=None,
+1083 +         pick_id=2,
+1084 +         symbol="LIVE-USDT-SWAP",
+1085 +         coin_idx=0,
+1086 +         decision_bar_epoch=pt560_ep,
+1087 +         entry_bar_epoch=store.idx_to_time(eb),
+1088 +         entry_price=10.0,
+1089 +         has_spot=True,
+1090 +         library_version="2027-01-01",
+1091 +         rule_version=6,
+1092 +         frozen_base=fb,
+1093 +         current_cycle_id=999,
+1094 +         current_symbol="GONE-USDT-SWAP",
+1095 +         current_point_at=pt560_iso,
+1096 +         current_point_idx=None,
+1097 |         matched_ref_meta={
+--------------------------------------------------------------------------------
+1140 |     pos = OpenPickState(
+     -         pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+1141 +         pick_id=1,
+1142 +         symbol="LIVE-USDT-SWAP",
+1143 +         coin_idx=0,
+1144 |         decision_bar_epoch=store.idx_to_time(560),
+1145 |         entry_bar_epoch=store.idx_to_time(eb),
+     -         entry_price=10.0, has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
+     -         current_point_at=pt560_iso, current_point_idx=0,
+1146 +         entry_price=10.0,
+1147 +         has_spot=True,
+1148 +         library_version="2027-01-01",
+1149 +         rule_version=6,
+1150 +         frozen_base=fb,
+1151 +         current_cycle_id=101,
+1152 +         current_symbol="R1-USDT-SWAP",
+1153 +         current_point_at=pt560_iso,
+1154 +         current_point_idx=0,
+1155 |     )
+--------------------------------------------------------------------------------
+1206 |     pos = OpenPickState(
+     -         pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+1207 +         pick_id=1,
+1208 +         symbol="LIVE-USDT-SWAP",
+1209 +         coin_idx=0,
+1210 |         decision_bar_epoch=store.idx_to_time(560),
+1211 |         entry_bar_epoch=store.idx_to_time(eb),
+     -         entry_price=10.0, has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
+     -         current_point_at=pt560_iso, current_point_idx=0,
+1212 +         entry_price=10.0,
+1213 +         has_spot=True,
+1214 +         library_version="2027-01-01",
+1215 +         rule_version=6,
+1216 +         frozen_base=fb,
+1217 +         current_cycle_id=101,
+1218 +         current_symbol="R1-USDT-SWAP",
+1219 +         current_point_at=pt560_iso,
+1220 +         current_point_idx=0,
+1221 |     )
+--------------------------------------------------------------------------------
+1255 |     pos = OpenPickState(
+     -         pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+1256 +         pick_id=1,
+1257 +         symbol="LIVE-USDT-SWAP",
+1258 +         coin_idx=0,
+1259 |         decision_bar_epoch=store.idx_to_time(560),
+1260 |         entry_bar_epoch=store.idx_to_time(eb),
+     -         entry_price=10.0, has_spot=True, library_version="2027-01-01", rule_version=6,
+     -         frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
+     -         current_point_at=pt560_iso, current_point_idx=0,
+1261 +         entry_price=10.0,
+1262 +         has_spot=True,
+1263 +         library_version="2027-01-01",
+1264 +         rule_version=6,
+1265 +         frozen_base=fb,
+1266 +         current_cycle_id=101,
+1267 +         current_symbol="R1-USDT-SWAP",
+1268 +         current_point_at=pt560_iso,
+1269 +         current_point_idx=0,
+1270 |     )
+--------------------------------------------------------------------------------
+1296 |         np.float32
+     -     )
+     -     qm = compute_kind_norms_289_numba(
+     -         qf[:V4_WINDOW_BARS], KIND_PATH_MAT, KIND_PATH_LEN
+1297 |     )
+1298 +     qm = compute_kind_norms_289_numba(qf[:V4_WINDOW_BARS], KIND_PATH_MAT, KIND_PATH_LEN)
+1299 |     q_anc = _last_valid_pre_anchor_numba(qf, V4_WINDOW_BARS - 1)
+--------------------------------------------------------------------------------
+1325 |             dw, _ = eval_whole_and_post_at_l_numba(
+     -                 qf, qm, q_anc, r_fulls[i], pt_m[i], r_anc, h, lv, s_c,
+     -                 V6_N_KINDS_ALL, KIND_PATH_MAT, KIND_PATH_LEN,
+     -                 KIND_FINAL_MAT, KIND_FINAL_LEN, KIND_POST_MAT, KIND_POST_LEN,
+     -                 _REANCHOR_CH_ARR, dp_buf, wkd_buf,
+1326 +                 qf,
+1327 +                 qm,
+1328 +                 q_anc,
+1329 +                 r_fulls[i],
+1330 +                 pt_m[i],
+1331 +                 r_anc,
+1332 +                 h,
+1333 +                 lv,
+1334 +                 s_c,
+1335 +                 V6_N_KINDS_ALL,
+1336 +                 KIND_PATH_MAT,
+1337 +                 KIND_PATH_LEN,
+1338 +                 KIND_FINAL_MAT,
+1339 +                 KIND_FINAL_LEN,
+1340 +                 KIND_POST_MAT,
+1341 +                 KIND_POST_LEN,
+1342 +                 _REANCHOR_CH_ARR,
+1343 +                 dp_buf,
+1344 +                 wkd_buf,
+1345 |             )
+--------------------------------------------------------------------------------
+1351 |     kept_idx, kept_lb = prefilter_candidates_by_pre_lb_numba(
+     -         qf[:V4_WINDOW_BARS], qm, 0, 1, h, cutoff, cands, pt_raw, pt_m,
+     -         pt_coins, pt_hs, V6_N_KINDS_ALL, KIND_PATH_MAT, KIND_PATH_LEN,
+1352 +         qf[:V4_WINDOW_BARS],
+1353 +         qm,
+1354 +         0,
+1355 +         1,
+1356 +         h,
+1357 +         cutoff,
+1358 +         cands,
+1359 +         pt_raw,
+1360 +         pt_m,
+1361 +         pt_coins,
+1362 +         pt_hs,
+1363 +         V6_N_KINDS_ALL,
+1364 +         KIND_PATH_MAT,
+1365 +         KIND_PATH_LEN,
+1366 |     )
+     |
+
+unformatted: File would be reformatted
+   --> tests/test_library_match_v6_rebuild.py:118:18
+    |
+117 |     # Report groups loaded cleanly; unmapped cycle has None
+    -     rg_by_cid = {
+    -         it.cycle_id: rg for it, rg in zip(snap.items, snap.report_groups)
+    -     }
+118 +     rg_by_cid = {it.cycle_id: rg for it, rg in zip(snap.items, snap.report_groups)}
+119 |     assert rg_by_cid[100] == "D"
+--------------------------------------------------------------------------------
+169 |     p0, _ = extract_post_segment(
+    -         store, it0.coin_idx, it0.point_bar + 1, it0.point_bar + 6,
+    -         snap.pt_bases[i0], decision_time=ver_ep,
+170 +         store,
+171 +         it0.coin_idx,
+172 +         it0.point_bar + 1,
+173 +         it0.point_bar + 6,
+174 +         snap.pt_bases[i0],
+175 +         decision_time=ver_ep,
+176 |     )
+177 |     p1, m1 = extract_post_segment(
+    -         store, it1.coin_idx, it1.point_bar + 1, it1.point_bar + 6,
+    -         snap.pt_bases[i1], decision_time=ver_ep,
+178 +         store,
+179 +         it1.coin_idx,
+180 +         it1.point_bar + 1,
+181 +         it1.point_bar + 6,
+182 +         snap.pt_bases[i1],
+183 +         decision_time=ver_ep,
+184 |     )
+--------------------------------------------------------------------------------
+190 |     eval_pair_trajectory_every_bar_numba(
+    -         qf, snap.pt_m[i0], rf, snap.pt_m[i1], rm, 6, snap.s_c, V6_N_KINDS_ALL,
+    -         KIND_PATH_MAT, KIND_PATH_LEN, KIND_FINAL_MAT, KIND_FINAL_LEN,
+    -         KIND_POST_MAT, KIND_POST_LEN, _REANCHOR_CH_ARR, odw, odp,
+191 +         qf,
+192 +         snap.pt_m[i0],
+193 +         rf,
+194 +         snap.pt_m[i1],
+195 +         rm,
+196 +         6,
+197 +         snap.s_c,
+198 +         V6_N_KINDS_ALL,
+199 +         KIND_PATH_MAT,
+200 +         KIND_PATH_LEN,
+201 +         KIND_FINAL_MAT,
+202 +         KIND_FINAL_LEN,
+203 +         KIND_POST_MAT,
+204 +         KIND_POST_LEN,
+205 +         _REANCHOR_CH_ARR,
+206 +         odw,
+207 +         odp,
+208 |     )
+--------------------------------------------------------------------------------
+315 |         )
+    -     cat = V4LedgerCatalog(
+    -         ledgers=ledgers, timeline=HourlyDetectorTimeline({}, ver_ep)
+    -     )
+316 +     cat = V4LedgerCatalog(ledgers=ledgers, timeline=HourlyDetectorTimeline({}, ver_ep))
+317 |     rep = build_v6_snapshot_streaming_to_disk(
+    |
+
+unformatted: File would be reformatted
+   --> tests/test_library_match_v6_service.py:405:12
+    |
+404 |     s0 = await svc1.run_scan(
+    -         db, store.idx_to_time(580), skip_wait=True, refresh_store=False,
+    -         active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
+405 +         db,
+406 +         store.idx_to_time(580),
+407 +         skip_wait=True,
+408 +         refresh_store=False,
+409 +         active_symbols_override=["LIVE-USDT-SWAP"],
+410 +         collection_modes_override=[],
+411 |     )
+--------------------------------------------------------------------------------
+426 |     await svc1.run_scan(
+    -         db, store.idx_to_time(581), skip_wait=True, refresh_store=False,
+    -         active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
+427 +         db,
+428 +         store.idx_to_time(581),
+429 +         skip_wait=True,
+430 +         refresh_store=False,
+431 +         active_symbols_override=["LIVE-USDT-SWAP"],
+432 +         collection_modes_override=[],
+433 |     )
+--------------------------------------------------------------------------------
+446 |     await svc2.run_scan(
+    -         db, store.idx_to_time(582), skip_wait=True, refresh_store=False,
+    -         active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
+447 +         db,
+448 +         store.idx_to_time(582),
+449 +         skip_wait=True,
+450 +         refresh_store=False,
+451 +         active_symbols_override=["LIVE-USDT-SWAP"],
+452 +         collection_modes_override=[],
+453 |     )
+--------------------------------------------------------------------------------
+467 |     await svc3.run_scan(
+    -         db, store.idx_to_time(583), skip_wait=True, refresh_store=False,
+    -         active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
+468 +         db,
+469 +         store.idx_to_time(583),
+470 +         skip_wait=True,
+471 +         refresh_store=False,
+472 +         active_symbols_override=["LIVE-USDT-SWAP"],
+473 +         collection_modes_override=[],
+474 |     )
+--------------------------------------------------------------------------------
+489 |     await svc3.run_scan(
+    -         db, store.idx_to_time(584), skip_wait=True, refresh_store=False,
+    -         active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
+490 +         db,
+491 +         store.idx_to_time(584),
+492 +         skip_wait=True,
+493 +         refresh_store=False,
+494 +         active_symbols_override=["LIVE-USDT-SWAP"],
+495 +         collection_modes_override=[],
+496 |     )
+--------------------------------------------------------------------------------
+503 |     await svc3.run_scan(
+    -         db, store.idx_to_time(596), skip_wait=True, refresh_store=False,
+    -         active_symbols_override=["LIVE-USDT-SWAP"], collection_modes_override=[],
+504 +         db,
+505 +         store.idx_to_time(596),
+506 +         skip_wait=True,
+507 +         refresh_store=False,
+508 +         active_symbols_override=["LIVE-USDT-SWAP"],
+509 +         collection_modes_override=[],
+510 |     )
+--------------------------------------------------------------------------------
+597 |                 for alias in node.names:
+    -                     assert not any(
+    -                         alias.name.startswith(f) for f in forbidden
+    -                     ), f"{py_file.name} imports {alias.name}"
+598 +                     assert not any(alias.name.startswith(f) for f in forbidden), (
+599 +                         f"{py_file.name} imports {alias.name}"
+600 +                     )
+601 |             elif isinstance(node, ast.ImportFrom) and node.module:
+    -                 assert not any(
+    -                     node.module.startswith(f) for f in forbidden
+    -                 ), f"{py_file.name} imports {node.module}"
+602 +                 assert not any(node.module.startswith(f) for f in forbidden), (
+603 +                     f"{py_file.name} imports {node.module}"
+604 +                 )
+605 |
+    |
+
+10 files would be reformatted, 373 files already formatted
