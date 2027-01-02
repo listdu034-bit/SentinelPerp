@@ -463,7 +463,6 @@ def _best_ledger_gap_range_numba(
     max_r = V4_WINDOW_BARS + hi_eff
     max_elo = (hi_eff - hold if hi_eff > hold else 0) + shift
     max_ehi = (hold - lo_eff if hold > lo_eff else 0) + shift
-    band_w = max_elo + max_ehi + 1
 
     n_feat = N_FEATURES_ALL if n_groups == 7 else N_FEATURES_NO_SPOT
     sq_scale = np.float32(1.0) if n_groups == 7 else SCALE_SQ_G6

@@ -477,24 +477,27 @@ def compute_v4_thresholds_for_group(
             if t * step_p < m_elig
         ]
         if n_threads > 1:
+            env_tasks = [
+                (
+                    a0,
+                    a1,
+                    r_raw_all,
+                    r_mask_all,
+                    r_lens,
+                    age_b,
+                    b_lo,
+                    b_hi,
+                    n_feat,
+                    u_r_all,
+                    l_r_all,
+                    ev_r_all,
+                )
+                for a0, a1 in p_ranges
+            ]
             with ThreadPoolExecutor(max_workers=n_threads) as ex:
                 list(
                     ex.map(
-                        lambda ab: build_peer_rev_full_envs_chunk_numba(
-                            ab[0],
-                            ab[1],
-                            r_raw_all,
-                            r_mask_all,
-                            r_lens,
-                            age_b,
-                            b_lo,
-                            b_hi,
-                            n_feat,
-                            u_r_all,
-                            l_r_all,
-                            ev_r_all,
-                        ),
-                        p_ranges,
+                        lambda t: build_peer_rev_full_envs_chunk_numba(*t), env_tasks
                     )
                 )
         else:
@@ -520,27 +523,28 @@ def compute_v4_thresholds_for_group(
             if r < m_elig
         ]
         if n_threads > 1:
+            q_tasks = [
+                (
+                    q_ch,
+                    q_raw_all,
+                    q_mask_all,
+                    r_raw_all,
+                    r_mask_all,
+                    r_lens,
+                    elig_coins,
+                    b_lo,
+                    b_hi,
+                    u_r_all,
+                    l_r_all,
+                    ev_r_all,
+                    n_groups,
+                    out_dists,
+                )
+                for q_ch in q_chunks
+            ]
             with ThreadPoolExecutor(max_workers=n_threads) as ex:
                 list(
-                    ex.map(
-                        lambda q_ch: compute_v4_age_min_dists_chunk_numba(
-                            q_ch,
-                            q_raw_all,
-                            q_mask_all,
-                            r_raw_all,
-                            r_mask_all,
-                            r_lens,
-                            elig_coins,
-                            b_lo,
-                            b_hi,
-                            u_r_all,
-                            l_r_all,
-                            ev_r_all,
-                            n_groups,
-                            out_dists,
-                        ),
-                        q_chunks,
-                    )
+                    ex.map(lambda t: compute_v4_age_min_dists_chunk_numba(*t), q_tasks)
                 )
         else:
             compute_v4_age_min_dists_chunk_numba(
