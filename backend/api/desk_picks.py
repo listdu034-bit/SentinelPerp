@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from backend.config.settings import venue_cache_key
 from backend.library_match.constants import V8_FEE_ROUND_TRIP_PCT, V8_RULE_VERSION
-from backend.library_match.v8_service import build_v8_entry_reason_text
+from backend.library_match.v8_text import build_v8_entry_reason_text
 
 log = logging.getLogger(__name__)
 

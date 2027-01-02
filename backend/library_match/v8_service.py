@@ -66,6 +66,7 @@ from backend.library_match.v8_short import (
     has_pump_reset_since,
     scan_v8_bar_arrays,
 )
+from backend.library_match.v8_text import build_v8_entry_reason_text
 from backend.storage.collection_modes import mode_at
 
 log = structlog.get_logger(__name__)
@@ -398,24 +399,6 @@ def _fin_or_none(val: float | None, ndigits: int | None = None) -> float | None:
     if not math.isfinite(f):
         return None
     return round(f, ndigits) if ndigits is not None else f
-
-
-def build_v8_entry_reason_text(
-    *,
-    rise_pct: float | None,
-    oi_24h_pct: float | None,
-) -> str:
-    """Build one short plain-Chinese sentence strictly from recorded numbers."""
-    parts: list[str] = []
-    if rise_pct is not None and math.isfinite(rise_pct):
-        parts.append(f"三天涨了 {round(rise_pct)}%")
-    parts.append("反弹没过前高")
-    if oi_24h_pct is not None and math.isfinite(oi_24h_pct):
-        drop = abs(oi_24h_pct)
-        drop_txt = f"{drop:.1f}%" if drop < 1.0 else f"{round(drop)}%"
-        parts.append(f"持仓比昨天少 {drop_txt}")
-    parts.append("又在净卖")
-    return "，".join(parts)
 
 
 def build_v8_story_words(
