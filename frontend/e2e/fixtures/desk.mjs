@@ -181,27 +181,56 @@ export function deskBalanceFixture(range = '24h') {
   const stepMs = (range === '30d' ? 12 : range === '7d' ? 3 : 1) * 3_600_000;
   const count = 24;
   const points = Array.from({ length: count }, (_, idx) => {
-    const eq = 10_000 + idx * 14.5 + Math.sin(idx * 0.7) * 42;
+    const eq = 11_234.5 + idx * 14.5 + Math.sin(idx * 0.7) * 42;
     const upl = Math.cos(idx * 0.6) * 65;
     return {
       time: stamp(-(count - 1 - idx) * stepMs),
-      wallet: Number((eq - upl).toFixed(2)),
+      wallet: null,
       upl: Number(upl.toFixed(2)),
       equity: Number(eq.toFixed(2)),
       available: Number((eq - 1200).toFixed(2)),
     };
   });
   const latest = points[points.length - 1];
+  const equities = points.map(p => p.equity);
+  const lo = Math.min(...equities);
+  const hi = Math.max(...equities);
   const changeUsdt = Number((latest.equity - points[0].equity).toFixed(2));
   return {
-    exchange: 'binance',
+    exchange: 'all',
     range,
     status: 'ok',
     configured: true,
     latest,
+    lo,
+    hi,
     change_usdt: changeUsdt,
     change_pct: changeUsdt / points[0].equity,
     points,
+    exchanges: [
+      {
+        id: 'okx',
+        name: 'OKX',
+        configured: true,
+        equity: 1234.5,
+        available: 1234.5,
+        upl: null,
+        time: latest.time,
+        status: 'ok',
+        error: null,
+      },
+      {
+        id: 'binance',
+        name: '币安',
+        configured: true,
+        equity: Number((latest.equity - 1234.5).toFixed(2)),
+        available: Number((latest.available - 1234.5).toFixed(2)),
+        upl: latest.upl,
+        time: latest.time,
+        status: 'ok',
+        error: null,
+      },
+    ],
   };
 }
 

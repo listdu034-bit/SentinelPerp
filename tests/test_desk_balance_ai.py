@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import os
@@ -32,12 +33,17 @@ from backend.api.desk_ai import (
     read_desk_ai_status,
 )
 from backend.api.desk_balance import (
-    BALANCE_STATUS_REDIS_KEY,
-    BalancePoint,
-    capture_binance_balance_snapshot,
-    compute_balance_change,
-    downsample_balance_points,
+    BALANCE_EXCHANGES,
+    BALANCE_STATUS_REDIS_PREFIX,
+    _fetch_okx_balance,
+    build_points_with_gaps,
+    capture_all_balance_snapshots,
+    choose_bucket_seconds,
+    clear_exchange_balance_status,
+    compute_exchange_windows,
+    compute_total_balance_change,
     read_desk_balance,
+    sanitize_balance_error,
 )
 from backend.api.routes import desk, exchange
 from backend.config.key_store import AIConfig, KeyStore
@@ -103,6 +109,214 @@ def _save_bn_keys(store: KeyStore) -> None:
             saved_at=NOW,
         ),
     )
+
+
+def _save_okx_keys(
+    store: KeyStore,
+    *,
+    uid: str = "99887766",
+    ip: str = "203.0.113.42",
+) -> SavedExchangeKeys:
+    rec = SavedExchangeKeys(
+        keys={
+            "api_key": SecretStr("okx-live-key-112233445566"),
+            "secret_key": SecretStr("okx-live-secret-abcdef123456"),
+            "passphrase": SecretStr("okx-pass-supersecret"),
+        },
+        perm="read_only",
+        ip=ip,
+        label="OKX 只读",
+        uid=uid,
+        saved_at=NOW,
+    )
+    ExchangeKeyStore(store).save("okx", "live", rec)
+    return rec
+
+
+def _make_fake_balance_db(stored_rows: list[dict]):
+    """In-memory DB implementing the exact 3 SQL queries of desk_balance.py."""
+
+    class _FakeBalanceDB:
+        @asynccontextmanager
+        async def transaction(self, **_kw):
+            yield self
+
+        async def execute(self, sql, *args, **_kw):
+            if "INSERT INTO bn.account_balance_snapshots" in sql:
+                t, ex, env, w, u, eq, av = args
+                for idx, r in enumerate(stored_rows):
+                    if r["exchange"] == ex and r["env"] == env and r["time"] == t:
+                        stored_rows[idx] = {
+                            "time": t,
+                            "exchange": ex,
+                            "env": env,
+                            "wallet": w,
+                            "upl": u,
+                            "equity": eq,
+                            "available": av,
+                        }
+                        return
+                stored_rows.append(
+                    {
+                        "time": t,
+                        "exchange": ex,
+                        "env": env,
+                        "wallet": w,
+                        "upl": u,
+                        "equity": eq,
+                        "available": av,
+                    }
+                )
+
+        async def fetchval(self, sql, *_a, **_kw):
+            if "to_regclass" in sql:
+                return True
+            return None
+
+        async def fetch(self, sql, *args, **_kw):
+            if "LEFT JOIN LATERAL" in sql and "last_s.equity AS last_equity" in sql:
+                ex_list = args[0]
+                out = []
+                for ex in ex_list:
+                    rows = sorted(
+                        (
+                            r
+                            for r in stored_rows
+                            if r["exchange"] == ex
+                            and r["env"] == "live"
+                            and r["equity"] is not None
+                        ),
+                        key=lambda x: x["time"],
+                    )
+                    if not rows:
+                        out.append(
+                            {
+                                "exchange": ex,
+                                "first_time": None,
+                                "last_time": None,
+                                "last_equity": None,
+                                "last_available": None,
+                                "last_upl": None,
+                                "last_wallet": None,
+                            }
+                        )
+                    else:
+                        first_r, last_r = rows[0], rows[-1]
+                        out.append(
+                            {
+                                "exchange": ex,
+                                "first_time": first_r["time"],
+                                "last_time": last_r["time"],
+                                "last_equity": last_r["equity"],
+                                "last_available": last_r["available"],
+                                "last_upl": last_r["upl"],
+                                "last_wallet": last_r["wallet"],
+                            }
+                        )
+                return out
+
+            if "first_r.equity AS first_equity" in sql:
+                w_ex, w_first, w_until, start, end = args
+                out = []
+                for ex, ft, ut in zip(w_ex, w_first, w_until, strict=True):
+                    lo_t = max(start, ft)
+                    hi_t = min(end, ut) if ut is not None else end
+                    rows = sorted(
+                        (
+                            r
+                            for r in stored_rows
+                            if r["exchange"] == ex
+                            and r["env"] == "live"
+                            and r["equity"] is not None
+                            and lo_t <= r["time"] <= hi_t
+                        ),
+                        key=lambda x: x["time"],
+                    )
+                    if not rows:
+                        out.append(
+                            {
+                                "exchange": ex,
+                                "first_equity": None,
+                                "first_time": None,
+                                "last_equity": None,
+                                "last_time": None,
+                            }
+                        )
+                    else:
+                        out.append(
+                            {
+                                "exchange": ex,
+                                "first_equity": rows[0]["equity"],
+                                "first_time": rows[0]["time"],
+                                "last_equity": rows[-1]["equity"],
+                                "last_time": rows[-1]["time"],
+                            }
+                        )
+                return out
+
+            if "SELECT DISTINCT ON (bucket_idx)" in sql:
+                w_ex, w_first, w_until, start, end, bucket_sec = args
+                wins = list(zip(w_ex, w_first, w_until, strict=True))
+                by_time: dict[datetime, list[dict]] = {}
+                for ex, ft, ut in wins:
+                    lo_t = max(start, ft)
+                    hi_t = min(end, ut) if ut is not None else end
+                    for r in stored_rows:
+                        if (
+                            r["exchange"] == ex
+                            and r["env"] == "live"
+                            and r["equity"] is not None
+                            and lo_t <= r["time"] <= hi_t
+                        ):
+                            by_time.setdefault(r["time"], []).append(r)
+
+                complete: list[dict] = []
+                for t in sorted(by_time):
+                    expected = sum(
+                        1 for _, ft, ut in wins if ft <= t and (ut is None or t <= ut)
+                    )
+                    rows_t = by_time[t]
+                    if expected > 0 and len(rows_t) == expected:
+                        complete.append(
+                            {
+                                "time": t,
+                                "equity": sum(r["equity"] for r in rows_t),
+                                "available": (
+                                    sum(r["available"] for r in rows_t)
+                                    if all(r["available"] is not None for r in rows_t)
+                                    else None
+                                ),
+                                "upl": (
+                                    sum(r["upl"] for r in rows_t)
+                                    if all(r["upl"] is not None for r in rows_t)
+                                    else None
+                                ),
+                                "wallet": (
+                                    sum(r["wallet"] for r in rows_t)
+                                    if all(r["wallet"] is not None for r in rows_t)
+                                    else None
+                                ),
+                            }
+                        )
+                if not complete:
+                    return []
+                lo_v = min(c["equity"] for c in complete)
+                hi_v = max(c["equity"] for c in complete)
+                buckets: dict[int, dict] = {}
+                for c in complete:
+                    b_idx = int(c["time"].timestamp() // bucket_sec)
+                    prev = buckets.get(b_idx)
+                    if prev is None or c["time"] > prev["time"]:
+                        buckets[b_idx] = {
+                            "bucket_idx": b_idx,
+                            **c,
+                            "lo": lo_v,
+                            "hi": hi_v,
+                        }
+                return [buckets[k] for k in sorted(buckets)]
+            raise AssertionError(f"Unhandled SQL: {sql}")
+
+    return _FakeBalanceDB()
 
 
 async def test_binance_readonly_client_ccxt_stub_and_no_order_methods():
@@ -244,134 +458,249 @@ def test_exchange_route_accepts_binance_readonly_keys(tmp_path, monkeypatch):
         assert del_res.status_code == 204
 
 
-async def test_balance_snapshot_job_and_read_api_ranges(tmp_path):
+async def test_total_balance_multi_exchange_gaps_join_remove_thinning_and_secrets(
+    tmp_path,
+):
     settings, store = _make_settings(tmp_path)
     redis = FakeRedis()
-
-    # 1) Unconfigured -> job is a no-op, API returns "未填写币安密钥"
-    no_key_res = await capture_binance_balance_snapshot(settings, None, redis, now=NOW)
-    assert no_key_res == {"status": "no_keys"}
-    unconf = await read_desk_balance(settings, None, redis, "24h", now=NOW)
-    assert unconf.configured is False
-    assert unconf.status == "未填写币安密钥"
-    assert unconf.points == []
-
-    # 2) Save keys and run snapshot job with a fake DB + stub client
-    _save_bn_keys(store)
     stored_rows: list[dict] = []
+    db = _make_fake_balance_db(stored_rows)
 
-    class _FakeDB:
-        @asynccontextmanager
-        async def transaction(self, **_kw):
-            yield self
+    # 1) No keys -> no-op capture, API returns unconfigured with both exchanges listed
+    no_key_res = await capture_all_balance_snapshots(settings, db, redis, now=NOW)
+    assert no_key_res == {}
+    unconf = await read_desk_balance(settings, db, redis, "24h", now=NOW)
+    assert unconf.exchange == "all"
+    assert unconf.configured is False
+    assert unconf.points == []
+    assert [e.id for e in unconf.exchanges] == [s.id for s in BALANCE_EXCHANGES]
+    assert all(e.status == "unconfigured" for e in unconf.exchanges)
 
-        async def execute(self, sql, *args, **_kw):
-            if "INSERT INTO bn.account_balance_snapshots" in sql:
-                t, ex, env, w, u, eq, av = args
-                stored_rows.append(
-                    {
-                        "time": t,
-                        "exchange": ex,
-                        "env": env,
-                        "wallet": w,
-                        "upl": u,
-                        "equity": eq,
-                        "available": av,
-                    }
-                )
-
-        async def fetchval(self, sql, *_a, **_kw):
-            if "to_regclass" in sql:
-                return True
-            return None
-
-        async def fetch(self, _sql, _ex, _env, start, end, **_kw):
-            return [
-                r
-                for r in sorted(stored_rows, key=lambda x: x["time"])
-                if start <= r["time"] <= end
-            ]
-
-        async def fetchrow(self, _sql, *_a, **_kw):
-            return (
-                sorted(stored_rows, key=lambda x: x["time"])[-1]
-                if stored_rows
-                else None
-            )
-
-    db = _FakeDB()
-
-    class _SnapClient:
-        def __init__(self, equity: float):
-            self._eq = equity
-
-        async def fetch_futures_balance(self):
-            return {
-                "wallet": self._eq - 10.0,
-                "upl": 10.0,
-                "equity": self._eq,
-                "available": self._eq - 100.0,
-            }
-
-    # Seed snapshots at -10d, -3d, -6h, and NOW
-    for delta, eq in (
-        (timedelta(days=10), 9000.0),
-        (timedelta(days=3), 9500.0),
-        (timedelta(hours=6), 10000.0),
-        (timedelta(0), 10200.0),
-    ):
-        r = await capture_binance_balance_snapshot(
+    # 2) Connect OKX only first: 2 minutes at T-20m (100) and T-19m (110)
+    saved_okx = _save_okx_keys(store)
+    for mins_ago, eq in ((20, 100.0), (19, 110.0)):
+        res = await capture_all_balance_snapshots(
             settings,
             db,
             redis,
-            now=NOW - delta,
-            client_factory=lambda _s, _k, _e, v=eq: _SnapClient(v),
+            now=NOW - timedelta(minutes=mins_ago),
+            fetchers={
+                "okx": lambda _s, _k, v=eq: _async_val(
+                    {"equity": v, "available": v - 5, "upl": None, "wallet": None}
+                )
+            },
         )
-        assert r["status"] == "ok"
+        assert res["okx"]["status"] == "ok"
 
-    b24 = await read_desk_balance(settings, db, redis, "24h", now=NOW)
-    assert b24.configured is True
-    assert b24.status == "ok"
-    assert len(b24.points) == 2
-    assert b24.latest is not None and b24.latest.equity == pytest.approx(10200.0)
-    assert b24.change_usdt == pytest.approx(200.0)
-    assert b24.change_pct == pytest.approx(0.02)
-
-    b7 = await read_desk_balance(settings, db, redis, "7d", now=NOW)
-    assert len(b7.points) == 3
-    assert b7.change_usdt == pytest.approx(700.0)
-
-    b30 = await read_desk_balance(settings, db, redis, "30d", now=NOW)
-    assert len(b30.points) == 4
-    assert b30.change_usdt == pytest.approx(1200.0)
-
-    # 3) Fetch error never crashes; records error status in Redis and surfaces in API
-    class _FailingClient:
-        async def fetch_futures_balance(self):
-            raise ExchangeUnavailable("币安暂不可达：NetworkError")
-
-    err_res = await capture_binance_balance_snapshot(
+    # 3) Connect Binance later (at T-18m, equity=1000): NO fake +1000 profit!
+    _save_bn_keys(store)
+    res_both_1 = await capture_all_balance_snapshots(
         settings,
         db,
         redis,
-        now=NOW + timedelta(minutes=5),
-        client_factory=lambda _s, _k, _e: _FailingClient(),
+        now=NOW - timedelta(minutes=18),
+        fetchers={
+            "okx": lambda _s, _k: _async_val(
+                {"equity": 115.0, "available": 110.0, "upl": 2.0, "wallet": None}
+            ),
+            "binance": lambda _s, _k: _async_val(
+                {"equity": 1000.0, "available": 900.0, "upl": 5.0, "wallet": 995.0}
+            ),
+        },
     )
-    assert err_res["status"] == "error"
-    assert BALANCE_STATUS_REDIS_KEY in redis.values
-    b_err = await read_desk_balance(settings, db, redis, "24h", now=NOW)
-    assert b_err.status.startswith("读取失败:")
-    assert "NetworkError" in b_err.status
+    assert res_both_1["okx"]["status"] == "ok"
+    assert res_both_1["binance"]["status"] == "ok"
+    assert res_both_1["okx"]["time"] == res_both_1["binance"]["time"]
 
-    # Downsampling helper preserves endpoints and enforces cap
-    many = [
-        BalancePoint(time=NOW - timedelta(minutes=5 * i), equity=1000.0 + i)
-        for i in range(400)
-    ]
-    ds = downsample_balance_points(many, max_points=50)
-    assert len(ds) == 50
-    assert ds[0] == many[0] and ds[-1] == many[-1]
-    assert compute_balance_change([], None) == (None, None)
+    # 4) At T-17m Binance fails with secrets/uid/ip in exception -> gap, NO partial dip,
+    #    OKX still saved, secrets scrubbed from Redis & API!
+    async def _fail_with_secrets(_s, _k):
+        raise RuntimeError(
+            "bad request key=okx-live-key-112233445566 uid=99887766 ip=203.0.113.42 "
+            "secret=bn-readonly-secret-xyz"
+        )
+
+    res_gap = await capture_all_balance_snapshots(
+        settings,
+        db,
+        redis,
+        now=NOW - timedelta(minutes=17),
+        fetchers={
+            "okx": lambda _s, _k: _async_val(
+                {"equity": 120.0, "available": 115.0, "upl": 3.0, "wallet": None}
+            ),
+            "binance": _fail_with_secrets,
+        },
+    )
+    assert res_gap["okx"]["status"] == "ok"
+    assert res_gap["binance"]["status"] == "error"
+    raw_redis_err = redis.values[f"{BALANCE_STATUS_REDIS_PREFIX}binance"]
+    for forbidden in (
+        "bn-readonly-key-9876",
+        "bn-readonly-secret-xyz",
+        "okx-live-key-112233445566",
+        "99887766",
+        "203.0.113.42",
+    ):
+        assert forbidden not in raw_redis_err
+    # Also verify sanitize_balance_error strips OKX secrets/uid/ip directly
+    scrubbed = sanitize_balance_error(
+        RuntimeError("fail okx-pass-supersecret uid=99887766 203.0.113.42"),
+        saved=saved_okx,
+    )
+    for forbidden in ("okx-pass-supersecret", "99887766", "203.0.113.42"):
+        assert forbidden not in scrubbed
+
+    # While Binance fails at T-17m: latest keeps last COMPLETE total (1115 at T-18m)
+    mid = await read_desk_balance(
+        settings, db, redis, "24h", now=NOW - timedelta(minutes=17)
+    )
+    assert mid.latest is not None
+    assert mid.latest.equity == pytest.approx(1115.0)
+    assert mid.latest.time == NOW - timedelta(minutes=18)
+    assert mid.status == "partial_error"
+    bn_item = next(e for e in mid.exchanges if e.id == "binance")
+    assert bn_item.status == "error"
+    assert bn_item.time == NOW - timedelta(minutes=18)
+
+    # 5) At T-16m both recover (OKX=125, Binance=1020 -> total=1145); T-17m is a GAP!
+    res_rec = await capture_all_balance_snapshots(
+        settings,
+        db,
+        redis,
+        now=NOW - timedelta(minutes=16),
+        fetchers={
+            "okx": lambda _s, _k: _async_val(
+                {"equity": 125.0, "available": 120.0, "upl": 4.0, "wallet": None}
+            ),
+            "binance": lambda _s, _k: _async_val(
+                {"equity": 1020.0, "available": 920.0, "upl": 10.0, "wallet": 1010.0}
+            ),
+        },
+    )
+    assert res_rec["okx"]["status"] == "ok" and res_rec["binance"]["status"] == "ok"
+
+    both_view = await read_desk_balance(
+        settings, db, redis, "24h", now=NOW - timedelta(minutes=16)
+    )
+    assert both_view.status == "ok"
+    # Points: T-20m(100), T-19m(110), T-18m(1115), GAP(None), T-16m(1145)
+    equities = [p.equity for p in both_view.points]
+    assert equities == [100.0, 110.0, 1115.0, None, 1145.0]
+    assert both_view.latest is not None and both_view.latest.equity == pytest.approx(
+        1145.0
+    )
+    # Change = (125-100) + (1020-1000) = +45 / (100+1000) = +45/1100 (NO fake +1000)
+    assert both_view.change_usdt == pytest.approx(45.0)
+    assert both_view.change_pct == pytest.approx(45.0 / 1100.0)
+
+    # 6) Remove Binance key (> 15 min after its last snapshot at T-16m -> now = NOW)
+    #    Total continues smoothly with OKX alone!
+    ExchangeKeyStore(store).delete("binance", "live")
+    res_okx_only = await capture_all_balance_snapshots(
+        settings,
+        db,
+        redis,
+        now=NOW,
+        fetchers={
+            "okx": lambda _s, _k: _async_val(
+                {"equity": 130.0, "available": 125.0, "upl": 1.0, "wallet": None}
+            )
+        },
+    )
+    assert list(res_okx_only.keys()) == ["okx"]
+    after_remove = await read_desk_balance(settings, db, redis, "24h", now=NOW)
+    assert after_remove.latest is not None
+    assert after_remove.latest.equity == pytest.approx(130.0)
+    assert after_remove.latest.time == NOW
+    # Change still has NO fake -1000 loss: OKX (130-100) + BN (1020-1000) = +50
+    assert after_remove.change_usdt == pytest.approx(50.0)
+    bn_after = next(e for e in after_remove.exchanges if e.id == "binance")
+    assert bn_after.configured is False and bn_after.status == "unconfigured"
+
+    # 7) Thinning preserves true lo/hi over full range (even mid-bucket extremes)
+    thin_rows: list[dict] = []
+    thin_db = _make_fake_balance_db(thin_rows)
+    t_base = NOW - timedelta(hours=10)
+    for m in range(601):  # 10 hours -> 24h uses 5-min buckets (~121 points <= 300)
+        eq = 500.0
+        if m == 2:
+            eq = 250.0  # mid-bucket low (not last minute of bucket 0!)
+        elif m == 3:
+            eq = 999.0  # mid-bucket high (not last minute of bucket 0!)
+        elif m == 600:
+            eq = 610.0  # newest complete minute
+        thin_rows.append(
+            {
+                "time": t_base + timedelta(minutes=m),
+                "exchange": "okx",
+                "env": "live",
+                "wallet": None,
+                "upl": None,
+                "equity": eq,
+                "available": eq,
+            }
+        )
+    thinned = await read_desk_balance(settings, thin_db, redis, "24h", now=NOW)
+    assert len(thinned.points) <= 300
+    assert thinned.lo == pytest.approx(250.0)
+    assert thinned.hi == pytest.approx(999.0)
+    assert thinned.points[-1].time == NOW
+    assert thinned.points[-1].equity == pytest.approx(610.0)
+
+    # Pure helper edge checks & per-exchange status cache clearing
+    assert compute_total_balance_change([]) == (None, None)
+    assert (
+        choose_bucket_seconds(
+            "30d", earliest_in_range=NOW - timedelta(days=20), latest_in_range=NOW
+        )
+        == 9000
+    )
+    assert compute_exchange_windows({}, {}, now=NOW) == {}
+    assert build_points_with_gaps([], bucket_seconds=60) == ([], None, None, None)
+    redis.values[f"{BALANCE_STATUS_REDIS_PREFIX}okx"] = '{"ok":false}'
+    await clear_exchange_balance_status(redis, "okx")
+    assert f"{BALANCE_STATUS_REDIS_PREFIX}okx" not in redis.values
+
+
+async def _async_val(val):
+    return val
+
+
+async def test_okx_balance_fetcher_is_strictly_readonly_and_maps_fields(monkeypatch):
+    seen: dict = {}
+
+    class _StubOkxAdapter:
+        def __init__(self, url, keys, env, *, allow_live_writes=False, venue=None):
+            seen["url"] = url
+            seen["env"] = env
+            seen["allow_live_writes"] = allow_live_writes
+            seen["venue"] = venue
+
+        async def balance(self):
+            return {"total_eq": 1234.50, "avail_usdt": 1100.25, "upl": None}
+
+    monkeypatch.setattr("backend.api.desk_balance.OkxAdapter", _StubOkxAdapter)
+    snap = await _fetch_okx_balance(
+        type("S", (), {"okx_rest_url": "https://www.okx.com"})(),
+        {
+            "api_key": SecretStr("k1"),
+            "secret_key": SecretStr("s1"),
+            "passphrase": SecretStr("p1"),
+        },
+    )
+    assert seen == {
+        "url": "https://www.okx.com",
+        "env": "live",
+        "allow_live_writes": False,
+        "venue": "okx",
+    }
+    assert snap == {
+        "equity": pytest.approx(1234.50),
+        "available": pytest.approx(1100.25),
+        "upl": None,
+        "wallet": None,
+    }
 
 
 async def test_ai_status_redis_parsing_and_deepseek_balance_mocked(tmp_path):
@@ -500,7 +829,9 @@ def test_desk_balance_and_ai_http_routes(tmp_path, monkeypatch):
         assert bad_range.status_code == 422
         bal = client.get("/api/desk/balance", params={"range": "7d"})
         assert bal.status_code == 200
-        assert bal.json()["status"] == "未填写币安密钥"
+        assert bal.json()["exchange"] == "all"
+        assert bal.json()["configured"] is False
+        assert bal.json()["status"] == "未连接交易所"
         assert bal.json()["range"] == "7d"
 
         ai_res = client.get("/api/desk/ai-status")
@@ -630,47 +961,154 @@ def test_host_ai_status_publisher_log_parser_and_units(tmp_path):
     not os.getenv("TEST_M2_DATABASE_URL"), reason="CI Timescale required"
 )
 async def test_db_account_balance_snapshots_roundtrip(tmp_path):
-    """Real TimescaleDB integration test for bn.account_balance_snapshots."""
+    """Real TimescaleDB integration test for multi-exchange total & SQL bucketing."""
     settings, store = _make_settings(tmp_path)
+    _save_okx_keys(store)
     _save_bn_keys(store)
     redis = FakeRedis()
     conn = await asyncpg.connect(os.environ["TEST_M2_DATABASE_URL"])
     tx = conn.transaction()
     await tx.start()
     try:
+        # Minute T-2m: both OKX (100) + Binance (2000) -> total 2100
+        r1 = await capture_all_balance_snapshots(
+            settings,
+            conn,
+            redis,
+            now=NOW - timedelta(minutes=2),
+            fetchers={
+                "okx": lambda _s, _k: _async_val(
+                    {"equity": 100.0, "available": 90.0, "upl": None, "wallet": None}
+                ),
+                "binance": lambda _s, _k: _async_val(
+                    {
+                        "equity": 2000.0,
+                        "available": 1900.0,
+                        "upl": 5.0,
+                        "wallet": 1995.0,
+                    }
+                ),
+            },
+        )
+        assert r1["okx"]["status"] == "ok" and r1["binance"]["status"] == "ok"
 
-        class _StubClient:
-            def __init__(self, eq: float):
-                self._eq = eq
+        # Minute T-1m: Binance fails -> gap, NOT partial sum 110
+        async def _boom(_s, _k):
+            raise TimeoutError("timed out")
 
-            async def fetch_futures_balance(self):
-                return {
-                    "wallet": self._eq - 5.0,
-                    "upl": 5.0,
-                    "equity": self._eq,
-                    "available": self._eq - 20.0,
-                }
+        r2 = await capture_all_balance_snapshots(
+            settings,
+            conn,
+            redis,
+            now=NOW - timedelta(minutes=1),
+            fetchers={
+                "okx": lambda _s, _k: _async_val(
+                    {"equity": 110.0, "available": 100.0, "upl": None, "wallet": None}
+                ),
+                "binance": _boom,
+            },
+        )
+        assert r2["okx"]["status"] == "ok" and r2["binance"]["status"] == "error"
 
-        for delta, eq in (
-            (timedelta(hours=2), 2000.0),
-            (timedelta(0), 2150.0),
-        ):
-            r = await capture_binance_balance_snapshot(
-                settings,
-                conn,
-                redis,
-                now=NOW - delta,
-                client_factory=lambda _s, _k, _e, v=eq: _StubClient(v),
-            )
-            assert r["status"] == "ok"
+        # Minute NOW: both OKX (120) + Binance (2150) -> total 2270
+        r3 = await capture_all_balance_snapshots(
+            settings,
+            conn,
+            redis,
+            now=NOW,
+            fetchers={
+                "okx": lambda _s, _k: _async_val(
+                    {"equity": 120.0, "available": 110.0, "upl": None, "wallet": None}
+                ),
+                "binance": lambda _s, _k: _async_val(
+                    {
+                        "equity": 2150.0,
+                        "available": 2050.0,
+                        "upl": 8.0,
+                        "wallet": 2142.0,
+                    }
+                ),
+            },
+        )
+        assert r3["okx"]["status"] == "ok" and r3["binance"]["status"] == "ok"
 
         res = await read_desk_balance(settings, conn, redis, "24h", now=NOW)
+        assert res.exchange == "all"
         assert res.status == "ok"
         assert res.configured is True
-        assert len(res.points) >= 2
+        assert [p.equity for p in res.points] == [2100.0, None, 2270.0]
         assert res.latest is not None
-        assert res.latest.equity == pytest.approx(2150.0)
-        assert res.change_usdt == pytest.approx(150.0)
+        assert res.latest.equity == pytest.approx(2270.0)
+        assert res.lo == pytest.approx(2100.0)
+        assert res.hi == pytest.approx(2270.0)
+        assert res.change_usdt == pytest.approx(170.0)
     finally:
         await tx.rollback()
         await conn.close()
+
+
+async def test_capture_all_balance_snapshots_serialises_writes_with_concurrent_fetches(
+    tmp_path,
+):
+    settings, store = _make_settings(tmp_path)
+    _save_okx_keys(store)
+    _save_bn_keys(store)
+    redis = FakeRedis()
+
+    writes: list[str] = []
+
+    class _SingleConnNoOverlap:
+        def __init__(self) -> None:
+            self._busy = False
+
+        @asynccontextmanager
+        async def transaction(self):
+            if self._busy:
+                raise RuntimeError("another operation in progress")
+            self._busy = True
+            try:
+                await asyncio.sleep(0)
+                yield self
+            finally:
+                self._busy = False
+
+        async def execute(self, sql, *args):
+            if not self._busy:
+                raise RuntimeError("expected active transaction")
+            await asyncio.sleep(0)
+            if "INSERT INTO bn.account_balance_snapshots" in sql:
+                writes.append(str(args[1]))
+
+        async def fetchval(self, sql, *args):
+            del sql, args
+            if not self._busy:
+                raise RuntimeError("expected active transaction")
+            await asyncio.sleep(0)
+            return True
+
+    started = 0
+    both_started = asyncio.Event()
+
+    async def _concurrent_fetch(equity: float):
+        nonlocal started
+        started += 1
+        if started == 2:
+            both_started.set()
+        await asyncio.wait_for(both_started.wait(), timeout=1.0)
+        return {"equity": equity, "available": equity, "upl": 0.0, "wallet": equity}
+
+    conn = _SingleConnNoOverlap()
+    res = await capture_all_balance_snapshots(
+        settings,
+        conn,
+        redis,
+        now=NOW,
+        fetchers={
+            "okx": lambda _s, _k: _concurrent_fetch(100.0),
+            "binance": lambda _s, _k: _concurrent_fetch(2000.0),
+        },
+    )
+
+    assert res["okx"]["status"] == "ok"
+    assert res["binance"]["status"] == "ok"
+    assert sorted(writes) == ["binance", "okx"]

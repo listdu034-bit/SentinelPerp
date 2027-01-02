@@ -473,6 +473,10 @@ try {
           throw new Error(`Desk hero panel must show total above 3-cell metrics row at ${width}px (${perfLayout.reason})`);
         }
 
+        const balanceRegion = desk.getByRole('region', { name: '账户余额', exact: true });
+        await balanceRegion.getByRole('img', { name: '全部交易所账户余额曲线', exact: true }).waitFor();
+        await balanceRegion.getByText('OKX 1,234.50', { exact: true }).waitFor();
+
         const ordersRegion = desk.getByRole('region', { name: '下单', exact: true });
         await ordersRegion.getByText('◆ 持仓', { exact: true }).waitFor();
         await ordersRegion.getByText('3/5 持仓', { exact: true }).waitFor();
@@ -1149,6 +1153,8 @@ try {
         await freshStarmap.getByText('512 合约 · 持仓 0', { exact: true }).waitFor();
         const freshPicks = freshDesk.getByRole('region', { name: '实时选币', exact: true });
         await freshPicks.getByText('还没开始选币', { exact: true }).waitFor();
+        const freshBalance = freshDesk.getByRole('region', { name: '账户余额', exact: true });
+        await freshBalance.getByText('未连接任何交易所，去设置里填只读密钥', { exact: true }).waitFor();
         await freshDesk.locator('[data-desk-health="chip"][data-health-level="ok"]').waitFor();
         await paint(page);
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
