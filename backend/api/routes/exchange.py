@@ -63,7 +63,11 @@ from backend.trading.executor import (
     day_start,
     validate_live_key_config,
 )
-from backend.trading.v8_orders import format_leverage_reason, format_skip_reason
+from backend.trading.v8_orders import (
+    format_failed_order_reason,
+    format_leverage_reason,
+    format_skip_reason,
+)
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/exchanges", dependencies=[Depends(current_user)])
@@ -212,11 +216,11 @@ LIMIT 20
 """
 
 _SELECT_V8_RECENT_SKIPS_SQL = """
-SELECT id, symbol, binance_symbol, skip_reason, created_at
+SELECT id, symbol, binance_symbol, status, skip_reason, error, created_at
 FROM trade_bot_trades
 WHERE exchange = $1 AND env = $2
   AND source = 'v8'
-  AND status = 'skipped'
+  AND status IN ('skipped', 'failed')
 ORDER BY created_at DESC, id DESC
 LIMIT 5
 """
@@ -319,11 +323,11 @@ async def _read_orders_heartbeat(
 
 async def _load_v8_auto_order_activity(
     request: Request, exchange: str, env: str
-) -> tuple[list[dict], list[dict]]:
+) -> tuple[bool, list[dict], list[dict]]:
     database = getattr(request.app.state, "database", None)
     pool = getattr(database, "pool", None)
     if pool is None:
-        return [], []
+        return False, [], []
     try:
         async with pool.acquire(timeout=2) as db:
             open_rows = await db.fetch(
@@ -333,13 +337,13 @@ async def _load_v8_auto_order_activity(
                 _SELECT_V8_RECENT_SKIPS_SQL, exchange, env, timeout=2
             )
     except (PostgresError, TimeoutError, OSError):
-        log.debug(
+        log.warning(
             "Failed to load V8 auto-order activity for %s/%s",
             exchange,
             env,
             exc_info=True,
         )
-        return [], []
+        return False, [], []
 
     open_orders = [
         {
@@ -367,18 +371,26 @@ async def _load_v8_auto_order_activity(
         }
         for r in open_rows
     ]
-    recent_skips = [
-        {
-            "id": int(r["id"]),
-            "symbol": r["symbol"],
-            "binance_symbol": r["binance_symbol"],
-            "skip_reason": r["skip_reason"],
-            "skip_reason_text": format_skip_reason(r["skip_reason"]),
-            "created_at": _iso_or_none(r["created_at"]),
-        }
-        for r in skip_rows
-    ]
-    return open_orders, recent_skips
+    recent_skips = []
+    for r in skip_rows:
+        row_map = dict(r)
+        is_failed = row_map.get("status") == "failed"
+        recent_skips.append(
+            {
+                "id": int(row_map["id"]),
+                "symbol": row_map["symbol"],
+                "binance_symbol": row_map.get("binance_symbol"),
+                "status": "failed" if is_failed else "skipped",
+                "skip_reason": row_map.get("skip_reason"),
+                "skip_reason_text": (
+                    format_failed_order_reason(row_map.get("error"))
+                    if is_failed
+                    else format_skip_reason(row_map.get("skip_reason"))
+                ),
+                "created_at": _iso_or_none(row_map.get("created_at")),
+            }
+        )
+    return True, open_orders, recent_skips
 
 
 def _build_auto_order_state(
@@ -389,6 +401,7 @@ def _build_auto_order_state(
     row: dict | None,
     service_ok: bool,
     last_seen: str | None,
+    activity_ok: bool = True,
     open_orders: list[dict] | None = None,
     recent_skips: list[dict] | None = None,
 ) -> dict:
@@ -422,6 +435,7 @@ def _build_auto_order_state(
         "disabled_reason": disabled_reason,
         "service_ok": bool(service_ok) if has_adapter else False,
         "last_seen": last_seen if has_adapter else None,
+        "activity_ok": bool(activity_ok) if has_adapter else True,
         "open_orders": list(open_orders) if (has_adapter and open_orders) else [],
         "recent_skips": list(recent_skips) if (has_adapter and recent_skips) else [],
     }
@@ -538,10 +552,10 @@ async def list_exchanges(request: Request, response: Response):
             order_settings[env] = (
                 _serialize_order_settings(raw_row) if raw_row is not None else None
             )
-            open_orders, recent_skips = (
+            activity_ok, open_orders, recent_skips = (
                 await _load_v8_auto_order_activity(request, adapter.id, env)
                 if adapter.supports_auto_order(env)
-                else ([], [])
+                else (True, [], [])
             )
             auto_order[env] = _build_auto_order_state(
                 adapter,
@@ -550,6 +564,7 @@ async def list_exchanges(request: Request, response: Response):
                 row=raw_row,
                 service_ok=service_ok,
                 last_seen=last_seen,
+                activity_ok=activity_ok,
                 open_orders=open_orders,
                 recent_skips=recent_skips,
             )
@@ -600,10 +615,10 @@ async def set_auto_order_switch(
         except (PostgresError, OSError):
             log.warning("Failed to disable auto-order switch", exc_info=True)
             raise HTTPException(503, "Database unavailable") from None
-        open_orders, recent_skips = (
+        activity_ok, open_orders, recent_skips = (
             await _load_v8_auto_order_activity(request, adapter.id, env)
             if adapter.supports_auto_order(env)
-            else ([], [])
+            else (True, [], [])
         )
         return _build_auto_order_state(
             adapter,
@@ -612,6 +627,7 @@ async def set_auto_order_switch(
             row=dict(row) if row is not None else None,
             service_ok=service_ok,
             last_seen=last_seen,
+            activity_ok=activity_ok,
             open_orders=open_orders,
             recent_skips=recent_skips,
         )
@@ -676,7 +692,7 @@ async def set_auto_order_switch(
         log.warning("Failed to enable auto-order switch", exc_info=True)
         raise HTTPException(503, "Database unavailable") from None
 
-    open_orders, recent_skips = await _load_v8_auto_order_activity(
+    activity_ok, open_orders, recent_skips = await _load_v8_auto_order_activity(
         request, adapter.id, env
     )
     return _build_auto_order_state(
@@ -686,6 +702,7 @@ async def set_auto_order_switch(
         row=dict(updated) if updated is not None else None,
         service_ok=service_ok,
         last_seen=last_seen,
+        activity_ok=activity_ok,
         open_orders=open_orders,
         recent_skips=recent_skips,
     )

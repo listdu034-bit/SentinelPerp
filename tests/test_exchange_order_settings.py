@@ -553,6 +553,12 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
         async def fetch(self, sql, *args, **_kw):
             if "FROM exchange_order_settings" in sql:
                 return list(rows.values())
+            if "FROM trade_bot_trades" in sql:
+                if activity_state["fail"]:
+                    raise OSError("trade_bot_trades unreadable")
+                if "status IN ('skipped', 'failed')" in sql:
+                    return list(activity_state["skips_and_fails"])
+                return []
             return []
 
         async def fetchrow(self, sql, *args, **_kw):
@@ -618,6 +624,7 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
             return None
 
     fail_db_execute = {"enabled": False}
+    activity_state: dict = {"fail": False, "skips_and_fails": []}
 
     @asynccontextmanager
     async def acquire(*, timeout=None):
@@ -664,6 +671,7 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
                 "disabled_reason": None,
                 "service_ok": False,
                 "last_seen": None,
+                "activity_ok": True,
                 "open_orders": [],
                 "recent_skips": [],
             }
@@ -903,5 +911,60 @@ async def test_auto_order_switch_validation_409_rules_heartbeat_and_key_change(
             assert r_off_again.status_code == 200
             assert rows[("okx", "live")]["auto_disabled_at"] == first_disabled_at
             assert rows[("okx", "live")]["updated_at"] == updated_after_chg
+
+            # 10) Failed activity read -> activity_ok=False (never hides as empty!)
+            activity_state["fail"] = True
+            g_act_fail = {r["id"]: r for r in (await client.get(EXCHANGES_URL)).json()}
+            assert g_act_fail["okx"]["auto_order"]["live"]["activity_ok"] is False
+            assert g_act_fail["okx"]["auto_order"]["live"]["open_orders"] == []
+            assert g_act_fail["okx"]["auto_order"]["live"]["recent_skips"] == []
+            activity_state["fail"] = False
+
+            # 11) Failed orders included alongside skips in plain Chinese + OKX msg
+            activity_state["skips_and_fails"] = [
+                {
+                    "id": 91,
+                    "symbol": "SOL-USDT-SWAP",
+                    "binance_symbol": "SOL-USDT-SWAP",
+                    "status": "failed",
+                    "skip_reason": None,
+                    "error": "51008: Insufficient balance",
+                    "created_at": datetime.now(UTC),
+                },
+                {
+                    "id": 92,
+                    "symbol": "DOGE-USDT-SWAP",
+                    "binance_symbol": "DOGE-USDT-SWAP",
+                    "status": "failed",
+                    "skip_reason": None,
+                    "error": "51000",
+                    "created_at": datetime.now(UTC),
+                },
+                {
+                    "id": 93,
+                    "symbol": "PEPE-USDT-SWAP",
+                    "binance_symbol": "1000PEPE-USDT-SWAP",
+                    "status": "skipped",
+                    "skip_reason": "slots_full",
+                    "error": None,
+                    "created_at": datetime.now(UTC),
+                },
+            ]
+            g_act = {r["id"]: r for r in (await client.get(EXCHANGES_URL)).json()}
+            okx_ao = g_act["okx"]["auto_order"]["live"]
+            assert okx_ao["activity_ok"] is True
+            assert [item["status"] for item in okx_ao["recent_skips"]] == [
+                "failed",
+                "failed",
+                "skipped",
+            ]
+            assert (
+                okx_ao["recent_skips"][0]["skip_reason_text"]
+                == "下单失败：Insufficient balance"
+            )
+            assert (
+                okx_ao["recent_skips"][1]["skip_reason_text"] == "下单失败（OKX 拒绝）"
+            )
+            assert okx_ao["recent_skips"][2]["skip_reason_text"] == "已满仓，未开新单"
     finally:
         _clear_inprogress_collector()

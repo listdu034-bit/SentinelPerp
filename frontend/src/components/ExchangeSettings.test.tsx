@@ -490,9 +490,19 @@ it('displays open V8 orders with lowered leverage reason and recent skip reasons
             id: 12,
             symbol: 'DOGE-USDT-SWAP',
             binance_symbol: 'DOGE-USDT-SWAP',
+            status: 'skipped',
             skip_reason: 'slots_full',
             skip_reason_text: '已满仓，未开新单',
             created_at: '2026-12-10T09:50:00Z',
+          },
+          {
+            id: 13,
+            symbol: 'XRP-USDT-SWAP',
+            binance_symbol: 'XRP-USDT-SWAP',
+            status: 'failed',
+            skip_reason: null,
+            skip_reason_text: '下单失败：Insufficient balance',
+            created_at: '2026-12-10T09:52:00Z',
           },
         ],
       },
@@ -505,7 +515,124 @@ it('displays open V8 orders with lowered leverage reason and recent skip reasons
   expect(okxPanel.getByText('SOL')).toBeTruthy();
   expect(okxPanel.getByText('持仓中')).toBeTruthy();
   expect(okxPanel.getByText(/原设 5 倍 → 实开 3 倍（按止损安全距离自动降杠杆）/)).toBeTruthy();
-  expect(okxPanel.getByText('最近跳过记录')).toBeTruthy();
+  expect(okxPanel.getByText('最近跳过 / 失败记录')).toBeTruthy();
   expect(okxPanel.getByText('DOGE')).toBeTruthy();
   expect(okxPanel.getByText('已满仓，未开新单')).toBeTruthy();
+  expect(okxPanel.getByText('XRP')).toBeTruthy();
+  expect(okxPanel.getByText('失败')).toBeTruthy();
+  expect(okxPanel.getByText('下单失败：Insufficient balance')).toBeTruthy();
+});
+
+it('shows warning when activity_ok is false and refreshes every 15s while keeping unsaved input', async () => {
+  await mount(
+    exchangeList(savedKey, {
+      okxOrderSettings: {
+        max_orders: 3,
+        order_usdt: 200,
+        leverage: 5,
+        updated_at: '2026-12-10T09:30:00Z',
+      },
+      okxAutoOrder: {
+        enabled: true,
+        available: true,
+        service_ok: true,
+        activity_ok: false,
+        open_orders: [],
+        recent_skips: [],
+      },
+    }),
+  );
+
+  const okx = within(screen.getByRole('region', { name: 'OKX' }));
+  const okxPanel = within(okx.getByRole('region', { name: '下单设置' }));
+  expect(okxPanel.getByRole('alert').textContent).toBe('暂时读不到自动单，请到 OKX 查看');
+
+  cleanup();
+  queryClient.clear();
+  mock.restore();
+
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    mock = new MockAdapter(authHttp);
+    queryClient = new QueryClient();
+    let polls = 0;
+    mock.onGet('/api/exchanges').reply(() => {
+      polls += 1;
+      if (polls === 1) {
+        return [
+          200,
+          exchangeList(savedKey, {
+            okxOrderSettings: {
+              max_orders: 3,
+              order_usdt: 200,
+              leverage: 5,
+              updated_at: '2026-12-10T09:30:00Z',
+            },
+            okxAutoOrder: {
+              enabled: true,
+              available: true,
+              service_ok: true,
+              activity_ok: true,
+              open_orders: [],
+              recent_skips: [],
+            },
+          }),
+        ];
+      }
+      return [
+        200,
+        exchangeList(savedKey, {
+          okxOrderSettings: {
+            max_orders: 3,
+            order_usdt: 200,
+            leverage: 5,
+            updated_at: '2026-12-10T09:30:00Z',
+          },
+          okxAutoOrder: {
+            enabled: true,
+            available: true,
+            service_ok: true,
+            activity_ok: true,
+            open_orders: [],
+            recent_skips: [
+              {
+                id: 99,
+                symbol: 'DOGE-USDT-SWAP',
+                binance_symbol: 'DOGE-USDT-SWAP',
+                status: 'failed',
+                skip_reason: null,
+                skip_reason_text: '下单失败：Order rejected',
+                created_at: '2026-12-10T09:55:00Z',
+              },
+            ],
+          },
+        }),
+      ];
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ExchangeSettings />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('region', { name: 'OKX' });
+    const okx2 = within(screen.getByRole('region', { name: 'OKX' }));
+    const okxPanel2 = within(okx2.getByRole('region', { name: '下单设置' }));
+
+    // Type unsaved input before 15s refresh fires
+    const amountInput = okxPanel2.getByLabelText('每单金额') as HTMLInputElement;
+    fireEvent.change(amountInput, { target: { value: '333' } });
+    expect(amountInput.value).toBe('333');
+
+    await vi.advanceTimersByTimeAsync(15_200);
+
+    await waitFor(() => {
+      expect(polls).toBeGreaterThanOrEqual(2);
+      expect(okxPanel2.getByText('下单失败：Order rejected')).toBeTruthy();
+    });
+    // Unsaved input stays intact across the 15s refresh!
+    expect(amountInput.value).toBe('333');
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -58,7 +58,7 @@ function exchangeFixture(connected) {
   const okxOrder = connected
     ? { max_orders: 3, order_usdt: 100, leverage: 5, updated_at: new Date(accountTime - 3600000).toISOString() }
     : null;
-  const okxAutoLive = { enabled: false, available: true, unavailable_reason: null, enabled_at: null, disabled_reason: null, service_ok: true, last_seen: new Date(accountTime - 10000).toISOString(), open_orders: [], recent_skips: [] };
+  const okxAutoLive = { enabled: false, available: true, unavailable_reason: null, enabled_at: null, disabled_reason: null, service_ok: true, last_seen: new Date(accountTime - 10000).toISOString(), activity_ok: true, open_orders: [], recent_skips: [] };
   const binanceAutoLive = { enabled: false, available: false, unavailable_reason: '币安下单还没接上', enabled_at: null, disabled_reason: null, service_ok: false, last_seen: null };
   const unsupportedAuto = { enabled: false, available: false, unavailable_reason: '暂未支持', enabled_at: null, disabled_reason: null, service_ok: false, last_seen: null };
   return [

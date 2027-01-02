@@ -46,6 +46,7 @@ export interface ExchangeAutoSkipItem {
   id: number;
   symbol: string;
   binance_symbol: string | null;
+  status?: 'skipped' | 'failed';
   skip_reason: string | null;
   skip_reason_text: string;
   created_at: string | null;
@@ -59,6 +60,7 @@ export interface ExchangeAutoOrderStatus {
   disabled_reason: string | null;
   service_ok: boolean;
   last_seen: string | null;
+  activity_ok?: boolean;
   open_orders?: ExchangeAutoOpenOrder[];
   recent_skips?: ExchangeAutoSkipItem[];
 }
@@ -75,12 +77,13 @@ export interface ExchangeConnection {
   auto_order?: Record<string, ExchangeAutoOrderStatus>;
 }
 
-export function useExchanges() {
+export function useExchanges(options?: { refetchInterval?: number | false }) {
   return useQuery({
     queryKey: EXCHANGES_QUERY,
     queryFn: async ({ signal }) => (await authHttp.get<ExchangeConnection[]>(EXCHANGES_ENDPOINT, { signal })).data,
     staleTime: 0,
-    refetchInterval: false,
+    refetchInterval: options?.refetchInterval ?? false,
+    refetchIntervalInBackground: false,
     retry: false,
   });
 }

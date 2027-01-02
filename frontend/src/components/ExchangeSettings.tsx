@@ -59,6 +59,7 @@ function defaultAutoOrder(exchange: ExchangeConnection): ExchangeAutoOrderStatus
     disabled_reason: null,
     service_ok: false,
     last_seen: null,
+    activity_ok: true,
     open_orders: [],
     recent_skips: [],
   };
@@ -114,6 +115,7 @@ function OrderSettingsSlot({ exchange, env }: { exchange: ExchangeConnection; en
     ? `${saved.max_orders}|${saved.order_usdt}|${saved.leverage}|${saved.updated_at}`
     : '';
   const syncedRef = useRef(savedSignature);
+  const syncedDraftRef = useRef(orderDraftFromSaved(saved));
   const [draft, setDraft] = useState(() => orderDraftFromSaved(saved));
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
@@ -123,10 +125,18 @@ function OrderSettingsSlot({ exchange, env }: { exchange: ExchangeConnection; en
 
   useEffect(() => {
     if (savedSignature !== syncedRef.current) {
+      const prevSynced = syncedDraftRef.current;
+      const userHasEdits =
+        draft.maxOrders.trim() !== prevSynced.maxOrders
+        || draft.orderUsdt.trim() !== prevSynced.orderUsdt
+        || draft.leverage.trim() !== prevSynced.leverage;
       syncedRef.current = savedSignature;
-      setDraft(orderDraftFromSaved(saved));
+      syncedDraftRef.current = orderDraftFromSaved(saved);
+      if (!userHasEdits) {
+        setDraft(syncedDraftRef.current);
+      }
     }
-  }, [savedSignature, saved]);
+  }, [savedSignature, saved, draft]);
 
   const savedDraft = orderDraftFromSaved(saved);
   const hasUnsavedChanges =
@@ -248,7 +258,8 @@ function OrderSettingsSlot({ exchange, env }: { exchange: ExchangeConnection; en
         leverage: leverage.value,
       })).data;
       syncedRef.current = `${savedRow.max_orders}|${savedRow.order_usdt}|${savedRow.leverage}|${savedRow.updated_at}`;
-      setDraft(orderDraftFromSaved(savedRow));
+      syncedDraftRef.current = orderDraftFromSaved(savedRow);
+      setDraft(syncedDraftRef.current);
       await client.cancelQueries({ queryKey: EXCHANGES_QUERY });
       client.setQueryData<ExchangeConnection[]>(EXCHANGES_QUERY, previous => previous?.map(connection =>
         connection.id === exchange.id
@@ -409,7 +420,12 @@ function OrderSettingsSlot({ exchange, env }: { exchange: ExchangeConnection; en
           关闭后不开新单，已经开的单继续按规则平掉
         </p>
       )}
-      {autoOrder.available && (autoOrder.open_orders?.length ?? 0) > 0 && (
+      {autoOrder.available && autoOrder.activity_ok === false && (
+        <div className="sg-inline-error exchange-auto-alert" role="alert">
+          暂时读不到自动单，请到 OKX 查看
+        </div>
+      )}
+      {autoOrder.available && autoOrder.activity_ok !== false && (autoOrder.open_orders?.length ?? 0) > 0 && (
         <div className="exchange-auto-activity" aria-label="自动下单实盘持仓">
           <p className="exchange-auto-activity-title">
             当前自动单（{autoOrder.open_orders?.length}）
@@ -453,21 +469,27 @@ function OrderSettingsSlot({ exchange, env }: { exchange: ExchangeConnection; en
           </ul>
         </div>
       )}
-      {autoOrder.available && (autoOrder.recent_skips?.length ?? 0) > 0 && (
-        <div className="exchange-auto-activity" aria-label="最近跳过记录">
-          <p className="exchange-auto-activity-title">最近跳过记录</p>
+      {autoOrder.available && autoOrder.activity_ok !== false && (autoOrder.recent_skips?.length ?? 0) > 0 && (
+        <div className="exchange-auto-activity" aria-label="最近跳过与失败记录">
+          <p className="exchange-auto-activity-title">最近跳过 / 失败记录</p>
           <ul className="exchange-auto-list">
-            {autoOrder.recent_skips?.map(skip => (
-              <li key={skip.id} className="exchange-auto-skip-item">
-                <span className="sg-number exchange-auto-skip-coin">
-                  {shortCoinName(skip.binance_symbol || skip.symbol)}
-                </span>
-                <span className="exchange-auto-skip-reason">{skip.skip_reason_text}</span>
-                <time className="sg-muted sg-number exchange-auto-skip-time" dateTime={skip.created_at ?? undefined}>
-                  {formatShortTime(skip.created_at)}
-                </time>
-              </li>
-            ))}
+            {autoOrder.recent_skips?.map(skip => {
+              const isFailed = skip.status === 'failed';
+              return (
+                <li key={skip.id} className="exchange-auto-skip-item">
+                  <span className="sg-number exchange-auto-skip-coin">
+                    {shortCoinName(skip.binance_symbol || skip.symbol)}
+                  </span>
+                  {isFailed && <span className="sg-tag sg-tag-warning">失败</span>}
+                  <span className={isFailed ? 'exchange-auto-skip-reason is-failed' : 'exchange-auto-skip-reason'}>
+                    {skip.skip_reason_text}
+                  </span>
+                  <time className="sg-muted sg-number exchange-auto-skip-time" dateTime={skip.created_at ?? undefined}>
+                    {formatShortTime(skip.created_at)}
+                  </time>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
@@ -612,7 +634,7 @@ function KeySlot({ exchange, env }: { exchange: ExchangeConnection; env: string 
 
 export default function ExchangeSettings() {
   const section = useRef<HTMLElement>(null);
-  const exchanges = useExchanges();
+  const exchanges = useExchanges({ refetchInterval: 15_000 });
 
   useEffect(() => {
     if (window.location.hash === '#exchanges') section.current?.scrollIntoView?.();

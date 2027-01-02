@@ -64,6 +64,7 @@
 .exchange-auto-skip-item { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px; font-size:11.5px; min-width:0; }
 .exchange-auto-skip-coin { font-weight:500; color:var(--sg-text); }
 .exchange-auto-skip-reason { color:var(--sg-text-2); overflow-wrap:anywhere; }
+.exchange-auto-skip-reason.is-failed { color:var(--sg-warn); }
 .exchange-auto-skip-time { margin-left:auto; font-size:11px; white-space:nowrap; }
 .exchange-auto-dialog-overlay { position:fixed; inset:0; z-index:1500; background:rgba(10,12,16,.72); }
 .exchange-auto-dialog { position:fixed; z-index:1600; top:50%; left:50%; transform:translate(-50%,-50%); width:min(420px,calc(100vw - 24px)); max-width:calc(100vw - 24px); padding:18px; display:grid; gap:14px; }

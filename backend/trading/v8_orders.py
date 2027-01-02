@@ -118,6 +118,35 @@ def format_skip_reason(reason: str | None) -> str:
     return SKIP_REASON_LABELS.get(reason, reason)
 
 
+def format_failed_order_reason(error: str | None) -> str:
+    """Format a failed order into plain Chinese + OKX message (never code only)."""
+    raw = (error or "").strip()
+    if not raw:
+        return "下单失败（交易所拒绝）"
+    known: dict[str, str] = {
+        "unknown_order_not_found": "下单后未在 OKX 查到该委托，已放弃",
+        "order_canceled_unfilled": "委托已撤销，未成交",
+        "entry_stale_canceled": "超过 15 秒未成交，已自动撤单",
+    }
+    if raw in known:
+        return known[raw]
+    if raw.startswith("set_leverage_mismatch:"):
+        return "设置杠杆校验不一致，未下单"
+    if raw.startswith("set_leverage:"):
+        detail = raw.split(":", 1)[1].strip()
+        if not detail or detail.isdigit():
+            return "设置杠杆失败（交易所拒绝）"
+        return f"设置杠杆失败：{detail}"
+    if ":" in raw:
+        prefix, rest = raw.split(":", 1)
+        msg = rest.strip()
+        if prefix.strip().isdigit():
+            return f"下单失败：{msg}" if msg else "下单失败（OKX 拒绝）"
+    if raw.isdigit():
+        return "下单失败（OKX 拒绝）"
+    return f"下单失败：{raw}"
+
+
 def format_leverage_reason(reason: str | None) -> str | None:
     if not reason:
         return None

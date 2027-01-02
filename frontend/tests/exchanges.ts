@@ -42,6 +42,7 @@ export function exchangeList(live = emptyKey, options: ExchangeListOptions = {})
     disabled_reason: null,
     service_ok: true,
     last_seen: '2026-12-10T09:59:50Z',
+    activity_ok: true,
     open_orders: [],
     recent_skips: [],
     ...options.okxAutoOrder,
