@@ -304,8 +304,14 @@ async def test_cycles_run_open_rebound_lifecycle_profiles_matches_and_consumers(
     s_old_ok = f"OLDOK-{uuid4().hex[:6]}-USDT-SWAP"
     symbols.extend([s_reb, s_new, s_pump, s_pad, s_hist, s_old_reb, s_old_ok])
 
-    # Post-live timestamps (>= LIVE_HOURLY_START + 200h)
-    t0 = LIVE_HOURLY_START + 200 * HOUR
+    # Anchor t0 to the DB wall clock (>= LIVE_HOURLY_START + 200h) so open
+    # cycles s_new/s_pump stay well under 72h old when BINANCE_STATS /
+    # bucket_stats evaluate topped_over_72h against SQL now().
+    db_now = await conn.fetchval("SELECT now()")
+    t0 = max(
+        LIVE_HOURLY_START + 200 * HOUR,
+        db_now.replace(minute=0, second=0, microsecond=0) - 12 * HOUR,
+    )
     prior_720 = [
         _bar(t0, h, 0.058 if h == -140 else (0.044 if h == -1 else 0.050))
         for h in range(-720, 0)

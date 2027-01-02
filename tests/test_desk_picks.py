@@ -26,6 +26,18 @@ from backend.config.settings import Settings
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATE_SQL = (ROOT / "scripts/migrate_live_picks.sql").read_text(encoding="utf-8")
 ROLLBACK_SQL = (ROOT / "scripts/rollback_live_picks.sql").read_text(encoding="utf-8")
+MIGRATE_V6_SQL = (ROOT / "scripts/migrate_live_picks_v6.sql").read_text(
+    encoding="utf-8"
+)
+ROLLBACK_V6_SQL = (ROOT / "scripts/rollback_live_picks_v6.sql").read_text(
+    encoding="utf-8"
+)
+MIGRATE_V7_SQL = (ROOT / "scripts/migrate_live_picks_v7.sql").read_text(
+    encoding="utf-8"
+)
+ROLLBACK_V7_SQL = (ROOT / "scripts/rollback_live_picks_v7.sql").read_text(
+    encoding="utf-8"
+)
 
 
 class _MemoryRedis:
@@ -218,6 +230,100 @@ async def test_live_picks_migration_roundtrip_and_api_states_db(tmp_path):
             assert missing_res.status_code == 503
 
         await conn.execute(MIGRATE_SQL)
+        # Seed one pre-existing v3 pick BEFORE running v6 migration (Review 3 #1)
+        await conn.execute("DELETE FROM bn.live_pick_checks")
+        await conn.execute("DELETE FROM bn.live_picks")
+        await conn.execute("DELETE FROM bn.live_pick_scans")
+        old_bar = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+        await conn.execute(
+            "INSERT INTO bn.live_picks(symbol, decision_bar, state) "
+            "VALUES ('OLDV3-USDT-SWAP', $1, 'holding')",
+            old_bar,
+        )
+        await conn.execute(MIGRATE_V6_SQL)
+        await conn.execute(MIGRATE_V6_SQL)  # idempotent second run!
+        old_rv = await conn.fetchval(
+            "SELECT rule_version FROM bn.live_picks WHERE symbol = 'OLDV3-USDT-SWAP'"
+        )
+        assert old_rv == 3
+
+        # Review 6 CI fix: NO v6 rows -> rollback creates NO backup tables!
+        await conn.execute(ROLLBACK_V6_SQL)
+        assert (
+            await conn.fetchval("SELECT to_regclass('bn.live_picks_v6_backup')") is None
+        )
+        assert (
+            await conn.fetchval("SELECT to_regclass('bn.live_pick_checks_v6_backup')")
+            is None
+        )
+        await conn.execute(MIGRATE_V6_SQL)
+        assert (
+            await conn.fetchval(
+                "SELECT rule_version FROM bn.live_picks "
+                "WHERE symbol = 'OLDV3-USDT-SWAP'"
+            )
+            == 3
+        )
+
+        # WITH v6 rows -> rollback creates backups holding all rows, preserves
+        # non-empty backup with UTC suffix on repeat, and base rollback refuses drop!
+        await conn.execute(
+            "INSERT INTO bn.live_picks(symbol, decision_bar, state, exit_reason) "
+            "VALUES ('V6RB-USDT-SWAP', $1, 'left', 'wrong_buy_failed')",
+            old_bar + timedelta(minutes=5),
+        )
+        await conn.execute(ROLLBACK_V6_SQL)
+        assert await conn.fetchval("SELECT count(*) FROM bn.live_picks_v6_backup") >= 2
+        assert (
+            await conn.fetchval("SELECT to_regclass('bn.live_pick_checks_v6_backup')")
+            is not None
+        )
+        # Second rollback with v6 rows archives prior non-empty backup with UTC suffix
+        await conn.execute(MIGRATE_V6_SQL)
+        await conn.execute(
+            "INSERT INTO bn.live_picks(symbol, decision_bar, state, exit_reason) "
+            "VALUES ('V6RB2-USDT-SWAP', $1, 'left', 'exit_unlike_all')",
+            old_bar + timedelta(minutes=10),
+        )
+        await conn.execute(ROLLBACK_V6_SQL)
+        archived_baks = await conn.fetch(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema = 'bn' "
+            "AND table_name LIKE 'live\\_picks\\_v6\\_backup\\_%' ESCAPE '\\'"
+        )
+        assert len(archived_baks) >= 1
+        # Base full rollback MUST refuse to drop a non-empty backup table!
+        with pytest.raises(asyncpg.RaiseError, match="non-empty backup"):
+            await conn.execute(ROLLBACK_SQL)
+        # ROLLBACK_SQL opens a BEGIN block; clear the aborted transaction state.
+        await conn.execute("ROLLBACK")
+        # Empty backup tables ARE cleanly dropped by full rollback
+        for row in archived_baks:
+            await conn.execute(f"DROP TABLE IF EXISTS bn.{row['table_name']}")
+        await conn.execute("TRUNCATE bn.live_picks_v6_backup")
+        await conn.execute(ROLLBACK_SQL)
+        rem_baks = await conn.fetch(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema = 'bn' "
+            "AND table_name LIKE 'live\\_pick%v6\\_backup%' ESCAPE '\\'"
+        )
+        assert rem_baks == []
+        await conn.execute(MIGRATE_SQL)
+        await conn.execute(MIGRATE_V6_SQL)
+        await conn.execute(MIGRATE_V7_SQL)
+        await conn.execute(MIGRATE_V7_SQL)  # idempotent V7 migration!
+        # V7 rollback on empty V7 DB leaves no backup tables
+        await conn.execute(ROLLBACK_V7_SQL)
+        assert await conn.fetchval("SELECT to_regclass('bn.live_pick_watches')") is None
+        assert (
+            await conn.fetchval("SELECT to_regclass('bn.live_picks_v7_backup')") is None
+        )
+        await conn.execute(MIGRATE_V7_SQL)
+        assert (
+            await conn.fetchval("SELECT to_regclass('bn.live_pick_watches')")
+            is not None
+        )
+        await conn.execute("DELETE FROM bn.live_pick_watches")
         await conn.execute("DELETE FROM bn.live_pick_checks")
         await conn.execute("DELETE FROM bn.live_picks")
         await conn.execute("DELETE FROM bn.live_pick_scans")
@@ -523,6 +629,9 @@ async def test_live_picks_migration_roundtrip_and_api_states_db(tmp_path):
         assert remaining_checks == 0
     finally:
         await conn.execute(MIGRATE_SQL)
+        await conn.execute(MIGRATE_V6_SQL)
+        await conn.execute(MIGRATE_V7_SQL)
+        await conn.execute("DELETE FROM bn.live_pick_watches")
         await conn.execute("DELETE FROM bn.live_pick_checks")
         await conn.execute("DELETE FROM bn.live_picks")
         await conn.execute("DELETE FROM bn.live_pick_scans")

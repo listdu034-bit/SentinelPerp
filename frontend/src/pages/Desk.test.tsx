@@ -230,9 +230,31 @@ const makePickSummary = (overrides: Partial<LivePickSummary> = {}): LivePickSumm
   entry_price: null,
   library_version: 'v2026-12-15',
   code_commit: 'abc1234',
+  rule_version: 6,
+  scan_rank: 1,
   median_distance: 0.48,
   threshold: 0.62,
   closeness: 0.77,
+  entry_dist: 0.48,
+  entry_t50: 0.62,
+  entry_worst_kind: 'price',
+  matched_cycle_id: 1,
+  matched_symbol: 'EUL-USDT-SWAP',
+  matched_point_at: '2026-11-30T12:00:00Z',
+  matched_stage: 'rising',
+  matched_report_group: 'D',
+  kind_comparisons: [
+    { kind: 'price', coin_val: 8.2, cycle_val: 7.5, entry_dist: 0.42, post_dist: 0.12, b_ratio: 0.85, unit: '%' },
+    { kind: 'oi', coin_val: 14.1, cycle_val: 12.8, entry_dist: 0.31, post_dist: 0.09, b_ratio: 0.62, unit: '%' },
+    { kind: 'split', coin_val: 0.45, cycle_val: 0.41, entry_dist: 0.25, post_dist: 0.07, b_ratio: 0.51, unit: 'pt' },
+  ],
+  story_facts: {
+    window_1h: { course: 'C1', payer: 'shorts_pay', funding_state: 'negative', handover: false, unwind: false, spot_dump: false },
+  },
+  switch_count: 0,
+  switch_history: [],
+  latest_b_value: null,
+  latest_c_line: 1.65,
   has_spot: true,
   missing: [],
   state: 'pending',
@@ -267,6 +289,22 @@ const makeDeskPicksFixture = (
     missing: ['spot', 'account_ls:1bars', 'top_account_ls:1bars', 'top_position_ls:1bars', 'basis', 'raw_extra'],
     state: 'holding',
     change_pct: 6.4,
+    latest_b_value: 0.85,
+    latest_c_line: 1.65,
+    latest_b_kind: 'price',
+    latest_lag_value: 0.12,
+    latest_lag_tau: 0.25,
+    latest_lag_behind_count: 1,
+    latest_lag_behind_kinds: ['price'],
+    latest_lag_e_k: { price: 0.45, oi: -0.20, activity: -0.10 },
+    switch_count: 1,
+    switch_history: [{
+      bar_time: '2026-12-15T12:00:00Z',
+      hold_minutes: 35,
+      from_symbol: 'EUL-USDT-SWAP',
+      to_symbol: 'BERA-USDT-SWAP',
+      breach_kind: 'oi',
+    }],
     pips: ['rise', 'rise', 'rise', 'rise', 'rise', 'rise', 'failed', 'top', 'fall'],
   });
   const wrongBuyLeft = makePickSummary({
@@ -330,9 +368,94 @@ const makeDeskPicksFixture = (
       error: null,
     },
     scan_picks: [scanPick],
+    watching: [
+      {
+        symbol: 'WATCH-USDT-SWAP',
+        mark_bar: '2026-12-15T14:20:00Z',
+        mark_price: 1.25,
+        watch_low: 1.12,
+        mark_oi: 2_000_000,
+        mark_spot_delta: 12000,
+        mark_story: 'NEW_MONEY',
+        dip_seen: false,
+        dip_bar: null,
+        last_checked_bar: '2026-12-15T14:30:00Z',
+        last_state: 'neutral',
+        last_story: null,
+        last_block_reason: 'wait_confirm',
+        last_missing: [],
+        latest_close: 1.23,
+      },
+      ...Array.from({ length: 9 }, (_, i) => ({
+        symbol: `W${i + 2}-USDT-SWAP`,
+        mark_bar: `2026-12-15T14:${String(10 - i).padStart(2, '0')}:00Z`,
+        mark_price: 2.0 + i * 0.1,
+        watch_low: 1.8 + i * 0.1,
+        mark_oi: 1_000_000,
+        mark_spot_delta: 5000,
+        mark_story: i === 0 ? 'SQUEEZE' : 'NEW_MONEY',
+        dip_seen: i === 0,
+        dip_bar: null,
+        last_checked_bar: '2026-12-15T14:30:00Z',
+        last_state: 'neutral',
+        last_story: null,
+        last_block_reason:
+          i === 0
+            ? 'rise_gate_failed'
+            : i === 1
+              ? 'missing:oi,basis,account_ls'
+              : i === 2
+                ? 'unclear_no_thresh:t50'
+                : i === 3
+                  ? 'incomplete:spot'
+                  : i === 4
+                    ? '距离太远'
+                    : 'no_buy',
+        last_missing: [],
+        latest_close: 2.0,
+      })),
+    ],
     open_picks: [scanPick, holdingPick],
     recent_left: [wrongBuyLeft, sellLeft, splitLeft],
     near_misses: [],
+    scorecard: {
+      rule_version: 6,
+      max_concurrent: null,
+      max_concurrent_source: 'not_set',
+      all_picks: {
+        closed_count: 12,
+        distinct_coins: 10,
+        span_days: 5.0,
+        win_count: 6,
+        loss_count: 6,
+        win_rate_pct: 50.0,
+        win_rate_target_pct: 60.0,
+        profit_factor: 1.45,
+        fee_per_round_trip_pct: 0.3,
+        total_gross_return_pct: 18.2,
+        total_fee_pct: 3.6,
+        total_funding_pct: 0.4,
+        total_net_return_pct: 14.2,
+        net_without_best_pct: 8.1,
+        avg_win_pct: 6.2,
+        avg_loss_pct: -3.1,
+        payoff_ratio: 2.0,
+        wrong_buy_count: 4,
+        avg_loss_wrong_buy_pct: -2.4,
+        median_minutes_to_wrong_buy: 25,
+        first_30_net_pct: null,
+        last_30_net_pct: null,
+        verdict_status: 'accumulating',
+        verdict_label: '样本积累中',
+        verdict_reasons: [],
+        by_exit_reason: [],
+        by_worst_kind: [],
+        by_report_group: [{ key: 'D', count: 5, win_rate_pct: 60, avg_net_pct: 2.1, median_hold_minutes: 45 }],
+        by_story_fact: { course: [{ key: 'C1', count: 4, win_rate_pct: 75, avg_net_pct: 3.0, median_hold_minutes: 40 }] },
+        post_exit_summary: { count_1h: 10, med_1h_pct: -1.2, count_4h: 8, med_4h_pct: -2.5, count_24h: 6, med_24h_pct: -4.1 },
+      },
+      capped_picks: null,
+    },
     ...overrides,
   };
 };
@@ -585,29 +708,58 @@ it('renders 实时选币 panel with state words, accessible 9 pips, coin search,
 
     expect(within(picks).getByText('这一轮选中')).toBeTruthy();
     expect(within(picks).getByText('已经选中，还在跟')).toBeTruthy();
+    expect(within(picks).getByText('盯住中 10 个，还没买')).toBeTruthy();
     expect(within(picks).getByText('刚走的')).toBeTruthy();
-    expect(within(picks).getByText('只选币，不下单')).toBeTruthy();
+    // Notice appears ONCE, never twice
+    expect(within(picks).getAllByText('卖出规则还没验证有效，只记录，不下单')).toHaveLength(1);
+    // Order: holding picks first -> watched coins -> left ones
+    const picksText = picks.textContent ?? '';
+    expect(picksText.indexOf('已经选中，还在跟')).toBeLessThan(picksText.indexOf('盯住中 10 个，还没买'));
+    expect(picksText.indexOf('盯住中 10 个，还没买')).toBeLessThan(picksText.indexOf('刚走的'));
+    // Watched items: plain Chinese (no M/L, no raw codes), newest 8 shown, rest behind 展开全部
+    const watchRegion = within(picks).getByRole('region', { name: '盯住中' });
+    expect(within(watchRegion).getByText('WATCH')).toBeTruthy();
+    expect(within(watchRegion).getByText('站上 1.25 才确认 · 跌破 1.12 就丢掉')).toBeTruthy();
+    expect(within(watchRegion).getByText(/等第二次买盘/)).toBeTruthy();
+    expect(within(watchRegion).getByText(/涨得还不够/)).toBeTruthy();
+    expect(within(watchRegion).getByText(/缺数据：持仓、价差、账户多空比/)).toBeTruthy();
+    expect(within(watchRegion).getByText(/周期库缺门槛/)).toBeTruthy();
+    expect(within(watchRegion).getByText(/周期库不像：距离太远/)).toBeTruthy();
+    expect(within(watchRegion).queryByText(/wait_confirm|rise_gate_failed|unclear_no_thresh|incomplete:/)).toBeNull();
+    expect(within(watchRegion).queryByText(/\bM\s|\bL\s/)).toBeNull();
+    expect(watchRegion.querySelectorAll('[data-watch-symbol]').length).toBe(8);
+    expect(within(watchRegion).queryByText('W10')).toBeNull();
+    fireEvent.click(within(watchRegion).getByRole('button', { name: '展开全部' }));
+    expect(watchRegion.querySelectorAll('[data-watch-symbol]').length).toBe(10);
+    expect(within(watchRegion).getByText('W10')).toBeTruthy();
 
     expect(within(picks).getByText('选中')).toBeTruthy();
     expect(within(picks).getByText('拿着')).toBeTruthy();
     expect(within(picks).getByText('买错，走')).toBeTruthy();
     expect(within(picks).getByText('卖')).toBeTruthy();
     expect(within(picks).getByText('走')).toBeTruthy();
-    expect(within(picks).getByText('最像 EUL 11-30 那段')).toBeTruthy();
-    expect(within(picks).getByText(/选中 3 小时 10 分 · \+6\.4%/)).toBeTruthy();
+    expect(within(picks).getAllByText(/EUL 11-30 · 还在涨/).length).toBeGreaterThan(0);
+    expect(within(picks).getByText('落后 0.12 / 0.25')).toBeTruthy();
+    expect(within(picks).getByText('换仓 1/1')).toBeTruthy();
+    expect(within(picks).getByText(/选中 3 小时 10 分 · \+6\.4% · 落后：价格/)).toBeTruthy();
     expect(within(picks).getByText(/更像没涨成的/)).toBeTruthy();
 
-    // Nine cells have screen-reader summary text (not colour alone)
-    expect(within(picks).getAllByText(/最像 9 段：/).length).toBeGreaterThan(0);
+    // Scorecard shows v6 metrics, 60% target, unset cap (never invents 3), and 0.30% fee
+    const scorecard = within(picks).getByRole('region', { name: '选币记分卡' });
+    expect(within(scorecard).getByText('上限未设置')).toBeTruthy();
+    expect(within(scorecard).getByText('胜率 / 目标60%')).toBeTruthy();
+    expect(within(scorecard).getByText('50.0%')).toBeTruthy();
+    expect(within(scorecard).getByText(/已扣 0\.30%\/往返/)).toBeTruthy();
 
-    // Selecting a row opens full-width detail under the grid row
+    // Selecting a row opens full-width detail under the grid row with 10 kinds side by side
     const edenPickBtn = picks.querySelector('[data-pick-id="101"]') as HTMLButtonElement;
     fireEvent.click(edenPickBtn);
     const detail = await screen.findByRole('region', { name: '选币详情' });
     expect(view.container.querySelector('.dn-grid')?.className).toContain('has-pick-detail');
     await within(detail).findByRole('img', { name: '现在的走势和最像的一段叠在一起' });
     expect(within(detail).getByText('EUL 11-30')).toBeTruthy();
-    expect(within(detail).getByText('+31.2% / 18h')).toBeTruthy();
+    expect(within(detail).getByRole('table', { name: '各类指标币与周期对比' })).toBeTruthy();
+    expect(within(detail).getByText('大户/散户差')).toBeTruthy();
     expect(within(detail).getByRole('link', { name: '查看 EDEN 详情' }).getAttribute('href')).toBe('/markets/EDEN-USDT-SWAP');
 
     // Close detail

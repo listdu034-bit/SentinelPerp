@@ -28,6 +28,11 @@ MAX_MISSING_BARS = int(0.10 * WINDOW_BARS)  # 57; > 10% (>= 58) => heavy_gaps
 MAX_MISSING_LATE_BARS = int(0.10 * LATE_BARS)  # 9; > 10% (>= 10) => heavy_gaps
 MIN_VALID_GROUP_BARS = WINDOW_BARS - MAX_MISSING_BARS  # 520 (>= 90% of 577)
 MIN_VALID_LATE_BARS = LATE_BARS - MAX_MISSING_LATE_BARS  # 87 (>= 90% of 96)
+
+# Matching v4 24h window (288 bars + latest 5m bar = 289)
+V4_WINDOW_BARS = 289
+V4_MAX_MISSING_BARS = int(0.10 * V4_WINDOW_BARS)  # 28; > 10% (>= 29) => heavy_gaps
+V4_MIN_VALID_BARS = V4_WINDOW_BARS - V4_MAX_MISSING_BARS  # 261 (>= 90% of 289)
 N_FEATURES_NO_SPOT = 22  # groups 0..5
 N_FEATURES_ALL = 28  # groups 0..6
 
@@ -253,6 +258,7 @@ def _transform_slice_numba(
     e: int,
     t0_epoch: int,
     decision_time: int,
+    per_bar_delay_sec: int,
     base: np.ndarray,
     init_cum_delta: float,
     init_cum_sdelta: float,
@@ -437,17 +443,18 @@ def _transform_slice_numba(
             feat[k, 16] = np.float32(float(b3) * 0.01)
             m |= np.uint32(1 << 16)
 
-        # Group 5: Ratios (17..21) with known_at <= decision_time mask
+        # Group 5: Ratios (17..21) with known_at <= eff_dt mask
+        eff_dt = decision_time
+        if per_bar_delay_sec >= 0:
+            bar_cap = bar_t + per_bar_delay_sec
+            if bar_cap < eff_dt:
+                eff_dt = bar_cap
         r_acc = np.nan
         r_tacc = np.nan
         r_tpos = np.nan
         if has_acc0:
             va = acc_a[idx]
-            if (
-                np.isfinite(va)
-                and va > 0.0
-                and (bar_t + int(acc_lag[idx]) <= decision_time)
-            ):
+            if np.isfinite(va) and va > 0.0 and (bar_t + int(acc_lag[idx]) <= eff_dt):
                 r_acc = np.log(float(va) / acc_0) * 10.0
                 feat[k, 17] = np.float32(r_acc)
                 m |= np.uint32(1 << 17)
@@ -456,7 +463,7 @@ def _transform_slice_numba(
             if (
                 np.isfinite(vta)
                 and vta > 0.0
-                and (bar_t + int(tacc_lag[idx]) <= decision_time)
+                and (bar_t + int(tacc_lag[idx]) <= eff_dt)
             ):
                 r_tacc = np.log(float(vta) / tacc_0) * 10.0
                 feat[k, 18] = np.float32(r_tacc)
@@ -466,7 +473,7 @@ def _transform_slice_numba(
             if (
                 np.isfinite(vtp)
                 and vtp > 0.0
-                and (bar_t + int(tpos_lag[idx]) <= decision_time)
+                and (bar_t + int(tpos_lag[idx]) <= eff_dt)
             ):
                 r_tpos = np.log(float(vtp) / tpos_0) * 10.0
                 feat[k, 19] = np.float32(r_tpos)
@@ -605,6 +612,7 @@ def extract_window_577_checked(
         WINDOW_BARS,
         t0_slice_epoch,
         decision_time,
+        -1,
         base_arr,
         0.0,
         0.0,
@@ -696,6 +704,270 @@ def check_q_post_completeness(q_post_mask: np.ndarray) -> list[str]:
     return bad
 
 
+def post_completeness_valid_prefix(post_mask: np.ndarray) -> np.ndarray:
+    """Return bool[n]: `out[h-1]` iff `check_q_post_completeness(post_mask[:h])` ok."""
+    n = int(post_mask.shape[0])
+    ok = np.ones(n, dtype=np.bool_)
+    if n <= 1:
+        return ok
+    hs = np.arange(1, n + 1, dtype=np.int32)
+    max_miss = np.maximum(1, hs // 10)
+    for _, gmask in POST_HELD_CORE_MASKS:
+        valid_cum = np.cumsum((post_mask & gmask) != 0, dtype=np.int32)
+        ok &= (hs - valid_cum) <= max_miss
+    ok[0] = True
+    return ok
+
+
+def extract_window_289_with_base(
+    store: Any,
+    coin_idx: int,
+    end_bar: int,
+    base: BaseParams,
+    decision_time: int | None = None,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Transform 289-bar window `[end_bar - 288 .. end_bar]` with persisted base."""
+    if end_bar < V4_WINDOW_BARS - 1 or end_bar >= store.n_bars:
+        return None
+    s = end_bar - (V4_WINDOW_BARS - 1)
+    e = end_bar + 1
+    t0_slice_epoch = store.idx_to_time(s)
+    if decision_time is None:
+        decision_time = store.idx_to_time(end_bar) + DECISION_DELAY_SEC
+    f32, lag, _ = store.extract_coin_window_buffers(coin_idx, s, e)
+    base_arr = base.to_array()
+    feat, mask, _, _ = _transform_slice_numba(
+        0,
+        V4_WINDOW_BARS,
+        t0_slice_epoch,
+        decision_time,
+        -1,
+        base_arr,
+        0.0,
+        0.0,
+        f32[:, 0],
+        f32[:, 1],
+        f32[:, 2],
+        f32[:, 3],
+        f32[:, 4],
+        f32[:, 5],
+        f32[:, 6],
+        f32[:, 7],
+        f32[:, 8],
+        f32[:, 9],
+        f32[:, 10],
+        f32[:, 11],
+        f32[:, 12],
+        f32[:, 13],
+        f32[:, 14],
+        f32[:, 15],
+        lag[:, 0],
+        f32[:, 17],
+        lag[:, 2],
+        f32[:, 16],
+        lag[:, 1],
+        f32[:, 18],
+        f32[:, 19],
+        f32[:, 20],
+        f32[:, 21],
+        f32[:, 22],
+    )
+    return feat, mask
+
+
+def extract_window_289_checked(
+    store: Any,
+    coin_idx: int,
+    end_bar: int,
+    decision_time: int | None = None,
+    *,
+    allow_zero_spot_fallback: bool = False,
+    enforce_completeness: bool = True,
+) -> tuple[TransformedWindow | None, str]:
+    """V4 Section 3: extract & transform the 289-bar (24h + 5m) window at end_bar.
+
+    Dual 90% core-channel gate:
+      - Full 289 bars: <= 28 missing (>= 261 valid) on bar_present and each core kind.
+      - Last 96 bars: <= 9 missing (>= 87 valid) on bar_present and each core kind.
+      - Spot (channel 22): live paired coins must pass >= 90% on both; historical
+        references before spot listing (``allow_zero_spot_fallback=True``) keep
+        the 0% no-spot fallback.
+    """
+    if end_bar < V4_WINDOW_BARS - 1 or end_bar >= store.n_bars:
+        return None, "no_history"
+    if enforce_completeness and store.get_bar_present(coin_idx, end_bar) == 0:
+        return None, "missing_bar"
+    s = end_bar - (V4_WINDOW_BARS - 1)
+    e = end_bar + 1
+    f32, lag, flg = store.extract_coin_window_buffers(coin_idx, s, e)
+    if enforce_completeness:
+        bp_win = flg[:, 0]
+        if not np.any(bp_win[:12]):
+            return None, "no_history"
+        missing_bars = int(V4_WINDOW_BARS - int(np.count_nonzero(bp_win)))
+        missing_late = int(LATE_BARS - int(np.count_nonzero(bp_win[-LATE_BARS:])))
+        if missing_bars > V4_MAX_MISSING_BARS or missing_late > MAX_MISSING_LATE_BARS:
+            return None, "heavy_gaps"
+
+    t0_slice_epoch = store.idx_to_time(s)
+    if decision_time is None:
+        decision_time = store.idx_to_time(end_bar) + DECISION_DELAY_SEC
+
+    base_arr = _compute_base_params_numba(
+        0,
+        V4_WINDOW_BARS,
+        t0_slice_epoch,
+        decision_time,
+        f32[:, 0],
+        f32[:, 4],
+        f32[:, 5],
+        f32[:, 6],
+        f32[:, 7],
+        f32[:, 15],
+        lag[:, 0],
+        f32[:, 17],
+        lag[:, 2],
+        f32[:, 16],
+        lag[:, 1],
+        flg[:, 1],
+        f32[:, 18],
+        f32[:, 19],
+        f32[:, 21],
+        f32[:, 22],
+    )
+    if not np.isfinite(base_arr[0]):
+        return None, "no_history"
+
+    feat, mask, end_cdel, end_csdel = _transform_slice_numba(
+        0,
+        V4_WINDOW_BARS,
+        t0_slice_epoch,
+        decision_time,
+        -1,
+        base_arr,
+        0.0,
+        0.0,
+        f32[:, 0],
+        f32[:, 1],
+        f32[:, 2],
+        f32[:, 3],
+        f32[:, 4],
+        f32[:, 5],
+        f32[:, 6],
+        f32[:, 7],
+        f32[:, 8],
+        f32[:, 9],
+        f32[:, 10],
+        f32[:, 11],
+        f32[:, 12],
+        f32[:, 13],
+        f32[:, 14],
+        f32[:, 15],
+        lag[:, 0],
+        f32[:, 17],
+        lag[:, 2],
+        f32[:, 16],
+        lag[:, 1],
+        f32[:, 18],
+        f32[:, 19],
+        f32[:, 20],
+        f32[:, 21],
+        f32[:, 22],
+    )
+    base_arr[12] = end_cdel
+    base_arr[13] = end_csdel
+
+    has_spot = bool(base_arr[8] > 0.5)
+    if enforce_completeness:
+        late_mask = mask[-LATE_BARS:]
+        missing_kinds: list[str] = []
+        for kind_name, gmask in REQUIRED_GROUP_MASKS:
+            if (
+                int(np.count_nonzero(mask & gmask)) < V4_MIN_VALID_BARS
+                or int(np.count_nonzero(late_mask & gmask)) < MIN_VALID_LATE_BARS
+            ):
+                missing_kinds.append(kind_name)
+
+        has_spot_pair = int(flg[-1, 1]) != 0
+        if has_spot_pair:
+            if not has_spot:
+                if not allow_zero_spot_fallback:
+                    missing_kinds.append("spot")
+            else:
+                if (
+                    int(np.count_nonzero(mask & SPOT_CORE_MASK)) < V4_MIN_VALID_BARS
+                    or int(np.count_nonzero(late_mask & SPOT_CORE_MASK))
+                    < MIN_VALID_LATE_BARS
+                ):
+                    missing_kinds.append("spot")
+
+        if missing_kinds:
+            return None, "incomplete:" + ",".join(missing_kinds)
+
+    return (
+        TransformedWindow(
+            features=feat,
+            valid_mask=mask,
+            has_spot=has_spot,
+            base=BaseParams.from_array(base_arr),
+        ),
+        "ok",
+    )
+
+
+def extract_ledger_v4(
+    store: Any,
+    coin_idx: int,
+    start_bar: int,
+    post_end_bar: int,
+    *,
+    pre_decision_time: int | None = None,
+    post_decision_time: int | None = None,
+    allow_zero_spot_fallback: bool = True,
+    enforce_completeness: bool = True,
+) -> tuple[TransformedWindow | None, str]:
+    """Extract a whole v4 ledger ``[start_bar - 288 .. post_end_bar]`` with fixed base.
+
+    The 289-bar pre-window ``[start_bar - 288 .. start_bar]`` fixes ``BaseParams``
+    and is checked under the dual-90% gate; any post bars ``[start_bar+1..post_end]``
+    are transformed with that frozen base and concatenated seamlessly.
+    """
+    win_pre, reason = extract_window_289_checked(
+        store,
+        coin_idx,
+        start_bar,
+        decision_time=pre_decision_time,
+        allow_zero_spot_fallback=allow_zero_spot_fallback,
+        enforce_completeness=enforce_completeness,
+    )
+    if win_pre is None:
+        return None, reason
+
+    capped_end = min(int(post_end_bar), store.n_bars - 1)
+    if capped_end <= start_bar:
+        return win_pre, "ok"
+
+    post_feat, post_mask = extract_post_segment(
+        store,
+        coin_idx,
+        start_bar + 1,
+        capped_end,
+        win_pre.base,
+        decision_time=post_decision_time,
+    )
+    full_feat = np.concatenate([win_pre.features, post_feat], axis=0)
+    full_mask = np.concatenate([win_pre.valid_mask, post_mask], axis=0)
+    return (
+        TransformedWindow(
+            features=full_feat,
+            valid_mask=full_mask,
+            has_spot=win_pre.has_spot,
+            base=win_pre.base,
+        ),
+        "ok",
+    )
+
+
 def extract_window_577(
     store: Any,
     coin_idx: int,
@@ -716,11 +988,18 @@ def extract_post_segment(
     end_bar: int,
     base: BaseParams,
     decision_time: int | None = None,
+    *,
+    per_bar_decision_delay: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Transform bars [start_bar .. end_bar] inclusive using frozen BaseParams."""
+    """Transform bars [start_bar .. end_bar] inclusive using frozen BaseParams.
+
+    When `per_bar_decision_delay` is set (e.g. `DECISION_DELAY_SEC`), each bar `k`
+    only sees ratios whose `known_at <= min(decision_time, bar_t + delay)`.
+    """
     t0_slice_epoch = store.idx_to_time(start_bar)
     if decision_time is None:
         decision_time = store.idx_to_time(end_bar) + DECISION_DELAY_SEC
+    delay_sec = -1 if per_bar_decision_delay is None else int(per_bar_decision_delay)
     f32, lag, _ = store.extract_coin_window_buffers(coin_idx, start_bar, end_bar + 1)
     base_arr = base.to_array()
     feat, mask, _, _ = _transform_slice_numba(
@@ -728,6 +1007,7 @@ def extract_post_segment(
         end_bar - start_bar + 1,
         t0_slice_epoch,
         decision_time,
+        delay_sec,
         base_arr,
         base.end_cum_delta,
         base.end_cum_sdelta,

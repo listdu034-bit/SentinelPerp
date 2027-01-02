@@ -433,8 +433,13 @@ try {
         await picksRegion.getByText('看了 512 个币 · 22:35', { exact: true }).waitFor();
         await picksRegion.getByText('这一轮选中', { exact: true }).waitFor();
         await picksRegion.getByText('已经选中，还在跟', { exact: true }).waitFor();
+        await picksRegion.getByText('盯住中 2 个，还没买', { exact: true }).waitFor();
+        await picksRegion.getByText('站上 1.16 才确认 · 跌破 1.08 就丢掉', { exact: true }).waitFor();
         await picksRegion.getByText('刚走的', { exact: true }).waitFor();
-        await picksRegion.getByText('只选币，不下单', { exact: true }).waitFor();
+        await picksRegion.getByText('卖出规则还没验证有效，只记录，不下单', { exact: true }).waitFor();
+        if (await picksRegion.getByText('卖出规则还没验证有效，只记录，不下单', { exact: true }).count() !== 1) {
+          throw new Error(`Expected single V7 notice in 实时选币 at ${width}px`);
+        }
 
         const heroRegion = desk.getByRole('region', { name: '实盘绩效', exact: true });
         await heroRegion.getByText('◆ 实盘', { exact: true }).waitFor();
@@ -829,6 +834,9 @@ try {
           const detailRegion = desk.getByRole('region', { name: '选币详情', exact: true });
           await detailRegion.getByRole('img', { name: '现在的走势和最像的一段叠在一起', exact: true }).waitFor();
           await detailRegion.getByText('EUL 11-30', { exact: true }).waitFor();
+          await detailRegion.getByText('路线：直冲', { exact: true }).waitFor();
+          await detailRegion.getByText('标签：负基差负费率', { exact: true }).waitFor();
+          await detailRegion.getByText('站上 8.75 才确认 · 跌破 8.32 就丢掉 · 买入前低点 8.48', { exact: true }).waitFor();
           if (width === 1440) {
             const picksBox = await picksRegion.boundingBox();
             const detailBox = await detailRegion.boundingBox();

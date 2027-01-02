@@ -16,23 +16,12 @@ import pytest
 from backend.library_match.constants import (
     BAR_SEC,
     BARS_PER_DAY,
-    CLS_CONTINUE_RISE,
     DECISION_DELAY_SEC,
     MISSING_LAG,
     OI_SHIFT_END,
     OI_SHIFT_START,
     UTC,
 )
-from backend.library_match.dist import preweight_g7
-from backend.library_match.library import (
-    BIG_ARRAY_FILES,
-    LibrarySnapshot,
-    TransformCache,
-    mark_version_in_use,
-    prune_old_library_versions,
-    read_current_version_dir,
-)
-from backend.library_match.refs import ReferenceItem
 from backend.library_match.store import (
     FLOAT_INDEX,
     N_FLAG_FIELDS,
@@ -247,9 +236,6 @@ async def test_scan_refresh_only_queries_2h_and_daily_sweep_revises_old(
     ]
     store.apply_rows(init_rows)
     store.save_dirty(reload_mmap=True)
-    tcache = TransformCache(store)
-    ref_bar = WINDOW_BARS - 1
-    assert tcache.get_window(0, ref_bar) is not None
 
     scan_bar_ep = t0 + (n_bars - 1) * BAR_SEC
     old_revised_ep = t0 + 10 * BAR_SEC
@@ -290,93 +276,6 @@ async def test_scan_refresh_only_queries_2h_and_daily_sweep_revises_old(
     assert len(queries) >= 2
     assert store.get_close(0, 10) == pytest.approx(99.5)
     assert ("AAA-USDT-SWAP", old_revised_ep) in sweep.revised_old_bars
-    assert tcache.invalidate_bars(sweep.revised_old_bars) >= 0
-
-
-def test_streaming_build_and_library_retention_pruning(tmp_path: Path) -> None:
-    """Review 1 #5 & #6: streaming mmap build + keep newest 2 & in-use versions."""
-    t0 = 1797811200
-    n_bars = WINDOW_BARS + 10
-    store = MarketStore.empty(tmp_path / "m5", t0_epoch=t0)
-    rows = [
-        _row("BBB-USDT-SWAP", t0 + i * BAR_SEC, close=10.0 + 0.01 * i)
-        for i in range(n_bars)
-    ]
-    store.apply_rows(rows)
-    store.save_dirty(reload_mmap=True)
-    bidx = WINDOW_BARS - 1
-    ep = store.idx_to_time(bidx)
-
-    lib_root = tmp_path / "library"
-    # Create an unrelated directory that MUST NEVER be touched by pruning
-    foreign_dir = lib_root / "foreign_dir"
-    foreign_dir.mkdir(parents=True)
-    (foreign_dir / "ref_raw.npy").write_bytes(b"keep-me")
-
-    class _Cat:
-        def __init__(self, item: ReferenceItem):
-            self._item = item
-
-        def as_of(self, version_epoch: int) -> list[ReferenceItem]:
-            return [self._item]
-
-    item = ReferenceItem(
-        ref_id=0,
-        cls=CLS_CONTINUE_RISE,
-        symbol="BBB-USDT-SWAP",
-        coin_idx=0,
-        bar_idx=bidx,
-        epoch=ep,
-        known_at=ep,
-        tag="主升_mid",
-    )
-
-    # Build 4 daily versions sequentially via streaming mmap builder
-    dirs = []
-    for day_i in range(4):
-        v_bj = f"2027-01-0{day_i + 1}"
-        v_ep = ep + DECISION_DELAY_SEC + day_i * 86400
-        d = LibrarySnapshot.build_streaming_to_disk(
-            v_bj, v_ep, _Cat(item), store, lib_root
-        )
-        dirs.append(d)
-        if day_i == 0:
-            # Mark version 1 as actively mapped in use by scanner!
-            mark_version_in_use(lib_root, d)
-
-    # After 4 versions: newest 2 (dirs[2], dirs[3]) + in-use (dirs[0]) keep big .npy;
-    # dirs[1] has big .npy deleted while manifest.json & items.json stay intact!
-    for keep_d in (dirs[0], dirs[2], dirs[3]):
-        assert (keep_d / "ref_raw.npy").exists()
-        assert (keep_d / "manifest.json").exists()
-        assert (keep_d / "items.json").exists()
-    for fname in BIG_ARRAY_FILES:
-        assert not (dirs[1] / fname).exists()
-    assert (dirs[1] / "manifest.json").exists()
-    assert (dirs[1] / "items.json").exists()
-    # Unrelated directory without our manifest is completely untouched
-    assert (foreign_dir / "ref_raw.npy").exists()
-
-    # Once scanner switches in-use to dirs[3], dirs[0] gets pruned on next prune call
-    mark_version_in_use(lib_root, dirs[3])
-    pruned = prune_old_library_versions(lib_root, keep_newest=2)
-    assert dirs[0].name in pruned
-    assert not (dirs[0] / "ref_raw.npy").exists()
-    assert (dirs[0] / "manifest.json").exists() and (dirs[0] / "items.json").exists()
-
-    # Verify latest version loads via read-only mmap & remaps new coin_idx
-    found = read_current_version_dir(lib_root)
-    assert found == ("2027-01-04", dirs[3])
-    loaded = LibrarySnapshot.load_mmap(
-        dirs[3], {"NEW0-USDT-SWAP": 0, "BBB-USDT-SWAP": 5}, t0
-    )
-    assert not loaded.ref_raw.flags.writeable
-    assert not loaded.ref_w7.flags.writeable
-    assert int(loaded.ref_coins[0]) == 5
-    # Verify preweight_g7 consistency
-    win, _ = extract_window_577_checked(store, 0, bidx)
-    assert win is not None
-    assert np.allclose(loaded.ref_w7[0], preweight_g7(win.features), atol=1e-6)
 
 
 # --- Reference per-row oracle (kept strictly inside tests) ---

@@ -404,6 +404,36 @@ class HourlyDetectorTimeline:
                     return True, key
         return False, "none"
 
+    def has_cycle_overlap_range_as_of(
+        self,
+        symbol: str,
+        win_lo: int,
+        win_hi: int,
+        version_epoch: int,
+        *,
+        include_rejected: bool = True,
+    ) -> tuple[bool, str]:
+        """V4 Section 2: check cycle overlap over ``[win_lo, win_hi]`` causally."""
+        last_complete_hour = ((int(version_epoch) // 3600) - 1) * 3600
+        st = self.state_at(symbol, last_complete_hour)
+        check_keys = ("complete", "rejected") if include_rejected else ("complete",)
+        for key in check_keys:
+            for rec in st[key]:
+                c_lo = rec.start_at
+                end_ep = (
+                    rec.end_at if rec.end_at is not None else (rec.finished_at or c_lo)
+                )
+                c_hi = end_ep + 3600
+                if c_lo <= win_hi and c_hi >= win_lo:
+                    return True, key
+        for key in ("open", "open_gated"):
+            for rec in st[key]:
+                c_lo = rec.start_at
+                c_hi = last_complete_hour + 3600
+                if c_lo <= win_hi and c_hi >= win_lo:
+                    return True, key
+        return False, "none"
+
 
 @dataclass
 class ReferenceItem:
