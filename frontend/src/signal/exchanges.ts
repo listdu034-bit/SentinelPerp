@@ -24,6 +24,16 @@ export interface ExchangeOrderSettings {
   updated_at: string;
 }
 
+export interface ExchangeAutoOrderStatus {
+  enabled: boolean;
+  available: boolean;
+  unavailable_reason: string | null;
+  enabled_at: string | null;
+  disabled_reason: string | null;
+  service_ok: boolean;
+  last_seen: string | null;
+}
+
 export interface ExchangeConnection {
   id: string;
   name: string;
@@ -33,6 +43,7 @@ export interface ExchangeConnection {
   status: Record<string, ExchangeKeyStatus>;
   order_settings?: Record<string, ExchangeOrderSettings | null>;
   order_settings_available?: boolean;
+  auto_order?: Record<string, ExchangeAutoOrderStatus>;
 }
 
 export function useExchanges() {
