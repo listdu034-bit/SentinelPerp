@@ -239,9 +239,9 @@ export default function DeskPickDetail({
                 )}
                 {detail.pick.mark_price != null && (
                   <span>
-                    M {price(detail.pick.mark_price)}
-                    {detail.pick.mark_low != null ? ` · L ${price(detail.pick.mark_low)}` : ''}
-                    {detail.pick.entry_low != null ? ` · L买 ${price(detail.pick.entry_low)}` : ''}
+                    站上 {price(detail.pick.mark_price)} 才确认
+                    {detail.pick.mark_low != null ? ` · 跌破 ${price(detail.pick.mark_low)} 就丢掉` : ''}
+                    {detail.pick.entry_low != null ? ` · 买入前低点 ${price(detail.pick.entry_low)}` : ''}
                   </span>
                 )}
                 {detail.pick.latest_v7_state && (

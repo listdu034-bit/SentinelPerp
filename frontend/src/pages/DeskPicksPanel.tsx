@@ -383,6 +383,8 @@ function ScorecardBlock({ scorecard }: { scorecard?: LivePickScorecard }) {
   );
 }
 
+const WATCH_PREVIEW_LIMIT = 8;
+
 export default function DeskPicksPanel({
   stars,
   selectedSymbol,
@@ -401,6 +403,7 @@ export default function DeskPicksPanel({
   query: UseQueryResult<DeskPicksResponse>;
 }) {
   const [search, setSearch] = useState('');
+  const [showAllWatches, setShowAllWatches] = useState(false);
   const data = query.data;
   const latestScan = data?.latest_scan ?? null;
   const searchResults = useMemo(() => searchDeskStars(stars, search), [stars, search]);
@@ -499,10 +502,6 @@ export default function DeskPicksPanel({
                   </div>
                 )}
 
-                <div className="dn-picks-missing-bar" role="note">
-                  卖出规则还没验证有效，只记录，不下单
-                </div>
-
                 {missingKindsText && (
                   <div className="dn-picks-missing-bar" role="status">
                     缺数据未判断：{missingKindsText}
@@ -510,47 +509,6 @@ export default function DeskPicksPanel({
                 )}
 
                 <ScorecardBlock scorecard={data.scorecard} />
-
-                {watching.length > 0 && (
-                  <div className="dn-picks-group" role="region" aria-label="观察中">
-                    <h3 className="dn-picks-group-head">
-                      <span>观察中</span>
-                      <span>{watching.length}</span>
-                    </h3>
-                    {watching.map(item => {
-                      const isSelected = item.symbol === selectedSymbol;
-                      return (
-                        <button
-                          type="button"
-                          key={item.symbol}
-                          className="dn-pick-card is-watching"
-                          data-watch-symbol={item.symbol}
-                          aria-pressed={isSelected}
-                          onClick={() => onPickSymbol(item.symbol)}
-                        >
-                          <span className="dn-pick-main">
-                            <strong className="dn-pick-coin">{coin(item.symbol)}</strong>
-                            <span className="dn-pick-state is-cyan">
-                              {item.dip_seen ? '回踩过' : '观察'}
-                            </span>
-                          </span>
-                          <span className="dn-pick-v6-meta">
-                            <span className="dn-pick-match-chip">
-                              {v7StoryLabel(item.mark_story)}
-                            </span>
-                            <span className="dn-pick-bc-chip is-muted">
-                              M {price(item.mark_price)} · L {price(item.watch_low)}
-                            </span>
-                          </span>
-                          <small className="dn-pick-line">
-                            {v7WatchBlockLabel(item.last_block_reason)}
-                            {item.latest_close != null ? ` · 现价 ${price(item.latest_close)}` : ''}
-                          </small>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
 
                 {scanPicks.length > 0 ? (
                   <div className="dn-picks-group">
@@ -578,7 +536,79 @@ export default function DeskPicksPanel({
                     这一轮数据没到齐，没有选
                     {missingKindsText ? `（缺 ${missingKindsText}）` : ''}
                   </div>
-                ) : (
+                ) : null}
+
+                {openPicks.length > 0 && (
+                  <div className="dn-picks-group">
+                    <h3 className="dn-picks-group-head">
+                      <span>已经选中，还在跟</span>
+                      <span>{openPicks.length}</span>
+                    </h3>
+                    {openPicks.map(pick => (
+                      <PickRow
+                        key={pick.id}
+                        pick={pick}
+                        section="open"
+                        selected={selectedPickId === pick.id}
+                        nowMs={nowMs}
+                        onSelect={onSelectPick}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {watching.length > 0 && (
+                  <div className="dn-picks-group" role="region" aria-label="盯住中">
+                    <h3 className="dn-picks-group-head">
+                      <span>盯住中 {watching.length} 个，还没买</span>
+                    </h3>
+                    {(showAllWatches ? watching : watching.slice(0, WATCH_PREVIEW_LIMIT)).map(item => {
+                      const isSelected = item.symbol === selectedSymbol;
+                      const storyText = v7StoryLabel(item.mark_story);
+                      return (
+                        <button
+                          type="button"
+                          key={item.symbol}
+                          className="dn-pick-card is-watching"
+                          data-watch-symbol={item.symbol}
+                          aria-pressed={isSelected}
+                          onClick={() => onPickSymbol(item.symbol)}
+                        >
+                          <span className="dn-pick-main">
+                            <strong className="dn-pick-coin">{coin(item.symbol)}</strong>
+                            <span className="dn-pick-state is-cyan">
+                              {item.dip_seen ? '回踩过' : '盯住'}
+                            </span>
+                          </span>
+                          <span className="dn-pick-v6-meta">
+                            {storyText && (
+                              <span className="dn-pick-match-chip">{storyText}</span>
+                            )}
+                            <span className="dn-pick-bc-chip is-muted">
+                              站上 {price(item.mark_price)} 才确认 · 跌破 {price(item.watch_low)} 就丢掉
+                            </span>
+                          </span>
+                          <small className="dn-pick-line">
+                            {v7WatchBlockLabel(item.last_block_reason)}
+                            {item.latest_close != null ? ` · 现价 ${price(item.latest_close)}` : ''}
+                          </small>
+                        </button>
+                      );
+                    })}
+                    {watching.length > WATCH_PREVIEW_LIMIT && (
+                      <button
+                        type="button"
+                        className="dn-sc-more-btn"
+                        aria-expanded={showAllWatches}
+                        onClick={() => setShowAllWatches(v => !v)}
+                      >
+                        {showAllWatches ? '收起' : '展开全部'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {scanPicks.length === 0 && !isScanFailed && !isScanLate && (
                   <div className="dn-picks-group">
                     <h3 className="dn-picks-group-head">
                       <span>这一轮没有合格的</span>
@@ -626,25 +656,6 @@ export default function DeskPicksPanel({
                         })}
                       </>
                     )}
-                  </div>
-                )}
-
-                {openPicks.length > 0 && (
-                  <div className="dn-picks-group">
-                    <h3 className="dn-picks-group-head">
-                      <span>已经选中，还在跟</span>
-                      <span>{openPicks.length}</span>
-                    </h3>
-                    {openPicks.map(pick => (
-                      <PickRow
-                        key={pick.id}
-                        pick={pick}
-                        section="open"
-                        selected={selectedPickId === pick.id}
-                        nowMs={nowMs}
-                        onSelect={onSelectPick}
-                      />
-                    ))}
                   </div>
                 )}
 

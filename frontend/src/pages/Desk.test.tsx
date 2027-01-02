@@ -386,6 +386,34 @@ const makeDeskPicksFixture = (
         last_missing: [],
         latest_close: 1.23,
       },
+      ...Array.from({ length: 9 }, (_, i) => ({
+        symbol: `W${i + 2}-USDT-SWAP`,
+        mark_bar: `2026-12-15T14:${String(10 - i).padStart(2, '0')}:00Z`,
+        mark_price: 2.0 + i * 0.1,
+        watch_low: 1.8 + i * 0.1,
+        mark_oi: 1_000_000,
+        mark_spot_delta: 5000,
+        mark_story: i === 0 ? 'SQUEEZE' : 'NEW_MONEY',
+        dip_seen: i === 0,
+        dip_bar: null,
+        last_checked_bar: '2026-12-15T14:30:00Z',
+        last_state: 'neutral',
+        last_story: null,
+        last_block_reason:
+          i === 0
+            ? 'rise_gate_failed'
+            : i === 1
+              ? 'missing:oi,basis,account_ls'
+              : i === 2
+                ? 'unclear_no_thresh:t50'
+                : i === 3
+                  ? 'incomplete:spot'
+                  : i === 4
+                    ? '距离太远'
+                    : 'no_buy',
+        last_missing: [],
+        latest_close: 2.0,
+      })),
     ],
     open_picks: [scanPick, holdingPick],
     recent_left: [wrongBuyLeft, sellLeft, splitLeft],
@@ -678,13 +706,32 @@ it('renders 实时选币 panel with state words, accessible 9 pips, coin search,
     const picks = screen.getByRole('region', { name: '实时选币' });
     await within(picks).findByText('看了 512 个币 · 22:34');
 
-    expect(within(picks).getByText('观察中')).toBeTruthy();
-    expect(within(picks).getByText('WATCH')).toBeTruthy();
-    expect(within(picks).getByText(/M 1\.25 · L 1\.12/)).toBeTruthy();
     expect(within(picks).getByText('这一轮选中')).toBeTruthy();
     expect(within(picks).getByText('已经选中，还在跟')).toBeTruthy();
+    expect(within(picks).getByText('盯住中 10 个，还没买')).toBeTruthy();
     expect(within(picks).getByText('刚走的')).toBeTruthy();
-    expect(within(picks).getAllByText('卖出规则还没验证有效，只记录，不下单').length).toBeGreaterThan(0);
+    // Notice appears ONCE, never twice
+    expect(within(picks).getAllByText('卖出规则还没验证有效，只记录，不下单')).toHaveLength(1);
+    // Order: holding picks first -> watched coins -> left ones
+    const picksText = picks.textContent ?? '';
+    expect(picksText.indexOf('已经选中，还在跟')).toBeLessThan(picksText.indexOf('盯住中 10 个，还没买'));
+    expect(picksText.indexOf('盯住中 10 个，还没买')).toBeLessThan(picksText.indexOf('刚走的'));
+    // Watched items: plain Chinese (no M/L, no raw codes), newest 8 shown, rest behind 展开全部
+    const watchRegion = within(picks).getByRole('region', { name: '盯住中' });
+    expect(within(watchRegion).getByText('WATCH')).toBeTruthy();
+    expect(within(watchRegion).getByText('站上 1.25 才确认 · 跌破 1.12 就丢掉')).toBeTruthy();
+    expect(within(watchRegion).getByText(/等第二次买盘/)).toBeTruthy();
+    expect(within(watchRegion).getByText(/涨得还不够/)).toBeTruthy();
+    expect(within(watchRegion).getByText(/缺数据：持仓、价差、账户多空比/)).toBeTruthy();
+    expect(within(watchRegion).getByText(/周期库缺门槛/)).toBeTruthy();
+    expect(within(watchRegion).getByText(/周期库不像：距离太远/)).toBeTruthy();
+    expect(within(watchRegion).queryByText(/wait_confirm|rise_gate_failed|unclear_no_thresh|incomplete:/)).toBeNull();
+    expect(within(watchRegion).queryByText(/\bM\s|\bL\s/)).toBeNull();
+    expect(watchRegion.querySelectorAll('[data-watch-symbol]').length).toBe(8);
+    expect(within(watchRegion).queryByText('W10')).toBeNull();
+    fireEvent.click(within(watchRegion).getByRole('button', { name: '展开全部' }));
+    expect(watchRegion.querySelectorAll('[data-watch-symbol]').length).toBe(10);
+    expect(within(watchRegion).getByText('W10')).toBeTruthy();
 
     expect(within(picks).getByText('选中')).toBeTruthy();
     expect(within(picks).getByText('拿着')).toBeTruthy();

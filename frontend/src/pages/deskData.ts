@@ -623,9 +623,9 @@ export function pickStateDisplay(
 }
 
 export function pickExitReasonLabel(reason: ExitReason | null | undefined): string {
-  if (reason === 'back_below') return '跌破入场低点';
-  if (reason === 'two_weak') return '连弱破位';
-  if (reason === 'cycle_over') return '周期转顶走弱';
+  if (reason === 'back_below') return '跌破买入前低点';
+  if (reason === 'two_weak') return '连续转弱创新低';
+  if (reason === 'cycle_over') return '周期到头又转弱';
   if (reason === 'wrong_buy') return '更像没涨成的';
   if (reason === 'wrong_buy_failed') return '更像拉升失败';
   if (reason === 'wrong_buy_never_moved') return '更像没动过的';
@@ -641,39 +641,84 @@ export function pickExitReasonLabel(reason: ExitReason | null | undefined): stri
 export function v7RouteLabel(route: string | null | undefined): string {
   if (route === 'straight') return '直冲';
   if (route === 'recovered') return '回踩再上';
-  return route ?? '';
+  return '';
 }
 
 export function v7TagLabel(tag: string | null | undefined): string {
   if (tag === 'discount') return '负基差负费率';
   if (tag === 'crowd_short') return '散户偏空';
   if (tag === 'other') return '普通';
-  return tag ?? '';
+  return '';
 }
 
 export function v7StoryLabel(story: string | null | undefined): string {
-  if (story === 'NEW_MONEY') return '新资金';
-  if (story === 'SQUEEZE') return '逼空';
-  if (story === 'LONGS_LEAVE') return '多头撤';
-  if (story === 'LIQUIDATION') return '强平';
-  return story ?? '';
+  if (story === 'NEW_MONEY') return '新钱进来';
+  if (story === 'SQUEEZE') return '空头被逼';
+  if (story === 'LONGS_LEAVE') return '多头在撤';
+  if (story === 'LIQUIDATION') return '持仓急掉';
+  return '';
 }
 
 export function v7StateLabel(state: string | null | undefined): string {
-  if (state === 'demand') return '需求';
+  if (state === 'demand') return '有人在推';
   if (state === 'weakness') return '转弱';
-  if (state === 'neutral') return '无新信号';
-  if (state === 'unknown') return '缺数';
-  return state ?? '';
+  if (state === 'neutral') return '没有新变化';
+  if (state === 'unknown') return '缺数据';
+  return '';
+}
+
+const V7_MISSING_INPUT_LABELS: Record<string, string> = {
+  oi: '持仓',
+  oi_pull75: '持仓',
+  funding: '资金费',
+  basis: '价差',
+  account_ls: '账户多空比',
+  top_account_ls: '大户多空比',
+  top_position_ls: '大户持仓比',
+  spot: '现货',
+  spot_price: '现货',
+  activity: '成交活跃度',
+  activity_t: '成交活跃度',
+  price: '价格',
+  taker_delta: '主动买卖',
+  taker_flow: '主动买卖',
+  entry_low: '买入前低点',
+  missing_bar: '价格',
+  matched_cycle: '匹配周期',
+  no_history: '历史数据',
+  no_48h_history: '历史数据',
+};
+
+const HAS_CJK_RE = /[\u4e00-\u9fff]/;
+
+export function formatV7MissingNames(raw: string): string {
+  const parts = raw
+    .split(',')
+    .map(s => s.trim().replace(/^prev:/, ''))
+    .filter(Boolean);
+  const labels = Array.from(
+    new Set(parts.map(k => V7_MISSING_INPUT_LABELS[k]).filter((v): v is string => Boolean(v))),
+  );
+  return labels.length > 0 ? `缺数据：${labels.join('、')}` : '缺数据';
 }
 
 export function v7WatchBlockLabel(reason: string | null | undefined): string {
-  if (!reason) return '刚标记，等确认';
-  if (reason === 'wait_confirm') return '等站上M且有需求';
-  if (reason === 'oi_below_mark') return '持仓低于标记时';
-  if (reason === 'buyback_cooldown') return '8小时冷却中';
-  if (reason.startsWith('missing:')) return `缺数(${reason.slice(8)})`;
-  return reason;
+  const r = (reason ?? '').trim();
+  if (!r || r === 'wait_confirm') return '等第二次买盘';
+  if (r === 'oi_below_mark') return '持仓低于盯住时';
+  if (r === 'buyback_cooldown') return '8小时冷却中';
+  if (r === 'rise_gate_failed') return '涨得还不够';
+  if (r.startsWith('missing:')) return formatV7MissingNames(r.slice('missing:'.length));
+  if (r.startsWith('incomplete:')) return '缺数据';
+  if (r === 'missing_bar' || r === 'heavy_gaps' || r === 'no_history' || r === 'late') {
+    return '缺数据';
+  }
+  if (r === 'unclear_no_thresh' || r.startsWith('unclear_no_thresh:')) {
+    return '周期库缺门槛';
+  }
+  if (r === 'no_buy' || r === 'library_no_match') return '周期库不像';
+  if (HAS_CJK_RE.test(r)) return `周期库不像：${r}`;
+  return '周期库不像';
 }
 
 export const V6_KIND_LABELS: Record<string, string> = {
