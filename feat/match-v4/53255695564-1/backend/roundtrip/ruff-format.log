@@ -1,0 +1,23 @@
+unformatted: File would be reformatted
+    --> backend/library_match/v4_dist.py:1959:40
+     |
+1958 |         rl = int(r_lens[p])
+     -         zp = prefix_zero_cost_v4_numba(
+     -             r_raw_all[p, :rl], r_mask_all[p, :rl], n_groups
+     -         )
+1959 +         zp = prefix_zero_cost_v4_numba(r_raw_all[p, :rl], r_mask_all[p, :rl], n_groups)
+1960 |         r_zpref_all[p, : rl + 1] = zp
+     |
+
+unformatted: File would be reformatted
+   --> tests/test_library_match_v4.py:240:25
+    |
+239 |     d_rel_2x = float(
+    -         v4_gap_h0_numba(
+    -             q_diag * np.float32(2.0), m7, r_high * np.float32(2.0), m7, 7
+    -         )
+240 +         v4_gap_h0_numba(q_diag * np.float32(2.0), m7, r_high * np.float32(2.0), m7, 7)
+241 |     )
+    |
+
+2 files would be reformatted, 381 files already formatted
