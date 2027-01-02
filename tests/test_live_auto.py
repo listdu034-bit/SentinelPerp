@@ -745,64 +745,23 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
     got_pct = client.get("/api/exchanges/okx/bot/live-auto").json()["pct"]
     assert got_pct == pytest.approx(0.075)
 
-    # Arm with removed jev order_source -> 400
-    r_jev = client.put(
-        "/api/exchanges/okx/bot/live-auto",
-        json={
+    # Old live-auto endpoint is retired from arming (410) — never a second switch!
+    for arm_payload in (
+        {
             "enabled": True,
             "allow_long": True,
             "allow_short": False,
             "order_source": "jev",
             "confirm": "开启实盘自动交易",
         },
-    )
-    assert r_jev.status_code == 400
-
-    # Arm with no side -> 400
-    r_noside = client.put(
-        "/api/exchanges/okx/bot/live-auto",
-        json={
+        {
             "enabled": True,
             "allow_long": False,
             "allow_short": False,
             "order_source": "rule_top2",
             "confirm": "开启实盘自动交易",
         },
-    )
-    assert r_noside.status_code == 400
-
-    # Arm without confirm phrase -> 400
-    r_noconf = client.put(
-        "/api/exchanges/okx/bot/live-auto",
-        json={
-            "enabled": True,
-            "allow_long": True,
-            "allow_short": False,
-            "order_source": "rule_top2",
-            "confirm": "wrong",
-        },
-    )
-    assert r_noconf.status_code == 400
-
-    # Arm when today's loss already breaches daily stop -> 400
-    state["today_pnl"] = Decimal("-35")
-    r_daily = client.put(
-        "/api/exchanges/okx/bot/live-auto",
-        json={
-            "enabled": True,
-            "allow_long": True,
-            "allow_short": False,
-            "order_source": "rule_top2",
-            "confirm": "开启实盘自动交易",
-        },
-    )
-    assert r_daily.status_code == 400
-    state["today_pnl"] = Decimal("0")
-
-    # Valid arm succeeds with auto_leverage=2 and uses LIVE_LOCK (420229)
-    r_arm = client.put(
-        "/api/exchanges/okx/bot/live-auto",
-        json={
+        {
             "enabled": True,
             "allow_long": True,
             "allow_short": False,
@@ -810,68 +769,10 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
             "auto_leverage": 2,
             "confirm": "开启实盘自动交易",
         },
-    )
-    assert r_arm.status_code == 200
-    assert r_arm.json()["armed"] is True
-    assert r_arm.json()["auto_leverage"] == 2
-    assert 420229 in state["locks"]
-
-    # While armed, changing leverage without confirm -> 400
-    r_change_lev_no_conf = client.put(
-        "/api/exchanges/okx/bot/live-auto",
-        json={
-            "enabled": True,
-            "allow_long": True,
-            "allow_short": False,
-            "order_source": "rule_top2",
-            "auto_leverage": 3,
-        },
-    )
-    assert r_change_lev_no_conf.status_code == 400
-    assert state["row"]["auto_leverage"] == 2
-
-    # While armed, changing leverage WITH confirm -> 200 (up to 20x)
-    r_change_lev_ok = client.put(
-        "/api/exchanges/okx/bot/live-auto",
-        json={
-            "enabled": True,
-            "allow_long": True,
-            "allow_short": False,
-            "order_source": "rule_top2",
-            "auto_leverage": 20,
-            "confirm": "开启实盘自动交易",
-        },
-    )
-    assert r_change_lev_ok.status_code == 200
-    assert r_change_lev_ok.json()["auto_leverage"] == 20
-
-    # While armed, pct is ignored for live sizing so changing it needs no confirm
-    r_change_pct_no_conf = client.put(
-        "/api/exchanges/okx/bot/live-auto",
-        json={
-            "enabled": True,
-            "allow_long": True,
-            "allow_short": False,
-            "order_source": "rule_top2",
-            "auto_leverage": 20,
-            "pct": 0.15,
-        },
-    )
-    assert r_change_pct_no_conf.status_code == 200
-    assert r_change_pct_no_conf.json()["pct"] == pytest.approx(0.15)
-
-    # While armed, enabling allow_short without confirm -> 400 (Advisor #5)
-    r_add_short = client.put(
-        "/api/exchanges/okx/bot/live-auto",
-        json={
-            "enabled": True,
-            "allow_long": True,
-            "allow_short": True,
-            "order_source": "rule_top2",
-            "auto_leverage": 20,
-        },
-    )
-    assert r_add_short.status_code == 400
+    ):
+        r_arm = client.put("/api/exchanges/okx/bot/live-auto", json=arm_payload)
+        assert r_arm.status_code == 410
+        assert state["row"]["jev_enabled"] is False
 
     # Overwriting live key disarms live auto with 'key_changed' (Advisor #5)
     r_put_key = client.put("/api/exchanges/okx/keys/live", json=KEYS)
@@ -880,18 +781,7 @@ def test_live_auto_api_routes_arm_guards_stop_and_key_change_disarm(
     assert state["row"]["jev_enabled"] is False
     assert state["row"]["disarm_reason"] == "key_changed"
 
-    # Re-arm then POST /stop disarms with user_stop
-    r_rearm = client.put(
-        "/api/exchanges/okx/bot/live-auto",
-        json={
-            "enabled": True,
-            "allow_long": True,
-            "allow_short": False,
-            "order_source": "rule_top2",
-            "confirm": "开启实盘自动交易",
-        },
-    )
-    assert r_rearm.status_code == 200
+    # POST /stop still disarms safely with user_stop
     r_stop = client.post("/api/exchanges/okx/bot/live-auto/stop")
     assert r_stop.status_code == 200
     assert r_stop.json() == {"armed": False, "disarm_reason": "user_stop"}

@@ -290,6 +290,26 @@ def api(tmp_path, monkeypatch):
     app = create_app(settings)
     app.dependency_overrides[current_user] = lambda: {"sub": "operator"}
 
+    class _NoopDB:
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+
+        async def fetch(self, *args, **kwargs):
+            return []
+
+        async def fetchval(self, *args, **kwargs):
+            return None
+
+        async def execute(self, *args, **kwargs):
+            return None
+
+    @asynccontextmanager
+    async def _acquire(*, timeout=None):
+        yield _NoopDB()
+
+    app.state.database = SimpleNamespace(pool=SimpleNamespace(acquire=_acquire))
+
     def connect(handler):
         def factory(settings, keys, env):
             client = OkxAdapter(
@@ -721,12 +741,19 @@ def test_contracts_and_account_caches_on_live_slot(api, monkeypatch):
             data = []
         return httpx.Response(200, json={"code": "0", "data": data})
 
+    @asynccontextmanager
+    async def _noop_tx():
+        yield
+
     db = SimpleNamespace(
         fetch=AsyncMock(
             return_value=[
                 {"symbol": f"{symbol}-USDT-SWAP"} for symbol in ("XRP", "SOL", "ADA")
             ]
-        )
+        ),
+        transaction=_noop_tx,
+        fetchval=AsyncMock(return_value=None),
+        execute=AsyncMock(return_value=None),
     )
 
     @asynccontextmanager
