@@ -57,6 +57,7 @@ ENTRY_MAX_AGE_SECONDS = 90
 ENTRY_CANCEL_AFTER_SECONDS = 15
 BAR_DURATION_SECONDS = 300
 STOP_MISSING_GRACE_SECONDS = 15
+FIRED_STOP_RESOLVE_SECONDS = 30
 POSITION_ABSENT_GRACE_SECONDS = 15
 CLOSE_UNKNOWN_GRACE_SECONDS = 10
 HISTORY_POLL_WINDOW_MINUTES = 10
@@ -658,6 +659,7 @@ class V8OrderRunner:
         self.catalog_until: float = 0.0
         self.backoff_index: int = 0
         self._deferred_skips: dict[int, _DeferredTransientSkip] = {}
+        self._stop_check_last_tick_at: dict[int, datetime] = {}
 
     def next_sleep_seconds(self) -> float:
         if self.backoff_index <= 0:
@@ -866,19 +868,24 @@ class V8OrderRunner:
         symbol: str,
         stop_cl_ord_id: str | None,
         stop_algo_id: str | None,
-        filled_sz: Decimal,
-    ) -> tuple[str, Decimal, Mapping[str, Any] | None]:
-        """Inspect OKX algo history for our own stop.
+    ) -> tuple[str, Decimal, Mapping[str, Any] | None, Mapping[str, Any] | None]:
+        """Inspect OKX algo history for our own stop and resolve any child order.
 
-        Returns ``(state, stop_filled_sz, algo_row)`` where ``state`` is one of:
-          - ``'fired'``: our stop became effective on OKX.
+        Returns ``(state, stop_filled_sz, algo_row, child_ord_row)`` where ``state``:
+          - ``'fired_terminal'``: stop effective and child order terminal (or
+            verified positive ``actualSz``); ``stop_filled_sz`` is verified fill.
+          - ``'fired_in_flight'``: stop effective and child order still live or
+            partially_filled.
+          - ``'fired_unresolvable'``: stop effective but no resolvable child
+            order and no positive ``actualSz`` (never fall back to sz/filled_sz).
+          - ``'order_failed'``: stop failed to place child order -> missing at once.
           - ``'missing'``: explicitly canceled or not found anywhere.
-          - ``'unknown'``: OKX read failed -> take no watchdog action.
+          - ``'read_error'``: OKX read failed -> never counts towards timeouts.
         """
         if not stop_cl_ord_id and not stop_algo_id:
-            return "missing", Decimal("0"), None
+            return "missing", Decimal("0"), None, None
 
-        for query_state in ("effective", "canceled"):
+        for query_state in ("effective", "order_failed", "canceled"):
             for ord_type in ("conditional", "oco"):
                 try:
                     rows = await client.algo_history(
@@ -895,37 +902,44 @@ class V8OrderRunner:
                         symbol,
                         exc,
                     )
-                    return "unknown", Decimal("0"), None
+                    return "read_error", Decimal("0"), None, None
                 for algo in rows:
                     if not _algo_matches_ours(
                         algo, symbol, stop_cl_ord_id, stop_algo_id
                     ):
                         continue
-                    if query_state == "effective":
-                        stop_ord_id = algo.get("ordId")
-                        if isinstance(stop_ord_id, str) and stop_ord_id:
-                            try:
-                                ord_row = await client.order(symbol, ord_id=stop_ord_id)
-                            except (OkxError, OkxUnavailable) as exc:
-                                log.warning(
-                                    "v8_orders stop order lookup failed sym=%s err=%s",
-                                    symbol,
-                                    exc,
-                                )
-                                return "unknown", Decimal("0"), None
-                            if ord_row is not None:
-                                stop_filled = _dec(ord_row.get("accFillSz")) or Decimal(
-                                    "0"
-                                )
-                                return "fired", stop_filled, algo
-                        fallback_sz = (
-                            _pos_dec(algo.get("actualSz"))
-                            or _pos_dec(algo.get("sz"))
-                            or filled_sz
-                        )
-                        return "fired", fallback_sz, algo
-                    return "missing", Decimal("0"), algo
-        return "missing", Decimal("0"), None
+                    if query_state == "order_failed":
+                        return "order_failed", Decimal("0"), algo, None
+                    if query_state == "canceled":
+                        return "missing", Decimal("0"), algo, None
+
+                    # query_state == "effective": verify child order / actualSz.
+                    stop_ord_id = algo.get("ordId")
+                    if isinstance(stop_ord_id, str) and stop_ord_id.strip():
+                        try:
+                            ord_row = await client.order(
+                                symbol, ord_id=stop_ord_id.strip()
+                            )
+                        except (OkxError, OkxUnavailable) as exc:
+                            log.warning(
+                                "v8_orders stop order lookup failed sym=%s err=%s",
+                                symbol,
+                                exc,
+                            )
+                            return "read_error", Decimal("0"), None, None
+                        if ord_row is not None:
+                            ord_state = str(ord_row.get("state") or "").strip().lower()
+                            if ord_state in {"live", "partially_filled"}:
+                                return "fired_in_flight", Decimal("0"), algo, ord_row
+                            stop_filled = _dec(ord_row.get("accFillSz")) or Decimal("0")
+                            return "fired_terminal", stop_filled, algo, ord_row
+
+                    # No ordId or child order not found: trust ONLY positive actualSz!
+                    actual_sz = _pos_dec(algo.get("actualSz"))
+                    if actual_sz is not None:
+                        return "fired_terminal", actual_sz, algo, None
+                    return "fired_unresolvable", Decimal("0"), algo, None
+        return "missing", Decimal("0"), None, None
 
     async def _classify_closed_history_reason(
         self,
@@ -938,17 +952,15 @@ class V8OrderRunner:
         if close_type in {"3", "5"}:
             return "liquidation"
         if close_type == "2":
-            filled_sz = _pos_dec(row.get("filled_sz")) or Decimal("0")
-            stop_state, _, _ = await self._inspect_own_stop_history(
+            stop_state, stop_filled, _, _ = await self._inspect_own_stop_history(
                 client,
                 symbol=str(row["symbol"]),
                 stop_cl_ord_id=row.get("stop_cl_ord_id"),
                 stop_algo_id=row.get("stop_algo_id"),
-                filled_sz=filled_sz,
             )
-            if stop_state == "fired":
+            if stop_state == "fired_terminal" and stop_filled > 0:
                 return "sl"
-            if stop_state == "unknown":
+            if stop_state in {"read_error", "fired_in_flight", "fired_unresolvable"}:
                 return "unknown"
             return "manual"
         return "unknown"
@@ -1632,6 +1644,7 @@ class V8OrderRunner:
                 liq_px=liq_px,
             )
             if covering is not None:
+                self._stop_check_last_tick_at.pop(trade_id, None)
                 updates: dict[str, Any] = {}
                 if row.get("stop_missing_since") is not None:
                     updates["stop_missing_since"] = None
@@ -1646,20 +1659,59 @@ class V8OrderRunner:
                     stop_state,
                     stop_filled,
                     stop_algo,
+                    child_ord,
                 ) = await self._inspect_own_stop_history(
                     client,
                     symbol=symbol,
                     stop_cl_ord_id=row.get("stop_cl_ord_id"),
                     stop_algo_id=row.get("stop_algo_id"),
-                    filled_sz=filled_sz,
                 )
-                if stop_state == "unknown":
+                prev_tick = self._stop_check_last_tick_at.get(trade_id)
+                self._stop_check_last_tick_at[trade_id] = now
+
+                if stop_state == "read_error":
+                    # Failed read NEVER counts towards 15s / 30s bounds!
+                    existing_since = row.get("stop_missing_since")
+                    if existing_since is not None and prev_tick is not None:
+                        delta = now - prev_tick
+                        if delta > timedelta(0):
+                            shifted = _to_utc(existing_since) + delta
+                            await _update_trade(
+                                pool, trade_id, stop_missing_since=shifted
+                            )
+                            row["stop_missing_since"] = shifted
                     continue
-                if stop_state == "fired":
+
+                if stop_state == "order_failed":
+                    # Lead ruling: algo state 'order_failed' = missing at once!
+                    self._stop_check_last_tick_at.pop(trade_id, None)
+                    if row_pos_mode is not None:
+                        await self._execute_tracked_close(
+                            pool,
+                            client,
+                            row,
+                            pos_size=pos_size,
+                            pos_mode=row_pos_mode,
+                            filled_sz=filled_sz,
+                            exit_reason="stop_missing",
+                            pending_algos=pending_algos,
+                            now=now,
+                            report=report,
+                        )
+                    await self._disable_switch(pool, "stop_missing")
+                    report.stop_missing_triggered += 1
+                    continue
+
+                if stop_state == "fired_terminal":
+                    self._stop_check_last_tick_at.pop(trade_id, None)
                     prev_closed = _dec(row.get("closed_sz")) or Decimal("0")
                     new_closed = prev_closed + stop_filled
                     if filled_sz - new_closed <= 0:
                         stop_exit_px = (
+                            _pos_dec(child_ord.get("avgPx"))
+                            if child_ord is not None
+                            else None
+                        ) or (
                             _pos_dec(stop_algo.get("actualPx"))
                             if stop_algo is not None
                             else None
@@ -1674,6 +1726,96 @@ class V8OrderRunner:
                             closed_sz=new_closed,
                             stop_missing_since=None,
                             missing_since=None,
+                            stop_cleanup_pending=False,
+                        )
+                    else:
+                        # Terminal partial stop fill: close unprotected remainder NOW!
+                        await _update_trade(
+                            pool,
+                            trade_id,
+                            closed_sz=new_closed,
+                            stop_cl_ord_id=None,
+                            stop_algo_id=None,
+                            stop_missing_since=None,
+                        )
+                        row["closed_sz"] = new_closed
+                        row["stop_cl_ord_id"] = None
+                        row["stop_algo_id"] = None
+                        if row_pos_mode is None:
+                            log.error(
+                                "v8_orders pos_mode unknown; deferring sl remainder"
+                            )
+                            continue
+                        await self._execute_tracked_close(
+                            pool,
+                            client,
+                            row,
+                            pos_size=pos_size,
+                            pos_mode=row_pos_mode,
+                            filled_sz=filled_sz,
+                            exit_reason="sl",
+                            pending_algos=pending_algos,
+                            now=now,
+                            report=report,
+                        )
+                    continue
+
+                if stop_state == "fired_in_flight":
+                    missing_since = row.get("stop_missing_since")
+                    if missing_since is None:
+                        await _update_trade(pool, trade_id, stop_missing_since=now)
+                        continue
+                    if now - _to_utc(missing_since) < timedelta(
+                        seconds=FIRED_STOP_RESOLVE_SECONDS
+                    ):
+                        continue
+                    # Child still live/partially_filled after 30s -> cancel, read final
+                    # accFillSz, then close strictly our remainder!
+                    child_ord_id = (
+                        str(child_ord.get("ordId"))
+                        if child_ord is not None and child_ord.get("ordId")
+                        else None
+                    )
+                    if child_ord_id is None:
+                        continue
+                    try:
+                        await client.cancel_order(symbol, ord_id=child_ord_id)
+                    except (OkxError, OkxUnavailable) as exc:
+                        log.warning(
+                            "v8_orders cancel in-flight stop failed sym=%s err=%s",
+                            symbol,
+                            exc,
+                        )
+                    try:
+                        refreshed = await client.order(symbol, ord_id=child_ord_id)
+                    except (OkxError, OkxUnavailable) as exc:
+                        log.warning(
+                            "v8_orders read in-flight stop failed sym=%s err=%s",
+                            symbol,
+                            exc,
+                        )
+                        continue
+                    if refreshed is None:
+                        continue
+                    ref_state = str(refreshed.get("state") or "").strip().lower()
+                    if ref_state in {"live", "partially_filled"}:
+                        continue
+                    self._stop_check_last_tick_at.pop(trade_id, None)
+                    child_filled = _dec(refreshed.get("accFillSz")) or Decimal("0")
+                    prev_closed = _dec(row.get("closed_sz")) or Decimal("0")
+                    new_closed = prev_closed + child_filled
+                    if filled_sz - new_closed <= 0:
+                        await _update_trade(
+                            pool,
+                            trade_id,
+                            status="closed",
+                            closed_at=now,
+                            exit_reason="sl",
+                            exit_px=_pos_dec(refreshed.get("avgPx")),
+                            closed_sz=new_closed,
+                            stop_missing_since=None,
+                            missing_since=None,
+                            stop_cleanup_pending=False,
                         )
                     else:
                         await _update_trade(
@@ -1684,6 +1826,51 @@ class V8OrderRunner:
                             stop_algo_id=None,
                             stop_missing_since=None,
                         )
+                        row["closed_sz"] = new_closed
+                        row["stop_cl_ord_id"] = None
+                        row["stop_algo_id"] = None
+                        if row_pos_mode is not None:
+                            await self._execute_tracked_close(
+                                pool,
+                                client,
+                                row,
+                                pos_size=pos_size,
+                                pos_mode=row_pos_mode,
+                                filled_sz=filled_sz,
+                                exit_reason="sl",
+                                pending_algos=pending_algos,
+                                now=now,
+                                report=report,
+                            )
+                    continue
+
+                if stop_state == "fired_unresolvable":
+                    # Sequence A + 30s bound: wait up to 30s of healthy OKX reads;
+                    # if still unresolvable & pos still there -> close & switch off!
+                    missing_since = row.get("stop_missing_since")
+                    if missing_since is None:
+                        await _update_trade(pool, trade_id, stop_missing_since=now)
+                        continue
+                    if now - _to_utc(missing_since) < timedelta(
+                        seconds=FIRED_STOP_RESOLVE_SECONDS
+                    ):
+                        continue
+                    self._stop_check_last_tick_at.pop(trade_id, None)
+                    if row_pos_mode is not None:
+                        await self._execute_tracked_close(
+                            pool,
+                            client,
+                            row,
+                            pos_size=pos_size,
+                            pos_mode=row_pos_mode,
+                            filled_sz=filled_sz,
+                            exit_reason="stop_missing",
+                            pending_algos=pending_algos,
+                            now=now,
+                            report=report,
+                        )
+                    await self._disable_switch(pool, "stop_missing")
+                    report.stop_missing_triggered += 1
                     continue
 
                 missing_since = row.get("stop_missing_since")
@@ -1692,6 +1879,7 @@ class V8OrderRunner:
                 elif now - _to_utc(missing_since) > timedelta(
                     seconds=STOP_MISSING_GRACE_SECONDS
                 ):
+                    self._stop_check_last_tick_at.pop(trade_id, None)
                     if row_pos_mode is None:
                         log.error(
                             "v8_orders pos_mode unknown; deferring stop_missing close"

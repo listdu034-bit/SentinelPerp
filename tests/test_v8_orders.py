@@ -2331,3 +2331,230 @@ async def test_audit9_switch_time_gate_uses_decided_at_not_decision_bar(tmp_path
     rep2 = await runner2.tick(pool2, now=bar_close + timedelta(seconds=297))
     assert rep2.entries_submitted == 0
     assert not any(c[0] == "place_order" for c in fake_okx2.calls)
+
+
+async def test_audit2_seq_a_unresolvable_fired_stop_30s_bound_and_read_failure(
+    tmp_path,
+):
+    """Audit2 Seq A: unresolvable stop waits 30s healthy reads, then closes/disarms."""
+    ks = _save_okx_live_key(tmp_path)
+    fake_okx = _FakeOkx()
+    pool = _FakePool()
+    pool.settings["auto_enabled"] = True
+    pool.v8_trades.append(_make_v8_trade(9601))
+
+    runner = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx
+    )
+    await runner.tick(pool, now=T0)
+    assert pool.bot_trades[0]["status"] == "open"
+
+    # Stop becomes 'effective' with NO ordId and NO actualSz (only sz='10')!
+    # Must NOT fall back to sz/filled_sz and close row while short is still open!
+    fake_okx.algos.clear()
+    fake_okx.algo_hist.append(
+        {
+            "algoId": "80001",
+            "algoClOrdId": v8_stop_cl_ord_id(9601),
+            "instId": "SOL-USDT-SWAP",
+            "ordType": "conditional",
+            "state": "effective",
+            "sz": "10",
+            "actualSz": "",
+        }
+    )
+
+    # T+5s: healthy read sees unresolvable -> stays open, starts 30s timer
+    await runner.tick(pool, now=T0 + timedelta(seconds=5))
+    assert pool.bot_trades[0]["status"] == "open"
+    assert pool.bot_trades[0]["stop_missing_since"] == T0 + timedelta(seconds=5)
+    assert pool.settings["auto_enabled"] is True
+
+    # T+20s: read failure (15s elapsed) -> must NOT count towards 30s!
+    fake_okx.algo_history_exc = OkxUnavailable("algo history timeout")
+    await runner.tick(pool, now=T0 + timedelta(seconds=20))
+    assert pool.bot_trades[0]["status"] == "open"
+    assert pool.settings["auto_enabled"] is True
+    assert pool.bot_trades[0]["stop_missing_since"] == T0 + timedelta(seconds=20)
+
+    # T+36s: 31s wall clock since T+5s, but only 16s healthy -> STILL waiting!
+    fake_okx.algo_history_exc = None
+    fake_okx.calls.clear()
+    rep_wait = await runner.tick(pool, now=T0 + timedelta(seconds=36))
+    assert rep_wait.closes_sent == 0
+    assert pool.bot_trades[0]["status"] == "open"
+    assert pool.settings["auto_enabled"] is True
+
+    # T+51s: >= 30s healthy elapsed -> closes remaining size, stop_missing, switch OFF!
+    rep_done = await runner.tick(pool, now=T0 + timedelta(seconds=51))
+    assert rep_done.closes_sent == 1
+    assert rep_done.stop_missing_triggered == 1
+    assert pool.bot_trades[0]["exit_reason"] == "stop_missing"
+    assert pool.settings["auto_enabled"] is False
+    assert pool.settings["auto_disabled_reason"] == "stop_missing"
+
+
+async def test_audit2_seq_b_in_flight_child_30s_cancel_and_terminal_partial_close(
+    tmp_path,
+):
+    """Audit2 Seq B: in-flight child waits/cancels at 30s; partial closes remainder."""
+    ks = _save_okx_live_key(tmp_path)
+
+    # B1: child partially_filled 4/10 with 5 extra manual contracts on OKX (total 11).
+    # While in-flight (< 30s), keep stop IDs; when filled -> close 'sl', keep 5 manual!
+    fake_okx1 = _FakeOkx()
+    pool1 = _FakePool()
+    pool1.settings["auto_enabled"] = True
+    pool1.v8_trades.append(_make_v8_trade(9602))
+    runner1 = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx1
+    )
+    await runner1.tick(pool1, now=T0)
+    fake_okx1.algos.clear()
+    fake_okx1.positions_list[0]["size"] = 11.0  # 6 of ours remaining + 5 manual
+    fake_okx1.algo_hist.append(
+        {
+            "algoId": "80001",
+            "algoClOrdId": v8_stop_cl_ord_id(9602),
+            "instId": "SOL-USDT-SWAP",
+            "ordType": "conditional",
+            "state": "effective",
+            "ordId": "child-9602",
+        }
+    )
+    fake_okx1.orders_by_id["child-9602"] = {
+        "ordId": "child-9602",
+        "instId": "SOL-USDT-SWAP",
+        "state": "partially_filled",
+        "sz": "10",
+        "accFillSz": "4",
+        "avgPx": "110.0",
+    }
+
+    fake_okx1.calls.clear()
+    await runner1.tick(pool1, now=T0 + timedelta(seconds=5))
+    assert pool1.bot_trades[0]["status"] == "open"
+    assert pool1.bot_trades[0]["stop_cl_ord_id"] == v8_stop_cl_ord_id(9602)
+    assert pool1.bot_trades[0]["closed_sz"] == Decimal("0")
+    assert not any(c[0] == "place_market_close" for c in fake_okx1.calls)
+
+    # Child finishes filling all 10 -> row closes 'sl', switch ON, user's 5 untouched!
+    fake_okx1.orders_by_id["child-9602"]["state"] = "filled"
+    fake_okx1.orders_by_id["child-9602"]["accFillSz"] = "10"
+    fake_okx1.positions_list[0]["size"] = 5.0
+    await runner1.tick(pool1, now=T0 + timedelta(seconds=8))
+    assert pool1.bot_trades[0]["status"] == "closed"
+    assert pool1.bot_trades[0]["exit_reason"] == "sl"
+    assert pool1.bot_trades[0]["closed_sz"] == Decimal("10")
+    assert pool1.settings["auto_enabled"] is True
+    assert fake_okx1.positions_list[0]["size"] == 5.0
+
+    # B2: child stays partially_filled 4/10 past 30s -> cancel, read final accFillSz=4,
+    # close strictly remaining 6 contracts (user's 5 manual contracts untouched)!
+    fake_okx2 = _FakeOkx()
+    pool2 = _FakePool()
+    pool2.settings["auto_enabled"] = True
+    pool2.v8_trades.append(_make_v8_trade(9603))
+    runner2 = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx2
+    )
+    await runner2.tick(pool2, now=T0)
+    fake_okx2.algos.clear()
+    fake_okx2.positions_list[0]["size"] = 11.0  # 6 ours + 5 manual
+    fake_okx2.algo_hist.append(
+        {
+            "algoId": "80001",
+            "algoClOrdId": v8_stop_cl_ord_id(9603),
+            "instId": "SOL-USDT-SWAP",
+            "ordType": "conditional",
+            "state": "effective",
+            "ordId": "child-9603",
+        }
+    )
+    fake_okx2.orders_by_id["child-9603"] = {
+        "ordId": "child-9603",
+        "instId": "SOL-USDT-SWAP",
+        "state": "partially_filled",
+        "sz": "10",
+        "accFillSz": "4",
+        "avgPx": "110.0",
+    }
+    await runner2.tick(pool2, now=T0 + timedelta(seconds=5))
+    assert pool2.bot_trades[0]["stop_missing_since"] == T0 + timedelta(seconds=5)
+    fake_okx2.calls.clear()
+    rep_b2 = await runner2.tick(pool2, now=T0 + timedelta(seconds=36))
+    assert any(c[0] == "cancel_order" for c in fake_okx2.calls)
+    assert rep_b2.closes_sent == 1
+    cc2 = next(c[1] for c in fake_okx2.calls if c[0] == "place_market_close")
+    assert cc2["size"] == Decimal("6")
+    assert pool2.bot_trades[0]["closed_sz"] == Decimal("4")
+    assert fake_okx2.positions_list[0]["size"] == 5.0
+
+    # B3: terminal partial stop fill (state='canceled', accFillSz='4') -> closes 6 NOW!
+    fake_okx3 = _FakeOkx()
+    pool3 = _FakePool()
+    pool3.settings["auto_enabled"] = True
+    pool3.v8_trades.append(_make_v8_trade(9604))
+    runner3 = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx3
+    )
+    await runner3.tick(pool3, now=T0)
+    fake_okx3.algos.clear()
+    fake_okx3.positions_list[0]["size"] = 11.0  # 6 ours + 5 manual
+    fake_okx3.algo_hist.append(
+        {
+            "algoId": "80001",
+            "algoClOrdId": v8_stop_cl_ord_id(9604),
+            "instId": "SOL-USDT-SWAP",
+            "ordType": "conditional",
+            "state": "effective",
+            "ordId": "child-9604",
+        }
+    )
+    fake_okx3.orders_by_id["child-9604"] = {
+        "ordId": "child-9604",
+        "instId": "SOL-USDT-SWAP",
+        "state": "canceled",
+        "sz": "10",
+        "accFillSz": "4",
+        "avgPx": "110.0",
+    }
+    fake_okx3.calls.clear()
+    rep_b3 = await runner3.tick(pool3, now=T0 + timedelta(seconds=5))
+    assert rep_b3.closes_sent == 1
+    cc3 = next(c[1] for c in fake_okx3.calls if c[0] == "place_market_close")
+    assert cc3["size"] == Decimal("6")
+    assert pool3.bot_trades[0]["exit_reason"] == "sl"
+    assert fake_okx3.positions_list[0]["size"] == 5.0
+
+
+async def test_audit2_algo_order_failed_triggers_stop_missing_at_once(tmp_path):
+    """Audit2: algo state 'order_failed' closes & turns switch off at once."""
+    ks = _save_okx_live_key(tmp_path)
+    fake_okx = _FakeOkx()
+    pool = _FakePool()
+    pool.settings["auto_enabled"] = True
+    pool.v8_trades.append(_make_v8_trade(9605))
+
+    runner = V8OrderRunner(
+        _settings(tmp_path, ks), client_factory=lambda _s, _k: fake_okx
+    )
+    await runner.tick(pool, now=T0)
+    fake_okx.algos.clear()
+    fake_okx.algo_hist.append(
+        {
+            "algoId": "80001",
+            "algoClOrdId": v8_stop_cl_ord_id(9605),
+            "instId": "SOL-USDT-SWAP",
+            "ordType": "conditional",
+            "state": "order_failed",
+        }
+    )
+    fake_okx.calls.clear()
+    # First tick (no 15s grace!) immediately closes and turns switch OFF!
+    rep = await runner.tick(pool, now=T0 + timedelta(seconds=2))
+    assert rep.closes_sent == 1
+    assert rep.stop_missing_triggered == 1
+    assert pool.bot_trades[0]["exit_reason"] == "stop_missing"
+    assert pool.settings["auto_enabled"] is False
+    assert pool.settings["auto_disabled_reason"] == "stop_missing"
