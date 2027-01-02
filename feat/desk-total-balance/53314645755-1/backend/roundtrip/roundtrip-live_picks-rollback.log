@@ -1,0 +1,12 @@
+BEGIN
+SET
+DO
+psql:/task-scripts/rollback_live_picks.sql:37: NOTICE:  table "live_pick_watches" does not exist, skipping
+DROP TABLE
+DROP TABLE
+psql:/task-scripts/rollback_live_picks.sql:38: NOTICE:  table "cycle_report_groups" does not exist, skipping
+DROP TABLE
+DROP TABLE
+DROP TABLE
+DROP TABLE
+COMMIT
