@@ -20,6 +20,7 @@ import os
 import shutil
 from collections import Counter, OrderedDict
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -52,6 +53,7 @@ from backend.library_match.library import (
 from backend.library_match.store import MarketStore
 from backend.library_match.transform import (
     N_FEATURES_ALL,
+    N_FEATURES_NO_SPOT,
     V4_WINDOW_BARS,
     BaseParams,
     check_q_post_completeness,
@@ -59,9 +61,9 @@ from backend.library_match.transform import (
     extract_window_289_checked,
 )
 from backend.library_match.v4_dist import (
-    best_ledger_gap_v4_numba,
-    compute_h0_peer_top2_numba,
-    screen_pre_lb_v4_numba,
+    build_peer_rev_full_envs_chunk_numba,
+    compute_h0_peer_top2_chunk_numba,
+    compute_v4_age_min_dists_chunk_numba,
 )
 from backend.library_match.v4_refs import V4LedgerCatalog, V4PointItem
 
@@ -256,9 +258,48 @@ def compute_h0_peer_top2_for_group(
     Enables instant O(N) exact leave-one-coin-out T75(0) recomputation in
     Self-Check Item 2 without re-running pairwise DTW 512 times.
     """
-    return compute_h0_peer_top2_numba(
-        group_pt_indices, pt_raw, pt_mask, pt_coins, n_groups
-    )
+    m = int(group_pt_indices.shape[0])
+    d1 = np.full(m, np.float32(np.inf), dtype=np.float32)
+    c1 = np.full(m, -1, dtype=np.int32)
+    d2 = np.full(m, np.float32(np.inf), dtype=np.float32)
+    c2 = np.full(m, -1, dtype=np.int32)
+    if m < 2:
+        return d1, c1, d2, c2
+    if m >= 64:
+        chunks = [np.arange(r, m, 4, dtype=np.int32) for r in range(4)]
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            list(
+                ex.map(
+                    lambda ch: compute_h0_peer_top2_chunk_numba(
+                        ch,
+                        group_pt_indices,
+                        pt_raw,
+                        pt_mask,
+                        pt_coins,
+                        n_groups,
+                        d1,
+                        c1,
+                        d2,
+                        c2,
+                    ),
+                    chunks,
+                )
+            )
+    else:
+        a_all = np.arange(m, dtype=np.int32)
+        compute_h0_peer_top2_chunk_numba(
+            a_all,
+            group_pt_indices,
+            pt_raw,
+            pt_mask,
+            pt_coins,
+            n_groups,
+            d1,
+            c1,
+            d2,
+            c2,
+        )
+    return d1, c1, d2, c2
 
 
 def compute_v4_thresholds_for_group(
@@ -368,52 +409,160 @@ def compute_v4_thresholds_for_group(
             )
             continue
 
-        elig_arr = np.array(elig_list, dtype=np.int32)
-        zero_excl = np.zeros(pt_raw.shape[0], dtype=np.uint8)
         hi_l_max = max(6, 2 * age_b)
-        min_dists: list[float] = []
+        lo_req = max(1, (age_b + 1) // 2)
+        n_feat = N_FEATURES_ALL if has_spot else N_FEATURES_NO_SPOT
+        m_elig = len(elig_list)
+        len_q = V4_WINDOW_BARS + age_b
+        max_r_len = V4_WINDOW_BARS + hi_l_max
 
-        for p_idx in elig_list:
-            q_raw, q_mask = q_ledgers[p_idx]
-            own_c = int(pt_coins[p_idx])
-            surv_idx, surv_lb = screen_pre_lb_v4_numba(
-                q_raw,
-                q_mask,
-                has_spot,
-                own_c,
-                elig_arr,
-                pt_raw,
-                pt_mask,
-                pt_has_spot,
-                pt_coins,
-                pt_avail_post,
-                zero_excl,
-                np.float32(1e30),
+        # Pack all eligible queries & peer continuations into contiguous arrays
+        q_raw_all = np.empty((m_elig, len_q, N_FEATURES_ALL), dtype=np.float32)
+        q_mask_all = np.empty((m_elig, len_q), dtype=np.uint32)
+        r_raw_all = np.zeros((m_elig, max_r_len, N_FEATURES_ALL), dtype=np.float32)
+        r_mask_all = np.zeros((m_elig, max_r_len), dtype=np.uint32)
+        r_lens = np.empty(m_elig, dtype=np.int32)
+        elig_coins = np.empty(m_elig, dtype=np.int32)
+
+        for k_e, p_idx in enumerate(elig_list):
+            qr, qm = q_ledgers[p_idx]
+            q_raw_all[k_e] = qr[:len_q]
+            q_mask_all[k_e] = qm[:len_q]
+            elig_coins[k_e] = int(pt_coins[p_idx])
+            r_it = items[p_idx]
+            rr, rm = cache.get_full_ledger(
+                p_idx,
+                r_it,
+                pt_raw[p_idx],
+                pt_mask[p_idx],
+                pt_bases[p_idx],
+                max_post_bars=hi_l_max,
+                version_epoch=version_epoch,
             )
-            denom = float(436 + 4 * age_b)
-            best_d = np.float32(np.inf)
-            for s_k in range(surv_idx.shape[0]):
-                if np.isfinite(best_d):
-                    cap_c = (float(best_d) * (1.0 + 1e-5) + 1e-5) ** 2 * denom
-                    if float(surv_lb[s_k]) > cap_c:
-                        break
-                r_idx = int(surv_idx[s_k])
-                r_it = items[r_idx]
-                r_full_raw, r_full_mask = cache.get_full_ledger(
-                    r_idx,
-                    r_it,
-                    pt_raw[r_idx],
-                    pt_mask[r_idx],
-                    pt_bases[r_idx],
-                    max_post_bars=hi_l_max,
-                    version_epoch=version_epoch,
+            rl = min(max_r_len, rr.shape[0])
+            r_raw_all[k_e, :rl] = rr[:rl]
+            r_mask_all[k_e, :rl] = rm[:rl]
+            r_lens[k_e] = rl
+
+        # 1 bucket if span <= 24, 2 halves if <= 64, else 4 tight buckets
+        if hi_l_max - lo_req <= 24 or age_b < lo_req:
+            b_lo = np.array([lo_req], dtype=np.int32)
+            b_hi = np.array([hi_l_max], dtype=np.int32)
+        elif hi_l_max - lo_req <= 64:
+            b_lo = np.array([lo_req, age_b + 1], dtype=np.int32)
+            b_hi = np.array([age_b, hi_l_max], dtype=np.int32)
+        else:
+            m_lo = max(lo_req, (lo_req + age_b) // 2)
+            m_hi = min(hi_l_max, (age_b + 1 + hi_l_max) // 2)
+            raw_b = [
+                (m_lo, age_b),
+                (age_b + 1, m_hi),
+                (lo_req, m_lo - 1),
+                (m_hi + 1, hi_l_max),
+            ]
+            kept_b = [(a, b) for a, b in raw_b if a <= b]
+            b_lo = np.array([a for a, _ in kept_b], dtype=np.int32)
+            b_hi = np.array([b for _, b in kept_b], dtype=np.int32)
+
+        nb = int(b_lo.shape[0])
+        u_r_all = np.zeros((m_elig, nb, len_q, n_feat), dtype=np.float32)
+        l_r_all = np.zeros((m_elig, nb, len_q, n_feat), dtype=np.float32)
+        ev_r_all = np.zeros((m_elig, nb, len_q, n_feat), dtype=np.uint8)
+
+        n_threads = 4 if m_elig >= 32 else 1
+        step_p = (m_elig + n_threads - 1) // n_threads
+        p_ranges = [
+            (t * step_p, min(m_elig, (t + 1) * step_p))
+            for t in range(n_threads)
+            if t * step_p < m_elig
+        ]
+        if n_threads > 1:
+            with ThreadPoolExecutor(max_workers=n_threads) as ex:
+                list(
+                    ex.map(
+                        lambda ab: build_peer_rev_full_envs_chunk_numba(
+                            ab[0],
+                            ab[1],
+                            r_raw_all,
+                            r_mask_all,
+                            r_lens,
+                            age_b,
+                            b_lo,
+                            b_hi,
+                            n_feat,
+                            u_r_all,
+                            l_r_all,
+                            ev_r_all,
+                        ),
+                        p_ranges,
+                    )
                 )
-                d, seg_l = best_ledger_gap_v4_numba(
-                    q_raw, q_mask, r_full_raw, r_full_mask, n_groups, best_d
+        else:
+            build_peer_rev_full_envs_chunk_numba(
+                0,
+                m_elig,
+                r_raw_all,
+                r_mask_all,
+                r_lens,
+                age_b,
+                b_lo,
+                b_hi,
+                n_feat,
+                u_r_all,
+                l_r_all,
+                ev_r_all,
+            )
+
+        out_dists = np.full(m_elig, np.float32(np.inf), dtype=np.float32)
+        q_chunks = [
+            np.arange(r, m_elig, n_threads, dtype=np.int32)
+            for r in range(n_threads)
+            if r < m_elig
+        ]
+        if n_threads > 1:
+            with ThreadPoolExecutor(max_workers=n_threads) as ex:
+                list(
+                    ex.map(
+                        lambda q_ch: compute_v4_age_min_dists_chunk_numba(
+                            q_ch,
+                            q_raw_all,
+                            q_mask_all,
+                            r_raw_all,
+                            r_mask_all,
+                            r_lens,
+                            elig_coins,
+                            b_lo,
+                            b_hi,
+                            u_r_all,
+                            l_r_all,
+                            ev_r_all,
+                            n_groups,
+                            out_dists,
+                        ),
+                        q_chunks,
+                    )
                 )
-                if seg_l >= 1 and np.isfinite(d) and d < best_d:
-                    best_d = d
-            min_dists.append(float(best_d))
+        else:
+            compute_v4_age_min_dists_chunk_numba(
+                q_chunks[0],
+                q_raw_all,
+                q_mask_all,
+                r_raw_all,
+                r_mask_all,
+                r_lens,
+                elig_coins,
+                b_lo,
+                b_hi,
+                u_r_all,
+                l_r_all,
+                ev_r_all,
+                n_groups,
+                out_dists,
+            )
+
+        min_dists = [float(x) for x in out_dists.tolist()]
+        del q_raw_all, q_mask_all, r_raw_all, r_mask_all, u_r_all, l_r_all, ev_r_all
+        gc.collect()
 
         t75, t50, n_cyc_used = _aggregate_cycle_medians_percentiles(
             elig_list, min_dists, items
@@ -435,6 +584,17 @@ def compute_v4_thresholds_for_group(
                 t50=t50,
                 carried_forward=cf,
             )
+        )
+        log.info(
+            "v4_threshold_age_done",
+            has_spot=has_spot,
+            age_hours=age_h,
+            n_coins=n_coins,
+            n_cycles=n_cyc_used,
+            n_points=len(elig_list),
+            t75=round(t75, 5) if t75 is not None else None,
+            t50=round(t50, 5) if t50 is not None else None,
+            carried_forward=cf,
         )
 
     return rows

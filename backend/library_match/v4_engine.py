@@ -43,6 +43,8 @@ from backend.library_match.constants import (
 )
 from backend.library_match.store import MarketStore
 from backend.library_match.transform import (
+    N_FEATURES_ALL,
+    N_FEATURES_NO_SPOT,
     V4_WINDOW_BARS,
     TransformedWindow,
     check_q_post_completeness,
@@ -50,7 +52,9 @@ from backend.library_match.transform import (
     extract_window_289_checked,
 )
 from backend.library_match.v4_dist import (
+    best_ledger_gap_bucketed_v4_numba,
     best_ledger_gap_v4_numba,
+    build_v4_bucket_envs_numba,
     eval_v4_buy_top3_brute_numba,
     eval_v4_buy_top3_fast_numba,
     screen_pre_lb_v4_numba,
@@ -335,6 +339,17 @@ def _search_best_in_candidates(
     best_l = -1
     dtw_cnt = 0
 
+    envs6 = (
+        build_v4_bucket_envs_numba(q_raw, q_mask, N_FEATURES_NO_SPOT)
+        if use_fast
+        else None
+    )
+    envs7 = (
+        build_v4_bucket_envs_numba(q_raw, q_mask, N_FEATURES_ALL)
+        if (use_fast and q_has_spot)
+        else envs6
+    )
+
     for k in range(surv_idx.shape[0]):
         eff_cap = min(best_d, cap_gap) if use_fast else float("inf")
         if use_fast and math.isfinite(eff_cap):
@@ -354,14 +369,28 @@ def _search_best_in_candidates(
             max_post_bars=hi_max,
             version_epoch=snapshot.version_epoch,
         )
-        d_f32, seg_l = best_ledger_gap_v4_numba(
-            q_raw,
-            q_mask,
-            r_full_raw,
-            r_full_mask,
-            ng,
-            np.float32(eff_cap) if math.isfinite(eff_cap) else np.float32(1e30),
-        )
+        cap_f32 = np.float32(eff_cap) if math.isfinite(eff_cap) else np.float32(1e30)
+        if use_fast and envs6 is not None and envs7 is not None:
+            b_lo, b_hi, b_len, u_a, l_a, ev_a, wm_a = envs7 if ng == 7 else envs6
+            d_f32, seg_l = best_ledger_gap_bucketed_v4_numba(
+                q_raw,
+                q_mask,
+                r_full_raw,
+                r_full_mask,
+                ng,
+                b_lo,
+                b_hi,
+                b_len,
+                u_a,
+                l_a,
+                ev_a,
+                wm_a,
+                cap_f32,
+            )
+        else:
+            d_f32, seg_l = best_ledger_gap_v4_numba(
+                q_raw, q_mask, r_full_raw, r_full_mask, ng, cap_f32
+            )
         dtw_cnt += 1
         d = float(d_f32)
         if seg_l >= 1 and math.isfinite(d):
