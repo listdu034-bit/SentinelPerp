@@ -44,6 +44,7 @@ class _InMemoryPicksDB:
         self.scans: dict[datetime, dict[str, Any]] = {}
         self.picks: dict[int, dict[str, Any]] = {}
         self.checks: list[dict[str, Any]] = []
+        self.watches: dict[str, dict[str, Any]] = {}
         self.symbol_state: dict[str, dict[str, Any]] = {}
         self._next_id = 1
 
@@ -86,6 +87,8 @@ class _InMemoryPicksDB:
                     and p.get("exit_bar") is None
                 )
             ]
+        if "FROM bn.live_pick_watches" in sql:
+            return [dict(w) for _, w in sorted(self.watches.items())]
         if "FROM bn.live_pick_symbol_state" in sql:
             return list(self.symbol_state.values())
         return []
@@ -152,12 +155,57 @@ class _InMemoryPicksDB:
                 "exit_bar": None,
                 "exit_price": None,
                 "exit_reason": None,
+                "exit_delay_bars": 0,
                 "funding_rate_sum": 0.0,
                 "post_exit_price_1h": None,
                 "post_exit_price_4h": None,
                 "post_exit_price_24h": None,
+                "watch_route": args[25],
+                "watch_tag": args[26],
+                "mark_bar": args[27],
+                "mark_price": args[28],
+                "mark_low": args[29],
+                "entry_low": args[30],
+                "mark_story": args[31],
+                "buy_story": args[32],
+                "dip_seen": args[33],
+                "cycle_over_reached": False,
+                "cycle_ended": False,
+                "latest_v7_state": None,
+                "latest_v7_story": None,
+                "latest_v7_missing": [],
             }
             return "INSERT 0 1"
+        if "DELETE FROM bn.live_pick_watches" in s:
+            self.watches.pop(str(args[0]), None)
+            return "DELETE 1"
+        if "INSERT INTO bn.live_pick_watches" in s:
+            self.watches[str(args[0])] = {
+                "symbol": str(args[0]),
+                "rule_version": int(args[1]),
+                "mark_bar": args[2],
+                "mark_price": float(args[3]),
+                "watch_low": float(args[4]),
+                "mark_oi": float(args[5]),
+                "mark_spot_delta": args[6],
+                "mark_story": str(args[7]),
+                "dip_seen": bool(args[8]),
+                "dip_bar": args[9],
+                "last_checked_bar": args[10],
+                "last_state": args[11],
+                "last_story": args[12],
+                "last_block_reason": args[13],
+                "last_missing": json.loads(args[14]),
+            }
+            return "INSERT 0 1"
+        if "exit_reason = 'entry_missing'" in s:
+            p = self.picks[int(args[0])]
+            p["state"] = "left"
+            p["pending_missed_bars"] = args[1]
+            p["exit_bar"] = args[2]
+            p["exit_price"] = None
+            p["exit_reason"] = "entry_missing"
+            return "UPDATE 1"
         if "SET entry_bar = $2" in s:
             p = self.picks[int(args[0])]
             p["entry_bar"] = args[1]
@@ -186,6 +234,8 @@ class _InMemoryPicksDB:
             if args[5] is not None:
                 p["funding_rate_sum"] = args[5]
             p["net_return_pct"] = args[6]
+            if len(args) > 8:
+                p["exit_delay_bars"] = int(args[8])
             return "UPDATE 1"
         if "SET post_exit_price_1h" in s:
             p = self.picks[int(args[0])]
@@ -232,6 +282,12 @@ class _InMemoryPicksDB:
             p["latest_lag_behind_count"] = args[28]
             p["latest_lag_behind_kinds"] = json.loads(args[29])
             p["latest_lag_e_k"] = json.loads(args[30])
+            if len(args) > 36:
+                p["cycle_over_reached"] = bool(args[32])
+                p["cycle_ended"] = bool(args[33])
+                p["latest_v7_state"] = args[34]
+                p["latest_v7_story"] = args[35]
+                p["latest_v7_missing"] = json.loads(args[36])
             return "UPDATE 1"
         if "SET last_checked_bar = $2" in s:
             p = self.picks[int(args[0])]
@@ -270,6 +326,12 @@ class _InMemoryPicksDB:
             p["latest_lag_behind_count"] = args[28]
             p["latest_lag_behind_kinds"] = json.loads(args[29])
             p["latest_lag_e_k"] = json.loads(args[30])
+            if len(args) > 36:
+                p["cycle_over_reached"] = bool(args[32])
+                p["cycle_ended"] = bool(args[33])
+                p["latest_v7_state"] = args[34]
+                p["latest_v7_story"] = args[35]
+                p["latest_v7_missing"] = json.loads(args[36])
             return "UPDATE 1"
         if "INSERT INTO bn.live_pick_checks" in s:
             self.checks.append(
@@ -285,6 +347,10 @@ class _InMemoryPicksDB:
                     "lag_tau": args[22],
                     "lag_e_k": json.loads(args[23]),
                     "lag_behind_kinds": json.loads(args[24]),
+                    "v7_state": args[26] if len(args) > 26 else None,
+                    "v7_story": args[27] if len(args) > 27 else None,
+                    "v7_active": args[28] if len(args) > 28 else None,
+                    "v7_missing": json.loads(args[29]) if len(args) > 29 else [],
                 }
             )
             return "INSERT 0 1"
@@ -372,13 +438,34 @@ async def test_v6_service_closes_old_rule_open_picks_as_rule_changed(tmp_path: P
 async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
     tmp_path: Path,
 ):
-    """Full lifecycle across a service restart + costs + post-exit 1h backfill."""
+    """Full V7 lifecycle across restarts: WATCH -> buy -> hold -> exit -> 1h."""
+    import numpy as np
+
     syms = ["LIVE-USDT-SWAP", "R1-USDT-SWAP", "R2-USDT-SWAP", "R3-USDT-SWAP"]
     store = _build_synthetic_store(tmp_path, syms, n_bars=680)
-    # Coin 0 dumps in BOTH price (-25%) & OI (-20%) at 582..586 -> R12 exits at 583!
+    t = np.arange(680, dtype=np.float64)
+    for c in range(4):
+        store.set_coin_slice(
+            "account_ls_ratio", c, 0, (1.5 - 0.0005 * t).astype(np.float32)
+        )
+        store.set_coin_slice(
+            "top_account_ls_ratio", c, 0, (1.4 - 0.0002 * t).astype(np.float32)
+        )
+        px = store.get_coin_series("close", c, 0, 680).copy()
+        for b in range(540, 630):
+            px[b] = np.float32(10.0 * math.exp(0.002 * (b - 500)))
+        for fn in ("open", "high", "low", "close"):
+            store.set_coin_slice(fn, c, 0, px)
+        store.set_coin_slice(
+            "spot_premium", c, 0, np.full(680, 0.002, dtype=np.float32)
+        )
+
+    # Coin 0 dumps in price, delta, & OI on bar 583 -> back_below liquidation exit!
     for fn in ("open", "high", "low", "close"):
-        _scale_field(store, fn, 0, 582, 587, 0.75)
-    _scale_field(store, "oi", 0, 582, 587, 0.80)
+        _scale_field(store, fn, 0, 583, 587, 0.70)
+    _set_field_val(store, "delta_usd", 0, 583, 587, -2_000_000.0)
+    _scale_field(store, "oi", 0, 583, 587, 0.80)
+    _set_field_val(store, "basis_last", 0, 583, 587, -5.0)
 
     snap = _make_snapshot_from_store(
         store,
@@ -389,10 +476,12 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
         ],
         c_line=1.5,
         c_whole=10.0,
-        t50_spot=0.60,
+        t50_spot=5.0,
         t75_h_val=0.05,
         m_k_val=0.20,
         lag_tau=0.10,
+        activity_t=2.0,
+        oi_pull75=0.05,
     )
     db = _InMemoryPicksDB()
     svc1 = LivePicksService(
@@ -401,7 +490,19 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
         heartbeat_path=tmp_path / "hb.json",
         snapshot=snap,
     )
-    # Bar 580: BUY recorded with scan_rank=1 & matched_ref_meta & matched_report_group
+    # Bar 579: mark WATCH (never buys on mark bar!)
+    s_mark = await svc1.run_scan(
+        db,
+        store.idx_to_time(579),
+        skip_wait=True,
+        refresh_store=False,
+        active_symbols_override=["LIVE-USDT-SWAP"],
+        collection_modes_override=[],
+    )
+    assert s_mark.qualified == 0
+    assert "LIVE-USDT-SWAP" in db.watches
+
+    # Bar 580: BUY recorded with scan_rank=1, matched_ref_meta & V7 fields
     s0 = await svc1.run_scan(
         db,
         store.idx_to_time(580),
@@ -414,6 +515,7 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
     p = db.picks[1]
     assert p["scan_rank"] == 1
     assert p["rule_version"] == LIBRARY_RULE_VERSION
+    assert p["watch_route"] == "straight"
     assert p["matched_report_group"] in ("D", "C", "S1")
     assert p["entry_report_group"] == p["matched_report_group"]
     assert p["matched_ref_meta"] is not None
@@ -443,7 +545,7 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
         heartbeat_path=tmp_path / "hb.json",
         snapshot=snap,
     )
-    # Bar 582 (H=1): holds on 1st behind bar, persists latest_lag_value & count!
+    # Bar 582 (H=2): still rising -> holds cleanly
     await svc2.run_scan(
         db,
         store.idx_to_time(582),
@@ -454,11 +556,8 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
     )
     assert p["state"] == "holding"
     assert p["latest_eval_bar"] is not None
-    assert p["latest_lag_value"] is not None and p["latest_lag_value"] > 0.10
-    assert p["latest_lag_behind_count"] >= 2
 
-    # SIMULATE SECOND RESTART between bar 582 (H=1) and bar 583 (H=2)!
-    # Must NOT forget bar 582's Lag & behind_count -> exits cleanly on bar 583!
+    # SIMULATE SECOND RESTART between bar 582 and bar 583!
     svc3 = LivePicksService(
         store=store,
         library_root=tmp_path / "lib",
@@ -474,15 +573,12 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
         collection_modes_override=[],
     )
     assert p["state"] == "left"
-    assert p["exit_reason"] == "exit_unlike_all"
+    assert p["exit_reason"] == "back_below"
     assert p["exit_bar"] is None  # fills on next bar 584!
-    assert p["latest_lag_tau"] == 0.1
-    assert {"price", "oi"}.issubset(set(p["latest_lag_behind_kinds"]))
     # Review 5 #3: write-once buy-time columns MUST survive hold & exit updates!
     assert p["entry_report_group"] == buy_entry_rg
     assert p["entry_story_facts"] == buy_entry_sf
     assert p["entry_kind_comparisons"] == buy_entry_kc
-    # Latest columns reflect the exit check (e.g., since_entry story facts populated)
     assert "since_entry" in p["story_facts"]
     assert "since_entry" not in p["entry_story_facts"]
 
@@ -497,6 +593,7 @@ async def test_v6_service_restart_persists_open_pick_and_post_exit_prices(
     )
     assert p["exit_bar"] == datetime.fromtimestamp(store.idx_to_time(584), tz=UTC)
     assert p["exit_price"] is not None
+    assert p["exit_delay_bars"] == 0
     assert p["gross_return_pct"] is not None and p["net_return_pct"] is not None
     assert p["net_return_pct"] < p["gross_return_pct"]  # includes 0.30% fee
 
@@ -586,6 +683,28 @@ def test_v6_funding_settlement_and_buyback_and_migration_sql(tmp_path: Path):
     assert "DROP CONSTRAINT IF EXISTS bn_live_picks_exit_reason_check" not in rb
     assert "DROP TABLE IF EXISTS bn.cycle_report_groups" in rb
 
+    # V7 migration & rollback SQL checks
+    mig7 = (ROOT / "scripts/migrate_live_picks_v7.sql").read_text(encoding="utf-8")
+    rb7 = (ROOT / "scripts/rollback_live_picks_v7.sql").read_text(encoding="utf-8")
+    for tok in (
+        "bn.live_pick_watches",
+        "SET DEFAULT 7",
+        "entry_low",
+        "watch_route",
+        "watch_tag",
+        "cycle_over_reached",
+        "cycle_ended",
+        "exit_delay_bars",
+        "back_below",
+        "two_weak",
+        "cycle_over",
+        "v7_state",
+    ):
+        assert tok in mig7
+    assert "WHERE rule_version = 7" in rb7
+    assert "live_pick_watches_v7_backup" in rb7
+    assert "DROP TABLE IF EXISTS bn.live_pick_watches" in rb_base
+
 
 def test_v6_library_match_boundary_and_cli_helpers(tmp_path: Path):
     """Hard boundary (R8): zero trading/exchange imports in backend/library_match."""
@@ -631,6 +750,8 @@ async def test_v6_review7_6_8_10_service_freeze_dec_bar_no_prescan_and_swap_safe
     """Review 7 #6, #8, #10: dec_bar freeze, no pre-exit scan, in_use & swap lock."""
     from dataclasses import replace
 
+    import numpy as np
+
     from backend.library_match.v4_refs import V4PointItem
     from backend.library_match.v6_library import (
         build_v6_snapshot_streaming_to_disk,
@@ -645,6 +766,23 @@ async def test_v6_review7_6_8_10_service_freeze_dec_bar_no_prescan_and_swap_safe
         *[f"X{k}-USDT-SWAP" for k in range(10)],
     ]
     store = _build_synthetic_store(tmp_path / "st", syms, n_bars=680)
+    t = np.arange(680, dtype=np.float64)
+    for c in range(len(syms)):
+        store.set_coin_slice(
+            "account_ls_ratio", c, 0, (1.5 - 0.0005 * t).astype(np.float32)
+        )
+        store.set_coin_slice(
+            "top_account_ls_ratio", c, 0, (1.4 - 0.0002 * t).astype(np.float32)
+        )
+        px = store.get_coin_series("close", c, 0, 680).copy()
+        for b in range(540, 630):
+            px[b] = np.float32(10.0 * math.exp(0.002 * (b - 500)))
+        for fn in ("open", "high", "low", "close"):
+            store.set_coin_slice(fn, c, 0, px)
+        store.set_coin_slice(
+            "spot_premium", c, 0, np.full(680, 0.002, dtype=np.float32)
+        )
+
     dec_bar = 580
     entry_bar = 581
     # Make bar dec_bar-288 have distinct open=10.0 and bar entry_bar-288 open=12.5
@@ -655,10 +793,12 @@ async def test_v6_review7_6_8_10_service_freeze_dec_bar_no_prescan_and_swap_safe
     # Distinct close at entry_bar so we verify pick price stays entry_bar's!
     _set_field_val(store, "close", 0, entry_bar, entry_bar + 1, 17.77)
 
-    # Drop coin 0 in price + oi at bars 582 & 583 -> exits on bar 583!
+    # Drop coin 0 in price + delta + oi on bar 583 -> back_below exit on bar 583!
     for fn in ("open", "high", "low", "close"):
-        _scale_field(store, fn, 0, 582, 585, 0.70)
-    _scale_field(store, "oi", 0, 582, 585, 0.75)
+        _scale_field(store, fn, 0, 583, 586, 0.70)
+    _set_field_val(store, "delta_usd", 0, 583, 586, -2_000_000.0)
+    _scale_field(store, "oi", 0, 583, 586, 0.75)
+    _set_field_val(store, "basis_last", 0, 583, 586, -5.0)
 
     # Build a real on-disk snapshot dir so we can verify #10 mark_v6_version_in_use!
     lib_root = tmp_path / "lib"
@@ -731,7 +871,18 @@ async def test_v6_review7_6_8_10_service_freeze_dec_bar_no_prescan_and_swap_safe
 
     svc.matcher.scan_bar = _spy_scan  # type: ignore[method-assign]
 
-    # Bar 580: buy LIVE -> pending
+    # Bar 579: mark WATCH
+    await svc.run_scan(
+        db,
+        store.idx_to_time(dec_bar - 1),
+        skip_wait=True,
+        refresh_store=False,
+        active_symbols_override=["LIVE-USDT-SWAP"],
+        collection_modes_override=[],
+    )
+    assert "LIVE-USDT-SWAP" in db.watches
+
+    # Bar 580: confirm & buy LIVE -> pending
     s0 = await svc.run_scan(
         db,
         store.idx_to_time(dec_bar),
@@ -757,7 +908,7 @@ async def test_v6_review7_6_8_10_service_freeze_dec_bar_no_prescan_and_swap_safe
     assert math.isclose(pick["entry_price"], 17.77, rel_tol=1e-4)
     assert math.isclose(pick["frozen_base_json"]["base_params"][0], 10.0, rel_tol=1e-4)
 
-    # Bar 582 (H=2): 1st bar behind -> holds
+    # Bar 582 (H=2): holds
     await svc.run_scan(
         db,
         store.idx_to_time(582),
@@ -768,7 +919,7 @@ async def test_v6_review7_6_8_10_service_freeze_dec_bar_no_prescan_and_swap_safe
     )
     assert db.picks[1]["state"] == "holding"
 
-    # Bar 583 (H=3): 2nd adjacent bar behind -> exit_signal!
+    # Bar 583 (H=3): back_below exit_signal!
     # #8: LIVE MUST NOT be scanned on bar 583, and record_exit MUST NOT fire yet!
     s3 = await svc.run_scan(
         db,
@@ -779,11 +930,11 @@ async def test_v6_review7_6_8_10_service_freeze_dec_bar_no_prescan_and_swap_safe
         collection_modes_override=[],
     )
     assert s3.exit_symbols == ["LIVE-USDT-SWAP"]
-    assert 0 not in scanned_by_bar[583]
+    assert 0 not in scanned_by_bar.get(583, [])
     assert "LIVE-USDT-SWAP" not in db.symbol_state
 
     # Bar 584: make bar 584 missing for LIVE (while 10 other coins keep >=90% cov)
-    # so exit_bar stays NULL (pending exit fill) AND Step 8 actually runs.
+    # so exit_bar stays NULL (pending exit fill).
     # #8: LIVE MUST STILL NOT be scanned while state=='left' & exit_bar is None!
     _set_field_val(store, "bar_present", 0, 584, 585, 0)
     await svc.run_scan(
@@ -797,22 +948,23 @@ async def test_v6_review7_6_8_10_service_freeze_dec_bar_no_prescan_and_swap_safe
         ],
         collection_modes_override=[],
     )
-    assert 0 not in scanned_by_bar[584]
+    assert 0 not in scanned_by_bar.get(584, [])
     assert db.picks[1]["exit_bar"] is None
     assert "LIVE-USDT-SWAP" not in db.symbol_state
 
     # Bar 585: exit fills! record_exit runs with seen_not_buy_since_exit == False,
-    # and LIVE is NOT scanned on the exit-fill bar itself!
+    # and LIVE is NOT scanned on the exit-fill bar itself (give bar 585 a 2nd coin)!
     await svc.run_scan(
         db,
         store.idx_to_time(585),
         skip_wait=True,
         refresh_store=False,
-        active_symbols_override=["LIVE-USDT-SWAP"],
+        active_symbols_override=["LIVE-USDT-SWAP", "X0-USDT-SWAP"],
         collection_modes_override=[],
     )
     assert db.picks[1]["exit_bar"] is not None
-    assert 0 not in scanned_by_bar[585]
+    assert 0 not in scanned_by_bar.get(585, [])
+    assert "LIVE-USDT-SWAP" not in db.watches
     assert db.symbol_state["LIVE-USDT-SWAP"]["seen_not_buy_since_exit"] is False
 
     # #10b: Concurrent snapshot swap during wait_for_bar_ready -> scan MUST write
