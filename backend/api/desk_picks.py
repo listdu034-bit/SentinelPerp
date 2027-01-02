@@ -52,9 +52,7 @@ SELECT to_regclass('bn.live_pick_scans') IS NOT NULL
 """
 
 FEATURES_5M_EXISTS_SQL = "SELECT to_regclass('bn.market_features_5m') IS NOT NULL"
-ORDER_SETTINGS_EXISTS_SQL = (
-    "SELECT to_regclass('exchange_order_settings') IS NOT NULL"
-)
+ORDER_SETTINGS_EXISTS_SQL = "SELECT to_regclass('exchange_order_settings') IS NOT NULL"
 
 FETCH_BINANCE_MAX_ORDERS_SQL = """
 SELECT max_orders
@@ -592,9 +590,7 @@ def _build_pick_summary(
         code_commit=_row_get(row, "code_commit"),
         rule_version=int(_row_get(row, "rule_version", V6_RULE_VERSION)),
         scan_rank=(
-            int(row["scan_rank"])
-            if _row_get(row, "scan_rank") is not None
-            else None
+            int(row["scan_rank"]) if _row_get(row, "scan_rank") is not None else None
         ),
         median_distance=_finite(_row_get(row, "median_distance")),
         threshold=_finite(_row_get(row, "threshold")),
@@ -627,9 +623,7 @@ def _build_pick_summary(
         latest_t75_h=_finite(_row_get(row, "latest_t75_h")),
         latest_lag_value=_finite(_row_get(row, "latest_lag_value")),
         latest_lag_tau=_finite(_row_get(row, "latest_lag_tau")),
-        latest_lag_behind_count=(
-            int(raw_lag_cnt) if raw_lag_cnt is not None else None
-        ),
+        latest_lag_behind_count=(int(raw_lag_cnt) if raw_lag_cnt is not None else None),
         latest_lag_behind_kinds=lag_beh,
         latest_lag_e_k=lag_ek,
         line_missing_warning=line_missing,
@@ -936,9 +930,7 @@ def _evaluate_frozen_verdict(
                 distinct_coins=mv["coins"],
                 span_days=round(fixed_span, 1),
                 win_rate_pct=round(mv["win_rate"], 1),
-                profit_factor=(
-                    round(mv["pf"], 2) if mv["pf"] is not None else None
-                ),
+                profit_factor=(round(mv["pf"], 2) if mv["pf"] is not None else None),
                 total_net_return_pct=round(mv["total_net"], 2),
                 first_half_net_pct=first_half,
                 second_half_net_pct=second_half,
@@ -1106,18 +1098,14 @@ def _compute_stats_for_closed(
         loss_count=len(losses),
         win_rate_pct=round(m_all["win_rate"], 1),
         win_rate_target_pct=V6_WIN_RATE_TARGET_PCT,
-        profit_factor=(
-            round(m_all["pf"], 2) if m_all["pf"] is not None else None
-        ),
+        profit_factor=(round(m_all["pf"], 2) if m_all["pf"] is not None else None),
         fee_per_round_trip_pct=V6_FEE_PER_ROUND_TRIP_PCT,
         total_gross_return_pct=round(sum(grosses), 2),
         total_fee_pct=round(V6_FEE_PER_ROUND_TRIP_PCT * n, 2),
         total_funding_pct=round(sum(fundings), 2),
         total_net_return_pct=round(m_all["total_net"], 2),
         net_without_best_pct=(
-            round(m_all["net_wo_best"], 2)
-            if m_all["net_wo_best"] is not None
-            else None
+            round(m_all["net_wo_best"], 2) if m_all["net_wo_best"] is not None else None
         ),
         avg_win_pct=round(avg_win, 2) if avg_win is not None else None,
         avg_loss_pct=round(avg_loss, 2) if avg_loss is not None else None,
@@ -1126,14 +1114,10 @@ def _compute_stats_for_closed(
         ),
         wrong_buy_count=wrong_cnt,
         avg_loss_wrong_buy_pct=(
-            round(m_all["avg_loss_wb"], 2)
-            if m_all["avg_loss_wb"] is not None
-            else None
+            round(m_all["avg_loss_wb"], 2) if m_all["avg_loss_wb"] is not None else None
         ),
         median_minutes_to_wrong_buy=(
-            round(m_all["med_min_wb"], 1)
-            if m_all["med_min_wb"] is not None
-            else None
+            round(m_all["med_min_wb"], 1) if m_all["med_min_wb"] is not None else None
         ),
         first_30_net_pct=first_30,
         last_30_net_pct=last_30,
@@ -1202,9 +1186,7 @@ def compute_v6_scorecard(
         admitted_closed: list[Mapping[str, Any]] = []
         for r in filtered:
             dec_t = r["decision_bar"]
-            active_exits = [
-                ex for ex in active_exits if ex is None or ex > dec_t
-            ]
+            active_exits = [ex for ex in active_exits if ex is None or ex > dec_t]
             if len(active_exits) >= max_concurrent:
                 continue
             ex_t = r.get("exit_bar") if r.get("state") == "left" else None
@@ -1276,9 +1258,7 @@ async def _fetch_latest_check_actions(
     ids = sorted({int(i) for i in pick_ids if i})
     if not ids:
         return {}
-    rows = await db.fetch(
-        LATEST_CHECK_ACTIONS_SQL, ids, timeout=PICKS_QUERY_TIMEOUT
-    )
+    rows = await db.fetch(LATEST_CHECK_ACTIONS_SQL, ids, timeout=PICKS_QUERY_TIMEOUT)
     return {int(r["pick_id"]): str(r["action"]) for r in rows}
 
 
@@ -1382,9 +1362,7 @@ async def read_desk_picks(
                 )
                 mk_raw = _decode_json(_row_get(scan_row, "missing_kinds", []), [])
                 missing_kinds = (
-                    [str(x) for x in mk_raw if x]
-                    if isinstance(mk_raw, list)
-                    else []
+                    [str(x) for x in mk_raw if x] if isinstance(mk_raw, list) else []
                 )
                 raw_duration = _row_get(scan_row, "duration_ms")
                 duration_ms = int(raw_duration) if raw_duration is not None else None

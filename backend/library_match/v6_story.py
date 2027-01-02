@@ -159,11 +159,7 @@ def _compute_story_for_span(
     )
     sb = bool(spot_present and math.isfinite(sdh) and sdh > 0.0)
     up = bool(math.isfinite(oi0) and math.isfinite(px) and oi0 >= 0.0 and px > 0.0)
-    bad = bool(
-        handover
-        or (spot_dump and unwind)
-        or (math.isfinite(oi0) and oi0 < 0.0)
-    )
+    bad = bool(handover or (spot_dump and unwind) or (math.isfinite(oi0) and oi0 < 0.0))
 
     course = "C4"
     if not bad:
