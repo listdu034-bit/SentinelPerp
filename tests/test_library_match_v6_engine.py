@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +21,9 @@ from backend.library_match.constants import (
     V4_PT_NEVER_MOVED,
     V6_AGE_BARS,
     V6_KIND_NAMES,
+    V6_LAG_KIND_NAMES,
+    V6_LAG_N_KINDS_ALL,
+    V6_LAG_N_KINDS_NO_SPOT,
     V6_N_KINDS_ALL,
     V6_N_KINDS_NO_SPOT,
 )
@@ -40,6 +44,7 @@ from backend.library_match.v6_engine import (
     KIND_POST_LEN,
     KIND_POST_MAT,
     V6AgeCurves,
+    V6LagCurves,
     V6LibrarySnapshot,
     V6Matcher,
     _last_valid_pre_anchor_numba,
@@ -154,6 +159,10 @@ def _make_snapshot_from_store(
     t75_h_val: float = 0.90,
     m_k_val: float = 0.25,
     b50_val: float = 1.0,
+    lag_tau: float | None = 0.15,
+    lag_dk_vals: Sequence[float] | None = None,
+    lag_mid_val: float = 0.0,
+    lag_sig_val: float = 0.25,
 ) -> V6LibrarySnapshot:
     """Build a V6LibrarySnapshot directly from synthetic store points.
 
@@ -241,6 +250,23 @@ def _make_snapshot_from_store(
         c_line=c_line,
         c_whole=c_whole,
     )
+    dk_mat = np.zeros((n_a, V6_LAG_N_KINDS_ALL), dtype=np.float32)
+    if lag_dk_vals is not None:
+        for k, v in enumerate(lag_dk_vals[:V6_LAG_N_KINDS_ALL]):
+            dk_mat[:, k] = np.float32(v)
+    else:
+        # Default R12: price (0), oi (1), activity (2), taker_flow (3) have d_k > 0
+        dk_mat[:, 0] = np.float32(0.8)
+        dk_mat[:, 1] = np.float32(0.8)
+        dk_mat[:, 2] = np.float32(0.4)
+        dk_mat[:, 3] = np.float32(0.4)
+    lag_curves = V6LagCurves(
+        age_bars=age_arr,
+        d_k=dk_mat,
+        mid=np.full((n_a, V6_LAG_N_KINDS_ALL), lag_mid_val, dtype=np.float32),
+        sig=np.full((n_a, V6_LAG_N_KINDS_ALL), lag_sig_val, dtype=np.float32),
+        tau=lag_tau,
+    )
     return V6LibrarySnapshot(
         version_bj="2027-01-01",
         version_epoch=ver_ep,
@@ -263,6 +289,8 @@ def _make_snapshot_from_store(
         t50_nospot=t50_nospot,
         spot_curves=curves,
         nospot_curves=curves,
+        spot_lag_curves=lag_curves,
+        nospot_lag_curves=lag_curves,
         rule_version=LIBRARY_RULE_VERSION,
     )
 
@@ -326,6 +354,9 @@ def test_v6_causality_future_bars_change_nothing(tmp_path: Path):
     assert c1.action == c2.action
     assert c1.d_whole == c2.d_whole
     assert c1.b_raw == c2.b_raw
+    assert c1.lag_value == c2.lag_value
+    assert c1.lag_e_k == c2.lag_e_k
+    assert c1.lag_behind_kinds == c2.lag_behind_kinds
 
 
 def test_v6_one_unlike_kind_blocks_buy(tmp_path: Path):
@@ -453,12 +484,14 @@ def test_v6_missing_data_never_sells(tmp_path: Path):
 
 
 def test_v6_post_buy_drift_exits_quickly_while_24h_stays_alike(tmp_path: Path):
+    """R12: coin falling behind in price + oi leaves on 2 adjacent bars."""
     syms = ["LIVE-USDT-SWAP", "R1-USDT-SWAP", "FAIL-USDT-SWAP"]
     store = _build_synthetic_store(tmp_path, syms, n_bars=650)
     eb = 561
-    # Coin 0 matches R1 pre-24h, then dumps -25% right after entry (eb+1, eb+2)!
+    # Coin 0 matches R1 pre-24h, then drops in BOTH price (-25%) & OI (-20%)!
     for fn in ("open", "high", "low", "close"):
         _scale_field(store, fn, 0, eb + 1, eb + 5, 0.75)
+    _scale_field(store, "oi", 0, eb + 1, eb + 5, 0.80)
 
     snap = _make_snapshot_from_store(
         store,
@@ -467,9 +500,10 @@ def test_v6_post_buy_drift_exits_quickly_while_24h_stays_alike(tmp_path: Path):
             (2, 560, 620, V4_CLS_FAILED, V4_PT_FAILED, 201, None, None),
         ],
         c_line=1.5,
-        c_whole=10.0,  # whole-ledger alone would NOT break (older 24h stays alike!)
+        c_whole=10.0,
         t75_h_val=0.05,  # strict bad-match line -> exit_unlike_all
         m_k_val=0.20,
+        lag_tau=0.10,
     )
     matcher = V6Matcher()
     fb = matcher.freeze_entry_base(
@@ -489,36 +523,127 @@ def test_v6_post_buy_drift_exits_quickly_while_24h_stays_alike(tmp_path: Path):
         frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
         current_point_at=pt560_iso, current_point_idx=0,
     )
-    # Bar H=1: single bar sets prev_b_raw, does not exit yet
+    # Bar H=1: behind in price + oi -> stays on 1 bar, records prev_lag_value
     r1 = matcher.check_open_pick(
         store, snap, pos, eb + 1, store.idx_to_time(eb + 1) + DECISION_DELAY_SEC
     )
     assert r1.exit_reason is None
-    assert r1.b_raw is not None and r1.b_raw > 1.5
+    assert r1.lag_value is not None and r1.lag_value > 0.10
+    assert {"price", "oi"}.issubset(set(r1.lag_behind_kinds))
 
-    # Bar H=2 (10 min after buy!): B_raw > c -> leaves immediately!
+    # Bar H=2 (adjacent): behind in price + oi on 2 adjacent bars -> leaves!
     r2 = matcher.check_open_pick(
         store, snap, pos, eb + 2, store.idx_to_time(eb + 2) + DECISION_DELAY_SEC
     )
     assert r2.exit_reason == "exit_unlike_all"
-    assert r2.b_value is not None and r2.b_value > 1.5
-    assert r2.b_breach_kind == "price"
+    assert r2.lag_value is not None and r2.lag_value > 0.10
+    assert {"price", "oi"}.issubset(set(r2.lag_behind_kinds))
 
 
-def test_v6_right_pair_not_thrown_out_by_one_shaken_bar(tmp_path: Path):
+def test_v6_r12_coin_ahead_of_cycle_never_leaves(tmp_path: Path):
+    """Review 6 #2: coin ahead of its cycle NEVER leaves (even if B > c & W > c)."""
+    from datetime import datetime
+
+    from backend.library_match.constants import UTC
+
     syms = ["LIVE-USDT-SWAP", "R1-USDT-SWAP"]
     store = _build_synthetic_store(tmp_path, syms, n_bars=650)
     eb = 561
-    # Shake ONLY bar eb+2 (one shaken bar!), bars eb+1 and eb+3 match R1 closely!
+    # Coin 0 surges strongly AHEAD of R1 (+35% price, +30% OI, +3x volume)
     for fn in ("open", "high", "low", "close"):
-        _scale_field(store, fn, 0, eb + 2, eb + 3, 0.70)
+        _scale_field(store, fn, 0, eb + 1, eb + 8, 1.35)
+    _scale_field(store, "oi", 0, eb + 1, eb + 8, 1.30)
+    _scale_field(store, "volume_usd", 0, eb + 1, eb + 8, 3.0)
 
     snap = _make_snapshot_from_store(
         store,
         [(1, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 610, "D")],
-        c_line=1.5,
-        c_whole=10.0,
-        m_k_val=0.20,
+        c_line=0.01,  # tiny B/W lines to prove B & W no longer cause leaving!
+        c_whole=0.01,
+        lag_tau=0.05,
+    )
+    matcher = V6Matcher()
+    fb = matcher.freeze_entry_base(
+        store, 0, eb, store.idx_to_time(eb) + DECISION_DELAY_SEC
+    )
+    assert fb is not None
+    pt560_iso = datetime.fromtimestamp(store.idx_to_time(560), tz=UTC).isoformat()
+    pos = OpenPickState(
+        pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+        decision_bar_epoch=store.idx_to_time(560),
+        entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
+        has_spot=True, library_version="2027-01-01", rule_version=6,
+        frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
+        current_point_at=pt560_iso, current_point_idx=0,
+    )
+    for h in range(1, 6):
+        res = matcher.check_open_pick(
+            store, snap, pos, eb + h, store.idx_to_time(eb + h) + DECISION_DELAY_SEC
+        )
+        assert res.exit_reason is None
+        assert res.action == "hold"
+        assert res.lag_value is not None and res.lag_value < 0.0
+        assert res.lag_behind_kinds == []
+
+
+def test_v6_r12_behind_price_only_never_leaves(tmp_path: Path):
+    """Review 6 #2: coin behind in price ONLY never leaves (needs >= 2 kinds)."""
+    from datetime import datetime
+
+    from backend.library_match.constants import UTC
+
+    syms = ["LIVE-USDT-SWAP", "R1-USDT-SWAP"]
+    store = _build_synthetic_store(tmp_path, syms, n_bars=650)
+    eb = 561
+    # Coin 0 drops -25% in PRICE ONLY; OI & activity stay slightly ahead of R1
+    for fn in ("open", "high", "low", "close"):
+        _scale_field(store, fn, 0, eb + 1, eb + 8, 0.75)
+    _scale_field(store, "oi", 0, eb + 1, eb + 8, 1.02)
+
+    snap = _make_snapshot_from_store(
+        store,
+        [(1, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 610, "D")],
+        lag_tau=0.01,  # very low tau so Lag > tau easily, ONLY 2-kind rule blocks!
+        lag_dk_vals=[2.0, 0.8, 0.4, 0.4, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    )
+    matcher = V6Matcher()
+    fb = matcher.freeze_entry_base(
+        store, 0, eb, store.idx_to_time(eb) + DECISION_DELAY_SEC
+    )
+    assert fb is not None
+    pt560_iso = datetime.fromtimestamp(store.idx_to_time(560), tz=UTC).isoformat()
+    pos = OpenPickState(
+        pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
+        decision_bar_epoch=store.idx_to_time(560),
+        entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
+        has_spot=True, library_version="2027-01-01", rule_version=6,
+        frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
+        current_point_at=pt560_iso, current_point_idx=0,
+    )
+    for h in range(1, 6):
+        res = matcher.check_open_pick(
+            store, snap, pos, eb + h, store.idx_to_time(eb + h) + DECISION_DELAY_SEC
+        )
+        assert res.exit_reason is None
+        assert res.action == "hold"
+        assert res.lag_value is not None and res.lag_value > 0.01
+        assert res.lag_behind_kinds == ["price"]
+
+
+def test_v6_right_pair_not_thrown_out_by_one_shaken_bar(tmp_path: Path):
+    """R12: behind in price + oi on ONE bar stays; recovers -> never leaves."""
+    syms = ["LIVE-USDT-SWAP", "R1-USDT-SWAP"]
+    store = _build_synthetic_store(tmp_path, syms, n_bars=650)
+    eb = 561
+    # Shake ONLY bar eb+2 (price + oi drop on 1 bar), eb+1 and eb+3 match R1!
+    for fn in ("open", "high", "low", "close"):
+        _scale_field(store, fn, 0, eb + 2, eb + 3, 0.70)
+    _scale_field(store, "oi", 0, eb + 2, eb + 3, 0.75)
+
+    snap = _make_snapshot_from_store(
+        store,
+        [(1, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 610, "D")],
+        lag_tau=0.10,
     )
     matcher = V6Matcher()
     fb = matcher.freeze_entry_base(
@@ -547,25 +672,27 @@ def test_v6_right_pair_not_thrown_out_by_one_shaken_bar(tmp_path: Path):
 
 
 def test_v6_switch_sharp_test_max_one_and_top_sell(tmp_path: Path):
-    syms = ["LIVE-USDT-SWAP", "OLD-USDT-SWAP", "NEW-USDT-SWAP", "THIRD-USDT-SWAP"]
+    """Review 6 #2: switch ONLY to a cycle with Lag <= 0 (rejects Lag > 0)."""
+    syms = ["LIVE-USDT-SWAP", "OLD-USDT-SWAP", "FASTER-USDT-SWAP", "MATCH-USDT-SWAP"]
     store = _build_synthetic_store(tmp_path, syms, n_bars=650)
     eb = 561
-    # OLD diverges after entry; NEW matches LIVE after entry; THIRD also matches LIVE
+    # OLD & FASTER both run ahead of LIVE (so LIVE lags both: Lag > 0!);
+    # MATCH matches LIVE closely (Lag <= 0!) and hits top at bar 566 (+6)!
     for fn in ("open", "high", "low", "close"):
-        _scale_field(store, fn, 1, 561, 575, 0.70)
+        _scale_field(store, fn, 1, 561, 575, 1.35)
+        _scale_field(store, fn, 2, 561, 575, 1.25)
+    _scale_field(store, "oi", 1, 561, 575, 1.30)
+    _scale_field(store, "oi", 2, 561, 575, 1.20)
 
-    snap = _make_snapshot_from_store(
+    # First verify: with ONLY FASTER (Lag > 0) as alternative, MUST NOT switch!
+    snap_no_le0 = _make_snapshot_from_store(
         store,
         [
             (1, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 610, "D"),
-            (2, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 102, 566, "C"),  # top +6
-            (3, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 103, 610, "S1"),
+            (2, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 102, 610, "C"),
         ],
-        c_line=1.5,
-        c_whole=10.0,
-        t50_h_val=2.0,
-        m_k_val=0.20,
-        b50_val=1.0,
+        t50_h_val=5.0,
+        lag_tau=0.10,
     )
     matcher = V6Matcher()
     fb = matcher.freeze_entry_base(
@@ -577,6 +704,43 @@ def test_v6_switch_sharp_test_max_one_and_top_sell(tmp_path: Path):
     from backend.library_match.constants import UTC
 
     pt560_iso = datetime.fromtimestamp(store.idx_to_time(560), tz=UTC).isoformat()
+    pos_rej = OpenPickState(
+        pick_id=10, symbol="LIVE-USDT-SWAP", coin_idx=0,
+        decision_bar_epoch=store.idx_to_time(560),
+        entry_bar_epoch=store.idx_to_time(eb), entry_price=10.0,
+        has_spot=True, library_version="2027-01-01", rule_version=6,
+        frozen_base=fb, current_cycle_id=101, current_symbol="OLD-USDT-SWAP",
+        current_point_at=pt560_iso, current_point_idx=0,
+    )
+    matcher.check_open_pick(
+        store,
+        snap_no_le0,
+        pos_rej,
+        eb + 1,
+        store.idx_to_time(eb + 1) + DECISION_DELAY_SEC,
+    )
+    res_rej = matcher.check_open_pick(
+        store,
+        snap_no_le0,
+        pos_rej,
+        eb + 2,
+        store.idx_to_time(eb + 2) + DECISION_DELAY_SEC,
+    )
+    # FASTER has Lag > 0 -> rejected for switch -> leaves instead of switching!
+    assert res_rej.action == "exit_unlike_all"
+    assert pos_rej.switch_count == 0
+
+    # Now include MATCH (coin 3, cid=103, Lag <= 0, hits top at bar 566): switches!
+    snap = _make_snapshot_from_store(
+        store,
+        [
+            (1, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 610, "D"),
+            (2, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 102, 610, "C"),
+            (3, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 103, 566, "S1"),
+        ],
+        t50_h_val=5.0,
+        lag_tau=0.10,
+    )
     pos = OpenPickState(
         pick_id=1, symbol="LIVE-USDT-SWAP", coin_idx=0,
         decision_bar_epoch=store.idx_to_time(560),
@@ -585,7 +749,6 @@ def test_v6_switch_sharp_test_max_one_and_top_sell(tmp_path: Path):
         frozen_base=fb, current_cycle_id=101, current_symbol="OLD-USDT-SWAP",
         current_point_at=pt560_iso, current_point_idx=0,
     )
-    # H=1 holds on OLD, H=2 breaks OLD -> switches ONCE to NEW or THIRD!
     r1 = matcher.check_open_pick(
         store, snap, pos, eb + 1, store.idx_to_time(eb + 1) + DECISION_DELAY_SEC
     )
@@ -595,15 +758,12 @@ def test_v6_switch_sharp_test_max_one_and_top_sell(tmp_path: Path):
     )
     assert r2.action == "switch"
     assert r2.exit_reason is None
+    assert r2.current_cycle_id == 103  # picked MATCH (Lag <= 0), skipped FASTER!
+    assert r2.lag_value is not None and r2.lag_value <= 0.0
     assert pos.switch_count == 1
     assert 101 in pos.left_cycle_ids
 
-    # If NEW (cid=102) reaches top at +6 (matched bar 566), immediate sell_top_fall!
-    pos.current_cycle_id = 102
-    pos.current_point_idx = 1
-    pos.current_symbol = "NEW-USDT-SWAP"
-    pos.current_point_at = pt560_iso
-    pos.matched_ref_meta = None
+    # When MATCH (cid=103) reaches top at +6 (bar 566), immediate sell_top_fall!
     r6 = matcher.check_open_pick(
         store, snap, pos, eb + 6, store.idx_to_time(eb + 6) + DECISION_DELAY_SEC
     )
@@ -696,6 +856,10 @@ def test_v6_kind_names_include_split_and_spot():
     assert V6_N_KINDS_NO_SPOT == 9
     assert V6_KIND_NAMES[8] == "split"
     assert V6_KIND_NAMES[9] == "spot"
+    assert len(V6_LAG_KIND_NAMES) == V6_LAG_N_KINDS_ALL == 11
+    assert V6_LAG_N_KINDS_NO_SPOT == 10
+    assert V6_LAG_KIND_NAMES[2] == "activity"
+    assert V6_LAG_KIND_NAMES[3] == "taker_flow"
     assert V6_AGE_BARS == (1, 2, 3, 6, 12, 24, 48, 96, 144, 288, 576, 864, 1152, 1440)
     _ = BAR_SEC
     _ = pytest
@@ -820,7 +984,7 @@ def test_v6_review1_missing_library_point_rebuilds_or_holds_never_sells(tmp_path
 
 
 def test_v6_review1_adjacent_bars_required_across_missing_gap(tmp_path: Path):
-    """Review 1 #3 + R11: W_eff requires adjacent 5m bars across missing-bar gaps."""
+    """Review 1 #3 + R12: Lag requires 2 strictly adjacent 5m bars across gaps."""
     from datetime import datetime
 
     from backend.library_match.constants import UTC
@@ -828,19 +992,16 @@ def test_v6_review1_adjacent_bars_required_across_missing_gap(tmp_path: Path):
     syms = ["LIVE-USDT-SWAP", "R1-USDT-SWAP"]
     store = _build_synthetic_store(tmp_path, syms, n_bars=680)
     eb = 561
-    # Coin diverges on eb+1, eb+2 is MISSING, eb+3 and eb+4 also diverge.
-    # Set c_line high so ONLY W_eff (2-bar adjacent min) is tested!
+    # Coin falls behind in price + oi on eb+1, eb+2 is MISSING, eb+3 & eb+4 behind.
     for fn in ("open", "high", "low", "close"):
         _scale_field(store, fn, 0, eb + 1, eb + 6, 0.75)
+    _scale_field(store, "oi", 0, eb + 1, eb + 6, 0.80)
     _set_field_val(store, "bar_present", 0, eb + 2, eb + 3, 0)
 
     snap = _make_snapshot_from_store(
         store,
         [(1, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 610, "D")],
-        c_line=100.0,
-        c_whole=0.10,
-        t50_h_val=0.50,
-        m_k_val=0.20,
+        lag_tau=0.10,
     )
     matcher = V6Matcher()
     fb = matcher.freeze_entry_base(
@@ -856,7 +1017,7 @@ def test_v6_review1_adjacent_bars_required_across_missing_gap(tmp_path: Path):
         frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
         current_point_at=pt560_iso, current_point_idx=0,
     )
-    # H=1: single bar records prev_w_raw & prev_eval_bar_epoch = eb+1, holds
+    # H=1: single bar records prev_lag_value & prev_eval_bar_epoch = eb+1, holds
     r1 = matcher.check_open_pick(
         store, snap, pos, eb + 1, store.idx_to_time(eb + 1) + DECISION_DELAY_SEC
     )
@@ -870,25 +1031,24 @@ def test_v6_review1_adjacent_bars_required_across_missing_gap(tmp_path: Path):
     assert r2.action == "missing_bar_alert"
     assert pos.prev_eval_bar_epoch == store.idx_to_time(eb + 1)
 
-    # H=3: NOT adjacent to eb+1 -> W_eff is None -> MUST HOLD!
+    # H=3: NOT adjacent to eb+1 -> MUST HOLD!
     r3 = matcher.check_open_pick(
         store, snap, pos, eb + 3, store.idx_to_time(eb + 3) + DECISION_DELAY_SEC
     )
     assert r3.exit_reason is None
     assert r3.action == "hold"
-    assert r3.w_eff is None
     assert pos.prev_eval_bar_epoch == store.idx_to_time(eb + 3)
 
-    # H=4: ADJACENT to eb+3 -> W_eff > c_whole -> EXITS!
+    # H=4: ADJACENT to eb+3 -> Lag > tau on 2 adjacent bars -> EXITS!
     r4 = matcher.check_open_pick(
         store, snap, pos, eb + 4, store.idx_to_time(eb + 4) + DECISION_DELAY_SEC
     )
     assert r4.exit_reason == "exit_unlike_all"
-    assert r4.w_eff is not None and r4.w_eff > 0.10
+    assert r4.lag_value is not None and r4.lag_value > 0.10
 
 
 def test_v6_review1_missing_exit_line_never_silent(tmp_path: Path):
-    """Review 1 #4: missing c_line/c_whole/T50(H) holds with action='line_missing'."""
+    """Review 1 #4 + R12: missing tau holds with action='line_missing'."""
     from datetime import datetime
 
     from backend.library_match.constants import UTC
@@ -899,8 +1059,7 @@ def test_v6_review1_missing_exit_line_never_silent(tmp_path: Path):
     snap_noline = _make_snapshot_from_store(
         store,
         [(1, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 610, "D")],
-        c_line=None,  # type: ignore[arg-type]
-        c_whole=None,  # type: ignore[arg-type]
+        lag_tau=None,
     )
     matcher = V6Matcher()
     fb = matcher.freeze_entry_base(
@@ -921,12 +1080,11 @@ def test_v6_review1_missing_exit_line_never_silent(tmp_path: Path):
     )
     assert res.exit_reason is None
     assert res.action == "line_missing"
-    assert "line_missing:c_line" in res.post_breach_kinds
-    assert "line_missing:c_whole" in res.post_breach_kinds
+    assert "line_missing:tau" in res.post_breach_kinds
 
 
 def test_v6_r11_two_bar_gap_does_break(tmp_path: Path):
-    """R11: while 1 shaken bar holds, a gap lasting 2+ bars DOES break and exit."""
+    """R12: while 1 bar behind stays, 2 adjacent bars behind in price+oi leaves."""
     from datetime import datetime
 
     from backend.library_match.constants import UTC
@@ -934,16 +1092,15 @@ def test_v6_r11_two_bar_gap_does_break(tmp_path: Path):
     syms = ["LIVE-USDT-SWAP", "R1-USDT-SWAP"]
     store = _build_synthetic_store(tmp_path, syms, n_bars=680)
     eb = 561
-    # Clean on eb+1; shaken on BOTH eb+2 AND eb+3 (2 bars!), clean again on eb+4
+    # Clean on eb+1; behind in price + oi on BOTH eb+2 AND eb+3!
     for fn in ("open", "high", "low", "close"):
         _scale_field(store, fn, 0, eb + 2, eb + 4, 0.70)
+    _scale_field(store, "oi", 0, eb + 2, eb + 4, 0.75)
 
     snap = _make_snapshot_from_store(
         store,
         [(1, 560, 620, V4_CLS_GOOD, V4_PT_GOOD_RISING, 101, 610, "D")],
-        c_line=1.5,
-        c_whole=10.0,
-        m_k_val=0.20,
+        lag_tau=0.10,
     )
     matcher = V6Matcher()
     fb = matcher.freeze_entry_base(
@@ -959,7 +1116,6 @@ def test_v6_r11_two_bar_gap_does_break(tmp_path: Path):
         frozen_base=fb, current_cycle_id=101, current_symbol="R1-USDT-SWAP",
         current_point_at=pt560_iso, current_point_idx=0,
     )
-    # Under R11 (no 2-bar min on B), a 2-bar gap at eb+2 & eb+3 breaks RIGHT ON eb+3!
     r1 = matcher.check_open_pick(
         store, snap, pos, eb + 1, store.idx_to_time(eb + 1) + DECISION_DELAY_SEC
     )
@@ -967,8 +1123,73 @@ def test_v6_r11_two_bar_gap_does_break(tmp_path: Path):
     r2 = matcher.check_open_pick(
         store, snap, pos, eb + 2, store.idx_to_time(eb + 2) + DECISION_DELAY_SEC
     )
-    assert r2.exit_reason is None  # only 1 bad bar so far -> dropped by R11!
+    assert r2.exit_reason is None  # 1 bar behind -> stays!
     r3 = matcher.check_open_pick(
         store, snap, pos, eb + 3, store.idx_to_time(eb + 3) + DECISION_DELAY_SEC
     )
-    assert r3.exit_reason == "exit_unlike_all"  # 2nd bad bar -> breaks immediately!
+    assert r3.exit_reason == "exit_unlike_all"  # 2 adjacent bars behind -> leaves!
+
+
+def test_v6_prefilter_pre_lb_is_strictly_lossless():
+    """Prefilter lower bound MUST never skip a candidate with D_whole(H) <= cutoff."""
+    from backend.library_match.v6_engine import (
+        candidate_ls_for_hold,
+        prefilter_candidates_by_pre_lb_numba,
+    )
+
+    rng = np.random.default_rng(123)
+    n_cands = 12
+    h = 12
+    qf = rng.normal(0.0, 1.0, size=(V4_WINDOW_BARS + h, N_FEATURES_ALL)).astype(
+        np.float32
+    )
+    qm = compute_kind_norms_289_numba(
+        qf[:V4_WINDOW_BARS], KIND_PATH_MAT, KIND_PATH_LEN
+    )
+    q_anc = _last_valid_pre_anchor_numba(qf, V4_WINDOW_BARS - 1)
+    s_c = np.full(N_FEATURES_ALL, 1.0, dtype=np.float32)
+
+    r_fulls = [
+        (qf + rng.normal(0.0, 0.1 + 0.25 * i, size=qf.shape)).astype(np.float32)
+        for i in range(n_cands)
+    ]
+    pt_raw = np.stack([rf[:V4_WINDOW_BARS] for rf in r_fulls], axis=0)
+    pt_m = np.stack(
+        [
+            compute_kind_norms_289_numba(pt_raw[i], KIND_PATH_MAT, KIND_PATH_LEN)
+            for i in range(n_cands)
+        ],
+        axis=0,
+    )
+    pt_coins = np.arange(1, n_cands + 1, dtype=np.int32)
+    pt_hs = np.ones(n_cands, dtype=np.uint8)
+    cands = np.arange(n_cands, dtype=np.int32)
+
+    dp_buf = np.empty(V6_N_KINDS_ALL, dtype=np.float32)
+    wkd_buf = np.empty(V6_N_KINDS_ALL, dtype=np.float32)
+    exact_dw = []
+    for i in range(n_cands):
+        r_anc = _last_valid_pre_anchor_numba(r_fulls[i], V4_WINDOW_BARS - 1)
+        best_d = float("inf")
+        for lv in candidate_ls_for_hold(h, h):
+            dw, _ = eval_whole_and_post_at_l_numba(
+                qf, qm, q_anc, r_fulls[i], pt_m[i], r_anc, h, lv, s_c,
+                V6_N_KINDS_ALL, KIND_PATH_MAT, KIND_PATH_LEN,
+                KIND_FINAL_MAT, KIND_FINAL_LEN, KIND_POST_MAT, KIND_POST_LEN,
+                _REANCHOR_CH_ARR, dp_buf, wkd_buf,
+            )
+            if float(dw) < best_d:
+                best_d = float(dw)
+        exact_dw.append(best_d)
+
+    cutoff = float(np.median(exact_dw))
+    kept_idx, kept_lb = prefilter_candidates_by_pre_lb_numba(
+        qf[:V4_WINDOW_BARS], qm, 0, 1, h, cutoff, cands, pt_raw, pt_m,
+        pt_coins, pt_hs, V6_N_KINDS_ALL, KIND_PATH_MAT, KIND_PATH_LEN,
+    )
+    kept_set = set(kept_idx.tolist())
+    for i, dw in enumerate(exact_dw):
+        if dw <= cutoff:
+            assert i in kept_set
+    for ci, lb in zip(kept_idx.tolist(), kept_lb.tolist()):
+        assert lb <= exact_dw[ci] + 1e-4

@@ -89,6 +89,31 @@ V6_KIND_NAMES: tuple[str, ...] = (
 V6_N_KINDS_ALL = 10
 V6_N_KINDS_NO_SPOT = 9
 V6_SPOT_KIND_IDX = 9
+
+# R12 leaving-by-lag kinds: V6 kinds with turnover split into activity (ch 5-7)
+# and taker_flow (ch 8-9); spot group includes spot (ch 22-27).
+V6_LAG_KIND_NAMES: tuple[str, ...] = (
+    "price",
+    "oi",
+    "activity",
+    "taker_flow",
+    "funding",
+    "basis",
+    "account_ls",
+    "top_account_ls",
+    "top_position_ls",
+    "split",
+    "spot",
+)
+V6_LAG_N_KINDS_ALL = 11
+V6_LAG_N_KINDS_NO_SPOT = 10
+V6_LAG_SIG_FLOOR = 0.05
+V6_LAG_CLIP = 3.0
+V6_LAG_BEHIND_DK_MIN = 0.15
+V6_LAG_MIN_BEHIND_KINDS = 2
+V6_LAG_MIN_COINS = 20
+V6_LAG_TAU_FLOOR = 1e-6
+V6_LAG_RULE_TAG = "R12"
 V6_MAX_SWITCHES = 1
 V6_MAX_AGE_BARS = 48 * 12  # 576 x 5m bars = 48 hours for c / c_whole running max
 # R10 #1: 14-point age grid (5m .. 120h)

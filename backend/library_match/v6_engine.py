@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -63,6 +63,13 @@ from backend.library_match.constants import (
     V4_REL_NORM_FLOOR,
     V6_AGE_BARS,
     V6_KIND_NAMES,
+    V6_LAG_BEHIND_DK_MIN,
+    V6_LAG_CLIP,
+    V6_LAG_KIND_NAMES,
+    V6_LAG_MIN_BEHIND_KINDS,
+    V6_LAG_N_KINDS_ALL,
+    V6_LAG_N_KINDS_NO_SPOT,
+    V6_LAG_SIG_FLOOR,
     V6_MAX_SWITCHES,
     V6_MK_FLOOR,
     V6_N_KINDS_ALL,
@@ -129,6 +136,21 @@ _KIND_FINAL_COLS_LIST: tuple[tuple[int, ...], ...] = (
 # Post-buy channels (same as final: funding excludes settlement ch 11)
 _KIND_POST_COLS_LIST = _KIND_FINAL_COLS_LIST
 
+# R12 lag kinds: V6 post kinds with turnover split into activity (5-7) & taker (8-9)
+_LAG_KIND_COLS_LIST: tuple[tuple[int, ...], ...] = (
+    (0, 1, 2, 3),  # 0 price
+    (4,),  # 1 oi
+    (5, 6, 7),  # 2 activity
+    (8, 9),  # 3 taker_flow
+    (10, 12),  # 4 funding (no settlement ch 11)
+    (13, 14, 15, 16),  # 5 basis
+    (17,),  # 6 account_ls
+    (18,),  # 7 top_account_ls
+    (19,),  # 8 top_position_ls
+    (20, 21),  # 9 split
+    (22, 23, 24, 25, 26, 27),  # 10 spot
+)
+
 # Channels re-anchored to entry for d_post_k (cumulative / ratio stocks)
 _REANCHOR_CH_ARR = np.zeros(N_FEATURES_ALL, dtype=np.uint8)
 for _c in (0, 1, 2, 3, 4, 9, 17, 18, 19, 20, 21, 25):
@@ -151,6 +173,7 @@ def _pack_cols_matrix(
 KIND_PATH_MAT, KIND_PATH_LEN = _pack_cols_matrix(_KIND_PATH_COLS_LIST)
 KIND_FINAL_MAT, KIND_FINAL_LEN = _pack_cols_matrix(_KIND_FINAL_COLS_LIST)
 KIND_POST_MAT, KIND_POST_LEN = _pack_cols_matrix(_KIND_POST_COLS_LIST)
+LAG_KIND_MAT, LAG_KIND_LEN = _pack_cols_matrix(_LAG_KIND_COLS_LIST)
 
 KIND_UNITS: dict[str, str] = {
     "price": "%",
@@ -448,6 +471,7 @@ def compute_h0_nearest_good_peers_chunk_numba(
     final_len: np.ndarray,
     out_d1: np.ndarray,
     out_i1: np.ndarray,
+    max_cutoff: np.float32 = np.float32(np.inf),
 ) -> None:
     """Find H=0 nearest good_rising peer on another coin in [start_pos, end_pos)."""
     kd_buf = np.empty(V6_N_KINDS_ALL, dtype=np.float32)
@@ -455,7 +479,7 @@ def compute_h0_nearest_good_peers_chunk_numba(
     for q_pos in range(start_pos, end_pos):
         qi = int(gr_indices[q_pos])
         qc = int(pt_coins[qi])
-        best_d = np.float32(np.inf)
+        best_d = max_cutoff
         best_idx = np.int32(-1)
         for p_pos in range(m_peers):
             pi = int(peer_indices[p_pos])
@@ -479,8 +503,277 @@ def compute_h0_nearest_good_peers_chunk_numba(
             if np.isfinite(d) and d < best_d:
                 best_d = d
                 best_idx = np.int32(pi)
-        out_d1[q_pos] = best_d
+        out_d1[q_pos] = best_d if best_idx >= 0 else np.float32(np.inf)
         out_i1[q_pos] = best_idx
+
+
+@numba.njit(cache=True, nogil=True)
+def _median_last6_pre_numba(raw_full: np.ndarray) -> np.ndarray:
+    """R12 #1: per-channel median of last 6 pre-entry bars (indices 283..288)."""
+    out = np.full(N_FEATURES_ALL, np.nan, dtype=np.float32)
+    buf = np.empty(6, dtype=np.float64)
+    s0 = V4_WINDOW_BARS - 6
+    if s0 < 0:
+        s0 = 0
+    for c in range(N_FEATURES_ALL):
+        cnt = 0
+        for i in range(s0, V4_WINDOW_BARS):
+            v = raw_full[i, c]
+            if np.isfinite(v):
+                buf[cnt] = float(v)
+                cnt += 1
+        if cnt > 0:
+            # Insertion sort tiny buffer (cnt <= 6)
+            for a in range(1, cnt):
+                key = buf[a]
+                b = a - 1
+                while b >= 0 and buf[b] > key:
+                    buf[b + 1] = buf[b]
+                    b -= 1
+                buf[b + 1] = key
+            mid = cnt // 2
+            if cnt % 2 == 1:
+                out[c] = np.float32(buf[mid])
+            else:
+                out[c] = np.float32(0.5 * (buf[mid - 1] + buf[mid]))
+    return out
+
+
+@numba.njit(cache=True, nogil=True)
+def _compute_lag_u_one_h_numba(
+    q_full: np.ndarray,
+    r_full: np.ndarray,
+    anc_q: np.ndarray,
+    anc_r: np.ndarray,
+    h: int,
+    s_c: np.ndarray,
+    n_lag_kinds: int,
+    lag_mat: np.ndarray,
+    lag_len: np.ndarray,
+    out_row: np.ndarray,
+) -> None:
+    """R12 #1 inner loop for ONE elapsed bar H (shared by all 3 lag-u entrypoints)."""
+    w = h // 2
+    if w < 1:
+        w = 1
+    elif w > 6:
+        w = 6
+    p1 = V4_WINDOW_BARS + h
+    p0 = p1 - w
+
+    for k in range(n_lag_kinds):
+        nc = int(lag_len[k])
+        u_sum = 0.0
+        u_cnt = 0
+        for j in range(nc):
+            c = int(lag_mat[k, j])
+            sc = float(s_c[c])
+            if not np.isfinite(sc) or sc <= 1e-6:
+                continue
+            aq = anc_q[c]
+            ar = anc_r[c]
+            if not (np.isfinite(aq) and np.isfinite(ar)):
+                continue
+            qs = 0.0
+            qc = 0
+            rs = 0.0
+            rc = 0
+            for i in range(p0, p1):
+                vq = q_full[i, c]
+                if np.isfinite(vq):
+                    qs += float(vq)
+                    qc += 1
+                vr = r_full[i, c]
+                if np.isfinite(vr):
+                    rs += float(vr)
+                    rc += 1
+            if qc > 0 and rc > 0:
+                xq = (qs / float(qc)) - float(aq)
+                xr = (rs / float(rc)) - float(ar)
+                u_sum += (xq - xr) / sc
+                u_cnt += 1
+        if u_cnt > 0:
+            out_row[k] = np.float32(u_sum / float(u_cnt))
+
+
+@numba.njit(cache=True, nogil=True)
+def compute_lag_u_at_h_numba(
+    q_full: np.ndarray,
+    r_full: np.ndarray,
+    h: int,
+    s_c: np.ndarray,
+    n_lag_kinds: int,
+    lag_mat: np.ndarray,
+    lag_len: np.ndarray,
+) -> np.ndarray:
+    """R12 #1: u_k(H) = mean_c((x_Q(H) - x_R(H)) / S_c) at SAME elapsed bars H."""
+    out = np.full(V6_LAG_N_KINDS_ALL, np.nan, dtype=np.float32)
+    if h < 1 or q_full.shape[0] < V4_WINDOW_BARS + h:
+        return out
+    if r_full.shape[0] < V4_WINDOW_BARS + h:
+        return out
+    anc_q = _median_last6_pre_numba(q_full)
+    anc_r = _median_last6_pre_numba(r_full)
+    _compute_lag_u_one_h_numba(
+        q_full, r_full, anc_q, anc_r, h, s_c, n_lag_kinds, lag_mat, lag_len, out
+    )
+    return out
+
+
+@numba.njit(cache=True, nogil=True)
+def compute_lag_u_for_ages_numba(
+    q_full: np.ndarray,
+    r_full: np.ndarray,
+    ages: np.ndarray,
+    max_h: int,
+    s_c: np.ndarray,
+    n_lag_kinds: int,
+    lag_mat: np.ndarray,
+    lag_len: np.ndarray,
+    out_u: np.ndarray,  # (len(ages), V6_LAG_N_KINDS_ALL)
+) -> None:
+    """Compute R12 u_k(H) for a list of ages (reusing 6-bar anchors once)."""
+    anc_q = _median_last6_pre_numba(q_full)
+    anc_r = _median_last6_pre_numba(r_full)
+    q_cap = q_full.shape[0] - V4_WINDOW_BARS
+    r_cap = r_full.shape[0] - V4_WINDOW_BARS
+    lim = max_h
+    if q_cap < lim:
+        lim = q_cap
+    if r_cap < lim:
+        lim = r_cap
+
+    for ai in range(ages.shape[0]):
+        h = int(ages[ai])
+        if 1 <= h <= lim:
+            _compute_lag_u_one_h_numba(
+                q_full,
+                r_full,
+                anc_q,
+                anc_r,
+                h,
+                s_c,
+                n_lag_kinds,
+                lag_mat,
+                lag_len,
+                out_u[ai],
+            )
+
+
+@numba.njit(cache=True, nogil=True)
+def compute_lag_u_traj_numba(
+    q_full: np.ndarray,
+    r_full: np.ndarray,
+    max_h: int,
+    s_c: np.ndarray,
+    n_lag_kinds: int,
+    lag_mat: np.ndarray,
+    lag_len: np.ndarray,
+    out_u: np.ndarray,  # (max_h, V6_LAG_N_KINDS_ALL)
+) -> None:
+    """Compute R12 u_k(H) for EVERY 5m bar H=1..max_h in one fast pass."""
+    anc_q = _median_last6_pre_numba(q_full)
+    anc_r = _median_last6_pre_numba(r_full)
+    q_cap = q_full.shape[0] - V4_WINDOW_BARS
+    r_cap = r_full.shape[0] - V4_WINDOW_BARS
+    lim = max_h
+    if q_cap < lim:
+        lim = q_cap
+    if r_cap < lim:
+        lim = r_cap
+
+    for h in range(1, lim + 1):
+        _compute_lag_u_one_h_numba(
+            q_full,
+            r_full,
+            anc_q,
+            anc_r,
+            h,
+            s_c,
+            n_lag_kinds,
+            lag_mat,
+            lag_len,
+            out_u[h - 1],
+        )
+
+
+@numba.njit(cache=True, nogil=True)
+def prefilter_candidates_by_pre_lb_numba(
+    q_pre: np.ndarray,
+    q_m_frozen: np.ndarray,
+    q_coin: int,
+    require_spot: int,
+    h: int,
+    cutoff: float,
+    cand_indices: np.ndarray,
+    pt_raw: np.ndarray,
+    pt_m: np.ndarray,
+    pt_coins: np.ndarray,
+    pt_has_spot: np.ndarray,
+    n_kinds: int,
+    path_mat: np.ndarray,
+    path_len: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Exact lossless lower-bound prefilter for Step 2 (switch) & Step 3 (bad).
+
+    Since post bars add >= 0 to p_num and <= 4*h to p_den, any candidate with
+    sqrt(pre_num_k / (pre_den_k + 4*h)) / scale_k > cutoff + 1e-5 CANNOT have
+    D_whole(H) <= cutoff for any speed ratio L.
+    """
+    n_c = cand_indices.shape[0]
+    out_idx = np.empty(n_c, dtype=np.int32)
+    out_lb = np.empty(n_c, dtype=np.float32)
+    n_out = 0
+    thresh = float(cutoff) + 1e-5
+    max_den_total = 580.0 + 4.0 * float(h)
+    post_den_max = 4.0 * float(h)
+
+    for p in range(n_c):
+        ci = int(cand_indices[p])
+        if int(pt_coins[ci]) == q_coin:
+            continue
+        if require_spot != 0 and pt_has_spot[ci] == 0:
+            continue
+        best_lb = 0.0
+        ok = True
+        for k in range(n_kinds):
+            sc = float(_scale_a_numba(q_m_frozen[k], pt_m[ci, k]))
+            cut_num = (thresh * sc) * (thresh * sc) * max_den_total
+            npc = int(path_len[k])
+            p_num = 0.0
+            p_den = 0.0
+            for i in range(V4_WINDOW_BARS):
+                w = 1.0 if i < V4_LOW_WEIGHT_BARS else 4.0
+                rsq = 0.0
+                rcnt = 0
+                for j in range(npc):
+                    c = path_mat[k, j]
+                    vq = q_pre[i, c]
+                    vr = pt_raw[ci, i, c]
+                    if np.isfinite(vq) and np.isfinite(vr):
+                        df = float(vq) - float(vr)
+                        rsq += df * df
+                        rcnt += 1
+                if rcnt > 0:
+                    p_num += w * (rsq / float(rcnt))
+                    p_den += w
+                    if p_num > cut_num:
+                        ok = False
+                        break
+            if not ok:
+                break
+            if p_den > 0.0:
+                lb_k = math.sqrt(p_num / (p_den + post_den_max)) / sc
+                if lb_k > thresh:
+                    ok = False
+                    break
+                if lb_k > best_lb:
+                    best_lb = lb_k
+        if ok:
+            out_idx[n_out] = np.int32(ci)
+            out_lb[n_out] = np.float32(best_lb)
+            n_out += 1
+    return out_idx[:n_out], out_lb[:n_out]
 
 
 @numba.njit(cache=True, nogil=True)
@@ -1260,6 +1553,177 @@ class V6AgeCurves:
 
 
 @dataclass
+class V6LagCurves:
+    """R12 14-point age curves (d_k, mid, sig) + daily leaving line tau."""
+
+    age_bars: np.ndarray  # (14,) int32 — V6_AGE_BARS
+    d_k: np.ndarray  # (14, 11) float32 — (muG - muF) / sig
+    mid: np.ndarray  # (14, 11) float32 — (muG + muF) / 2
+    sig: np.ndarray  # (14, 11) float32 — max(IQR_G / 1.349, 0.05)
+    tau: float | None  # 75th pct over good cycles of running max min(Lag(H-1), Lag(H))
+
+    @classmethod
+    def empty(cls) -> V6LagCurves:
+        age_arr = np.array(V6_AGE_BARS, dtype=np.int32)
+        n_a = age_arr.size
+        return cls(
+            age_bars=age_arr,
+            d_k=np.full((n_a, V6_LAG_N_KINDS_ALL), np.nan, dtype=np.float32),
+            mid=np.full((n_a, V6_LAG_N_KINDS_ALL), np.nan, dtype=np.float32),
+            sig=np.full((n_a, V6_LAG_N_KINDS_ALL), np.nan, dtype=np.float32),
+            tau=None,
+        )
+
+    def lookup(self, h: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Linearly interpolate (d_k(H), mid(H), sig(H)) on the 14-point age grid."""
+        dk_out = np.full(V6_LAG_N_KINDS_ALL, np.nan, dtype=np.float32)
+        mid_out = np.full(V6_LAG_N_KINDS_ALL, np.nan, dtype=np.float32)
+        sig_out = np.full(V6_LAG_N_KINDS_ALL, np.nan, dtype=np.float32)
+        if self.age_bars.size == 0 or h < 1:
+            return dk_out, mid_out, sig_out
+
+        def _interp_1d(arr: np.ndarray) -> float | None:
+            valid = [i for i in range(arr.size) if math.isfinite(float(arr[i]))]
+            if not valid:
+                return None
+            xs = [int(self.age_bars[i]) for i in valid]
+            ys = [float(arr[i]) for i in valid]
+            if h <= xs[0]:
+                return ys[0]
+            if h >= xs[-1]:
+                return ys[-1]
+            for j in range(len(xs) - 1):
+                if xs[j] <= h <= xs[j + 1]:
+                    w = (h - xs[j]) / float(xs[j + 1] - xs[j])
+                    return ys[j] + w * (ys[j + 1] - ys[j])
+            return ys[-1]
+
+        for k in range(V6_LAG_N_KINDS_ALL):
+            dv = _interp_1d(self.d_k[:, k])
+            mv = _interp_1d(self.mid[:, k])
+            sv = _interp_1d(self.sig[:, k])
+            if dv is not None and mv is not None and sv is not None:
+                dk_out[k] = np.float32(dv)
+                mid_out[k] = np.float32(mv)
+                sig_out[k] = np.float32(max(float(sv), V6_LAG_SIG_FLOOR))
+        return dk_out, mid_out, sig_out
+
+    def to_dict(self) -> dict[str, Any]:
+        def _arr(a: np.ndarray) -> list[float | None]:
+            return [
+                round(float(x), 6) if math.isfinite(float(x)) else None
+                for x in a.tolist()
+            ]
+
+        return {
+            "age_bars": [int(x) for x in self.age_bars.tolist()],
+            "d_k": [_arr(self.d_k[i]) for i in range(self.d_k.shape[0])],
+            "mid": [_arr(self.mid[i]) for i in range(self.mid.shape[0])],
+            "sig": [_arr(self.sig[i]) for i in range(self.sig.shape[0])],
+            "tau": round(self.tau, 6) if self.tau is not None else None,
+        }
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> V6LagCurves:
+        def _to_f32(vals: Sequence[Any]) -> np.ndarray:
+            return np.array(
+                [np.nan if v is None else float(v) for v in vals], dtype=np.float32
+            )
+
+        age_bars = np.array(d.get("age_bars", V6_AGE_BARS), dtype=np.int32)
+        n_a = age_bars.size
+
+        def _mat(key: str) -> np.ndarray:
+            rows = d.get(key, [])
+            out = np.full((n_a, V6_LAG_N_KINDS_ALL), np.nan, dtype=np.float32)
+            for i, row in enumerate(rows[:n_a]):
+                arr = _to_f32(row)
+                out[i, : arr.size] = arr[:V6_LAG_N_KINDS_ALL]
+            return out
+
+        return cls(
+            age_bars=age_bars,
+            d_k=_mat("d_k"),
+            mid=_mat("mid"),
+            sig=_mat("sig"),
+            tau=float(d["tau"]) if d.get("tau") is not None else None,
+        )
+
+
+def compute_lag_scores_matrix(
+    u_mat: np.ndarray,
+    dk_mat: np.ndarray,
+    mid_mat: np.ndarray,
+    sig_mat: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Shared R12 scoring for engine and daily tau (R12 #3-#5 + R12 precision).
+
+    Works on 1D `(K,)` or 2D `(H, K)` float64/float32 arrays and returns
+    `(e_mat, lag_val, behind_mask)` where a kind is BEHIND iff:
+      |d_k| >= 0.15 AND sign(d_k) * (mid - u_k) / sig >= |d_k| / 2
+    (i.e., at or beyond the failed median in that kind).
+    """
+    u_a = np.asarray(u_mat, dtype=np.float64)
+    dk_a = np.asarray(dk_mat, dtype=np.float64)
+    mid_a = np.asarray(mid_mat, dtype=np.float64)
+    sig_a = np.asarray(sig_mat, dtype=np.float64)
+    valid = (
+        np.isfinite(u_a)
+        & np.isfinite(dk_a)
+        & np.isfinite(mid_a)
+        & np.isfinite(sig_a)
+        & (sig_a >= V6_LAG_SIG_FLOOR)
+    )
+    safe_sig = np.where(valid, sig_a, 1.0)
+    z_raw = np.where(valid, (mid_a - np.where(valid, u_a, 0.0)) / safe_sig, 0.0)
+    z_clip = np.clip(z_raw, -V6_LAG_CLIP, V6_LAG_CLIP)
+    e_mat = np.where(valid, dk_a * z_clip, np.nan)
+    n_val = valid.sum(axis=-1)
+    e_sum = np.where(valid, e_mat, 0.0).sum(axis=-1)
+    lag_val = np.where(n_val > 0, e_sum / np.maximum(n_val, 1), np.nan)
+    abs_d = np.abs(dk_a)
+    signed_z = np.where(dk_a >= 0.0, z_raw, -z_raw)
+    behind_mask = (
+        valid & (abs_d >= V6_LAG_BEHIND_DK_MIN) & (signed_z >= 0.5 * abs_d)
+    )
+    return e_mat, lag_val, behind_mask
+
+
+def evaluate_lag_from_u(
+    u_vec: np.ndarray,
+    d_k: np.ndarray,
+    mid: np.ndarray,
+    sig: np.ndarray,
+    n_lag_kinds: int,
+) -> tuple[float | None, dict[str, float | None], list[str]]:
+    """R12 #3-#4 + precision: single-bar Lag, e_k map, and behind kinds."""
+    e_arr, lag_arr, beh_arr = compute_lag_scores_matrix(
+        u_vec[:n_lag_kinds],
+        d_k[:n_lag_kinds],
+        mid[:n_lag_kinds],
+        sig[:n_lag_kinds],
+    )
+    e_k_map: dict[str, float | None] = {}
+    behind_kinds: list[str] = []
+    for k in range(V6_LAG_N_KINDS_ALL):
+        name = V6_LAG_KIND_NAMES[k]
+        if k >= n_lag_kinds:
+            e_k_map[name] = None
+            continue
+        ev = float(e_arr[k])
+        if math.isfinite(ev):
+            e_k_map[name] = round(ev, 4)
+            if bool(beh_arr[k]):
+                behind_kinds.append(name)
+        else:
+            e_k_map[name] = None
+    lv = float(lag_arr)
+    if not math.isfinite(lv):
+        return None, e_k_map, []
+    return lv, e_k_map, behind_kinds
+
+
+@dataclass
 class V6LibrarySnapshot:
     """Immutable daily v6 snapshot (mmap-backed in live service)."""
 
@@ -1279,11 +1743,13 @@ class V6LibrarySnapshot:
     buy_pool_indices: np.ndarray  # (N_bp,) int32 — rise-passing good+failed
     good_rising_indices: np.ndarray  # (N_gr,) int32 — all good_rising for switch
     bad_indices: np.ndarray  # (N_bad,) int32 — failed + never_moved for Step 3
-    s_c: np.ndarray  # (28,) float32 — P90-P10 scale for d_post_k ONLY (R10 #2)
+    s_c: np.ndarray  # (28,) float32 — P90-P10 scale for d_post_k & R12 Lag
     t50_spot: float | None
     t50_nospot: float | None
     spot_curves: V6AgeCurves
     nospot_curves: V6AgeCurves
+    spot_lag_curves: V6LagCurves = field(default_factory=V6LagCurves.empty)
+    nospot_lag_curves: V6LagCurves = field(default_factory=V6LagCurves.empty)
     rule_version: int = LIBRARY_RULE_VERSION
     snapshot_dir: Path | None = None
 
@@ -1306,6 +1772,14 @@ class V6LibrarySnapshot:
     @property
     def c_whole_nospot(self) -> float | None:
         return self.nospot_curves.c_whole
+
+    @property
+    def tau_spot(self) -> float | None:
+        return self.spot_lag_curves.tau
+
+    @property
+    def tau_nospot(self) -> float | None:
+        return self.nospot_lag_curves.tau
 
 
 class V6PostCache:
@@ -2086,10 +2560,15 @@ class V6Matcher:
         q_anc = _last_valid_pre_anchor_numba(q_full, V4_WINDOW_BARS - 1)
         q_hs = bool(pos.has_spot)
         n_kinds = V6_N_KINDS_ALL if q_hs else V6_N_KINDS_NO_SPOT
+        n_lag_kinds = V6_LAG_N_KINDS_ALL if q_hs else V6_LAG_N_KINDS_NO_SPOT
         curves = snap.spot_curves if q_hs else snap.nospot_curves
-        t50_h, t75_h, m_k_h, b50_h = curves.lookup(h)
+        lag_curves = snap.spot_lag_curves if q_hs else snap.nospot_lag_curves
+        t50_h, t75_h, m_k_h, _ = curves.lookup(h)
         c_line = curves.c_line
         c_whole = curves.c_whole
+        dk_h, mid_h, sig_h = lag_curves.lookup(h)
+        tau = lag_curves.tau
+        has_lag_params = bool(np.any(np.isfinite(dk_h[:n_lag_kinds])))
 
         # Compute story facts (1h & since-entry — NEVER a gate/exit, R9 #1)
         story = compute_check_story_facts(
@@ -2164,6 +2643,9 @@ class V6Matcher:
         w_raw_cur: float | None = None
         w_eff_cur: float | None = None
         b_kind_cur: str | None = None
+        lag_val_cur: float | None = None
+        lag_ek_cur: dict[str, float | None] = {}
+        lag_behind_cur: list[str] = []
         post_detail: dict[str, Any] = {}
         k_comps: list[KindComparison] = []
         path_p: dict[str, Any] | None = None
@@ -2179,9 +2661,32 @@ class V6Matcher:
             phase_code = cur_it.phase_at_post_len(best_l)
             phase_str = STAGE_BY_PHASE.get(phase_code, "rising")
 
+            # B_raw, c, W_eff, c_whole still computed & shown (never cause leaving!)
             b_raw_cur, b_kind_cur, b_ratios, post_detail = self._compute_b_raw(
                 d_post, m_k_h, n_kinds
             )
+            if t50_h is not None and t50_h > 0.0:
+                w_raw_cur = dw_cur / t50_h
+                if h >= 2 and is_adjacent and pos.prev_w_raw is not None:
+                    w_eff_cur = min(w_raw_cur, pos.prev_w_raw)
+            if b_raw_cur is not None and h >= 2:
+                b_eff_cur = b_raw_cur
+
+            # R12 #1 & #3: compute Lag at SAME elapsed bars H (no stretching)
+            if has_lag_params and r_full.shape[0] >= V4_WINDOW_BARS + h:
+                u_cur = compute_lag_u_at_h_numba(
+                    q_full,
+                    r_full,
+                    h,
+                    snap.s_c,
+                    n_lag_kinds,
+                    LAG_KIND_MAT,
+                    LAG_KIND_LEN,
+                )
+                lag_val_cur, lag_ek_cur, lag_behind_cur = evaluate_lag_from_u(
+                    u_cur, dk_h, mid_h, sig_h, n_lag_kinds
+                )
+
             k_comps = build_kind_comparisons(
                 q_full[-V4_WINDOW_BARS:],
                 r_full[: V4_WINDOW_BARS + best_l][-V4_WINDOW_BARS:],
@@ -2194,7 +2699,7 @@ class V6Matcher:
                 q_full, r_full, now_index=q_full.shape[0] - 1
             )
 
-            # Top / falling on current cycle -> immediate sell_top_fall (NO switch!)
+            # Top / falling on current cycle -> immediate sell_top_fall (unchanged)
             if phase_code in (V4_PHASE_TOP, V4_PHASE_FALLING):
                 return OpenPickCheckResult(
                     action="sell_top_fall",
@@ -2210,11 +2715,11 @@ class V6Matcher:
                     d_whole=round(dw_cur, 5),
                     t75_h=round(t75_h, 5) if t75_h is not None else None,
                     t50_h=round(t50_h, 5) if t50_h is not None else None,
-                    w_eff=None,
-                    w_raw=round(dw_cur / t50_h, 4) if (t50_h and t50_h > 0) else None,
+                    w_eff=round(w_eff_cur, 4) if w_eff_cur is not None else None,
+                    w_raw=round(w_raw_cur, 4) if w_raw_cur is not None else None,
                     c_whole=round(c_whole, 4) if c_whole is not None else None,
                     worst_whole_kind=wk_cur_name,
-                    b_value=None,
+                    b_value=round(b_eff_cur, 4) if b_eff_cur is not None else None,
                     b_raw=round(b_raw_cur, 4) if b_raw_cur is not None else None,
                     c_line=round(c_line, 4) if c_line is not None else None,
                     b_breach_kind=b_kind_cur,
@@ -2222,44 +2727,48 @@ class V6Matcher:
                     kind_comparisons=k_comps,
                     post_breach_kinds=[],
                     story_facts=story,
+                    lag_value=(
+                        round(lag_val_cur, 4) if lag_val_cur is not None else None
+                    ),
+                    lag_tau=round(tau, 4) if tau is not None else None,
+                    lag_e_k=lag_ek_cur,
+                    lag_behind_kinds=lag_behind_cur,
                     eval_bar_epoch=bar_epoch,
                     matched_ref_meta=cur_ref_meta,
                     path=path_p,
                 )
 
-            # R11: break on B_raw(H) > c at H >= 2 (no 2-bar min on B since R11
-            # drops the single worst post bar); W_eff keeps 2-bar adjacent min!
-            if t50_h is not None and t50_h > 0.0:
-                w_raw_cur = dw_cur / t50_h
-                if h >= 2 and is_adjacent and pos.prev_w_raw is not None:
-                    w_eff_cur = min(w_raw_cur, pos.prev_w_raw)
-
-            if b_raw_cur is not None and h >= 2:
-                b_eff_cur = b_raw_cur
-
-            if b_eff_cur is not None and c_line is not None and b_eff_cur > c_line:
+            # R12 #4: leave current cycle when at H-1 and H (adjacent, same cycle)
+            # Lag > tau AND >= 2 kinds with |d_k| >= 0.15 have e_k > 0.
+            cur_lag_qual = (
+                lag_val_cur is not None
+                and tau is not None
+                and lag_val_cur > tau
+                and len(lag_behind_cur) >= V6_LAG_MIN_BEHIND_KINDS
+            )
+            prev_lag_qual = (
+                is_adjacent
+                and pos.prev_lag_value is not None
+                and tau is not None
+                and pos.prev_lag_value > tau
+                and pos.prev_lag_behind_count >= V6_LAG_MIN_BEHIND_KINDS
+            )
+            if h >= 2 and cur_lag_qual and prev_lag_qual:
                 broken = True
-                if b_kind_cur:
-                    breach_kinds.append(b_kind_cur)
-                else:
-                    breach_kinds.append("B_raw")
-            if w_eff_cur is not None and c_whole is not None and w_eff_cur > c_whole:
-                broken = True
-                if wk_cur_name and wk_cur_name not in breach_kinds:
-                    breach_kinds.append(f"whole:{wk_cur_name}")
+                breach_kinds = list(lag_behind_cur)
 
         if not broken:
-            # Review 1 #4: missing exit line (c/c_whole/T50) must NEVER be silent!
+            # Review 1 #4 + R12: missing R12 exit line (tau / lag curves) never silent
             missing_lines: list[str] = []
-            if c_line is None:
-                missing_lines.append("c_line")
-            if c_whole is None:
-                missing_lines.append("c_whole")
-            if t50_h is None or t50_h <= 0.0:
-                missing_lines.append("t50_h")
+            if tau is None:
+                missing_lines.append("tau")
+            if not has_lag_params:
+                missing_lines.append("lag_curves")
 
             pos.prev_b_raw = b_raw_cur
             pos.prev_w_raw = w_raw_cur
+            pos.prev_lag_value = lag_val_cur
+            pos.prev_lag_behind_count = len(lag_behind_cur)
             pos.prev_eval_bar_epoch = bar_epoch
 
             hold_action = "hold"
@@ -2299,12 +2808,18 @@ class V6Matcher:
                 kind_comparisons=k_comps,
                 post_breach_kinds=hold_breach,
                 story_facts=story,
+                lag_value=(
+                    round(lag_val_cur, 4) if lag_val_cur is not None else None
+                ),
+                lag_tau=round(tau, 4) if tau is not None else None,
+                lag_e_k=lag_ek_cur,
+                lag_behind_kinds=lag_behind_cur,
                 eval_bar_epoch=bar_epoch,
                 matched_ref_meta=cur_ref_meta,
                 path=path_p,
             )
 
-        # --- Step 2: Switch to another good cycle (max V6_MAX_SWITCHES=1, R3/R9) ---
+        # --- Step 2: Switch to another good cycle (R12 #6: D_whole <= T50 & Lag <= 0)
         banned_cycles = set(pos.left_cycle_ids)
         if pos.current_cycle_id is not None:
             banned_cycles.add(int(pos.current_cycle_id))
@@ -2312,19 +2827,30 @@ class V6Matcher:
         if (
             pos.switch_count < V6_MAX_SWITCHES
             and t50_h is not None
-            and c_line is not None
+            and has_lag_params
         ):
-            b_switch_cap = (
-                min(1.5 * b50_h, c_line)
-                if (b50_h is not None and math.isfinite(b50_h))
-                else c_line
+            sw_idx, sw_lb = prefilter_candidates_by_pre_lb_numba(
+                q_full[:V4_WINDOW_BARS],
+                q_m_frozen,
+                cidx,
+                1 if q_hs else 0,
+                h,
+                t50_h,
+                snap.good_rising_indices,
+                snap.pt_raw,
+                snap.pt_m,
+                snap.pt_coins,
+                snap.pt_has_spot,
+                n_kinds,
+                KIND_PATH_MAT,
+                KIND_PATH_LEN,
             )
+            sw_order = np.argsort(sw_lb)
             best_sw: tuple[Any, ...] | None = None
-            for cand_idx in snap.good_rising_indices.tolist():
-                if int(snap.pt_coins[cand_idx]) == cidx:
-                    continue
-                if q_hs and snap.pt_has_spot[cand_idx] == 0:
-                    continue
+            for oi in sw_order.tolist():
+                if best_sw is not None and float(sw_lb[oi]) > best_sw[0] + 1e-5:
+                    break
+                cand_idx = int(sw_idx[oi])
                 cit = snap.items[cand_idx]
                 if cit.cycle_id is not None and int(cit.cycle_id) in banned_cycles:
                     continue
@@ -2336,9 +2862,23 @@ class V6Matcher:
                 dw_c, wk_c, l_c, dp_c, wkd_c, rf_c = ev_c
                 if dw_c > t50_h:
                     continue
-                br_c, bk_c, brat_c, pdet_c = self._compute_b_raw(dp_c, m_k_h, n_kinds)
-                if br_c is None or br_c > b_switch_cap:
+                if rf_c.shape[0] < V4_WINDOW_BARS + h:
                     continue
+                u_c = compute_lag_u_at_h_numba(
+                    q_full,
+                    rf_c,
+                    h,
+                    snap.s_c,
+                    n_lag_kinds,
+                    LAG_KIND_MAT,
+                    LAG_KIND_LEN,
+                )
+                lag_c, ek_c, beh_c = evaluate_lag_from_u(
+                    u_c, dk_h, mid_h, sig_h, n_lag_kinds
+                )
+                if lag_c is None or lag_c > 0.0:
+                    continue
+                br_c, bk_c, brat_c, pdet_c = self._compute_b_raw(dp_c, m_k_h, n_kinds)
                 if best_sw is None or dw_c < best_sw[0]:
                     best_sw = (
                         dw_c,
@@ -2352,6 +2892,9 @@ class V6Matcher:
                         bk_c,
                         brat_c,
                         pdet_c,
+                        lag_c,
+                        ek_c,
+                        beh_c,
                     )
 
             if best_sw is not None:
@@ -2367,6 +2910,9 @@ class V6Matcher:
                     bk_s,
                     brat_s,
                     pdet_s,
+                    lag_s,
+                    ek_s,
+                    beh_s,
                 ) = best_sw
                 sit = snap.items[s_idx]
                 s_phase = sit.phase_at_post_len(l_s)
@@ -2387,8 +2933,8 @@ class V6Matcher:
                     to_report_group=s_rg,
                     d_whole=round(dw_s, 5),
                     t50_h=round(t50_h, 5),
-                    b_raw=round(br_s, 4),
-                    c_line=round(c_line, 4),
+                    b_raw=round(br_s, 4) if br_s is not None else None,
+                    c_line=round(c_line, 4) if c_line is not None else None,
                     breach_kind=breach_kinds[0] if breach_kinds else b_kind_cur,
                     to_ref_meta=s_ref_meta,
                 )
@@ -2414,47 +2960,26 @@ class V6Matcher:
                 pos.matched_ref_meta = s_ref_meta
                 pos.switch_count += 1
                 pos.switch_history.append(sw_ev.to_dict())
-                # Reset 2-bar trackers to the NEW cycle on this bar (R10 #3, Rev 1)
+                # Reset 2-bar trackers to the NEW cycle on this bar (R10/R12)
                 pos.prev_b_raw = br_s
                 pos.prev_w_raw = dw_s / t50_h if t50_h > 0 else None
+                pos.prev_lag_value = lag_s
+                pos.prev_lag_behind_count = len(beh_s)
                 pos.prev_eval_bar_epoch = bar_epoch
 
-                if s_phase in (V4_PHASE_TOP, V4_PHASE_FALLING):
-                    return OpenPickCheckResult(
-                        action="sell_top_fall",
-                        exit_reason="sell_top_fall",
-                        current_cycle_id=sit.cycle_id,
-                        current_symbol=sit.symbol,
-                        current_point_at=s_pt_iso,
-                        current_point_idx=s_idx,
-                        current_report_group=s_rg,
-                        matched_phase=s_phase_str,
-                        d_whole=round(dw_s, 5),
-                        t75_h=round(t75_h, 5) if t75_h is not None else None,
-                        t50_h=round(t50_h, 5),
-                        w_eff=None,
-                        w_raw=round(dw_s / t50_h, 4),
-                        c_whole=round(c_whole, 4) if c_whole is not None else None,
-                        worst_whole_kind=(
-                        V6_KIND_NAMES[wk_s] if 0 <= wk_s < V6_N_KINDS_ALL else None
-                    ),
-                        b_value=None,
-                        b_raw=round(br_s, 4),
-                        c_line=round(c_line, 4),
-                        b_breach_kind=bk_s,
-                        post_kind_dists=pdet_s,
-                        kind_comparisons=s_comps,
-                        post_breach_kinds=breach_kinds,
-                        story_facts=story,
-                        eval_bar_epoch=bar_epoch,
-                        matched_ref_meta=s_ref_meta,
-                        switched_to=sw_ev,
-                        path=s_path,
-                    )
-
+                sw_action = (
+                    "sell_top_fall"
+                    if s_phase in (V4_PHASE_TOP, V4_PHASE_FALLING)
+                    else "switch"
+                )
+                sw_exit = (
+                    "sell_top_fall"
+                    if s_phase in (V4_PHASE_TOP, V4_PHASE_FALLING)
+                    else None
+                )
                 return OpenPickCheckResult(
-                    action="switch",
-                    exit_reason=None,
+                    action=sw_action,
+                    exit_reason=sw_exit,
                     current_cycle_id=sit.cycle_id,
                     current_symbol=sit.symbol,
                     current_point_at=s_pt_iso,
@@ -2465,19 +2990,23 @@ class V6Matcher:
                     t75_h=round(t75_h, 5) if t75_h is not None else None,
                     t50_h=round(t50_h, 5),
                     w_eff=None,
-                    w_raw=round(dw_s / t50_h, 4),
+                    w_raw=round(dw_s / t50_h, 4) if t50_h > 0 else None,
                     c_whole=round(c_whole, 4) if c_whole is not None else None,
                     worst_whole_kind=(
                         V6_KIND_NAMES[wk_s] if 0 <= wk_s < V6_N_KINDS_ALL else None
                     ),
                     b_value=None,
-                    b_raw=round(br_s, 4),
-                    c_line=round(c_line, 4),
+                    b_raw=round(br_s, 4) if br_s is not None else None,
+                    c_line=round(c_line, 4) if c_line is not None else None,
                     b_breach_kind=bk_s,
                     post_kind_dists=pdet_s,
                     kind_comparisons=s_comps,
                     post_breach_kinds=breach_kinds,
                     story_facts=story,
+                    lag_value=round(lag_s, 4),
+                    lag_tau=round(tau, 4) if tau is not None else None,
+                    lag_e_k=ek_s,
+                    lag_behind_kinds=beh_s,
                     eval_bar_epoch=bar_epoch,
                     matched_ref_meta=s_ref_meta,
                     switched_to=sw_ev,
@@ -2489,11 +3018,27 @@ class V6Matcher:
         best_bad_dw = float("inf")
         best_bad_cls = -1
         if t75_h is not None and math.isfinite(t75_h):
-            for bad_idx in snap.bad_indices.tolist():
-                if int(snap.pt_coins[bad_idx]) == cidx:
-                    continue
-                if q_hs and snap.pt_has_spot[bad_idx] == 0:
-                    continue
+            bd_idx, bd_lb = prefilter_candidates_by_pre_lb_numba(
+                q_full[:V4_WINDOW_BARS],
+                q_m_frozen,
+                cidx,
+                1 if q_hs else 0,
+                h,
+                t75_h,
+                snap.bad_indices,
+                snap.pt_raw,
+                snap.pt_m,
+                snap.pt_coins,
+                snap.pt_has_spot,
+                n_kinds,
+                KIND_PATH_MAT,
+                KIND_PATH_LEN,
+            )
+            bd_order = np.argsort(bd_lb)
+            for oi in bd_order.tolist():
+                if float(bd_lb[oi]) > best_bad_dw + 1e-5:
+                    break
+                bad_idx = int(bd_idx[oi])
                 ev_b = self._eval_candidate_post(
                     store, snap, q_full, q_m_frozen, q_anc, h, bad_idx, n_kinds
                 )
@@ -2532,6 +3077,10 @@ class V6Matcher:
             kind_comparisons=k_comps,
             post_breach_kinds=breach_kinds,
             story_facts=story,
+            lag_value=round(lag_val_cur, 4) if lag_val_cur is not None else None,
+            lag_tau=round(tau, 4) if tau is not None else None,
+            lag_e_k=lag_ek_cur,
+            lag_behind_kinds=lag_behind_cur,
             eval_bar_epoch=bar_epoch,
             matched_ref_meta=cur_ref_meta,
             path=path_p,

@@ -46,9 +46,17 @@ from backend.library_match.constants import (
     V4_MIN_COINS_AGE,
     V4_MIN_COINS_H0,
     V4_PHASE_RISING,
+    V4_PT_FAILED,
     V4_PT_GOOD_RISING,
     V4_PT_NEVER_MOVED,
     V6_AGE_BARS,
+    V6_LAG_MIN_BEHIND_KINDS,
+    V6_LAG_MIN_COINS,
+    V6_LAG_N_KINDS_ALL,
+    V6_LAG_N_KINDS_NO_SPOT,
+    V6_LAG_RULE_TAG,
+    V6_LAG_SIG_FLOOR,
+    V6_LAG_TAU_FLOOR,
     V6_MAX_AGE_BARS,
     V6_MK_FLOOR,
     V6_N_KINDS_ALL,
@@ -77,13 +85,19 @@ from backend.library_match.v6_engine import (
     KIND_PATH_MAT,
     KIND_POST_LEN,
     KIND_POST_MAT,
+    LAG_KIND_LEN,
+    LAG_KIND_MAT,
     V6AgeCurves,
+    V6LagCurves,
     V6LibrarySnapshot,
     _last_valid_pre_anchor_numba,
     candidate_ls_for_hold,
     compute_final6_mean_numba,
     compute_h0_nearest_good_peers_chunk_numba,
     compute_kind_norms_289_numba,
+    compute_lag_scores_matrix,
+    compute_lag_u_for_ages_numba,
+    compute_lag_u_traj_numba,
     eval_pair_trajectory_every_bar_numba,
     eval_whole_and_post_at_l_numba,
 )
@@ -129,6 +143,8 @@ class RebuildReport:
     c_nospot: float | None
     c_whole_spot: float | None
     c_whole_nospot: float | None
+    tau_spot: float | None = None
+    tau_nospot: float | None = None
     stage_timings_sec: dict[str, float] = field(default_factory=dict)
     stage_rss_mb: dict[str, float] = field(default_factory=dict)
     total_seconds: float = 0.0
@@ -300,6 +316,18 @@ def read_current_v6_version_dir(
                     required_rule=required_rule_version,
                 )
                 return None
+            # Review 6 #1: snapshots without R12 lines MUST be rebuilt, never used!
+            if (
+                man.get("lag_rule") != V6_LAG_RULE_TAG
+                or "spot_lag_curves" not in man
+                or "nospot_lag_curves" not in man
+            ):
+                log.warning(
+                    "v6_library_missing_r12_lag_lines",
+                    dir=v_dir.name,
+                    lag_rule=man.get("lag_rule"),
+                )
+                return None
         return str(data["version_bj"]), v_dir
     except (ValueError, KeyError, OSError):
         return None
@@ -342,6 +370,111 @@ def _cycle_percentile(
     return float(np.percentile(meds, pct))
 
 
+def fit_v6_lag_curves_from_u(
+    *,
+    good_grid_u: list[list[dict[int, list[float]]]],
+    good_grid_coins: list[list[set[int]]],
+    fail_grid_u: list[list[dict[int, list[float]]]],
+    fail_grid_coins: list[list[set[int]]],
+    good_u_trajs: Sequence[tuple[int, int, np.ndarray]],
+    n_lag_kinds: int,
+    min_coins_lag: int = V6_LAG_MIN_COINS,
+    min_coins_tau: int = V4_MIN_COINS_AGE,
+) -> V6LagCurves:
+    """Build R12 14-point lag curves (d_k, mid, sig) and daily tau (R12 #2 & #5)."""
+    age_arr = np.array(V6_AGE_BARS, dtype=np.int32)
+    n_ages = age_arr.size
+    dk_arr = np.full((n_ages, V6_LAG_N_KINDS_ALL), np.nan, dtype=np.float32)
+    mid_arr = np.full((n_ages, V6_LAG_N_KINDS_ALL), np.nan, dtype=np.float32)
+    sig_arr = np.full((n_ages, V6_LAG_N_KINDS_ALL), np.nan, dtype=np.float32)
+
+    prev_dk: list[float | None] = [None] * V6_LAG_N_KINDS_ALL
+    prev_mid: list[float | None] = [None] * V6_LAG_N_KINDS_ALL
+    prev_sig: list[float | None] = [None] * V6_LAG_N_KINDS_ALL
+
+    for gp in range(n_ages):
+        for k in range(n_lag_kinds):
+            g_coins = good_grid_coins[gp][k]
+            f_coins = fail_grid_coins[gp][k]
+            g_map = good_grid_u[gp][k]
+            f_map = fail_grid_u[gp][k]
+            if (
+                len(g_coins) >= min_coins_lag
+                and len(f_coins) >= min_coins_lag
+                and g_map
+                and f_map
+            ):
+                g_meds = np.array(
+                    [float(np.median(vs)) for vs in g_map.values() if vs],
+                    dtype=np.float64,
+                )
+                f_meds = np.array(
+                    [float(np.median(vs)) for vs in f_map.values() if vs],
+                    dtype=np.float64,
+                )
+                if g_meds.size > 0 and f_meds.size > 0:
+                    mu_g = float(np.median(g_meds))
+                    mu_f = float(np.median(f_meds))
+                    q75, q25 = np.percentile(g_meds, [75.0, 25.0])
+                    sg = max(float(q75 - q25) / 1.349, V6_LAG_SIG_FLOOR)
+                    prev_dk[k] = (mu_g - mu_f) / sg
+                    prev_mid[k] = 0.5 * (mu_g + mu_f)
+                    prev_sig[k] = sg
+            if prev_dk[k] is not None and prev_mid[k] is not None:
+                assert prev_sig[k] is not None
+                dk_arr[gp, k] = np.float32(prev_dk[k])
+                mid_arr[gp, k] = np.float32(prev_mid[k])
+                sig_arr[gp, k] = np.float32(prev_sig[k])
+
+    curves_no_tau = V6LagCurves(
+        age_bars=age_arr, d_k=dk_arr, mid=mid_arr, sig=sig_arr, tau=None
+    )
+    if not np.any(np.isfinite(dk_arr[:, :n_lag_kinds])) or not good_u_trajs:
+        return curves_no_tau
+
+    # Pre-interpolate (d_k, mid, sig) for every 5m bar H=1..576
+    dk_every = np.full((V6_MAX_AGE_BARS, n_lag_kinds), np.nan, dtype=np.float64)
+    mid_every = np.full((V6_MAX_AGE_BARS, n_lag_kinds), np.nan, dtype=np.float64)
+    sig_every = np.full((V6_MAX_AGE_BARS, n_lag_kinds), np.nan, dtype=np.float64)
+    for h_s in range(1, V6_MAX_AGE_BARS + 1):
+        dv, mv, sv = curves_no_tau.lookup(h_s)
+        dk_every[h_s - 1] = dv[:n_lag_kinds].astype(np.float64)
+        mid_every[h_s - 1] = mv[:n_lag_kinds].astype(np.float64)
+        sig_every[h_s - 1] = sv[:n_lag_kinds].astype(np.float64)
+
+    # R12 #5: per good cycle median of running max min(Lag(H-1), Lag(H))
+    # (only bars meeting the 2-kind condition) over H = 2..min(576, rising bars)
+    max_le_by_cyc: dict[int, list[float]] = defaultdict(list)
+    coins_tau: set[int] = set()
+    for qc, q_cid, u_traj in good_u_trajs:
+        n_h = min(u_traj.shape[0], V6_MAX_AGE_BARS)
+        if n_h < 2:
+            continue
+        _, lag_vec, behind_mask = compute_lag_scores_matrix(
+            u_traj[:n_h, :n_lag_kinds],
+            dk_every[:n_h],
+            mid_every[:n_h],
+            sig_every[:n_h],
+        )
+        beh_cnt = behind_mask.sum(axis=1)
+        x_vec = np.where(
+            beh_cnt >= V6_LAG_MIN_BEHIND_KINDS,
+            lag_vec,
+            np.where(np.isfinite(lag_vec), -9.0, np.nan),
+        )
+        le_vec = np.minimum(x_vec[1:], x_vec[:-1])
+        fin_le = le_vec[np.isfinite(le_vec)]
+        if fin_le.size > 0:
+            coins_tau.add(qc)
+            max_le_by_cyc[q_cid].append(float(np.max(fin_le)))
+
+    raw_tau = _cycle_percentile(max_le_by_cyc, 75.0, coins_tau, min_coins_tau)
+    tau = max(V6_LAG_TAU_FLOOR, raw_tau) if raw_tau is not None else None
+    return V6LagCurves(
+        age_bars=age_arr, d_k=dk_arr, mid=mid_arr, sig=sig_arr, tau=tau
+    )
+
+
 def _compute_group_h0_and_curves(
     *,
     store: MarketStore,
@@ -355,13 +488,16 @@ def _compute_group_h0_and_curves(
     s_c: np.ndarray,
     gr_indices: np.ndarray,
     peer_indices: np.ndarray,
+    fail_indices: np.ndarray,
     n_kinds: int,
+    n_lag_kinds: int,
     version_epoch: int,
     n_threads: int = 4,
     min_coins_h0: int = V4_MIN_COINS_H0,
     min_coins_age: int = V4_MIN_COINS_AGE,
-) -> tuple[float | None, V6AgeCurves]:
-    """Compute H=0 T50, 14-point age curves, and every-5m-bar c / c_whole (R10/R11)."""
+    min_coins_lag: int = V6_LAG_MIN_COINS,
+) -> tuple[float | None, V6AgeCurves, V6LagCurves]:
+    """Compute H=0 T50, 14-pt age curves, c/c_whole, AND R12 lag curves + tau."""
     age_arr = np.array(V6_AGE_BARS, dtype=np.int32)
     n_ages = age_arr.size
     empty_curves = V6AgeCurves(
@@ -373,9 +509,10 @@ def _compute_group_h0_and_curves(
         c_line=None,
         c_whole=None,
     )
+    empty_lag = V6LagCurves.empty()
     m_q = gr_indices.size
     if m_q == 0 or peer_indices.size == 0:
-        return None, empty_curves
+        return None, empty_curves, empty_lag
 
     # 1. H=0 nearest good_rising peer on another coin (multi-threaded Numba)
     d1 = np.full(m_q, np.float32(np.inf), dtype=np.float32)
@@ -431,6 +568,22 @@ def _compute_group_h0_and_curves(
     pair_trajs: list[tuple[int, int, np.ndarray, np.ndarray]] = []
     # Also store extra-grid (H > 576) d_post for B50(H) at 864/1152/1440
     extra_dp_list: list[tuple[int, int, int, np.ndarray]] = []
+
+    # R12 #2 & #5: good_rising & failed lag u_k on 14-pt grid + every-bar good u_traj
+    good_grid_u: list[list[dict[int, list[float]]]] = [
+        [defaultdict(list) for _ in range(V6_LAG_N_KINDS_ALL)] for _ in range(n_ages)
+    ]
+    good_grid_coins: list[list[set[int]]] = [
+        [set() for _ in range(V6_LAG_N_KINDS_ALL)] for _ in range(n_ages)
+    ]
+    fail_grid_u: list[list[dict[int, list[float]]]] = [
+        [defaultdict(list) for _ in range(V6_LAG_N_KINDS_ALL)] for _ in range(n_ages)
+    ]
+    fail_grid_coins: list[list[set[int]]] = [
+        [set() for _ in range(V6_LAG_N_KINDS_ALL)] for _ in range(n_ages)
+    ]
+    good_u_trajs: list[tuple[int, int, np.ndarray]] = []
+    extra_age_arr = np.array(extra_grid, dtype=np.int32)
 
     dp_buf = np.empty(V6_N_KINDS_ALL, dtype=np.float32)
     wkd_buf = np.empty(V6_N_KINDS_ALL, dtype=np.float32)
@@ -523,6 +676,66 @@ def _compute_group_h0_and_curves(
 
         qc = int(pt_coins[qi])
         q_cid = it_q.ledger_group_id
+        # R12 #2 & #5: reuse already-found good peer (D <= T50(0)) while rising
+        if t50_0 is not None and float(d1[pos]) <= t50_0:
+            lag_h_cap = min(max_q_rising, r_cap)
+            while lag_h_cap > 0 and (
+                it_r.phase_at_post_len(lag_h_cap) != V4_PHASE_RISING
+            ):
+                lag_h_cap -= 1
+            if lag_h_cap >= 1:
+                h_u_traj = min(lag_h_cap, V6_MAX_AGE_BARS)
+                u_traj = np.full(
+                    (h_u_traj, V6_LAG_N_KINDS_ALL), np.nan, dtype=np.float32
+                )
+                compute_lag_u_traj_numba(
+                    q_full,
+                    r_full,
+                    h_u_traj,
+                    s_c,
+                    n_lag_kinds,
+                    LAG_KIND_MAT,
+                    LAG_KIND_LEN,
+                    u_traj,
+                )
+                if h_u_traj >= 2:
+                    good_u_trajs.append((qc, q_cid, u_traj))
+                for h_g in V6_AGE_BARS:
+                    if h_g > h_u_traj:
+                        break
+                    gp = grid_to_pos[h_g]
+                    for k in range(n_lag_kinds):
+                        uv = float(u_traj[h_g - 1, k])
+                        if math.isfinite(uv):
+                            good_grid_coins[gp][k].add(qc)
+                            good_grid_u[gp][k][q_cid].append(uv)
+                if extra_age_arr.size > 0 and lag_h_cap >= int(extra_age_arr[0]):
+                    u_ex = np.full(
+                        (extra_age_arr.size, V6_LAG_N_KINDS_ALL),
+                        np.nan,
+                        dtype=np.float32,
+                    )
+                    compute_lag_u_for_ages_numba(
+                        q_full,
+                        r_full,
+                        extra_age_arr,
+                        lag_h_cap,
+                        s_c,
+                        n_lag_kinds,
+                        LAG_KIND_MAT,
+                        LAG_KIND_LEN,
+                        u_ex,
+                    )
+                    for ei, h_e in enumerate(extra_grid):
+                        if h_e > lag_h_cap:
+                            break
+                        gp = grid_to_pos[h_e]
+                        for k in range(n_lag_kinds):
+                            uv = float(u_ex[ei, k])
+                            if math.isfinite(uv):
+                                good_grid_coins[gp][k].add(qc)
+                                good_grid_u[gp][k][q_cid].append(uv)
+
         if valid_h_max > 0:
             pair_trajs.append((qc, q_cid, out_dw[:valid_h_max], out_dp[:valid_h_max]))
             for h_g in V6_AGE_BARS:
@@ -736,7 +949,118 @@ def _compute_group_h0_and_curves(
         c_line=c_line,
         c_whole=c_whole,
     )
-    return t50_0, curves
+
+    # 5. R12 #2: nearest good_rising peer for failed buy-pool points (cutoff T50(0))
+    if t50_0 is not None and fail_indices.size > 0:
+        m_f = fail_indices.size
+        df1 = np.full(m_f, np.float32(np.inf), dtype=np.float32)
+        if1 = np.full(m_f, np.int32(-1), dtype=np.int32)
+        f_cut = np.float32(t50_0 + 1e-5)
+        f_step = max(1, (m_f + n_threads - 1) // n_threads)
+        f_tasks = [
+            (
+                t * f_step,
+                min(m_f, (t + 1) * f_step),
+                fail_indices,
+                peer_indices,
+                pt_raw,
+                pt_m,
+                pt_f6,
+                pt_coins,
+                n_kinds,
+                KIND_PATH_MAT,
+                KIND_PATH_LEN,
+                KIND_FINAL_MAT,
+                KIND_FINAL_LEN,
+                df1,
+                if1,
+                f_cut,
+            )
+            for t in range(n_threads)
+            if t * f_step < m_f
+        ]
+        with ThreadPoolExecutor(max_workers=n_threads) as ex:
+            list(
+                ex.map(
+                    lambda a: compute_h0_nearest_good_peers_chunk_numba(*a), f_tasks
+                )
+            )
+
+        u_f_buf = np.full((n_ages, V6_LAG_N_KINDS_ALL), np.nan, dtype=np.float32)
+        for pos in range(m_f):
+            pi = int(if1[pos])
+            if pi < 0 or not math.isfinite(float(df1[pos])) or float(df1[pos]) > t50_0:
+                continue
+            qi = int(fail_indices[pos])
+            it_q = items[qi]
+            it_r = items[pi]
+            q_av = min(
+                it_q.post_end_bar - it_q.point_bar,
+                store.n_bars - 1 - it_q.point_bar,
+                int(V6_AGE_BARS[-1]),
+            )
+            r_av = min(
+                it_r.post_end_bar - it_r.point_bar,
+                store.n_bars - 1 - it_r.point_bar,
+                int(V6_AGE_BARS[-1]),
+            )
+            lim_f = min(q_av, r_av)
+            while lim_f > 0 and it_r.phase_at_post_len(lim_f) != V4_PHASE_RISING:
+                lim_f -= 1
+            if lim_f < 1:
+                continue
+            q_pr, _ = extract_post_segment(
+                store,
+                it_q.coin_idx,
+                it_q.point_bar + 1,
+                it_q.point_bar + lim_f,
+                pt_bases[qi],
+                decision_time=version_epoch,
+            )
+            r_pr, _ = extract_post_segment(
+                store,
+                it_r.coin_idx,
+                it_r.point_bar + 1,
+                it_r.point_bar + lim_f,
+                pt_bases[pi],
+                decision_time=version_epoch,
+            )
+            qf_f = np.concatenate([pt_raw[qi], q_pr], axis=0)
+            rf_f = np.concatenate([pt_raw[pi], r_pr], axis=0)
+            u_f_buf.fill(np.nan)
+            compute_lag_u_for_ages_numba(
+                qf_f,
+                rf_f,
+                age_arr,
+                lim_f,
+                s_c,
+                n_lag_kinds,
+                LAG_KIND_MAT,
+                LAG_KIND_LEN,
+                u_f_buf,
+            )
+            fc = int(pt_coins[qi])
+            f_ev = it_q.ledger_group_id
+            for gp in range(n_ages):
+                if int(age_arr[gp]) > lim_f:
+                    break
+                for k in range(n_lag_kinds):
+                    uv = float(u_f_buf[gp, k])
+                    if math.isfinite(uv):
+                        fail_grid_coins[gp][k].add(fc)
+                        fail_grid_u[gp][k][f_ev].append(uv)
+
+    lag_curves = fit_v6_lag_curves_from_u(
+        good_grid_u=good_grid_u,
+        good_grid_coins=good_grid_coins,
+        fail_grid_u=fail_grid_u,
+        fail_grid_coins=fail_grid_coins,
+        good_u_trajs=good_u_trajs,
+        n_lag_kinds=n_lag_kinds,
+        min_coins_lag=min_coins_lag,
+        min_coins_tau=min_coins_age,
+    )
+    return t50_0, curves, lag_curves
 
 
 def build_v6_snapshot_streaming_to_disk(
@@ -750,6 +1074,7 @@ def build_v6_snapshot_streaming_to_disk(
     n_threads: int = 4,
     min_coins_h0: int = V4_MIN_COINS_H0,
     min_coins_age: int = V4_MIN_COINS_AGE,
+    min_coins_lag: int = V6_LAG_MIN_COINS,
     update_current_pointer: bool = True,
 ) -> RebuildReport:
     """Stream-build a daily v6 snapshot into staging, then atomically swap."""
@@ -925,15 +1250,21 @@ def build_v6_snapshot_streaming_to_disk(
         gr_spot_idx = np.flatnonzero(
             (pt_knd == V4_PT_GOOD_RISING) & (pt_hs == 1)
         ).astype(np.int32)
+        fail_all_idx = np.flatnonzero(
+            (pt_knd == V4_PT_FAILED) & (pt_bp == 1)
+        ).astype(np.int32)
+        fail_spot_idx = np.flatnonzero(
+            (pt_knd == V4_PT_FAILED) & (pt_bp == 1) & (pt_hs == 1)
+        ).astype(np.int32)
 
         # Stage 3: fixed per-channel scale S_c = P90 - P10 (R10 #2)
         t_s = time.perf_counter()
         s_c = _compute_s_c_channelwise(pt_raw, buy_pool_idx)
         _mark("scale_s_c", t_s)
 
-        # Stage 4 & 5: H=0 T50, 14-point age curves, and every-5m-bar c / c_whole
+        # Stage 4 & 5: H=0 T50, 14-point age curves, c/c_whole, & R12 lag curves + tau
         t_s = time.perf_counter()
-        t50_spot, spot_curves = _compute_group_h0_and_curves(
+        t50_spot, spot_curves, spot_lag_curves = _compute_group_h0_and_curves(
             store=store,
             items=valid_items,
             pt_raw=pt_raw,
@@ -945,16 +1276,19 @@ def build_v6_snapshot_streaming_to_disk(
             s_c=s_c,
             gr_indices=gr_spot_idx,
             peer_indices=gr_spot_idx,
+            fail_indices=fail_spot_idx,
             n_kinds=V6_N_KINDS_ALL,
+            n_lag_kinds=V6_LAG_N_KINDS_ALL,
             version_epoch=version_epoch,
             n_threads=n_threads,
             min_coins_h0=min_coins_h0,
             min_coins_age=min_coins_age,
+            min_coins_lag=min_coins_lag,
         )
         _mark("curves_spot", t_s)
 
         t_s = time.perf_counter()
-        t50_nospot, nospot_curves = _compute_group_h0_and_curves(
+        t50_nospot, nospot_curves, nospot_lag_curves = _compute_group_h0_and_curves(
             store=store,
             items=valid_items,
             pt_raw=pt_raw,
@@ -966,11 +1300,14 @@ def build_v6_snapshot_streaming_to_disk(
             s_c=s_c,
             gr_indices=gr_all_idx,
             peer_indices=gr_all_idx,
+            fail_indices=fail_all_idx,
             n_kinds=V6_N_KINDS_NO_SPOT,
+            n_lag_kinds=V6_LAG_N_KINDS_NO_SPOT,
             version_epoch=version_epoch,
             n_threads=n_threads,
             min_coins_h0=min_coins_h0,
             min_coins_age=min_coins_age,
+            min_coins_lag=min_coins_lag,
         )
         _mark("curves_nospot", t_s)
 
@@ -987,6 +1324,7 @@ def build_v6_snapshot_streaming_to_disk(
         manifest = {
             "created_by": MANIFEST_CREATOR,
             "rule_version": LIBRARY_RULE_VERSION,
+            "lag_rule": V6_LAG_RULE_TAG,
             "version_bj": version_bj,
             "version_epoch": int(version_epoch),
             "built_at": datetime.now(tz=UTC).isoformat(),
@@ -1002,6 +1340,8 @@ def build_v6_snapshot_streaming_to_disk(
             "t50_nospot": round(t50_nospot, 6) if t50_nospot is not None else None,
             "spot_curves": spot_curves.to_dict(),
             "nospot_curves": nospot_curves.to_dict(),
+            "spot_lag_curves": spot_lag_curves.to_dict(),
+            "nospot_lag_curves": nospot_lag_curves.to_dict(),
             "stage_timings_sec": stage_timings,
             "stage_rss_mb": stage_rss,
             "total_seconds": total_sec,
@@ -1034,7 +1374,7 @@ def build_v6_snapshot_streaming_to_disk(
         f"[v6_rebuild] COMPLETE version={version_bj} pts={n_valid} "
         f"bp={buy_pool_idx.size} total={total_sec:.2f}s peak_rss={peak_rss:.1f}MB "
         f"T50=({t50_spot}, {t50_nospot}) "
-        f"c=({spot_curves.c_line}, {nospot_curves.c_line})",
+        f"tau=({spot_lag_curves.tau}, {nospot_lag_curves.tau})",
         flush=True,
     )
     return RebuildReport(
@@ -1050,6 +1390,8 @@ def build_v6_snapshot_streaming_to_disk(
         c_nospot=nospot_curves.c_line,
         c_whole_spot=spot_curves.c_whole,
         c_whole_nospot=nospot_curves.c_whole,
+        tau_spot=spot_lag_curves.tau,
+        tau_nospot=nospot_lag_curves.tau,
         stage_timings_sec=stage_timings,
         stage_rss_mb=stage_rss,
         total_seconds=total_sec,
@@ -1062,7 +1404,7 @@ def load_v6_snapshot_mmap(
     sym_to_idx: Mapping[str, int],
     t0_epoch: int,
 ) -> V6LibrarySnapshot:
-    """Load an immutable v6 snapshot read-only via mmap (rejects wrong rule_version)."""
+    """Load an immutable v6 snapshot read-only via mmap (rejects wrong/pre-R12)."""
     snapshot_dir = Path(snapshot_dir)
     man = json.loads((snapshot_dir / "manifest.json").read_text(encoding="utf-8"))
     found_rule = man.get("rule_version")
@@ -1070,6 +1412,14 @@ def load_v6_snapshot_mmap(
         raise ValueError(
             f"Incompatible library rule_version={found_rule} "
             f"(expected {LIBRARY_RULE_VERSION}) in {snapshot_dir}"
+        )
+    if (
+        man.get("lag_rule") != V6_LAG_RULE_TAG
+        or "spot_lag_curves" not in man
+        or "nospot_lag_curves" not in man
+    ):
+        raise ValueError(
+            f"Library snapshot missing R12 lag curves in {snapshot_dir}; rebuild"
         )
     raw_items = json.loads((snapshot_dir / "items.json").read_text(encoding="utf-8"))
     items = [V4PointItem.from_dict(d) for d in raw_items]
@@ -1115,6 +1465,8 @@ def load_v6_snapshot_mmap(
 
     spot_curves = V6AgeCurves.from_dict(man.get("spot_curves") or {})
     nospot_curves = V6AgeCurves.from_dict(man.get("nospot_curves") or {})
+    spot_lag_curves = V6LagCurves.from_dict(man.get("spot_lag_curves") or {})
+    nospot_lag_curves = V6LagCurves.from_dict(man.get("nospot_lag_curves") or {})
     t50_spot = float(man["t50_spot"]) if man.get("t50_spot") is not None else None
     t50_nospot = float(man["t50_nospot"]) if man.get("t50_nospot") is not None else None
 
@@ -1140,6 +1492,8 @@ def load_v6_snapshot_mmap(
         t50_nospot=t50_nospot,
         spot_curves=spot_curves,
         nospot_curves=nospot_curves,
+        spot_lag_curves=spot_lag_curves,
+        nospot_lag_curves=nospot_lag_curves,
         rule_version=LIBRARY_RULE_VERSION,
         snapshot_dir=snapshot_dir,
     )

@@ -17,8 +17,10 @@ from backend.library_match.constants import (
     DECISION_DELAY_SEC,
     LIBRARY_RULE_VERSION,
     UTC,
+    V4_CLS_FAILED,
     V4_CLS_GOOD,
     V6_AGE_BARS,
+    V6_LAG_N_KINDS_ALL,
     V6_N_KINDS_ALL,
 )
 from backend.library_match.refs import HourlyDetectorTimeline
@@ -217,10 +219,104 @@ def test_v6_rebuild_atomic_swap_rule_guard_and_pruning(tmp_path: Path):
     # Incompatible rule_version is rejected by read_current_v6_version_dir!
     man_p = reps[2].output_dir / "manifest.json"
     man = json.loads(man_p.read_text(encoding="utf-8"))
+    assert man.get("lag_rule") == "R12"
+    assert "spot_lag_curves" in man and "nospot_lag_curves" in man
+
+    # Review 6 #1: pre-R12 snapshot (without R12 lag lines) MUST be rejected!
+    man_pre_r12 = dict(man)
+    man_pre_r12.pop("lag_rule", None)
+    man_pre_r12.pop("spot_lag_curves", None)
+    man_p.write_text(json.dumps(man_pre_r12), encoding="utf-8")
+    assert read_current_v6_version_dir(lib_root) is None
+    try:
+        load_v6_snapshot_mmap(reps[2].output_dir, store.sym_to_idx, store.t0_epoch)
+        raise AssertionError("Expected ValueError for pre-R12 snapshot")
+    except ValueError as exc:
+        assert "R12" in str(exc)
+
     man["rule_version"] = 5
     man_p.write_text(json.dumps(man), encoding="utf-8")
     assert read_current_v6_version_dir(lib_root) is None
     _ = MANIFEST_CREATOR, V6_BIG_ARRAY_FILES, prune_old_v6_library_versions
+
+
+def test_v6_rebuild_builds_r12_lag_curves_and_tau_from_good_and_failed(
+    tmp_path: Path,
+):
+    """R12 #2 & #5: daily rebuild computes d_k, mid, sig, tau from good + failed."""
+    syms = [f"G{i:02d}-USDT-SWAP" for i in range(6)] + [
+        f"F{i:02d}-USDT-SWAP" for i in range(4)
+    ]
+    store = _build_synthetic_store(tmp_path, syms, n_bars=680)
+    # Good coins rise post-576; failed coins drop post-576 while matching pre-576
+    for c in range(6):
+        _scale_field(store, "close", c, 577, 635, 1.05 + 0.01 * c)
+        _scale_field(store, "oi", c, 577, 635, 1.04 + 0.01 * c)
+    for c in range(6, 10):
+        _scale_field(store, "close", c, 577, 635, 0.85 - 0.01 * (c - 6))
+        _scale_field(store, "oi", c, 577, 635, 0.85 - 0.01 * (c - 6))
+
+    ver_ep = store.idx_to_time(650) + DECISION_DELAY_SEC
+    ledgers: list[V4LedgerItem] = []
+    for c in range(6):
+        ledgers.append(
+            V4LedgerItem(
+                ledger_id=c,
+                cls=V4_CLS_GOOD,
+                symbol=syms[c],
+                coin_idx=c,
+                start_bar=540,
+                start_epoch=store.idx_to_time(540),
+                post_end_bar=640,
+                post_end_epoch=store.idx_to_time(640),
+                known_at=ver_ep - 600,
+                cycle_id=200 + c,
+                visible_rise_bar=576,
+                visible_rise_epoch=store.idx_to_time(576),
+                top_zone_start=store.idx_to_time(620),
+                peak_epoch=store.idx_to_time(626),
+                trigger_epoch=store.idx_to_time(576),
+            )
+        )
+    for c in range(6, 10):
+        ledgers.append(
+            V4LedgerItem(
+                ledger_id=100 + c,
+                cls=V4_CLS_FAILED,
+                symbol=syms[c],
+                coin_idx=c,
+                start_bar=576,
+                start_epoch=store.idx_to_time(576),
+                post_end_bar=640,
+                post_end_epoch=store.idx_to_time(640),
+                known_at=ver_ep - 600,
+                trigger_epoch=store.idx_to_time(576),
+            )
+        )
+    cat = V4LedgerCatalog(
+        ledgers=ledgers, timeline=HourlyDetectorTimeline({}, ver_ep)
+    )
+    rep = build_v6_snapshot_streaming_to_disk(
+        "2027-01-01",
+        ver_ep,
+        cat,
+        store,
+        tmp_path / "lib_r12",
+        min_coins_h0=3,
+        min_coins_age=3,
+        min_coins_lag=3,
+    )
+    assert rep.tau_spot is not None and rep.tau_spot > 0.0
+    assert rep.tau_nospot is not None and rep.tau_nospot > 0.0
+    snap = load_v6_snapshot_mmap(rep.output_dir, store.sym_to_idx, store.t0_epoch)
+    assert snap.tau_spot == rep.tau_spot
+    dk_h, mid_h, sig_h = snap.spot_lag_curves.lookup(6)
+    assert dk_h.shape == (V6_LAG_N_KINDS_ALL,)
+    # Good rose while failed fell -> d_k for price (0) and oi (1) MUST be > 0!
+    assert float(dk_h[0]) > 0.5
+    assert float(dk_h[1]) > 0.5
+    assert float(sig_h[0]) >= 0.05
+    assert math.isfinite(float(mid_h[0]))
 
 
 class _StrictRecord:

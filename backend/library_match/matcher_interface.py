@@ -161,6 +161,8 @@ class OpenPickState:
     left_cycle_ids: list[int] = field(default_factory=list)
     prev_b_raw: float | None = None
     prev_w_raw: float | None = None
+    prev_lag_value: float | None = None
+    prev_lag_behind_count: int = 0
     prev_eval_bar_epoch: int | None = None
 
 
@@ -191,6 +193,10 @@ class OpenPickCheckResult:
     kind_comparisons: list[KindComparison]
     post_breach_kinds: list[str]
     story_facts: dict[str, Any]
+    lag_value: float | None = None
+    lag_tau: float | None = None
+    lag_e_k: dict[str, float | None] = field(default_factory=dict)
+    lag_behind_kinds: list[str] = field(default_factory=list)
     eval_bar_epoch: int | None = None
     matched_ref_meta: dict[str, Any] | None = None
     switched_to: SwitchEvent | None = None
@@ -212,6 +218,8 @@ class LibrarySnapshotHandle(Protocol):
     c_nospot: float | None
     c_whole_spot: float | None
     c_whole_nospot: float | None
+    tau_spot: float | None
+    tau_nospot: float | None
 
 
 @runtime_checkable
