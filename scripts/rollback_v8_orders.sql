@@ -29,6 +29,10 @@ ALTER TABLE trade_bot_trades
     CHECK (status IN ('skipped', 'pending', 'open', 'closed', 'failed'));
 
 ALTER TABLE trade_bot_trades
+    DROP COLUMN IF EXISTS close_attempts,
+    DROP COLUMN IF EXISTS closed_sz,
+    DROP COLUMN IF EXISTS close_unknown_since,
+    DROP COLUMN IF EXISTS close_cl_ord_id,
     DROP COLUMN IF EXISTS pos_mode,
     DROP COLUMN IF EXISTS unknown_first_checked_at,
     DROP COLUMN IF EXISTS stop_missing_since,

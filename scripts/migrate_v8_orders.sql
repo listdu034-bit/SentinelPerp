@@ -19,7 +19,11 @@ ALTER TABLE trade_bot_trades
     ADD COLUMN IF NOT EXISTS stop_cl_ord_id TEXT,
     ADD COLUMN IF NOT EXISTS stop_missing_since TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS unknown_first_checked_at TIMESTAMPTZ,
-    ADD COLUMN IF NOT EXISTS pos_mode TEXT;
+    ADD COLUMN IF NOT EXISTS pos_mode TEXT,
+    ADD COLUMN IF NOT EXISTS close_cl_ord_id TEXT,
+    ADD COLUMN IF NOT EXISTS close_unknown_since TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS closed_sz NUMERIC NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS close_attempts INTEGER NOT NULL DEFAULT 0;
 
 ALTER TABLE trade_bot_trades
     DROP CONSTRAINT IF EXISTS trade_bot_trades_status_check;

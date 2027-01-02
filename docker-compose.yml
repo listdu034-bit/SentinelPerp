@@ -184,6 +184,30 @@ services:
       start_period: 600s
     stop_grace_period: 60s
     restart: unless-stopped
+  bn-orders:
+    profiles: ["binance"]
+    logging: *default-logging
+    mem_limit: ${BN_ORDERS_MEM_LIMIT:-300m}
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    command: ["python", "-m", "backend.trading.v8_orders_main"]
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      REDIS_URL: redis://redis:6379/0
+      AI_SETTINGS_DIR: /app/settings
+      DB_POOL_SIZE: "3"
+      DB_POOL_MIN_SIZE: "1"
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - api-settings:/app/settings:ro
+    stop_grace_period: 30s
+    restart: unless-stopped
   trades-0: &trade-shard
     profiles: ["trades"]
     logging: *default-logging

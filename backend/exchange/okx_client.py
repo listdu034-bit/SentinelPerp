@@ -373,13 +373,25 @@ class OkxClient:
             params["instId"] = inst_id
         return await self._get("/api/v5/account/positions-history?" + urlencode(params))
 
-    async def algo_history(self, inst_id, *, ord_type="oco"):
-        params = {
+    async def algo_history(
+        self,
+        inst_id: str,
+        *,
+        ord_type: str = "oco",
+        state: str = "effective",
+        algo_cl_ord_id: str | None = None,
+        algo_id: str | None = None,
+    ):
+        params: dict[str, str] = {
             "ordType": ord_type,
             "instType": "SWAP",
             "instId": inst_id,
-            "state": "effective",
+            "state": state,
         }
+        if algo_cl_ord_id is not None:
+            params["algoClOrdId"] = algo_cl_ord_id
+        if algo_id is not None:
+            params["algoId"] = algo_id
         return await self._get("/api/v5/trade/orders-algo-history?" + urlencode(params))
 
     async def set_leverage(self, inst_id, pos_side=None, lever: int = 1):
