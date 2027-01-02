@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from backend.api.desk_picks import compute_v8_scorecard, format_near_miss_reasons
+from backend.api.desk_picks import (
+    _parse_near_misses,
+    compute_v8_scorecard,
+    format_near_miss_reasons,
+)
 
 BASE_T = datetime(2027, 1, 1, 0, 0, tzinfo=timezone.utc)
 
@@ -19,8 +23,9 @@ def _row(
     funding_resolved: bool = True,
     rule_version: int = 8,
     state: str = "closed",
+    entry_features: dict | None = None,
 ) -> dict:
-    return {
+    row = {
         "id": idx,
         "symbol": symbol or f"C{idx:03d}-USDT-SWAP",
         "rule_version": rule_version,
@@ -33,6 +38,9 @@ def _row(
         "net_return_pct": net,
         "excess_return_pct": excess,
     }
+    if entry_features is not None:
+        row["entry_features"] = entry_features
+    return row
 
 
 def test_v8_scorecard_counts_only_rv8_resolved_and_zero_not_win():
@@ -168,3 +176,81 @@ def test_checkpoint_ordering_ties_broken_by_symbol():
 def test_near_miss_plain_chinese_labels():
     txt = format_near_miss_reasons(["oi_not_below_24h", "no_rebound_buying"])
     assert txt == "差：持仓还没低于昨天、转弱后还没出现反弹买盘"
+
+
+def test_v8_scorecard_okx_only_line_and_near_miss_okx_status():
+    rows = [
+        # 5 resolved OKX-tradable trades: [20, 10, 6, 4, -5]
+        _row(
+            1,
+            net=20.0,
+            entry_features={"okx_status": "ok", "okx_symbol": "PEPE-USDT-SWAP"},
+        ),
+        _row(2, net=10.0, entry_features={"okx_status": "ok"}),
+        _row(3, net=6.0, entry_features={"okx_status": "ok"}),
+        _row(4, net=4.0, entry_features={"okx_status": "ok"}),
+        _row(5, net=-5.0, entry_features={"okx_status": "ok"}),
+        # Excluded from okx_only, still included in overall!
+        _row(6, net=-20.0, entry_features={"okx_status": "not_on_okx"}),
+        _row(7, net=-15.0, entry_features={"okx_status": "unknown"}),
+        _row(8, net=0.0),  # old row without entry_features -> unknown
+        # Unresolved OKX trade -> excluded from both overall and okx_only
+        _row(
+            9,
+            net=100.0,
+            funding_resolved=False,
+            entry_features={"okx_status": "ok"},
+        ),
+    ]
+    sc = compute_v8_scorecard(rows)
+    # Overall keeps all 8 resolved trades unchanged
+    assert sc.trades == 8
+    assert sc.unresolved_funding_count == 1
+    assert sc.wins == 4
+    assert sc.win_rate_pct == 50.0
+    assert sc.mean_net_pct == 0.0
+    assert sc.worst_pct == -20.0
+
+    # okx_only counts strictly the 5 resolved 'ok' trades: [20, 10, 6, 4, -5]
+    okx = sc.okx_only
+    assert okx.trades == 5
+    assert okx.win_rate_pct == 80.0
+    assert okx.mean_net_pct == 7.0
+    # Without best 3 (20, 10, 6) -> [4, -5] -> mean -0.5
+    assert okx.mean_without_best3_pct == -0.5
+    assert okx.worst_pct == -5.0
+
+    # When 0 OKX trades exist -> trades=0, all metrics None
+    sc_none = compute_v8_scorecard(
+        [_row(1, net=5.0, entry_features={"okx_status": "not_on_okx"})]
+    )
+    assert sc_none.okx_only.trades == 0
+    assert sc_none.okx_only.win_rate_pct is None
+    assert sc_none.okx_only.mean_net_pct is None
+    assert sc_none.okx_only.mean_without_best3_pct is None
+    assert sc_none.okx_only.worst_pct is None
+
+    # Near-miss parser preserves okx_status and defaults missing to 'unknown'
+    parsed = _parse_near_misses(
+        [
+            {
+                "symbol": "1000PEPE-USDT-SWAP",
+                "failed_conditions": ["oi_not_below_24h"],
+                "okx_status": "ok",
+                "okx_symbol": "PEPE-USDT-SWAP",
+                "okx_price_mult": 1000,
+            },
+            {
+                "symbol": "BB-USDT-SWAP",
+                "failed_conditions": ["weak_delta_not_neg"],
+                "okx_status": "not_on_okx",
+            },
+            {
+                "symbol": "LEGACY-USDT-SWAP",
+                "failed_conditions": ["weak_delta_not_neg"],
+            },
+        ]
+    )
+    assert [p.okx_status for p in parsed] == ["ok", "not_on_okx", "unknown"]
+    assert parsed[0].okx_symbol == "PEPE-USDT-SWAP"
+    assert parsed[0].okx_price_mult == 1000
