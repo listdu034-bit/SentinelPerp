@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import os
@@ -1044,3 +1045,70 @@ async def test_db_account_balance_snapshots_roundtrip(tmp_path):
     finally:
         await tx.rollback()
         await conn.close()
+
+
+async def test_capture_all_balance_snapshots_serialises_writes_with_concurrent_fetches(
+    tmp_path,
+):
+    settings, store = _make_settings(tmp_path)
+    _save_okx_keys(store)
+    _save_bn_keys(store)
+    redis = FakeRedis()
+
+    writes: list[str] = []
+
+    class _SingleConnNoOverlap:
+        def __init__(self) -> None:
+            self._busy = False
+
+        @asynccontextmanager
+        async def transaction(self):
+            if self._busy:
+                raise RuntimeError("another operation in progress")
+            self._busy = True
+            try:
+                await asyncio.sleep(0)
+                yield self
+            finally:
+                self._busy = False
+
+        async def execute(self, sql, *args):
+            if not self._busy:
+                raise RuntimeError("expected active transaction")
+            await asyncio.sleep(0)
+            if "INSERT INTO bn.account_balance_snapshots" in sql:
+                writes.append(str(args[1]))
+
+        async def fetchval(self, sql, *args):
+            del sql, args
+            if not self._busy:
+                raise RuntimeError("expected active transaction")
+            await asyncio.sleep(0)
+            return True
+
+    started = 0
+    both_started = asyncio.Event()
+
+    async def _concurrent_fetch(equity: float):
+        nonlocal started
+        started += 1
+        if started == 2:
+            both_started.set()
+        await asyncio.wait_for(both_started.wait(), timeout=1.0)
+        return {"equity": equity, "available": equity, "upl": 0.0, "wallet": equity}
+
+    conn = _SingleConnNoOverlap()
+    res = await capture_all_balance_snapshots(
+        settings,
+        conn,
+        redis,
+        now=NOW,
+        fetchers={
+            "okx": lambda _s, _k: _concurrent_fetch(100.0),
+            "binance": lambda _s, _k: _concurrent_fetch(2000.0),
+        },
+    )
+
+    assert res["okx"]["status"] == "ok"
+    assert res["binance"]["status"] == "ok"
+    assert sorted(writes) == ["binance", "okx"]
