@@ -1,0 +1,38 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_v8_orders.sql:7: NOTICE:  column "auto_consecutive_errors" of relation "exchange_order_settings" already exists, skipping
+ALTER TABLE
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "v8_trade_id" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "ord_id" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "filled_sz" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "requested_leverage" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "used_leverage" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "leverage_reason" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "margin_usdt" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "liq_px" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "stop_algo_id" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "stop_cl_ord_id" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "stop_missing_since" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "unknown_first_checked_at" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "pos_mode" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "close_cl_ord_id" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "close_unknown_since" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "closed_sz" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "close_attempts" of relation "trade_bot_trades" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:27: NOTICE:  column "stop_cleanup_pending" of relation "trade_bot_trades" already exists, skipping
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+CREATE INDEX
+psql:/task-scripts/migrate_v8_orders.sql:52: NOTICE:  relation "idx_trade_bot_trades_v8_trade_id" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_v8_orders.sql:56: NOTICE:  relation "idx_trade_bot_trades_v8_active_symbol" already exists, skipping
+psql:/task-scripts/migrate_v8_orders.sql:60: NOTICE:  relation "idx_trade_bot_trades_v8_recent" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_v8_orders.sql:64: NOTICE:  relation "idx_trade_bot_trades_v8_stop_cleanup" already exists, skipping
+CREATE INDEX
+COMMIT

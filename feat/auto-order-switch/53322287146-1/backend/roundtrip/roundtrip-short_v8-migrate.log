@@ -1,0 +1,19 @@
+BEGIN
+SET
+CREATE SCHEMA
+psql:/task-scripts/migrate_short_v8.sql:9: NOTICE:  schema "bn" already exists, skipping
+psql:/task-scripts/migrate_short_v8.sql:24: NOTICE:  relation "v8_scans" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_short_v8.sql:112: NOTICE:  relation "v8_trades" already exists, skipping
+CREATE TABLE
+psql:/task-scripts/migrate_short_v8.sql:116: NOTICE:  relation "idx_bn_v8_trades_one_active_per_symbol" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_short_v8.sql:119: NOTICE:  relation "idx_bn_v8_trades_state_exit" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_short_v8.sql:123: NOTICE:  relation "idx_bn_v8_trades_scorecard" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_short_v8.sql:127: NOTICE:  relation "idx_bn_v8_trades_shadow_active" already exists, skipping
+CREATE INDEX
+psql:/task-scripts/migrate_short_v8.sql:131: NOTICE:  relation "idx_bn_v8_trades_symbol_closed" already exists, skipping
+CREATE INDEX
+COMMIT

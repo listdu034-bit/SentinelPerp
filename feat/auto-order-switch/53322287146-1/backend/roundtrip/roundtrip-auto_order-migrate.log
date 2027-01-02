@@ -1,0 +1,8 @@
+BEGIN
+SET
+psql:/task-scripts/migrate_auto_order.sql:10: NOTICE:  column "auto_enabled" of relation "exchange_order_settings" already exists, skipping
+psql:/task-scripts/migrate_auto_order.sql:10: NOTICE:  column "auto_enabled_at" of relation "exchange_order_settings" already exists, skipping
+psql:/task-scripts/migrate_auto_order.sql:10: NOTICE:  column "auto_disabled_at" of relation "exchange_order_settings" already exists, skipping
+psql:/task-scripts/migrate_auto_order.sql:10: NOTICE:  column "auto_disabled_reason" of relation "exchange_order_settings" already exists, skipping
+ALTER TABLE
+COMMIT
