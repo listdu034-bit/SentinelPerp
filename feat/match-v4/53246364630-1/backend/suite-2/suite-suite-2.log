@@ -1,0 +1,22 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/runner/work/SentinelPerp/SentinelPerp
+configfile: pyproject.toml
+plugins: asyncio-1.5.0, langsmith-0.18.5, anyio-4.17.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 735 items / 2 deselected / 733 selected
+
+tests/test_api.py .................................                      [  4%]
+tests/test_api_integration.py ..                                         [  4%]
+tests/test_api_slow_request.py ...                                       [  5%]
+tests/test_auth.py .........................................             [ 10%]
+tests/test_backfill_basis_obi.py ......                                  [ 11%]
+tests/test_basis_feature.py ...........                                  [ 13%]
+tests/test_bn_features_loader.py ...........                             [ 14%]
+tests/test_bn_features_proof.py .................                        [ 16%]
+tests/test_bn_history_calc.py .....                                      [ 17%]
+tests/test_bn_history_proof.py ........                                  [ 18%]
+tests/test_bn_integrity.py ...........................                   [ 22%]
+tests/test_bn_switch_load_integration.py F                               [ 22%]
+tests/test_book_band_depth.py .........................                  [ 25%]
+tests/test_book_rest_integration.py FF

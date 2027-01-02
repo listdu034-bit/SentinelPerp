@@ -1,0 +1,56 @@
+2027-01-02T04:11:02Z START start
+2027-01-02T04:11:38Z END start exit=0 elapsed_ms=35742
+2027-01-02T04:11:38Z START initialize
+2027-01-02T04:11:51Z END initialize exit=0 elapsed_ms=12862
+2027-01-02T04:11:51Z START roundtrip
+2027-01-02T04:11:56Z START roundtrip-account_balance_snapshots-migrate
+2027-01-02T04:11:56Z END roundtrip-account_balance_snapshots-migrate exit=0 elapsed_ms=85
+2027-01-02T04:11:56Z START roundtrip-account_balance_snapshots-rollback
+2027-01-02T04:11:56Z END roundtrip-account_balance_snapshots-rollback exit=0 elapsed_ms=60
+2027-01-02T04:11:56Z START roundtrip-account_balance_snapshots-remigrate
+2027-01-02T04:11:57Z END roundtrip-account_balance_snapshots-remigrate exit=0 elapsed_ms=104
+2027-01-02T04:12:01Z START roundtrip-bn_book-migrate
+2027-01-02T04:12:01Z END roundtrip-bn_book-migrate exit=0 elapsed_ms=59
+2027-01-02T04:12:01Z START roundtrip-bn_book-rollback
+2027-01-02T04:12:01Z END roundtrip-bn_book-rollback exit=0 elapsed_ms=69
+2027-01-02T04:12:01Z START roundtrip-bn_book-remigrate
+2027-01-02T04:12:02Z END roundtrip-bn_book-remigrate exit=0 elapsed_ms=88
+2027-01-02T04:12:06Z START roundtrip-bn_features-migrate
+2027-01-02T04:12:06Z END roundtrip-bn_features-migrate exit=0 elapsed_ms=85
+2027-01-02T04:12:06Z START roundtrip-bn_features-rollback
+2027-01-02T04:12:06Z END roundtrip-bn_features-rollback exit=0 elapsed_ms=75
+2027-01-02T04:12:06Z START roundtrip-bn_features-remigrate
+2027-01-02T04:12:06Z END roundtrip-bn_features-remigrate exit=0 elapsed_ms=85
+2027-01-02T04:12:12Z START roundtrip-bn_features_5m-migrate
+2027-01-02T04:12:12Z END roundtrip-bn_features_5m-migrate exit=0 elapsed_ms=72
+2027-01-02T04:12:12Z START roundtrip-bn_features_5m-rollback
+2027-01-02T04:12:12Z END roundtrip-bn_features_5m-rollback exit=0 elapsed_ms=67
+2027-01-02T04:12:12Z START roundtrip-bn_features_5m-remigrate
+2027-01-02T04:12:13Z END roundtrip-bn_features_5m-remigrate exit=0 elapsed_ms=71
+2027-01-02T04:12:18Z START roundtrip-bn_features_5m_v2-migrate
+2027-01-02T04:12:19Z END roundtrip-bn_features_5m_v2-migrate exit=0 elapsed_ms=64
+2027-01-02T04:12:19Z START roundtrip-bn_features_5m_v2-rollback
+2027-01-02T04:12:19Z END roundtrip-bn_features_5m_v2-rollback exit=0 elapsed_ms=68
+2027-01-02T04:12:19Z START roundtrip-bn_features_5m_v2-remigrate
+2027-01-02T04:12:19Z END roundtrip-bn_features_5m_v2-remigrate exit=0 elapsed_ms=79
+2027-01-02T04:12:25Z START roundtrip-bn_funding_interval_changed_at-migrate
+2027-01-02T04:12:25Z END roundtrip-bn_funding_interval_changed_at-migrate exit=0 elapsed_ms=58
+2027-01-02T04:12:25Z START roundtrip-bn_funding_interval_changed_at-rollback
+2027-01-02T04:12:25Z END roundtrip-bn_funding_interval_changed_at-rollback exit=0 elapsed_ms=59
+2027-01-02T04:12:25Z START roundtrip-bn_funding_interval_changed_at-remigrate
+2027-01-02T04:12:25Z END roundtrip-bn_funding_interval_changed_at-remigrate exit=0 elapsed_ms=58
+2027-01-02T04:12:30Z START roundtrip-bn_history-migrate
+2027-01-02T04:12:30Z END roundtrip-bn_history-migrate exit=0 elapsed_ms=66
+2027-01-02T04:12:30Z START roundtrip-bn_history-rollback
+2027-01-02T04:12:30Z END roundtrip-bn_history-rollback exit=0 elapsed_ms=74
+2027-01-02T04:12:30Z START roundtrip-bn_history-remigrate
+2027-01-02T04:12:30Z END roundtrip-bn_history-remigrate exit=0 elapsed_ms=64
+2027-01-02T04:12:35Z START roundtrip-bn_oi_ratios-migrate
+2027-01-02T04:12:35Z END roundtrip-bn_oi_ratios-migrate exit=0 elapsed_ms=61
+2027-01-02T04:12:35Z START roundtrip-bn_oi_ratios-rollback
+2027-01-02T04:12:35Z END roundtrip-bn_oi_ratios-rollback exit=0 elapsed_ms=69
+2027-01-02T04:12:35Z START roundtrip-bn_oi_ratios-remigrate
+2027-01-02T04:12:35Z END roundtrip-bn_oi_ratios-remigrate exit=0 elapsed_ms=78
+2027-01-02T04:12:38Z START cleanup
+2027-01-02T04:12:38Z END roundtrip exit=137 elapsed_ms=47911
+2027-01-02T04:12:39Z END cleanup exit=0 elapsed_ms=893
